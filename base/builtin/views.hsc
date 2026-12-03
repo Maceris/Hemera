@@ -38,6 +38,19 @@ string_of :: fn(data : ptr[u8], count : usize) -> string {
 }
 
 /**
+ * Give bytes as a string, like a name read into a buffer, without copying them or taking their first's address, so an
+ * empty view needs no guard.
+ *
+ * Nothing is checked: not that the bytes are UTF-8.
+ *
+ * @param bytes The bytes; they aren't copied.
+ * @return The string of bytes' count bytes, sharing their memory, so good for as long as it is; "" for an empty view.
+ */
+string_of_bytes :: fn(bytes : u8[]) -> string {
+    return bit_cast[string](bytes)
+}
+
+/**
  * Give a string's bytes, as a view of them, for code that works with bytes.
  *
  * @param text The string; it isn't copied.

@@ -2,154 +2,12 @@ package runtime
 
 import compiler from "base:compiler"
 import intrinsics from "base:intrinsics"
+import slop_os_abi from "base:slop_os_abi"
 
 /*
- * SlopOS's logger (the SlopOS repository's design/observability.md §2, decisions/0093): context.logger's records,
- * written into a ring the process shares with the events service, with no system call per record. A record is the
- * monotonic time, the level, the format string, and each argument as its type's schema hash and its value, written by
- * schema_write_value; the service renders it when it's read. A literal format string is named by its offset in the
- * program's image; any other is the record's first argument. The first time a process uses a format string or a type,
- * the ring is given its text or its schema first, so the service can render what follows without the program's image.
- *
- * The ring's layout is declared for every OS, for the events service to read it with.
- *
- * The ring: a SlopOsEventsRing, then size bytes of entries, each a SlopOsEventsEntry and what its kind has, padded to
- * 8 bytes. An entry never wraps: one that wouldn't fit before the end is put at the start, after a Pad. The writer
- * publishes what it wrote by moving written on, and the reader what it's read by moving read on; both only grow. A
- * full ring drops the newest records, which are counted, and reported in a Dropped entry once there's room. A reader
- * that sets waiting before it waits is woken by a one-byte message on the doorbell, the next time anything's written.
- * A reader that takes a ring over from one that ended moves reader on, and the writer gives every format string and
- * schema again from its next record, as the new reader knows none of them.
+ * SlopOS's logger: context.logger's records, written into a ring the process shares with the events service
+ * (the ring's layout is base/slop_os_abi's events.hsc).
  */
-
-/** A ring's first four bytes, "EVTR" read as a little-endian u32; a ring without them isn't written to. */
-SLOP_OS_EVENTS_MAGIC : u32 : 0x52545645
-/** The ring layout's version this runtime writes; a ring of another version isn't written to. */
-SLOP_OS_EVENTS_VERSION : u32 : 1
-/** A ring's bytes, its header's included, as the events service makes it. */
-SLOP_OS_EVENTS_RING_BYTES : u64 : 16384
-
-/** The header at a ring's start, which its entries follow; 64 bytes. */
-SlopOsEventsRing :: struct {
-    /** SLOP_OS_EVENTS_MAGIC. */
-    magic : u32,
-    /** SLOP_OS_EVENTS_VERSION. */
-    version : u32,
-    /** Bytes of entries after the header, at most SLOP_OS_EVENTS_RING_BYTES less the header's. */
-    size : u64,
-    /** Bytes ever written, which only the writer moves on, and only grows; its place in the ring is modulo size. */
-    written : u64,
-    /** Bytes ever read, which only the reader moves on, and never past written. */
-    read : u64,
-    /** 1 while the reader waits for the doorbell; the writer clears it, and rings. */
-    waiting : u32,
-    /**
-     * Which reader's the ring is: moved on by each that takes the ring over, which tells the writer to give every
-     * format string and schema again.
-     */
-    reader : u32,
-    /** Unused, zero, keeping the header 64 bytes. */
-    unused : u64[3],
-}
-
-#assert size_of(SlopOsEventsRing) == 64
-
-/** The header every entry in the ring starts with. */
-SlopOsEventsEntry :: struct {
-    /** Its bytes, this header's included, a multiple of 8. */
-    size : u32,
-    /** What it is: one of the SLOP_OS_EVENTS_ kinds, PAD to DROPPED. */
-    kind : u16,
-    /** Unused, zero. */
-    reserved : u16,
-}
-
-// An entry's kinds.
-/** An entry's kind: nothing, filling the ring's end where the next entry wouldn't fit; the reader skips it. */
-SLOP_OS_EVENTS_PAD : u16 : 1
-/** An entry's kind: a format string's text (SlopOsEventsFormat). */
-SLOP_OS_EVENTS_FORMAT : u16 : 2
-/** An entry's kind: a type's schema (SlopOsEventsSchema). */
-SLOP_OS_EVENTS_SCHEMA : u16 : 3
-/** An entry's kind: a log record (SlopOsEventsRecord). */
-SLOP_OS_EVENTS_RECORD : u16 : 4
-/** An entry's kind: a count of records dropped (SlopOsEventsDropped). */
-SLOP_OS_EVENTS_DROPPED : u16 : 5
-
-/** A format string's text, then count bytes of it. */
-SlopOsEventsFormat :: struct {
-    /** Its entry's header, kind SLOP_OS_EVENTS_FORMAT. */
-    entry : SlopOsEventsEntry,
-    /** The format string's offset in the program's image, which later records name it by. */
-    offset : u64,
-    /** How many bytes of text follow, not counting the padding to 8. */
-    count : u32,
-    /** Unused, zero. */
-    reserved : u32,
-}
-
-/** A type's schema (schema_write), then count bytes of it. */
-SlopOsEventsSchema :: struct {
-    /** Its entry's header, kind SLOP_OS_EVENTS_SCHEMA. */
-    entry : SlopOsEventsEntry,
-    /** The type's schema hash, BLAKE3-256 of the bytes that follow, which later arguments name it by. */
-    hash : u8[32],
-    /** How many bytes of schema follow, not counting the padding to 8. */
-    count : u32,
-    /** Unused, zero. */
-    reserved : u32,
-}
-
-/** A record, then its arguments, each a SlopOsEventsArgument and count bytes of its value, padded to 8. */
-SlopOsEventsRecord :: struct {
-    /** Its entry's header, kind SLOP_OS_EVENTS_RECORD. */
-    entry : SlopOsEventsEntry,
-    /** The monotonic clock's nanoseconds when it was written. */
-    time : u64,
-    /** Its LogLevel, as a number. */
-    level : u8,
-    /** How many arguments follow, the format string's among them when it isn't named, at most 32. */
-    argument_count : u8,
-    /** 1 if the format string is named by format; 0 if it's the first argument. */
-    named : u8,
-    /** Unused, zero. */
-    reserved : u8,
-    /** Unused, zero. */
-    reserved_more : u32,
-    /** The format string's offset in the program's image when named is 1, given before in a Format entry; else 0. */
-    format : u64,
-}
-
-/** An argument's header in a record, which count bytes of its value follow, padded to 8. */
-SlopOsEventsArgument :: struct {
-    /** The schema hash of the argument's type, given before in a Schema entry. */
-    hash : u8[32],
-    /** How many bytes of value follow, as schema_write_value writes it, not counting the padding. */
-    count : u32,
-    /** Unused, zero. */
-    reserved : u32,
-}
-
-/** How many records were dropped while the ring was full. */
-SlopOsEventsDropped :: struct {
-    /** Its entry's header, kind SLOP_OS_EVENTS_DROPPED. */
-    entry : SlopOsEventsEntry,
-    /** How many records were dropped since the last one written, at least 1. */
-    count : u64,
-}
-
-/** The most arguments a record holds, its format string's among them; any after them aren't written. */
-SLOP_OS_EVENTS_MAX_ARGUMENTS :: 32
-
-/**
- * Round a number up to a multiple of 8, as every entry and argument in the ring is padded.
- *
- * @param count The number, in bytes; within 7 of u64's largest, it wraps.
- * @return The smallest multiple of 8 that's at least count; 0 for 0.
- */
-slop_os_events_padded #no_context :: fn(count : u64) -> u64 {
-    return (count + 7) & ~cast[u64](7)
-}
 
 #if OS == .SlopOS && (TARGET_ARCH == .x86_64 || TARGET_ARCH == .arm64 || TARGET_ARCH == .riscv64) {
     // How many format strings' offsets and types' hashes a process remembers giving; past those, they're given again.
@@ -169,7 +27,7 @@ slop_os_events_padded #no_context :: fn(count : u64) -> u64 {
     /** What the process's logger keeps, in pages of its own (ProcessState's events_log). */
     SlopOsEventsLog :: struct {
         /** The ring, shared with the events service, mapped for the rest of the process's life. */
-        ring : ptr[mut SlopOsEventsRing],
+        ring : ptr[mut slop_os_abi.EventsRing],
         /** The handle of the doorbell, the channel a one-byte message wakes a waiting reader by. */
         doorbell : u32,
         /** 1 while a thread writes a record, 0 otherwise; spun on, so one record goes in at a time. */
@@ -208,7 +66,7 @@ slop_os_events_padded #no_context :: fn(count : u64) -> u64 {
      * @param format_string The record's format string, as output_format reads it. A literal is named by its offset in
      *     the program's image; any other is written as the record's first argument.
      * @param params The values the format string's placeholders take, each written by its type's schema; only the
-     *     first SLOP_OS_EVENTS_MAX_ARGUMENTS, the format string's among them, are kept.
+     *     first slop_os_abi.EVENTS_MAX_ARGUMENTS, the format string's among them, are kept.
      * @param location Where it was logged from; unused, as records don't hold it.
      */
     slop_os_log_trace : LogFunction : fn(format_string : string, params : any..., location := #caller_location) {
@@ -221,7 +79,7 @@ slop_os_events_padded #no_context :: fn(count : u64) -> u64 {
      * @param format_string The record's format string, as output_format reads it. A literal is named by its offset in
      *     the program's image; any other is written as the record's first argument.
      * @param params The values the format string's placeholders take, each written by its type's schema; only the
-     *     first SLOP_OS_EVENTS_MAX_ARGUMENTS, the format string's among them, are kept.
+     *     first slop_os_abi.EVENTS_MAX_ARGUMENTS, the format string's among them, are kept.
      * @param location Where it was logged from; unused, as records don't hold it.
      */
     slop_os_log_debug : LogFunction : fn(format_string : string, params : any..., location := #caller_location) {
@@ -234,7 +92,7 @@ slop_os_events_padded #no_context :: fn(count : u64) -> u64 {
      * @param format_string The record's format string, as output_format reads it. A literal is named by its offset in
      *     the program's image; any other is written as the record's first argument.
      * @param params The values the format string's placeholders take, each written by its type's schema; only the
-     *     first SLOP_OS_EVENTS_MAX_ARGUMENTS, the format string's among them, are kept.
+     *     first slop_os_abi.EVENTS_MAX_ARGUMENTS, the format string's among them, are kept.
      * @param location Where it was logged from; unused, as records don't hold it.
      */
     slop_os_log_info : LogFunction : fn(format_string : string, params : any..., location := #caller_location) {
@@ -247,7 +105,7 @@ slop_os_events_padded #no_context :: fn(count : u64) -> u64 {
      * @param format_string The record's format string, as output_format reads it. A literal is named by its offset in
      *     the program's image; any other is written as the record's first argument.
      * @param params The values the format string's placeholders take, each written by its type's schema; only the
-     *     first SLOP_OS_EVENTS_MAX_ARGUMENTS, the format string's among them, are kept.
+     *     first slop_os_abi.EVENTS_MAX_ARGUMENTS, the format string's among them, are kept.
      * @param location Where it was logged from; unused, as records don't hold it.
      */
     slop_os_log_warn : LogFunction : fn(format_string : string, params : any..., location := #caller_location) {
@@ -260,7 +118,7 @@ slop_os_events_padded #no_context :: fn(count : u64) -> u64 {
      * @param format_string The record's format string, as output_format reads it. A literal is named by its offset in
      *     the program's image; any other is written as the record's first argument.
      * @param params The values the format string's placeholders take, each written by its type's schema; only the
-     *     first SLOP_OS_EVENTS_MAX_ARGUMENTS, the format string's among them, are kept.
+     *     first slop_os_abi.EVENTS_MAX_ARGUMENTS, the format string's among them, are kept.
      * @param location Where it was logged from; unused, as records don't hold it.
      */
     slop_os_log_error : LogFunction : fn(format_string : string, params : any..., location := #caller_location) {
@@ -273,7 +131,7 @@ slop_os_events_padded #no_context :: fn(count : u64) -> u64 {
      * @param format_string The record's format string, as output_format reads it. A literal is named by its offset in
      *     the program's image; any other is written as the record's first argument.
      * @param params The values the format string's placeholders take, each written by its type's schema; only the
-     *     first SLOP_OS_EVENTS_MAX_ARGUMENTS, the format string's among them, are kept.
+     *     first slop_os_abi.EVENTS_MAX_ARGUMENTS, the format string's among them, are kept.
      * @param location Where it was logged from; unused, as records don't hold it.
      */
     slop_os_log_fatal : LogFunction : fn(format_string : string, params : any..., location := #caller_location) {
@@ -292,7 +150,7 @@ slop_os_events_padded #no_context :: fn(count : u64) -> u64 {
      * @param label The level's name, like "info", for the standard logger's line; the ring's record doesn't hold it.
      * @param format_string The record's format string. A literal, in the program's image, is named by its offset, and
      *     its text given to the ring the first time; any other is written as the record's first argument.
-     * @param params The format string's arguments; only the first SLOP_OS_EVENTS_MAX_ARGUMENTS, the format string's
+     * @param params The format string's arguments; only the first slop_os_abi.EVENTS_MAX_ARGUMENTS, the format string's
      *     among them, are written.
      */
     slop_os_log :: fn(level : LogLevel, label : string, format_string : string, params : any[]) {
@@ -340,7 +198,7 @@ slop_os_events_padded #no_context :: fn(count : u64) -> u64 {
      *     context.log_level here, as its caller has done that.
      * @param format_string The record's format string: named by its offset if it's in the program's image, otherwise
      *     the record's first argument.
-     * @param params The format string's arguments; any past SLOP_OS_EVENTS_MAX_ARGUMENTS, with the format string's,
+     * @param params The format string's arguments; any past slop_os_abi.EVENTS_MAX_ARGUMENTS, with the format string's,
      *     are left out.
      * @return True if it's all in the ring and published; false, with nothing put, if the ring hasn't room for them,
      *     an entry is more than half the ring, or there isn't the memory to put them together.
@@ -353,26 +211,26 @@ slop_os_events_padded #no_context :: fn(count : u64) -> u64 {
     ) -> bool {
         array_reset(&log.entries)
         if log.dropped > 0 {
-            dropped :: events_begin(&log.entries, SLOP_OS_EVENTS_DROPPED, size_of(SlopOsEventsDropped)) or_return false
-            cast[ptr[mut SlopOsEventsDropped]](events_at(&log.entries, dropped)).count = log.dropped
+            dropped :: events_begin(&log.entries, slop_os_abi.EVENTS_DROPPED, size_of(slop_os_abi.EventsDropped)) or_return false
+            cast[ptr[mut slop_os_abi.EventsDropped]](events_at(&log.entries, dropped)).count = log.dropped
         }
         // What's given for the first time, before the record
         named :: in_image(cast[rawptr](format_string.data))
         offset :: cast[u64](image_offset(cast[rawptr](format_string.data)))
         new_format :: named && !events_knows_format(log, offset)
         if new_format {
-            at :: events_begin(&log.entries, SLOP_OS_EVENTS_FORMAT, size_of(SlopOsEventsFormat)) or_return false
+            at :: events_begin(&log.entries, slop_os_abi.EVENTS_FORMAT, size_of(slop_os_abi.EventsFormat)) or_return false
             if !events_bytes(&log.entries, cast[rawptr](format_string.data), format_string.count) {
                 return false
             }
-            format :: cast[ptr[mut SlopOsEventsFormat]](events_at(&log.entries, at))
+            format :: cast[ptr[mut slop_os_abi.EventsFormat]](events_at(&log.entries, at))
             format.offset = offset
             format.count = cast[u32](format_string.count)
             if !events_end(&log.entries, at) {
                 return false
             }
         }
-        arguments : any[SLOP_OS_EVENTS_MAX_ARGUMENTS]
+        arguments : any[slop_os_abi.EVENTS_MAX_ARGUMENTS]
         argument_count : usize = 0
         if !named {
             arguments[0] = format_string
@@ -380,53 +238,53 @@ slop_os_events_padded #no_context :: fn(count : u64) -> u64 {
         }
         for param in params {
             if argument_count < arguments.count {
-                arguments[argument_count % SLOP_OS_EVENTS_MAX_ARGUMENTS] = param
+                arguments[argument_count % slop_os_abi.EVENTS_MAX_ARGUMENTS] = param
                 argument_count += 1
             }
         }
         // Each argument's type and hash, and whether the ring is given its schema with this record
-        types : SlopOsEventsType[SLOP_OS_EVENTS_MAX_ARGUMENTS]
-        new_types : bool[SLOP_OS_EVENTS_MAX_ARGUMENTS]
+        types : SlopOsEventsType[slop_os_abi.EVENTS_MAX_ARGUMENTS]
+        new_types : bool[slop_os_abi.EVENTS_MAX_ARGUMENTS]
         for i in cast[usize](0)..<argument_count {
-            type :: type_info_of(arguments[i % SLOP_OS_EVENTS_MAX_ARGUMENTS].type)
-            types[i % SLOP_OS_EVENTS_MAX_ARGUMENTS].type = cast[uintptr](type)
+            type :: type_info_of(arguments[i % slop_os_abi.EVENTS_MAX_ARGUMENTS].type)
+            types[i % slop_os_abi.EVENTS_MAX_ARGUMENTS].type = cast[uintptr](type)
             match events_known_type(log, type) {
-                case Some(known) => types[i % SLOP_OS_EVENTS_MAX_ARGUMENTS].hash = known
+                case Some(known) => types[i % slop_os_abi.EVENTS_MAX_ARGUMENTS].hash = known
                 case None => {
                     array_reset(&log.scratch)
                     if schema_try_write(type, &log.scratch) != null {
                         return false
                     }
-                    types[i % SLOP_OS_EVENTS_MAX_ARGUMENTS].hash = hash_blake3(log.scratch)
-                    at :: events_begin(&log.entries, SLOP_OS_EVENTS_SCHEMA, size_of(SlopOsEventsSchema)) or_return false
+                    types[i % slop_os_abi.EVENTS_MAX_ARGUMENTS].hash = hash_blake3(log.scratch)
+                    at :: events_begin(&log.entries, slop_os_abi.EVENTS_SCHEMA, size_of(slop_os_abi.EventsSchema)) or_return false
                     if !events_bytes(&log.entries, cast[rawptr](log.scratch.data), log.scratch.count) {
                         return false
                     }
-                    schema :: cast[ptr[mut SlopOsEventsSchema]](events_at(&log.entries, at))
-                    schema.hash = types[i % SLOP_OS_EVENTS_MAX_ARGUMENTS].hash
+                    schema :: cast[ptr[mut slop_os_abi.EventsSchema]](events_at(&log.entries, at))
+                    schema.hash = types[i % slop_os_abi.EVENTS_MAX_ARGUMENTS].hash
                     schema.count = cast[u32](log.scratch.count)
                     if !events_end(&log.entries, at) {
                         return false
                     }
-                    new_types[i % SLOP_OS_EVENTS_MAX_ARGUMENTS] = true
+                    new_types[i % slop_os_abi.EVENTS_MAX_ARGUMENTS] = true
                 }
             }
         }
-        record_at :: events_begin(&log.entries, SLOP_OS_EVENTS_RECORD, size_of(SlopOsEventsRecord)) or_return false
+        record_at :: events_begin(&log.entries, slop_os_abi.EVENTS_RECORD, size_of(slop_os_abi.EventsRecord)) or_return false
         for i in cast[usize](0)..<argument_count {
-            argument_at :: events_zeroes(&log.entries, size_of(SlopOsEventsArgument)) or_return false
+            argument_at :: events_zeroes(&log.entries, size_of(slop_os_abi.EventsArgument)) or_return false
             value_at :: log.entries.count
-            if schema_try_write_value(arguments[i % SLOP_OS_EVENTS_MAX_ARGUMENTS], &log.entries) != null {
+            if schema_try_write_value(arguments[i % slop_os_abi.EVENTS_MAX_ARGUMENTS], &log.entries) != null {
                 return false
             }
-            argument :: cast[ptr[mut SlopOsEventsArgument]](events_at(&log.entries, argument_at))
-            argument.hash = types[i % SLOP_OS_EVENTS_MAX_ARGUMENTS].hash
+            argument :: cast[ptr[mut slop_os_abi.EventsArgument]](events_at(&log.entries, argument_at))
+            argument.hash = types[i % slop_os_abi.EVENTS_MAX_ARGUMENTS].hash
             argument.count = cast[u32](log.entries.count - value_at)
             if !events_pad(&log.entries) {
                 return false
             }
         }
-        record :: cast[ptr[mut SlopOsEventsRecord]](events_at(&log.entries, record_at))
+        record :: cast[ptr[mut slop_os_abi.EventsRecord]](events_at(&log.entries, record_at))
         record.time = cast[u64](system_monotonic(null))
         record.level = cast[u8](cast[int](level))
         record.argument_count = cast[u8](argument_count)
@@ -440,8 +298,8 @@ slop_os_events_padded #no_context :: fn(count : u64) -> u64 {
             events_remember_format(log, offset)
         }
         for i in cast[usize](0)..<argument_count {
-            if new_types[i % SLOP_OS_EVENTS_MAX_ARGUMENTS] {
-                events_remember_type(log, types[i % SLOP_OS_EVENTS_MAX_ARGUMENTS])
+            if new_types[i % slop_os_abi.EVENTS_MAX_ARGUMENTS] {
+                events_remember_type(log, types[i % slop_os_abi.EVENTS_MAX_ARGUMENTS])
             }
         }
         return true
@@ -542,27 +400,27 @@ slop_os_events_padded #no_context :: fn(count : u64) -> u64 {
         if state.startup_block == null {
             return null
         }
-        startup :: cast[ptr[SlopOsStartup]](state.startup_block)
+        startup :: cast[ptr[slop_os_abi.Startup]](state.startup_block)
         if ring_handle == 0 || doorbell == 0 {
             return null
         }
-        address :: reserve_addresses(cast[usize](SLOP_OS_EVENTS_RING_BYTES)) or_return null
+        address :: reserve_addresses(cast[usize](slop_os_abi.EVENTS_RING_BYTES)) or_return null
         mapped :: slop_os_call(
-            SLOP_OS_CALL_MEMORY_MAP,
+            slop_os_abi.CALL_MEMORY_MAP,
             cast[u64](ring_handle),
             cast[u64](startup.space),
             address,
             0,
-            SLOP_OS_EVENTS_RING_BYTES,
-            SLOP_OS_PROTECTION_READ_WRITE
+            slop_os_abi.EVENTS_RING_BYTES,
+            slop_os_abi.PROTECTION_READ_WRITE
         )
         if mapped.tag != 0 {
             return null
         }
-        ring :: cast[ptr[mut SlopOsEventsRing]](cast[rawptr](address))
-        if ring.magic != SLOP_OS_EVENTS_MAGIC
-            || ring.version != SLOP_OS_EVENTS_VERSION
-            || ring.size + cast[u64](size_of(SlopOsEventsRing)) > SLOP_OS_EVENTS_RING_BYTES {
+        ring :: cast[ptr[mut slop_os_abi.EventsRing]](cast[rawptr](address))
+        if ring.magic != slop_os_abi.EVENTS_MAGIC
+            || ring.version != slop_os_abi.EVENTS_VERSION
+            || ring.size + cast[u64](size_of(slop_os_abi.EventsRing)) > slop_os_abi.EVENTS_RING_BYTES {
             return null
         }
         log :: cast[ptr[mut SlopOsEventsLog]](map_pages(size_of(SlopOsEventsLog)))
@@ -649,15 +507,15 @@ slop_os_events_padded #no_context :: fn(count : u64) -> u64 {
      * Begin an entry at the end of entries, its header's bytes zeroed but for its kind and size.
      *
      * @param entries The entries being put together, which grow by header bytes.
-     * @param kind The entry's kind, one of the SLOP_OS_EVENTS_ kinds.
-     * @param header The size of the entry's struct in bytes, like size_of(SlopOsEventsRecord), at least a
-     *     SlopOsEventsEntry's; its size until events_end sets it.
+     * @param kind The entry's kind, one of slop_os_abi's EVENTS_ kinds.
+     * @param header The size of the entry's struct in bytes, like size_of(slop_os_abi.EventsRecord), at least a
+     *     slop_os_abi.EventsEntry's; its size until events_end sets it.
      * @return Where the entry starts in entries, for events_at and events_end; or null, with nothing added, without
      *     the memory.
      */
     events_begin :: fn(entries : ptr[mut u8[..]], kind : u16, header : usize) -> usize? {
         at :: events_zeroes(entries, header) or_return null
-        entry :: cast[ptr[mut SlopOsEventsEntry]](events_at(entries, at))
+        entry :: cast[ptr[mut slop_os_abi.EventsEntry]](events_at(entries, at))
         entry.kind = kind
         entry.size = cast[u32](header)
         return at
@@ -674,7 +532,7 @@ slop_os_events_padded #no_context :: fn(count : u64) -> u64 {
         if !events_pad(entries) {
             return false
         }
-        cast[ptr[mut SlopOsEventsEntry]](events_at(entries, at)).size = cast[u32](entries.count - at)
+        cast[ptr[mut slop_os_abi.EventsEntry]](events_at(entries, at)).size = cast[u32](entries.count - at)
         return true
     }
 
@@ -685,7 +543,7 @@ slop_os_events_padded #no_context :: fn(count : u64) -> u64 {
      * @return True once it's padded; false, with nothing added, without the memory.
      */
     events_pad :: fn(entries : ptr[mut u8[..]]) -> bool {
-        return events_zeroes(entries, cast[usize](slop_os_events_padded(cast[u64](entries.count))) - entries.count)
+        return events_zeroes(entries, cast[usize](slop_os_abi.events_padded(cast[u64](entries.count))) - entries.count)
             != null
     }
 
@@ -761,14 +619,14 @@ slop_os_events_padded #no_context :: fn(count : u64) -> u64 {
      * caller holds the log's lock, as only one writer may move written on.
      *
      * @param log The process's log, its ring mapped.
-     * @param entries Whole entries, each starting with a SlopOsEventsEntry whose size is a multiple of 8 and covers it.
+     * @param entries Whole entries, each starting with a slop_os_abi.EventsEntry whose size is a multiple of 8 and covers it.
      * @return True once they're all in the ring and written is moved past them; false, with nothing put, if there
      *     isn't room for them all, or an entry's size is 0 or more than half the ring.
      */
     events_put #no_context :: fn(log : ptr[mut SlopOsEventsLog], entries : u8[]) -> bool {
         ring :: log.ring
         size :: ring.size
-        data :: cast[uintptr](ring) + cast[uintptr](size_of(SlopOsEventsRing))
+        data :: cast[uintptr](ring) + cast[uintptr](size_of(slop_os_abi.EventsRing))
         written := ring.written
         free :: size - (written - intrinsics.atomic_load_u64_acquire(&ring.read))
         // Where each would go, and what padding it needs: room for them all first
@@ -779,7 +637,7 @@ slop_os_events_padded #no_context :: fn(count : u64) -> u64 {
             if at >= entries.count {
                 break
             }
-            entry_size :: cast[u64](cast[ptr[SlopOsEventsEntry]](cast[rawptr](cast[uintptr](entries.data)
+            entry_size :: cast[u64](cast[ptr[slop_os_abi.EventsEntry]](cast[rawptr](cast[uintptr](entries.data)
                 + cast[uintptr](at))).size)
             if entry_size == 0 || entry_size > size / 2 {
                 return false
@@ -799,12 +657,12 @@ slop_os_events_padded #no_context :: fn(count : u64) -> u64 {
                 break
             }
             source :: cast[uintptr](entries.data) + cast[uintptr](at)
-            entry_size :: cast[u64](cast[ptr[SlopOsEventsEntry]](cast[rawptr](source)).size)
+            entry_size :: cast[u64](cast[ptr[slop_os_abi.EventsEntry]](cast[rawptr](source)).size)
             left :: size - written % size
             if left < entry_size {
-                pad :: cast[ptr[mut SlopOsEventsEntry]](cast[rawptr](data + cast[uintptr](written % size)))
+                pad :: cast[ptr[mut slop_os_abi.EventsEntry]](cast[rawptr](data + cast[uintptr](written % size)))
                 pad.size = cast[u32](left)
-                pad.kind = SLOP_OS_EVENTS_PAD
+                pad.kind = slop_os_abi.EVENTS_PAD
                 written += left
             }
             intrinsics.mem_copy_non_overlapping(
@@ -819,11 +677,11 @@ slop_os_events_padded #no_context :: fn(count : u64) -> u64 {
         if intrinsics.interlocked_exchange_u32(&ring.waiting, 0) != 0 {
             bell : u8 = 1
             slop_os_call(
-                SLOP_OS_CALL_CHANNEL_WRITE,
+                slop_os_abi.CALL_CHANNEL_WRITE,
                 cast[u64](log.doorbell),
                 cast[u64](cast[uintptr](&bell)),
                 1,
-                SLOP_OS_NO_BATCH
+                slop_os_abi.NO_BATCH
             )
         }
         return true

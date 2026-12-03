@@ -2,6 +2,7 @@ package slop_os
 
 import intrinsics from "base:intrinsics"
 import runtime from "base:runtime"
+import slop_os_abi from "base:slop_os_abi"
 
 /**
  * What a process starts with (knowledge/design/system-abi.md §6, docs/specs/programs.md): its first
@@ -160,7 +161,7 @@ FramebufferLayout :: struct {
 
 /*
  * The grant "arguments" (Hemera's docs/compilation.md, Entry Parameters), which whoever launched the program wrote and
- * base's runtime reads as its own copies (runtime.SlopOsArguments and SlopOsArgument): an ArgumentsHeader, then for
+ * base's runtime reads as its own copies (slop_os_abi.Arguments and Argument): an ArgumentsHeader, then for
  * each value an ArgumentHeader, the parameter's name and the value as schema_write_value writes one, the name and the
  * value each padded with zeros to a multiple of 8 bytes.
  */
@@ -197,12 +198,12 @@ ArgumentHeader :: struct {
  * The exit code of a process that ended before its entry ran because it was started by a kernel of an earlier ABI
  * version than its own, or with a startup block too small to read.
  */
-EXIT_WRONG_ABI : u32 : runtime.SLOP_OS_EXIT_WRONG_ABI
+EXIT_WRONG_ABI : u32 : slop_os_abi.EXIT_WRONG_ABI
 /**
  * The exit code of a process that ended before its entry ran because it hadn't a grant its entry needs, or had one of
  * the wrong kind.
  */
-EXIT_MISSING_GRANT : u32 : runtime.SLOP_OS_EXIT_MISSING_GRANT
+EXIT_MISSING_GRANT : u32 : slop_os_abi.EXIT_MISSING_GRANT
 
 /**
  * Fetch the process's startup block, which its entry was given.
@@ -262,60 +263,60 @@ find_grant :: fn(block : ptr[StartupBlock], label : string, kind : ObjectKind) -
 
 /*
  * base's runtime reads the start of the block, and makes a few calls, with copies of its own
- * (base/runtime/slop_os.hsc), which have to agree with these.
+ * (base/slop_os_abi), which have to agree with these.
  */
-#assert offset_of(StartupBlock, abi_version) == offset_of(runtime.SlopOsStartup, abi_version)
-#assert offset_of(StartupBlock, size) == offset_of(runtime.SlopOsStartup, size)
-#assert offset_of(StartupBlock, process) == offset_of(runtime.SlopOsStartup, process)
-#assert offset_of(StartupBlock, space) == offset_of(runtime.SlopOsStartup, space)
-#assert offset_of(StartupBlock, budget) == offset_of(runtime.SlopOsStartup, budget)
-#assert offset_of(StartupBlock, free_base) == offset_of(runtime.SlopOsStartup, free_base)
-#assert offset_of(StartupBlock, free_size) == offset_of(runtime.SlopOsStartup, free_size)
-#assert offset_of(StartupBlock, stack_base) == offset_of(runtime.SlopOsStartup, stack_base)
-#assert offset_of(StartupBlock, stack_size) == offset_of(runtime.SlopOsStartup, stack_size)
-#assert offset_of(StartupBlock, grants) == offset_of(runtime.SlopOsStartup, grants)
-#assert offset_of(StartupBlock, seed) == offset_of(runtime.SlopOsStartup, seed)
-#assert offset_of(StartupBlock, cpu_features) == offset_of(runtime.SlopOsStartup, cpu_features)
-#assert offset_of(StartupBlock, max_memory_size) == offset_of(runtime.SlopOsStartup, max_memory_size)
-#assert offset_of(StartupBlock, max_device_msis) == offset_of(runtime.SlopOsStartup, max_device_msis)
-#assert offset_of(StartupBlock, cpu_count) == offset_of(runtime.SlopOsStartup, cpu_count)
-#assert size_of(runtime.SlopOsStartup) == size_of(StartupBlock)
-#assert ARGUMENTS_MAGIC == runtime.SLOP_OS_ARGUMENTS_MAGIC
-#assert size_of(ArgumentsHeader) == size_of(runtime.SlopOsArguments)
-#assert offset_of(ArgumentsHeader, count) == offset_of(runtime.SlopOsArguments, count)
-#assert offset_of(ArgumentsHeader, total) == offset_of(runtime.SlopOsArguments, total)
-#assert size_of(ArgumentHeader) == size_of(runtime.SlopOsArgument)
-#assert offset_of(ArgumentHeader, value_bytes) == offset_of(runtime.SlopOsArgument, value_bytes)
-#assert offset_of(ArgumentHeader, hash) == offset_of(runtime.SlopOsArgument, hash)
-#assert size_of(runtime.SlopOsGrant) == size_of(Grant)
-#assert offset_of(Grant, kind) == offset_of(runtime.SlopOsGrant, kind)
-#assert offset_of(Grant, handle) == offset_of(runtime.SlopOsGrant, handle)
-#assert cast[u64](SYSCALL_CHANNEL_TAG) == runtime.SLOP_OS_CALL_CHANNEL_TAG
-#assert cast[u64](SYSCALL_CHANNEL_WRITE) == runtime.SLOP_OS_CALL_CHANNEL_WRITE
-#assert cast[u64](NO_BATCH) == runtime.SLOP_OS_NO_BATCH
-#assert ABI_VERSION == runtime.SLOP_OS_ABI_VERSION
-#assert cast[u32](ObjectKind.MemoryBudget) == runtime.SLOP_OS_KIND_MEMORY_BUDGET
-#assert cast[u32](ObjectKind.Memory) == runtime.SLOP_OS_KIND_MEMORY
-#assert cast[u32](ObjectKind.AddressSpace) == runtime.SLOP_OS_KIND_ADDRESS_SPACE
-#assert cast[u32](ObjectKind.Thread) == runtime.SLOP_OS_KIND_THREAD
-#assert cast[u32](ObjectKind.Process) == runtime.SLOP_OS_KIND_PROCESS
-#assert cast[u32](ObjectKind.Channel) == runtime.SLOP_OS_KIND_CHANNEL
-#assert cast[u32](ObjectKind.Port) == runtime.SLOP_OS_KIND_PORT
-#assert cast[u32](ObjectKind.Irq) == runtime.SLOP_OS_KIND_IRQ
-#assert cast[u32](ObjectKind.Platform) == runtime.SLOP_OS_KIND_PLATFORM
-#assert cast[u32](ObjectKind.Intercept) == runtime.SLOP_OS_KIND_INTERCEPT
-#assert cast[u32](ObjectKind.DebugLog) == runtime.SLOP_OS_KIND_DEBUG_LOG
-#assert cast[u32](ObjectKind.DmaDomain) == runtime.SLOP_OS_KIND_DMA_DOMAIN
-#assert cast[u32](ObjectKind.Device) == runtime.SLOP_OS_KIND_DEVICE
-#assert cast[u64](SYSCALL_HANDLE_CLOSE) == runtime.SLOP_OS_CALL_HANDLE_CLOSE
-#assert cast[u64](SYSCALL_CLOCK_MONOTONIC) == runtime.SLOP_OS_CALL_CLOCK_MONOTONIC
-#assert cast[u64](SYSCALL_MEMORY_CREATE) == runtime.SLOP_OS_CALL_MEMORY_CREATE
-#assert cast[u64](SYSCALL_MEMORY_MAP) == runtime.SLOP_OS_CALL_MEMORY_MAP
-#assert cast[u64](SYSCALL_MEMORY_UNMAP) == runtime.SLOP_OS_CALL_MEMORY_UNMAP
-#assert cast[u64](SYSCALL_THREAD_SET_PAGE) == runtime.SLOP_OS_CALL_THREAD_SET_PAGE
-#assert cast[u64](SYSCALL_THREAD_SET_POINTER) == runtime.SLOP_OS_CALL_THREAD_SET_POINTER
-#assert size_of(ThreadPage) == size_of(runtime.SlopOsThreadPage)
-#assert offset_of(ThreadPage, fiber) == offset_of(runtime.SlopOsThreadPage, fiber)
-#assert cast[u64](SYSCALL_PROCESS_EXIT) == runtime.SLOP_OS_CALL_PROCESS_EXIT
-#assert cast[u64](PROTECTION_READ | PROTECTION_WRITE) == runtime.SLOP_OS_PROTECTION_READ_WRITE
-#assert cast[u64](PROTECTION_READ) == runtime.SLOP_OS_PROTECTION_READ
+#assert offset_of(StartupBlock, abi_version) == offset_of(slop_os_abi.Startup, abi_version)
+#assert offset_of(StartupBlock, size) == offset_of(slop_os_abi.Startup, size)
+#assert offset_of(StartupBlock, process) == offset_of(slop_os_abi.Startup, process)
+#assert offset_of(StartupBlock, space) == offset_of(slop_os_abi.Startup, space)
+#assert offset_of(StartupBlock, budget) == offset_of(slop_os_abi.Startup, budget)
+#assert offset_of(StartupBlock, free_base) == offset_of(slop_os_abi.Startup, free_base)
+#assert offset_of(StartupBlock, free_size) == offset_of(slop_os_abi.Startup, free_size)
+#assert offset_of(StartupBlock, stack_base) == offset_of(slop_os_abi.Startup, stack_base)
+#assert offset_of(StartupBlock, stack_size) == offset_of(slop_os_abi.Startup, stack_size)
+#assert offset_of(StartupBlock, grants) == offset_of(slop_os_abi.Startup, grants)
+#assert offset_of(StartupBlock, seed) == offset_of(slop_os_abi.Startup, seed)
+#assert offset_of(StartupBlock, cpu_features) == offset_of(slop_os_abi.Startup, cpu_features)
+#assert offset_of(StartupBlock, max_memory_size) == offset_of(slop_os_abi.Startup, max_memory_size)
+#assert offset_of(StartupBlock, max_device_msis) == offset_of(slop_os_abi.Startup, max_device_msis)
+#assert offset_of(StartupBlock, cpu_count) == offset_of(slop_os_abi.Startup, cpu_count)
+#assert size_of(slop_os_abi.Startup) == size_of(StartupBlock)
+#assert ARGUMENTS_MAGIC == slop_os_abi.ARGUMENTS_MAGIC
+#assert size_of(ArgumentsHeader) == size_of(slop_os_abi.Arguments)
+#assert offset_of(ArgumentsHeader, count) == offset_of(slop_os_abi.Arguments, count)
+#assert offset_of(ArgumentsHeader, total) == offset_of(slop_os_abi.Arguments, total)
+#assert size_of(ArgumentHeader) == size_of(slop_os_abi.Argument)
+#assert offset_of(ArgumentHeader, value_bytes) == offset_of(slop_os_abi.Argument, value_bytes)
+#assert offset_of(ArgumentHeader, hash) == offset_of(slop_os_abi.Argument, hash)
+#assert size_of(slop_os_abi.Grant) == size_of(Grant)
+#assert offset_of(Grant, kind) == offset_of(slop_os_abi.Grant, kind)
+#assert offset_of(Grant, handle) == offset_of(slop_os_abi.Grant, handle)
+#assert cast[u64](SYSCALL_CHANNEL_TAG) == slop_os_abi.CALL_CHANNEL_TAG
+#assert cast[u64](SYSCALL_CHANNEL_WRITE) == slop_os_abi.CALL_CHANNEL_WRITE
+#assert cast[u64](NO_BATCH) == slop_os_abi.NO_BATCH
+#assert ABI_VERSION == slop_os_abi.ABI_VERSION
+#assert cast[u32](ObjectKind.MemoryBudget) == slop_os_abi.KIND_MEMORY_BUDGET
+#assert cast[u32](ObjectKind.Memory) == slop_os_abi.KIND_MEMORY
+#assert cast[u32](ObjectKind.AddressSpace) == slop_os_abi.KIND_ADDRESS_SPACE
+#assert cast[u32](ObjectKind.Thread) == slop_os_abi.KIND_THREAD
+#assert cast[u32](ObjectKind.Process) == slop_os_abi.KIND_PROCESS
+#assert cast[u32](ObjectKind.Channel) == slop_os_abi.KIND_CHANNEL
+#assert cast[u32](ObjectKind.Port) == slop_os_abi.KIND_PORT
+#assert cast[u32](ObjectKind.Irq) == slop_os_abi.KIND_IRQ
+#assert cast[u32](ObjectKind.Platform) == slop_os_abi.KIND_PLATFORM
+#assert cast[u32](ObjectKind.Intercept) == slop_os_abi.KIND_INTERCEPT
+#assert cast[u32](ObjectKind.DebugLog) == slop_os_abi.KIND_DEBUG_LOG
+#assert cast[u32](ObjectKind.DmaDomain) == slop_os_abi.KIND_DMA_DOMAIN
+#assert cast[u32](ObjectKind.Device) == slop_os_abi.KIND_DEVICE
+#assert cast[u64](SYSCALL_HANDLE_CLOSE) == slop_os_abi.CALL_HANDLE_CLOSE
+#assert cast[u64](SYSCALL_CLOCK_MONOTONIC) == slop_os_abi.CALL_CLOCK_MONOTONIC
+#assert cast[u64](SYSCALL_MEMORY_CREATE) == slop_os_abi.CALL_MEMORY_CREATE
+#assert cast[u64](SYSCALL_MEMORY_MAP) == slop_os_abi.CALL_MEMORY_MAP
+#assert cast[u64](SYSCALL_MEMORY_UNMAP) == slop_os_abi.CALL_MEMORY_UNMAP
+#assert cast[u64](SYSCALL_THREAD_SET_PAGE) == slop_os_abi.CALL_THREAD_SET_PAGE
+#assert cast[u64](SYSCALL_THREAD_SET_POINTER) == slop_os_abi.CALL_THREAD_SET_POINTER
+#assert size_of(ThreadPage) == size_of(slop_os_abi.ThreadPage)
+#assert offset_of(ThreadPage, fiber) == offset_of(slop_os_abi.ThreadPage, fiber)
+#assert cast[u64](SYSCALL_PROCESS_EXIT) == slop_os_abi.CALL_PROCESS_EXIT
+#assert cast[u64](PROTECTION_READ | PROTECTION_WRITE) == slop_os_abi.PROTECTION_READ_WRITE
+#assert cast[u64](PROTECTION_READ) == slop_os_abi.PROTECTION_READ

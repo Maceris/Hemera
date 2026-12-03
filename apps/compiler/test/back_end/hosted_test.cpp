@@ -1934,6 +1934,15 @@ static CompilerRun run_compiler(std::string_view name, std::string_view argument
 }
 
 /*
+ * base/builtin's helpers and runtime's everyday names, used without an import, at run time and at compile time; the
+ * package's own max wins over the builtin, which base.max still reaches.
+ */
+TEST(Hosted, UsesBuiltinHelpers)
+{
+	run_hosted("builtin_helpers", hemera::TargetStackCheck::Off, 42);
+}
+
+/*
  * A division whose divisor the bounds prover proves at least 1 has no check for 0, and one it can't prove keeps it: in
  * the unoptimized IR, where nothing's folded away, only unproven has the failing path, ending in unreachable. Each
  * still gives what it should, 42 in all.

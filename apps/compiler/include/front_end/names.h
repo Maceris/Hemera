@@ -497,6 +497,12 @@ namespace hemera {
 	std::span<const std::string_view> builtin_names();
 
 	/// <summary>
+	/// The names base/runtime declares that every file can use without importing it, like new and assert, when neither
+	/// its package nor anything it imports declares them (docs/packages.md, Builtins). For checking against base/runtime.
+	/// </summary>
+	std::span<const std::string_view> runtime_builtin_names();
+
+	/// <summary>
 	/// Registers each name of a top-level DEFINITION node, waking anything waiting for them.
 	/// Reports a duplicate declaration in the same package.
 	/// </summary>

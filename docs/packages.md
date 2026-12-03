@@ -57,7 +57,8 @@ import builtin from "base:builtin"
 import testing from "std:testing"
 import json from "std:encoding/json"
 import x86_64 from "base:intrinsics/x86_64"
-// With no location, the package's folder in std
+// With no location, the package's folder in std, or in base when std has none, like import runtime
+// (when both have one, the location has to be written)
 import io
 // An alias is the name the package is used by in this file
 import pandas as pd from "user:pandas"
@@ -163,6 +164,43 @@ Result :: struct {
 
 mine :: fn() -> Result {}                      // This package's Result
 builtin :: fn() -> base.Result[int, string] {} // The builtin one
+```
+
+Besides the types and the compiler's own functions, `base/builtin` has the helpers nearly every program writes for
+itself: `min`, `max` and `clamp` on numbers and characters; `align_up`, `align_down`, `is_power_of_two` and
+`next_power_of_two` on unsigned integers; the ASCII classes `is_digit`, `is_alpha`, `is_alphanumeric`, `is_hex_digit`,
+`is_space`, `to_lower` and `to_upper` on a `char` or `u8`; and `string_of_bytes`, a `u8[]` as a string, empty or not.
+Since they're builtins, a package's own `min` is still the one it uses, but a package that imports one declaring `min`
+has to qualify it.
+
+#### Runtime's Everyday Names
+
+A few of `base/runtime`'s names can be used in every file without `import runtime`, since nearly every file calls them:
+
+* Allocation: `new`, `new_array`, `free`, `free_array`, their `_aligned` forms, `Allocator` and `AllocatorError`.
+* Dynamic arrays: `array_add`, `array_try_add`, `array_reserve`, `array_try_reserve`, `array_copy`, `array_try_copy`,
+  `array_find`, `array_free`, `array_release`, `array_reset`, `array_remove` and `array_remove_fast`.
+* `assert` and `AssertionHandler`.
+* Logging: `log_trace`, `log_debug`, `log_info`, `log_warn`, `log_error`, `log_fatal`, `Logger` and `LogLevel`.
+* `Context`, the type of `context`, and `SourceCodeLocation`.
+
+They give way more readily than builtins do: the package's own declaration and any imported package's both win over
+them, so a package declaring `assert`, or importing one that does, keeps the one it had. The rest of runtime, like
+`runtime.printing_assertion_handler`, needs the import, and `runtime.new` still works where it's imported.
+
+```
+package example
+
+Point :: struct {
+    x, y: int,
+}
+
+main :: fn() {
+    point := new(Point)     // runtime.new, without importing runtime
+    defer free(point)
+    assert(point.x == 0, "new zeroes")
+    log_info("made a point at %", point)
+}
 ```
 
 ### Names and `#if`

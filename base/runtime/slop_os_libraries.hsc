@@ -1,6 +1,7 @@
 package runtime
 
 import intrinsics from "base:intrinsics"
+import slop_os_abi from "base:slop_os_abi"
 
 /*
  * Loading a typed library on SlopOS (libraries.hsc; the SlopOS repository's decisions 0119, 0120): whoever launched the
@@ -13,10 +14,6 @@ import intrinsics from "base:intrinsics"
  * shared, refuses the library.
  */
 #if OS == .SlopOS {
-    /** The system call that gives a memory object's size in bytes, in its answer's first result. */
-    SLOP_OS_CALL_MEMORY_SIZE : u64 : 49
-    /** A mapping's protection: readable and executable, not writable, for a library's text. */
-    SLOP_OS_PROTECTION_READ_EXECUTE : u64 : 5
     /** What a library's grant's label starts with, its file's name following. */
     LIBRARY_GRANT_PREFIX :: "library:"
     /** The size of a page, in bytes, which a library's segments are mapped and copied in. */
@@ -154,7 +151,7 @@ import intrinsics from "base:intrinsics"
         if state.startup_block == null {
             return null
         }
-        startup :: cast[ptr[SlopOsStartup]](state.startup_block)
+        startup :: cast[ptr[slop_os_abi.Startup]](state.startup_block)
         label_storage : u8[32]
         label_count := cast[usize](0)
         for text in string.[LIBRARY_GRANT_PREFIX, name] {
@@ -170,7 +167,7 @@ import intrinsics from "base:intrinsics"
         if handle == 0 {
             return null
         }
-        sized :: slop_os_call(SLOP_OS_CALL_MEMORY_SIZE, handle)
+        sized :: slop_os_call(slop_os_abi.CALL_MEMORY_SIZE, handle)
         if sized.tag != 0 || sized.first < cast[u64](size_of(LibraryElfHeader)) {
             return null
         }
@@ -178,18 +175,18 @@ import intrinsics from "base:intrinsics"
         // The whole file, read-only, to read its headers and copy its written segments from
         file :: reserve_addresses(cast[usize](file_size)) or_return null
         if slop_os_call(
-            SLOP_OS_CALL_MEMORY_MAP,
+            slop_os_abi.CALL_MEMORY_MAP,
             handle,
             cast[u64](startup.space),
             file,
             0,
             file_size,
-            SLOP_OS_PROTECTION_READ
+            slop_os_abi.PROTECTION_READ
         ).tag
             != 0 {
             return null
         }
-        defer slop_os_call(SLOP_OS_CALL_MEMORY_UNMAP, cast[u64](startup.space), file)
+        defer slop_os_call(slop_os_abi.CALL_MEMORY_UNMAP, cast[u64](startup.space), file)
         elf :: cast[ptr[LibraryElfHeader]](cast[uintptr](file))
         if elf.ident[0] != 0x7f
             || elf.ident[1] != 0x45
@@ -247,13 +244,13 @@ import intrinsics from "base:intrinsics"
                     return null
                 }
                 protection :: if each.flags & LIBRARY_PF_EXECUTE != 0 {
-                    SLOP_OS_PROTECTION_READ_EXECUTE
+                    slop_os_abi.PROTECTION_READ_EXECUTE
                 }
                 else {
-                    SLOP_OS_PROTECTION_READ
+                    slop_os_abi.PROTECTION_READ
                 }
                 if slop_os_call(
-                    SLOP_OS_CALL_MEMORY_MAP,
+                    slop_os_abi.CALL_MEMORY_MAP,
                     handle,
                     cast[u64](startup.space),
                     base + start,
@@ -270,18 +267,18 @@ import intrinsics from "base:intrinsics"
             if copy_count >= copies.count {
                 return null
             }
-            created :: slop_os_call(SLOP_OS_CALL_MEMORY_CREATE, cast[u64](startup.budget), end - start)
+            created :: slop_os_call(slop_os_abi.CALL_MEMORY_CREATE, cast[u64](startup.budget), end - start)
             if created.tag != 0 {
                 return null
             }
             if slop_os_call(
-                SLOP_OS_CALL_MEMORY_MAP,
+                slop_os_abi.CALL_MEMORY_MAP,
                 created.first,
                 cast[u64](startup.space),
                 base + start,
                 0,
                 end - start,
-                SLOP_OS_PROTECTION_READ_WRITE
+                slop_os_abi.PROTECTION_READ_WRITE
             ).tag
                 != 0 {
                 return null

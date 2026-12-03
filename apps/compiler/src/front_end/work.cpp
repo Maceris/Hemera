@@ -331,6 +331,24 @@ namespace hemera {
 			return {};
 		};
 
+		/*
+		 * No location is std's package of the import's name, or else base's, like import runtime; a name both have
+		 * needs its location written, so which one is meant is never a guess.
+		 */
+		if (import.location == nullptr) {
+			const std::string name(std::string_view(*import.name));
+			auto std_root = options.builtin_paths.find(BuiltinPackage::STD);
+			std::error_code error;
+			const bool in_std = std_root != options.builtin_paths.end() && prefixed_path_problem("std", name) == std::nullopt
+				&& std::filesystem::is_directory(std_root->second / name, error);
+			if (!in_std && base_has_package(name)) {
+				return ImportPlace{ true, name };
+			}
+			if (in_std && base_has_package(name)) {
+				return invalid(std::format("both std and base have a package \"{}\"; write which, like import {} from "
+					"\"std:{}\" or \"base:{}\"", name, name, name, name));
+			}
+		}
 		const std::string location = import.location == nullptr
 			? "std:" + std::string(std::string_view(*import.name))
 			: string_literal_text(import.location);

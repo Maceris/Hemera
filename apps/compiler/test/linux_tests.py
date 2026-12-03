@@ -131,6 +131,7 @@ TESTS = [
     ("division_by_zero", [], 134),
     # Divisions whose divisors are proven at least 1, without the check for 0
     ("proven_divisors", [], 42),
+    ("builtin_helpers", [], 42),
     # Hardware faults reported by the runtime's handler, ending by their signals (SIGSEGV, then SIGILL), which timeout
     # passes on and ssh reports as 255
     ("fault_read", ["--debug"], 255),

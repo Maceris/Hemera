@@ -157,6 +157,24 @@ Integer #constraint :: fn(T : type) {
 }
 
 /**
+ * Require that T is a signed integer.
+ *
+ * @param T The type to check.
+ */
+Signed #constraint :: fn(T : type) {
+    require_signed(T)
+}
+
+/**
+ * Require that T is an unsigned integer, like the sizes and addresses align_up rounds.
+ *
+ * @param T The type to check.
+ */
+Unsigned #constraint :: fn(T : type) {
+    require_unsigned(T)
+}
+
+/**
  * Require that T is a float.
  *
  * @param T The type to check.

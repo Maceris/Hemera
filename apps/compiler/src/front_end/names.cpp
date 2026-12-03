@@ -65,13 +65,48 @@ namespace hemera {
 		// Complex numbers' and quaternions' parts, conjugates and magnitudes, and any number's absolute value
 		"real", "imag", "jmag", "kmag", "conj", "abs",
 		// Views over raw memory (base/builtin/views.hsc)
-		"view_of", "string_of", "string_bytes",
+		"view_of", "string_of", "string_of_bytes", "string_bytes",
+		// Comparisons and roundings (base/builtin/numbers.hsc)
+		"min", "max", "clamp", "align_up", "align_down", "is_power_of_two", "next_power_of_two",
+		// ASCII character classes (base/builtin/characters.hsc)
+		"is_digit", "is_alpha", "is_alphanumeric", "is_hex_digit", "is_space", "to_lower", "to_upper",
 		// Constants
 		"OS", "TARGET_ARCH",
 	};
 
+	// The builtins base/builtin writes in Hemera, with bodies: run like any function at compile time, not worked out
+	static constexpr std::string_view BUILTINS_WITH_BODIES[] = {
+		"view_of", "string_of", "string_of_bytes", "string_bytes",
+		"min", "max", "clamp", "align_up", "align_down", "is_power_of_two", "next_power_of_two",
+		"is_digit", "is_alpha", "is_alphanumeric", "is_hex_digit", "is_space", "to_lower", "to_upper",
+	};
+
+	/*
+	 * base/runtime's names every file can use without importing it, as if builtin declared them (docs/packages.md,
+	 * Builtins): what nearly every file calls. The package's own declaration, and any imported package's, wins over
+	 * these; the rest of runtime stays behind import runtime.
+	 */
+	static constexpr std::string_view RUNTIME_BUILTIN_NAMES[] = {
+		// Allocation (alloc.hsc), and the allocator's types (core.hsc)
+		"new", "new_aligned", "new_array", "new_array_aligned", "free", "free_aligned", "free_array",
+		"free_array_aligned", "Allocator", "AllocatorError",
+		// Dynamic arrays (array.hsc)
+		"array_reserve", "array_try_reserve", "array_add", "array_try_add", "array_copy", "array_try_copy", "array_find",
+		"array_free", "array_release", "array_reset", "array_remove", "array_remove_fast",
+		// Assertions (assertion.hsc)
+		"assert", "AssertionHandler",
+		// Logging (logger.hsc)
+		"log_trace", "log_debug", "log_info", "log_warn", "log_error", "log_fatal", "Logger", "LogLevel",
+		// The context's type (context.hsc), and where a call was made (core.hsc)
+		"Context", "SourceCodeLocation",
+	};
+
 	std::span<const std::string_view> builtin_names() {
 		return BUILTIN_NAMES;
+	}
+
+	std::span<const std::string_view> runtime_builtin_names() {
+		return RUNTIME_BUILTIN_NAMES;
 	}
 
 	bool is_builtin_name(InternedString name) {
@@ -80,6 +115,22 @@ namespace hemera {
 		}
 		return std::find(std::begin(BUILTIN_NAMES), std::end(BUILTIN_NAMES),
 			std::string_view(*name)) != std::end(BUILTIN_NAMES);
+	}
+
+	// A builtin the compiler works out itself, like size_of, rather than one with a body in base/builtin.
+	static bool is_computed_builtin_name(InternedString name) {
+		return is_builtin_name(name) && std::find(std::begin(BUILTINS_WITH_BODIES), std::end(BUILTINS_WITH_BODIES),
+			std::string_view(*name)) == std::end(BUILTINS_WITH_BODIES);
+	}
+
+	static bool is_runtime_builtin_name(InternedString name) {
+		return name != nullptr && std::find(std::begin(RUNTIME_BUILTIN_NAMES), std::end(RUNTIME_BUILTIN_NAMES),
+			std::string_view(*name)) != std::end(RUNTIME_BUILTIN_NAMES);
+	}
+
+	static InternedString runtime_package() {
+		static const InternedString runtime = intern(std::string(BASE_PACKAGE_PREFIX) + "runtime");
+		return runtime;
 	}
 
 	// Pointer-like builtins, whose type arguments only need to be declared
@@ -659,6 +710,21 @@ namespace hemera {
 			}
 			found_declaration = found[0];
 			return check_locked(walk, names, where, found[0], need);
+		}
+		/*
+		 * One of runtime's names every file has, like new or assert, which nothing the file imports declares. Not
+		 * while an #if chain may still import a package that does, or an #insert may declare it, so that one wins.
+		 */
+		if (is_runtime_builtin_name(name) && chain == nullptr && pending_insert == nullptr && imported_insert == nullptr) {
+			Declaration* declared = nullptr;
+			Found result = declared_in_locked(walk, names, where, runtime_package(), name, declared);
+			if (Found::PARKED == result) {
+				return Progress::PARKED;
+			}
+			if (Found::DECLARATION == result) {
+				found_declaration = declared;
+				return check_locked(walk, names, where, declared, need);
+			}
 		}
 		if (imports_base) {
 			//TODO(ches) look the name up in the base packages the compiler provides, once it has them
@@ -1954,7 +2020,7 @@ namespace hemera {
 			return is_text(node->value.value, "#run") && !node->children.empty();
 		}
 		// Builtins like size_of are worked out without running anything
-		if (ast::NodeType::IDENTIFIER != node->node_type || is_builtin_name(node->value.value)) {
+		if (ast::NodeType::IDENTIFIER != node->node_type || is_computed_builtin_name(node->value.value)) {
 			return false;
 		}
 		for (const ast::Node* child : node->children) {
@@ -2581,6 +2647,13 @@ namespace hemera {
 	static Progress evaluate_maybe_type(Walk& walk, ast::Node* node, ConstantValue& result) {
 		const bool plain_name = ast::NodeType::IDENTIFIER == node->node_type || (ast::NodeType::TYPE == node->node_type && node->children.empty());
 		if (plain_name && node->children.empty()) {
+			// A generic's own type parameter, in an instance, like #if types_are_aliases(T, u8)
+			auto parameter = walk.generic_types.find(std::string(std::string_view(*node->value.value)));
+			if (parameter != walk.generic_types.end() && parameter->second != nullptr) {
+				result.kind = ConstantValue::Kind::TYPE;
+				result.type = parameter->second;
+				return Progress::DONE;
+			}
 			if (TypeInfo* builtin = builtin_type(std::string_view(*node->value.value))) {
 				result.kind = ConstantValue::Kind::TYPE;
 				result.type = builtin;

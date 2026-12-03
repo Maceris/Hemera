@@ -19,6 +19,7 @@ package os
 import compiler from "base:compiler"
 import runtime from "base:runtime"
 import slop_os from "std:os/slop_os"
+import slop_os_abi from "base:slop_os_abi"
 
 /**
  * A channel end that speaks protocol P.
@@ -415,7 +416,7 @@ call :: fn(
 }
 
 /**
- * A program's log records' ring and its doorbell, which the events service gives (base's runtime.SlopOsEventsRing).
+ * A program's log records' ring and its doorbell, which the events service gives (base's slop_os_abi.EventsRing).
  */
 LaunchEvents :: struct {
     /** The ring's memory, given as the first grant "events". */
@@ -575,7 +576,7 @@ LaunchEvents :: struct {
      *
      * It can watch the program's end from before it starts, so even a program that ends at once is seen to; run it on
      * a CPU budget (RIGHT_CPU_BUDGET_BIND) from its first instruction rather than on the launcher's; and give it the
-     * clock page (a read-only memory object the clock service keeps, base's runtime.SlopOsClockPage), as the grant
+     * clock page (a read-only memory object the clock service keeps, base's slop_os_abi.ClockPage), as the grant
      * "clock", which base's runtime reads the wall clock from, whatever the program's entry takes; and give it a ring
      * for its log records and the ring's doorbell (LaunchEvents), as the grants "events", which base's logger writes
      * to; and give it its end of a lifecycle channel (std/os/slop_os's lifecycle), as the grant "lifecycle", which
@@ -818,13 +819,13 @@ LaunchEvents :: struct {
      *     read.
      */
     entry_result :: fn(memory : slop_os.Memory) -> EntryResult? {
-        header := runtime.SlopOsResultHeader.{}
-        header_bytes :: view_of(cast[ptr[mut u8]](&header), size_of(runtime.SlopOsResultHeader))
-        if (slop_os.memory_read(memory, 0, header_bytes) is_error) || header.magic != runtime.SLOP_OS_RESULT_MAGIC {
+        header := slop_os_abi.ResultHeader.{}
+        header_bytes :: view_of(cast[ptr[mut u8]](&header), size_of(slop_os_abi.ResultHeader))
+        if (slop_os.memory_read(memory, 0, header_bytes) is_error) || header.magic != slop_os_abi.RESULT_MAGIC {
             return null
         }
         available :: slop_os.memory_size(memory) or_return null
-        if header.size > MAX_ENTRY_RESULT || header.size > available - cast[u64](size_of(runtime.SlopOsResultHeader)) {
+        if header.size > MAX_ENTRY_RESULT || header.size > available - cast[u64](size_of(slop_os_abi.ResultHeader)) {
             return null
         }
         made := EntryResult.{error = header.error != 0, schema = header.schema}
@@ -834,7 +835,7 @@ LaunchEvents :: struct {
         if made.value.count > 0
             && (slop_os.memory_read(
                 memory,
-                cast[u64](size_of(runtime.SlopOsResultHeader)),
+                cast[u64](size_of(slop_os_abi.ResultHeader)),
                 made.value[0..<made.value.count]
             ) is_error) {
             runtime.array_free(&made.value)
@@ -1361,7 +1362,7 @@ LaunchEvents :: struct {
     /**
      * Write values as a page for the grant "arguments" (docs/compilation.md, Entry Parameters).
      *
-     * The page holds its header (runtime.SlopOsArguments), then each value's (runtime.SlopOsArgument), its name and its
+     * The page holds its header (slop_os_abi.Arguments), then each value's (slop_os_abi.Argument), its name and its
      * bytes, each padded to 8 bytes; it's rounded up to whole 4096-byte pages.
      *
      * @param values The values, in the order they're written; only read.
@@ -1377,22 +1378,22 @@ LaunchEvents :: struct {
         }
         written : u8[..]
         defer runtime.array_free(&written)
-        header := runtime.SlopOsArguments.{magic = runtime.SLOP_OS_ARGUMENTS_MAGIC, count = cast[u32](values.count)}
-        add_bytes(&written, view_of(cast[ptr[u8]](&header), size_of(runtime.SlopOsArguments)))
+        header := slop_os_abi.Arguments.{magic = slop_os_abi.ARGUMENTS_MAGIC, count = cast[u32](values.count)}
+        add_bytes(&written, view_of(cast[ptr[u8]](&header), size_of(slop_os_abi.Arguments)))
         for each in values {
-            argument := runtime.SlopOsArgument.{
+            argument := slop_os_abi.Argument.{
                 name_bytes = cast[u32](each.name.count),
                 value_bytes = cast[u32](each.value.count),
                 hash = each.hash,
             }
-            add_bytes(&written, view_of(cast[ptr[u8]](&argument), size_of(runtime.SlopOsArgument)))
+            add_bytes(&written, view_of(cast[ptr[u8]](&argument), size_of(slop_os_abi.Argument)))
             add_bytes(&written, string_bytes(each.name))
             pad(&written)
             add_bytes(&written, each.value)
             pad(&written)
         }
         header.total = cast[u64](written.count)
-        for byte, i in view_of(cast[ptr[u8]](&header), size_of(runtime.SlopOsArguments)) {
+        for byte, i in view_of(cast[ptr[u8]](&header), size_of(slop_os_abi.Arguments)) {
             if i < written.count {
                 written[i] = byte
             }

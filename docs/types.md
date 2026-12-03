@@ -852,7 +852,7 @@ HasCount #constraint :: fn(T: type) {
 | `require(condition, message, values...)` | `condition` is true; otherwise `message`, with `%` filled in, says why |
 | `note(message, values...)` | Adds to why the last requirement isn't met, like what to do about it |
 
-`base/compiler` has the constraints most generics need: `Equatable`, `Ordered`, `Integer`, `Float`, `Numeric`,
+`base/compiler` has the constraints most generics need: `Equatable`, `Ordered`, `Integer`, `Signed`, `Unsigned`, `Float`, `Numeric`,
 `ViewOf(C, E)`, `Mutable`, and for value parameters, `AtLeastOne` and `PowerOfTwo`.
 
 * **In a generic list,** `T: C` constrains the type parameter `T`, and means `C(T)`. Whether `name: X` is a constrained

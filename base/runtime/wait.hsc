@@ -1,6 +1,7 @@
 package runtime
 
 import intrinsics from "base:intrinsics"
+import slop_os_abi from "base:slop_os_abi"
 
 /*
  * Sleeping until a 32-bit value changes, for code like a fiber pool's carriers with nothing to run:
@@ -22,7 +23,7 @@ import intrinsics from "base:intrinsics"
 deterministic_turn :: fn() #no_context {
     #if OS == .SlopOS && (TARGET_ARCH == .x86_64 || TARGET_ARCH == .arm64 || TARGET_ARCH == .riscv64) {
         if slop_os_deterministic() {
-            _ = slop_os_call(SLOP_OS_CALL_CLOCK_MONOTONIC)
+            _ = slop_os_call(slop_os_abi.CALL_CLOCK_MONOTONIC)
         }
     }
 }

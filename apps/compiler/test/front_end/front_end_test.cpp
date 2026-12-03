@@ -155,6 +155,33 @@ TEST(FrontEnd, ReportsInvalidImportLocations)
 	}
 }
 
+// An import without a location is std's package of its name, or base's when std has none.
+TEST(FrontEnd, FindsBasePackagesWithoutALocation)
+{
+	hemera::disable_reporting_printing();
+	StringCacheGuard string_cache;
+	FrontEndFixture fixture;
+
+	std::vector<hemera::ErrorCode> errors = process_package(fixture,
+		scenario("base_imports/main"), scenario("base_imports/fake_std"));
+
+	EXPECT_TRUE(errors.empty()) << codes(errors);
+}
+
+// A name both std and base have a package of needs its location written.
+TEST(FrontEnd, ReportsImportInStdAndBase)
+{
+	hemera::disable_reporting_printing();
+	StringCacheGuard string_cache;
+	FrontEndFixture fixture;
+
+	std::vector<hemera::ErrorCode> errors = process_package(fixture,
+		scenario("base_imports/clash"), scenario("base_imports/fake_std"));
+
+	ASSERT_EQ(errors.size(), 1u) << codes(errors);
+	EXPECT_EQ(errors[0], hemera::ErrorCode::E4042);
+}
+
 TEST(FrontEnd, ReportsImportNameNotThePackages)
 {
 	hemera::disable_reporting_printing();
@@ -344,6 +371,30 @@ TEST(FrontEnd, BuiltinNamesMatchBase)
 	}
 	for (const std::string& name : in_compiler) {
 		EXPECT_TRUE(in_base.contains(name)) << name << " is in the compiler but not base/builtin";
+	}
+}
+
+// Each of runtime's names every file has is declared at the top of a file in base/runtime.
+TEST(FrontEnd, RuntimeBuiltinNamesAreInRuntime)
+{
+	std::set<std::string> in_runtime;
+	const std::regex declaration(R"(^([A-Za-z_][A-Za-z0-9_]*)\s*(\[[^\]]*\])?\s*:)");
+	for (const auto& entry : std::filesystem::directory_iterator(hemera_root() / "base" / "runtime")) {
+		if (entry.path().extension() != ".hsc") {
+			continue;
+		}
+		std::ifstream file(entry.path());
+		std::string line;
+		while (std::getline(file, line)) {
+			std::smatch match;
+			if (std::regex_search(line, match, declaration)) {
+				in_runtime.insert(match[1].str());
+			}
+		}
+	}
+	ASSERT_FALSE(in_runtime.empty());
+	for (std::string_view name : hemera::runtime_builtin_names()) {
+		EXPECT_TRUE(in_runtime.contains(std::string(name))) << name << " is in the compiler's list but not base/runtime";
 	}
 }
 

@@ -1,6 +1,7 @@
 package runtime
 
 import intrinsics from "base:intrinsics"
+import slop_os_abi from "base:slop_os_abi"
 
 /*
  * Threads on SlopOS: each a kernel thread in the process's address space, on a stack of its own mapped from the startup
@@ -17,36 +18,6 @@ import intrinsics from "base:intrinsics"
      */
     SLOP_OS_THREAD_STACK : usize : 256 * 1024
 
-    /** The kernel call that ends the calling thread; it doesn't return. */
-    SLOP_OS_CALL_THREAD_EXIT : u64 : 3
-    /**
-     * The kernel call that makes a thread: from a budget, in an address space, at an entry, on a stack, with a word.
-     */
-    SLOP_OS_CALL_THREAD_CREATE : u64 : 4
-    /** The kernel call that makes a port, paid for from a budget. */
-    SLOP_OS_CALL_PORT_CREATE : u64 : 8
-    /** The kernel call that queues a User packet for a key on a port, through the port's wake binding for the key. */
-    SLOP_OS_CALL_PORT_WAKE : u64 : 10
-    /** The kernel call that waits for packets on a port, until a deadline. */
-    SLOP_OS_CALL_PORT_WAIT : u64 : 13
-    /** The kernel call that reads a message from a channel, failing at once when there's none. */
-    SLOP_OS_CALL_CHANNEL_READ : u64 : 19
-    /** The kernel call that binds a handle's signals to a port, so they come to it as packets. */
-    SLOP_OS_CALL_PORT_BIND : u64 : 23
-    /** The signal of a channel with a message to read. */
-    SLOP_OS_SIGNAL_READABLE : u64 : 1
-    /** The signal of a channel whose other end has closed. */
-    SLOP_OS_SIGNAL_PEER_CLOSED : u64 : 4
-    /** The signal of a thread that has ended. */
-    SLOP_OS_SIGNAL_TERMINATED : u64 : 8
-    /** A binding that gives one packet, then is gone. */
-    SLOP_OS_BIND_ONCE : u64 : 1
-    /** A binding that gives a packet each time its signals are raised, for as long as it lasts. */
-    SLOP_OS_BIND_PERSISTENT : u64 : 2
-    /** A wait's deadline that never comes: wait as long as it takes. */
-    SLOP_OS_NO_DEADLINE : u64 : 0xffffffffffffffff
-    /** The words (u64s) of a port packet, as the kernel writes it: its key, kind, and two words. */
-    SLOP_OS_PACKET_WORDS :: 4
 
     /** What a Thread has on SlopOS: set by os_thread_start, and given back by os_thread_join. */
     ThreadSpecificOS :: struct {
@@ -105,7 +76,7 @@ import intrinsics from "base:intrinsics"
      */
     os_thread_join :: fn(thread : ptr[mut Thread]) {
         slop_os_wait_for_thread(thread.kernel_thread)
-        slop_os_call(SLOP_OS_CALL_HANDLE_CLOSE, thread.kernel_thread)
+        slop_os_call(slop_os_abi.CALL_HANDLE_CLOSE, thread.kernel_thread)
         unmap_pages(thread.stack_pages, thread.stack_bytes)
     }
 
@@ -116,7 +87,7 @@ import intrinsics from "base:intrinsics"
      * bytes, as both architectures' calls want it.
      *
      * @param entry Where the thread starts: a function of the C calling convention taking one u64, which never returns
-     *     but ends the thread with SLOP_OS_CALL_THREAD_EXIT.
+     *     but ends the thread with slop_os_abi.CALL_THREAD_EXIT.
      * @param stack The lowest address of the thread's stack, which the caller owns and has to keep mapped until the
      *     thread has ended.
      * @param size The stack's size in bytes.
@@ -124,7 +95,7 @@ import intrinsics from "base:intrinsics"
      * @return The kernel thread's owning handle, which the caller closes, or 0 if the kernel wouldn't make it.
      */
     slop_os_start_thread #no_context :: fn(entry : rawptr, stack : rawptr, size : usize, argument : u64) -> u64 {
-        startup :: cast[ptr[SlopOsStartup]](intrinsics.process_state().startup_block)
+        startup :: cast[ptr[slop_os_abi.Startup]](intrinsics.process_state().startup_block)
         /*
          * The top, 16-byte aligned, as both architectures' calls want it; on x86-64, 8 bytes below, where a call's
          * return
@@ -135,7 +106,7 @@ import intrinsics from "base:intrinsics"
         aligned :: (cast[u64](cast[uintptr](stack)) + cast[u64](size)) & ~cast[u64](15)
         top :: if TARGET_ARCH == .x86_64 { aligned - 8 } else { aligned }
         made :: slop_os_call(
-            SLOP_OS_CALL_THREAD_CREATE,
+            slop_os_abi.CALL_THREAD_CREATE,
             cast[u64](startup.budget),
             cast[u64](startup.space),
             cast[u64](cast[uintptr](entry)),
@@ -154,30 +125,30 @@ import intrinsics from "base:intrinsics"
      * @param handle A handle of the kernel thread, which stays open; the caller closes it.
      */
     slop_os_wait_for_thread #no_context :: fn(handle : u64) {
-        startup :: cast[ptr[SlopOsStartup]](intrinsics.process_state().startup_block)
-        port :: slop_os_call(SLOP_OS_CALL_PORT_CREATE, cast[u64](startup.budget))
+        startup :: cast[ptr[slop_os_abi.Startup]](intrinsics.process_state().startup_block)
+        port :: slop_os_call(slop_os_abi.CALL_PORT_CREATE, cast[u64](startup.budget))
         if port.tag != 0 {
             return void
         }
         bound :: slop_os_call(
-            SLOP_OS_CALL_PORT_BIND,
+            slop_os_abi.CALL_PORT_BIND,
             port.first,
             0,
             handle,
-            SLOP_OS_SIGNAL_TERMINATED,
-            SLOP_OS_BIND_ONCE
+            slop_os_abi.SIGNAL_TERMINATED,
+            slop_os_abi.BIND_ONCE
         )
         if bound.tag == 0 {
-            packets : u64[SLOP_OS_PACKET_WORDS]
+            packets : u64[slop_os_abi.PACKET_WORDS]
             slop_os_call(
-                SLOP_OS_CALL_PORT_WAIT,
+                slop_os_abi.CALL_PORT_WAIT,
                 port.first,
                 cast[u64](cast[uintptr](&packets[0])),
                 1,
-                SLOP_OS_NO_DEADLINE
+                slop_os_abi.NO_DEADLINE
             )
         }
-        slop_os_call(SLOP_OS_CALL_HANDLE_CLOSE, port.first)
+        slop_os_call(slop_os_abi.CALL_HANDLE_CLOSE, port.first)
     }
 
     /**
@@ -204,10 +175,10 @@ import intrinsics from "base:intrinsics"
         }
         // Its per-thread page given back, if it had one
         if thread.carrier.thread_page != null {
-            slop_os_call(SLOP_OS_CALL_THREAD_SET_PAGE, 0, 0)
+            slop_os_call(slop_os_abi.CALL_THREAD_SET_PAGE, 0, 0)
             unmap_pages(thread.carrier.thread_page, PAGE_SIZE)
         }
-        slop_os_call(SLOP_OS_CALL_THREAD_EXIT)
+        slop_os_call(slop_os_abi.CALL_THREAD_EXIT)
         loop {
             intrinsics.trap()
         }
@@ -216,7 +187,7 @@ import intrinsics from "base:intrinsics"
     /**
      * Write the calling thread's per-thread page (the SlopOS repository's decisions/0041 and 0185): the fiber running
      * and the CPU budget it's bound to. The page is made the first time it's wanted: a page of memory of its own
-     * (map_pages), given to the kernel with SLOP_OS_CALL_THREAD_SET_PAGE; if that fails, it isn't tried again on this
+     * (map_pages), given to the kernel with slop_os_abi.CALL_THREAD_SET_PAGE; if that fails, it isn't tried again on this
      * thread, and nothing is written.
      *
      * @param carrier The calling thread's carrier block, whose thread_page it is.
@@ -238,14 +209,14 @@ import intrinsics from "base:intrinsics"
                 return false
             }
             handle :: cast[ptr[u64]](cast[rawptr](cast[u64](cast[uintptr](page)) - cast[u64](PAGE_SIZE)))^
-            if slop_os_call(SLOP_OS_CALL_THREAD_SET_PAGE, handle, cast[u64](PAGE_SIZE)).tag != 0 {
+            if slop_os_call(slop_os_abi.CALL_THREAD_SET_PAGE, handle, cast[u64](PAGE_SIZE)).tag != 0 {
                 unmap_pages(page, PAGE_SIZE)
                 carrier.thread_page_failed = true
                 return false
             }
             carrier.thread_page = page
         }
-        written :: cast[ptr[mut SlopOsThreadPage]](carrier.thread_page)
+        written :: cast[ptr[mut slop_os_abi.ThreadPage]](carrier.thread_page)
         intrinsics.volatile_store_u64(&written.fiber, fiber)
         intrinsics.volatile_store_u64(&written.budget, budget)
         return true

@@ -1,6 +1,7 @@
 package runtime
 
 import intrinsics from "base:intrinsics"
+import slop_os_abi from "base:slop_os_abi"
 
 /**
  * Per-OS-thread execution state, owned by the runtime.
@@ -101,7 +102,7 @@ CarrierBlock :: struct #align(64) {
     foreign_target : rawptr,
     /**
      * The thread's page the operating system reads at its scheduling points, for the CPU budget it runs on and the
-     * fiber running (on SlopOS, a SlopOsThreadPage, made the first time it's wanted); null until then, or for none.
+     * fiber running (on SlopOS, a slop_os_abi.ThreadPage, made the first time it's wanted); null until then, or for none.
      */
     thread_page : rawptr,
     /** Whether making thread_page was tried and failed, so it isn't tried again on this thread. */

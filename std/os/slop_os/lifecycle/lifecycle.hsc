@@ -1,5 +1,7 @@
 package lifecycle
 
+import slop_os_abi from "base:slop_os_abi"
+
 #if base.OS == .SlopOS {
     import runtime from "base:runtime"
     import slop_os from "std:os/slop_os"
@@ -9,7 +11,7 @@ package lifecycle
      * launched whether it's responding, and to stop. The program's end is given as the launch's lifecycle option,
      * and base's runtime serves it on a thread of its own, so a Ping is answered whatever the program's code is doing,
      * and a Stop is what stop_requested says, and what on_stop wakes a port for. Messages are base's
-     * runtime.SlopOsLifecycleMessage, 8 bytes each way.
+     * slop_os_abi.LifecycleMessage, 8 bytes each way.
      */
 
     /** What a program's answer on its lifecycle channel is. */
@@ -63,7 +65,7 @@ package lifecycle
      *     gone.
      */
     ping :: fn(end : slop_os.Channel, sequence : u32) -> bool {
-        return send(end, runtime.SLOP_OS_LIFECYCLE_PING, sequence)
+        return send(end, slop_os_abi.LIFECYCLE_PING, sequence)
     }
 
     /**
@@ -77,20 +79,20 @@ package lifecycle
      *     gone.
      */
     stop :: fn(end : slop_os.Channel) -> bool {
-        return send(end, runtime.SLOP_OS_LIFECYCLE_STOP, 0)
+        return send(end, slop_os_abi.LIFECYCLE_STOP, 0)
     }
 
     /**
      * Write one lifecycle message on a channel, through the kernel's copy, without waiting.
      *
      * @param end The end to write on, kept by the caller.
-     * @param kind What the message is: one of base's runtime.SLOP_OS_LIFECYCLE_ constants.
+     * @param kind What the message is: one of base's slop_os_abi.LIFECYCLE_ constants.
      * @param sequence The message's sequence, which its answer carries back.
      * @return True if it was written; false if it couldn't be, as when the ring's full or the other end is gone.
      */
     send :: fn(end : slop_os.Channel, kind : u32, sequence : u32) -> bool {
-        message := runtime.SlopOsLifecycleMessage.{kind = kind, sequence = sequence}
-        bytes :: view_of(cast[ptr[u8]](&message), size_of(runtime.SlopOsLifecycleMessage))
+        message := slop_os_abi.LifecycleMessage.{kind = kind, sequence = sequence}
+        bytes :: view_of(cast[ptr[u8]](&message), size_of(slop_os_abi.LifecycleMessage))
         match slop_os.channel_write(end, bytes, slop_os.NO_BATCH) {
             case Ok => return true
             case Error(error) => return false
@@ -106,20 +108,20 @@ package lifecycle
      *     dropped.
      */
     read :: fn(end : slop_os.Channel) -> Reply? {
-        message := runtime.SlopOsLifecycleMessage.{}
-        buffer :: view_of(cast[ptr[mut u8]](&message), size_of(runtime.SlopOsLifecycleMessage))
+        message := slop_os_abi.LifecycleMessage.{}
+        buffer :: view_of(cast[ptr[mut u8]](&message), size_of(slop_os_abi.LifecycleMessage))
         size : u32 = 0
         match slop_os.channel_read(end, buffer, &size) {
             case Ok(_) => {}
             case Error(error) => return null
         }
-        if message.kind == runtime.SLOP_OS_LIFECYCLE_PONG {
+        if message.kind == slop_os_abi.LIFECYCLE_PONG {
             return Reply.{answer = .Pong, sequence = message.sequence}
         }
-        if message.kind == runtime.SLOP_OS_LIFECYCLE_STOPPING {
+        if message.kind == slop_os_abi.LIFECYCLE_STOPPING {
             return Reply.{answer = .Stopping, sequence = message.sequence}
         }
-        if message.kind == runtime.SLOP_OS_LIFECYCLE_PROGRESS {
+        if message.kind == slop_os_abi.LIFECYCLE_PROGRESS {
             return Reply.{answer = .Progress, sequence = if message.sequence > 1000 { 1000 } else { message.sequence }}
         }
         return null
@@ -153,7 +155,7 @@ package lifecycle
             if grant.kind == .Channel && slop_os.label_of(grant) == "lifecycle" {
                 return send(
                     cast[slop_os.Channel](grant.handle),
-                    runtime.SLOP_OS_LIFECYCLE_PROGRESS,
+                    slop_os_abi.LIFECYCLE_PROGRESS,
                     cast[u32](thousandths)
                 )
             }
