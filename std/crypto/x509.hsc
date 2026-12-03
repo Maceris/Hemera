@@ -1040,19 +1040,6 @@ x509_allows :: fn(certificate : ptr[X509Certificate], purpose : X509Purpose) -> 
 }
 
 /**
- * Lower an ASCII letter.
- *
- * @param byte Any byte.
- * @return Its lowercase letter for A to Z; any other byte as it is.
- */
-x509_lower :: fn(byte : u8) -> u8 {
-    if byte >= cast[u8]('A') && byte <= cast[u8]('Z') {
-        return byte + 32
-    }
-    return byte
-}
-
-/**
  * Say whether two names are the same ASCII, ignoring letters' case.
  *
  * @param a One name.
@@ -1064,7 +1051,7 @@ x509_same_ignoring_case :: fn(a : u8[], b : u8[]) -> bool {
         return false
     }
     for byte, i in a {
-        if x509_lower(byte) != x509_lower(b[i]) {
+        if to_lower(byte) != to_lower(b[i]) {
             return false
         }
     }
@@ -1135,7 +1122,7 @@ x509_mailbox_same :: fn(a : u8[], b : u8[]) -> bool {
     host := false
     for byte, i in a {
         if host {
-            if x509_lower(byte) != x509_lower(b[i]) {
+            if to_lower(byte) != to_lower(b[i]) {
                 return false
             }
         }

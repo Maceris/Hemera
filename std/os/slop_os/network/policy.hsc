@@ -116,22 +116,15 @@ name_rule :: fn(name : string, transports : u8, first_port : u16, last_port : u1
     }
     for i in 0..<length {
         if i < rule.name.count {
-            rule.name[i] = lower(bytes[i])
+            rule.name[i] = to_lower(bytes[i])
         }
     }
     return rule
 }
 
-/** A dot, an asterisk, and the capital letters' ends, as bytes. */
+/** A dot and an asterisk, as bytes. */
 DOT      : u8 : 46
 ASTERISK : u8 : 42
-UPPER_A  : u8 : 65
-UPPER_Z  : u8 : 90
-
-/** A byte in lower case, if it's a capital letter. */
-lower :: fn(byte : u8) -> u8 {
-    return if byte >= UPPER_A && byte <= UPPER_Z { byte + 32 } else { byte }
-}
 
 /**
  * Give a name rule's name.
@@ -169,7 +162,7 @@ name_covers :: fn(pattern : u8[], name : u8[]) -> bool {
         }
         for i in 0..<suffix {
             at :: length - suffix + i
-            if at >= name.count || 1 + i >= pattern.count || lower(name[at]) != pattern[1 + i] {
+            if at >= name.count || 1 + i >= pattern.count || to_lower(name[at]) != pattern[1 + i] {
                 return false
             }
         }
@@ -179,7 +172,7 @@ name_covers :: fn(pattern : u8[], name : u8[]) -> bool {
         return false
     }
     for i in 0..<length {
-        if lower(name[i]) != pattern[i] {
+        if to_lower(name[i]) != pattern[i] {
             return false
         }
     }

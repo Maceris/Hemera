@@ -1,5 +1,7 @@
 package audio
 
+import binary from "std:encoding/binary"
+
 /** Why bytes weren't read as a WAV file. */
 WavError :: enum #backed_by(u8) {
     /** Not a RIFF file of WAVE. */
@@ -55,7 +57,7 @@ read_wav :: fn(bytes : u8[]) -> Result[Wav, WavError] {
         if at + 8 > bytes.count {
             return .Error(.Incomplete)
         }
-        size :: cast[usize](read_u32(bytes, at + 4))
+        size :: cast[usize](binary.read_at[u32le](bytes, at + 4) or_else 0)
         body :: at + 8
         // What's there of it, past which the file ends
         there :: if size > bytes.count - body { bytes.count - body } else { size }
@@ -90,17 +92,17 @@ fmt_of :: fn(chunk : u8[]) -> Result[Format, WavError] {
     if chunk.count < 16 {
         return .Error(.Malformed)
     }
-    tag := read_u16(chunk, 0)
-    channels :: cast[u32](read_u16(chunk, 2))
-    rate :: read_u32(chunk, 4)
-    block :: cast[usize](read_u16(chunk, 12))
-    bits :: read_u16(chunk, 14)
+    tag : u16 = binary.read_at[u16le](chunk, 0) or_else 0
+    channels :: cast[u32](binary.read_at[u16le](chunk, 2) or_else 0)
+    rate : u32 = binary.read_at[u32le](chunk, 4) or_else 0
+    block :: cast[usize](binary.read_at[u16le](chunk, 12) or_else 0)
+    bits : u16 = binary.read_at[u16le](chunk, 14) or_else 0
     if tag == FORMAT_EXTENSIBLE {
         // cbSize, valid bits, the channel mask, then the sub-format's GUID, whose first two bytes are the format
         if chunk.count < 40 {
             return .Error(.Malformed)
         }
-        tag = read_u16(chunk, 24)
+        tag = binary.read_at[u16le](chunk, 24) or_else 0
     }
     if channels == 0 || channels > MAX_CHANNELS || rate == 0 {
         return .Error(.Unsupported)
@@ -183,18 +185,18 @@ write_wav :: fn(format : Format, data : u8[], into : mut u8[]) -> usize? {
     }
     samples :: frames * frame
     put_tag(into, 0, "RIFF")
-    write_u32(into, 4, cast[u32](total - 8))
+    binary.write_at(into, 4, cast[u32le](cast[u32](total - 8)))
     put_tag(into, 8, "WAVE")
     put_tag(into, 12, "fmt ")
-    write_u32(into, 16, 16)
-    write_u16(into, 20, if format.sample == .F32 { FORMAT_FLOAT } else { FORMAT_PCM })
-    write_u16(into, 22, cast[u16](format.channels))
-    write_u32(into, 24, format.rate)
-    write_u32(into, 28, cast[u32](cast[u64](format.rate) * cast[u64](frame)))
-    write_u16(into, 32, cast[u16](frame))
-    write_u16(into, 34, cast[u16](sample_bytes(format.sample) * 8))
+    binary.write_at(into, 16, cast[u32le](16))
+    binary.write_at(into, 20, cast[u16le](if format.sample == .F32 { FORMAT_FLOAT } else { FORMAT_PCM }))
+    binary.write_at(into, 22, cast[u16le](cast[u16](format.channels)))
+    binary.write_at(into, 24, cast[u32le](format.rate))
+    binary.write_at(into, 28, cast[u32le](cast[u32](cast[u64](format.rate) * cast[u64](frame))))
+    binary.write_at(into, 32, cast[u16le](cast[u16](frame)))
+    binary.write_at(into, 34, cast[u16le](cast[u16](sample_bytes(format.sample) * 8)))
     put_tag(into, 36, "data")
-    write_u32(into, 40, cast[u32](samples))
+    binary.write_at(into, 40, cast[u32le](cast[u32](samples)))
     for byte, i in data {
         if i >= samples {
             break

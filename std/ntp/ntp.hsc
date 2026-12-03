@@ -1,5 +1,6 @@
 package ntp
 
+import binary from "std:encoding/binary"
 import tls from "std:tls"
 
 /*
@@ -102,7 +103,7 @@ put_header :: fn(into : mut u8[], transmit : u64) {
         into[i] = 0
     }
     into[0] = (VERSION << 3) | MODE_CLIENT
-    put_u64(into, 40, transmit)
+    binary.write_at(into, 40, cast[u64be](transmit))
 }
 
 /**
@@ -120,15 +121,15 @@ read_header :: fn(packet : u8[], origin : u64) -> Reply? {
     first :: packet[0]
     version :: (first >> 3) & 7
     mode :: first & 7
-    if version != VERSION || mode != MODE_SERVER || get_u64(packet, 24) != origin {
+    if version != VERSION || mode != MODE_SERVER || (binary.read_at[u64be](packet, 24) or_else 0) != origin {
         return null
     }
     return Reply.{
         leap = first >> 6,
         stratum = packet[1],
-        reference = get_u32(packet, 12),
-        received = get_u64(packet, 32),
-        transmitted = get_u64(packet, 40),
+        reference = binary.read_at[u32be](packet, 12) or_else 0,
+        received = binary.read_at[u64be](packet, 32) or_else 0,
+        transmitted = binary.read_at[u64be](packet, 40) or_else 0,
     }
 }
 
@@ -163,34 +164,4 @@ sample_of :: fn(sent : i64, reply : ptr[Reply], arrived : i64) -> Sample {
     delay :: (arrived - sent) - held
     // Each within 68 years, so their sum fits
     return Sample.{offset = (out + back) / 2, delay = if delay > 0 { delay } else { cast[i64](0) }}
-}
-
-// ---- Big-endian numbers at an offset
-
-/** Read a u32 at an offset; 0 if it runs past the bytes. */
-get_u32 :: fn(bytes : u8[], at : usize) -> u32 {
-    part :: tls.range(bytes, at, at + 4)
-    value := cast[u32](0)
-    for byte in part {
-        value = (value << 8) | cast[u32](byte)
-    }
-    return value
-}
-
-/** Read a u64 at an offset; 0 if it runs past the bytes. */
-get_u64 :: fn(bytes : u8[], at : usize) -> u64 {
-    part :: tls.range(bytes, at, at + 8)
-    value := cast[u64](0)
-    for byte in part {
-        value = (value << 8) | cast[u64](byte)
-    }
-    return value
-}
-
-/** Write a u64 at an offset; nothing if it runs past the bytes. */
-put_u64 :: fn(bytes : mut u8[], at : usize, value : u64) {
-    part :: tls.range_mut(bytes, at, at + 8)
-    for &byte, i in part {
-        byte^ = cast[u8](value >> cast[u64](56 - 8 * i))
-    }
 }

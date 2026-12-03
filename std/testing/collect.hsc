@@ -3,6 +3,7 @@ package testing
 import compiler from "base:compiler"
 import runtime from "base:runtime"
 import reflection from "std:reflection"
+import slices from "std:slices"
 import text_buffer from "std:text_buffer"
 
 /**
@@ -26,41 +27,22 @@ import text_buffer from "std:text_buffer"
  */
 tests_of :: fn(package : compiler.PackageInfo?, file : string = "") -> compiler.Code {
     found :: package or_return #code(testing.Test.[])
-    // The tests' indices in found.functions, put in the order they're declared, as reflection gives another
-    tests : usize[..]
+    // The tests, put in the order they're declared, as reflection gives another
+    tests : DeclaredTest[..]
     for &function, i in found.functions {
         if !function.is_test
             || !in_file(function.location.file_path, file)
             || !is_test_signature(function, found.constants) {
             continue
         }
-        // After every test declared before it
-        at : usize = 0
-        for other in tests {
-            if other < found.functions.count && declared_before(found.functions[other].location, function.location) {
-                at += 1
-            }
-        }
-        runtime.array_add(&tests, i)
-        // Moved down from the end to at
-        place := tests.count - 1
-        loop {
-            if place <= at || place >= tests.count {
-                break
-            }
-            below :: place - 1
-            moved :: tests[below]
-            tests[below] = tests[place]
-            if place < tests.count {
-                tests[place] = moved
-            }
-            place = below
-        }
+        runtime.array_add(&tests, DeclaredTest.{location = function.location, index = i})
     }
+    slices.sort_stable_by(tests[0..<tests.count], declared_earlier)
     made : compiler.Code[..]
     // Each case's function, for the tests over cases
     wrappers : compiler.Code[..]
-    for index in tests {
+    for test in tests {
+        index :: test.index
         if index >= found.functions.count {
             continue
         }
@@ -281,6 +263,19 @@ in_file :: fn(path : string, file : string) -> bool {
         }
     }
     return true
+}
+
+/** A #test function in tests_of's table: where it's declared, and its index in its package's functions. */
+DeclaredTest :: struct {
+    /** Where the function is declared. */
+    location : runtime.SourceCodeLocation,
+    /** Its index in the package's functions, from compiler.PackageInfo. */
+    index : usize,
+}
+
+/** Whether a test is declared before another, as declared_before says, for sorting tests_of's table. */
+declared_earlier :: fn(a : DeclaredTest, b : DeclaredTest) -> bool {
+    return declared_before(a.location, b.location)
 }
 
 /**

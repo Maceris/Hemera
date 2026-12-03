@@ -736,6 +736,9 @@ Each call binds every generic parameter of the function, in one of three ways:
 | By the parameter with the same name | `size_of(Foo)` | `size_of :: fn[T](T: type) -> usize`: the parameter `T` is the generic `T` |
 | Explicitly, in brackets after the name | `empty[string]()` | For generics nothing else binds, like `empty :: fn[T]() -> T[..]` |
 
+* A function given for a parameter of a function type binds from its parameters and result: with
+  `sort_by_key :: fn[T, K](items: mut T[], key: (fn(item: T) -> K))`, `sort_by_key(people, age_of)` binds `K` to
+  `age_of`'s result.
 * A generic that can't be bound any of these ways is an error.
 * Giving a generic explicitly when it's already bound another way, like `size_of[Foo](Foo)`, is allowed but gives a
   warning, since it says the same thing twice.

@@ -2,6 +2,7 @@ package ssh
 
 import compiler from "base:compiler"
 import crypto from "std:crypto"
+import slices from "std:slices"
 
 /*
  * The transport (RFC 4253): packets, sealed with the cipher each way has, and key exchange.
@@ -258,7 +259,7 @@ negotiate :: fn(conn : ptr[mut Connection]) -> bool {
         first_host : u8[64]
         kex_named :: range(first_kex[0..<64], 0, first_name(name_list(theirs_init, 0), first_kex[0..<64]))
         host_named :: range(first_host[0..<64], 0, first_name(name_list(theirs_init, 1), first_host[0..<64]))
-        conn.skip_guess = !same(kex_named, kex) || !is(host_named, "ssh-ed25519")
+        conn.skip_guess = !slices.equal(kex_named, kex) || !is(host_named, "ssh-ed25519")
     }
     return true
 }
@@ -463,7 +464,7 @@ take_reply #constant_time :: fn(conn : ptr[mut Connection], message : u8[]) {
         return void
     }
     // Once trusted, a rekey's host key has to be the same one
-    if conn.first_done && !same(host_blob, blob_of(&conn.host_key)) {
+    if conn.first_done && !slices.equal(host_blob, blob_of(&conn.host_key)) {
         fail(conn, DISCONNECT_HOST_KEY_NOT_VERIFIABLE, "the host key changed")
         return void
     }

@@ -1,5 +1,7 @@
 package tls
 
+import binary from "std:encoding/binary"
+
 /*
  * Reading and writing TLS's wire format (RFC 8446 §3): big-endian numbers and vectors with a length before them. A
  * Writer writes into bytes its caller gives, and notes overflow rather than writing past them; a Reader reads within an
@@ -26,8 +28,10 @@ put_u8 :: fn(into : mut u8[], writer : ptr[mut Writer], value : u8) {
 
 /** Write a big-endian u16. */
 put_u16 :: fn(into : mut u8[], writer : ptr[mut Writer], value : u16) {
-    put_u8(into, writer, cast[u8](value >> 8))
-    put_u8(into, writer, cast[u8](value))
+    if !binary.write_at(into, writer.at, cast[u16be](value)) {
+        writer.overflow = true
+    }
+    writer.at += 2
 }
 
 /** Write a big-endian 24-bit number. */
@@ -108,8 +112,17 @@ get_u8 :: fn(from : u8[], reader : ptr[mut Reader]) -> u8 {
 
 /** Read a big-endian u16. */
 get_u16 :: fn(from : u8[], reader : ptr[mut Reader]) -> u16 {
-    high :: cast[u16](get_u8(from, reader))
-    return (high << 8) | cast[u16](get_u8(from, reader))
+    if reader.at <= reader.end && reader.end - reader.at >= 2 {
+        match binary.read_at[u16be](from, reader.at) {
+            case Some(value) => {
+                reader.at += 2
+                return value
+            }
+            case None => {}
+        }
+    }
+    reader.bad = true
+    return 0
 }
 
 /** Read a big-endian 24-bit number. */

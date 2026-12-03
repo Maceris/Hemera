@@ -2,6 +2,7 @@ package maps
 
 import compiler from "base:compiler"
 import runtime from "base:runtime"
+import hashing from "std:hashing"
 
 /**
  * A map from keys of K to values of V, which finds each key by hash, a function it's made with.
@@ -46,11 +47,7 @@ HashMap :: struct[K : compiler.Equatable, V, hash : (fn(key : K) -> u64)] {
  *     attacker chooses to collide.
  */
 hash_string :: fn(text : string) -> u64 {
-    result : u64 = 0xcbf29ce484222325
-    for character in text {
-        result = (result ~ cast[u64](character)) * 0x100000001b3
-    }
-    return result
+    return hashing.fnv1a_64(string_bytes(text))
 }
 
 /**

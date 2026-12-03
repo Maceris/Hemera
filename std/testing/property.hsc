@@ -2,6 +2,7 @@ package testing
 
 import compiler from "base:compiler"
 import runtime from "base:runtime"
+import random from "std:random"
 import reflection from "std:reflection"
 import text_buffer from "std:text_buffer"
 
@@ -200,34 +201,6 @@ set_case :: fn(into : ptr[mut Case], bytes : u8[]) {
 }
 
 /**
- * Advance a SplitMix64 generator and give its next number.
- *
- * @param state The generator's state, advanced.
- * @return The next number, any u64.
- */
-next_random :: fn(state : ptr[mut u64]) -> u64 {
-    state^ += 0x9e3779b97f4a7c15
-    mixed := state^
-    mixed = (mixed ~ (mixed >> 30)) * 0xbf58476d1ce4e5b9
-    mixed = (mixed ~ (mixed >> 27)) * 0x94d049bb133111eb
-    return mixed ~ (mixed >> 31)
-}
-
-/**
- * Give a test's own seed, from its name, so each property test draws other cases, the same ones in every run.
- *
- * @param name The test's name.
- * @return Its FNV-1a hash.
- */
-seed_of :: fn(name : string) -> u64 {
-    hash : u64 = 0xcbf29ce484222325
-    for character in name {
-        hash = (hash ~ cast[u64](cast[u8](character))) * 0x100000001b3
-    }
-    return hash
-}
-
-/**
  * Read a byte: the next of the case's, or past them, a fresh random one, or a zero while replaying; either is kept.
  *
  * @param source The source, read.
@@ -248,7 +221,7 @@ draw_byte :: fn(source : ptr[mut Source]) -> u8 {
     match source.random {
         case Some(state) => {
             next := state
-            byte = cast[u8](next_random(&next) & 0xff)
+            byte = cast[u8](random.splitmix64(&next) & 0xff)
             source.random = next
         }
         case None => {}
@@ -865,7 +838,7 @@ check_property :: fn(t : ptr[mut T], property : Property) -> Outcome {
     defer release_kept(&kept)
     for index in 0..<runs {
         state := t.seed + cast[u64](index) * 0x9e3779b97f4a7c15
-        source := source_in(room, 0, next_random(&state), &kept)
+        source := source_in(room, 0, random.splitmix64(&state), &kept)
         attempt := T.{name = t.name}
         _ = property(&attempt, &source)
         if attempt.failure_count == 0 && source.unsupported.count == 0 {

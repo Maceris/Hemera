@@ -1,6 +1,8 @@
 package time_zones
 
 import runtime from "base:runtime"
+import binary from "std:encoding/binary"
+import slices from "std:slices"
 import time from "std:time"
 
 /** A local time type, one of a zone's: the offset from UTC it has, and how it's named. */
@@ -182,10 +184,10 @@ parse_zone :: fn(bytes : u8[]) -> Result[Zone, ZoneError] {
     at := start
     for i in 0..<counts.times {
         moment :: if wide {
-            cast[i64](big_endian(bytes, at, 8))
+            cast[i64](binary.read_at[i64be](bytes, at) or_else 0)
         }
         else {
-            cast[i64](cast[i32](cast[u32](big_endian(bytes, at, 4))))
+            cast[i64](binary.read_at[i32be](bytes, at) or_else 0)
         }
         runtime.array_add(&zone.transitions, moment)
         at += time_bytes
@@ -200,7 +202,7 @@ parse_zone :: fn(bytes : u8[]) -> Result[Zone, ZoneError] {
         at += 1
     }
     for i in 0..<counts.types {
-        offset :: cast[i32](cast[u32](big_endian(bytes, at, 4)))
+        offset : i32 = binary.read_at[i32be](bytes, at) or_else 0
         made := ZoneType.{offset = offset, dst = byte_at(bytes, at + 4) != 0, abbreviation = byte_at(bytes, at + 5)}
         if cast[usize](made.abbreviation) >= counts.characters {
             free_zone(&zone)
@@ -279,21 +281,9 @@ offset_of :: fn(zone : ptr[Zone], t : time.Instant) -> (offset : i32, dst : bool
     }
     type_index := cast[usize](0)
     if count > 0 && count <= zone.transitions.count && seconds >= zone.transitions[0 % count] {
-        // The last transition at or before seconds, by halving
-        low := cast[usize](0)
-        high := count
-        loop {
-            if high - low <= 1 {
-                break
-            }
-            middle :: low + (high - low) / 2
-            if middle < count && zone.transitions[middle] <= seconds {
-                low = middle
-            }
-            else {
-                high = middle
-            }
-        }
+        // The last transition at or before seconds: there's one, as the first is
+        after :: slices.upper_bound(zone.transitions[0..<count], seconds)
+        low :: if after > 0 { after - 1 } else { cast[usize](0) }
         if low < zone.starts.count {
             type_index = cast[usize](zone.starts[low])
         }
@@ -684,7 +674,7 @@ counts_at :: fn(bytes : u8[], start : usize) -> ZoneCounts? {
  * @return The count, 0 to 4,294,967,295, as stored; bytes past the end count as zeros.
  */
 field :: fn(bytes : u8[], at : usize) -> usize {
-    return cast[usize](big_endian(bytes, at, 4))
+    return cast[usize](binary.read_at[u32be](bytes, at) or_else 0)
 }
 
 /**
@@ -702,22 +692,6 @@ data_bytes :: fn(counts : ZoneCounts, time_bytes : usize) -> usize {
         + counts.leaps * (time_bytes + 4)
         + counts.standard_flags
         + counts.utc_flags
-}
-
-/**
- * Read a big-endian unsigned integer.
- *
- * @param bytes The bytes to read from, such as a TZif file's; only read.
- * @param at Where in bytes the integer starts; bytes past the end read as 0.
- * @param count How many bytes it has, 1 to 8.
- * @return The integer, zero-extended; a signed one is cast by the caller.
- */
-big_endian :: fn(bytes : u8[], at : usize, count : usize) -> u64 {
-    value := cast[u64](0)
-    for i in 0..<count {
-        value = (value << 8) | cast[u64](byte_at(bytes, at + i))
-    }
-    return value
 }
 
 /**

@@ -1,6 +1,7 @@
 package audio
 
 import intrinsics from "base:intrinsics"
+import binary from "std:encoding/binary"
 
 /** The most channels a stream has here: 7.1's eight. */
 MAX_CHANNELS : u32 : 8
@@ -84,7 +85,8 @@ decode :: fn(sample : SampleFormat, bytes : u8[], into : mut f32[]) -> usize {
  */
 decoded :: fn(sample : SampleFormat, bytes : u8[], at : usize) -> f32 {
     if sample == .S16 {
-        return cast[f32](cast[i16](read_u16(bytes, at))) / 32768.0
+        whole : i16 = binary.read_at[i16le](bytes, at) or_else 0
+        return cast[f32](whole) / 32768.0
     }
     if sample == .S24 {
         raw :: cast[u32](byte_at(bytes, at))
@@ -95,9 +97,10 @@ decoded :: fn(sample : SampleFormat, bytes : u8[], at : usize) -> f32 {
         return cast[f32](signed) / 8388608.0
     }
     if sample == .S32 {
-        return cast[f32](cast[f64](cast[i32](read_u32(bytes, at))) / 2147483648.0)
+        whole : i32 = binary.read_at[i32le](bytes, at) or_else 0
+        return cast[f32](cast[f64](whole) / 2147483648.0)
     }
-    value :: bit_cast[f32](read_u32(bytes, at))
+    value : f32 = binary.read_at[f32le](bytes, at) or_else 0.0
     return if value != value { 0.0 } else { value }
 }
 
@@ -120,10 +123,10 @@ encode :: fn(samples : f32[], sample : SampleFormat, into : mut u8[]) -> usize {
         }
         value :: clipped(samples[i])
         match sample {
-            case .S16 => write_u16(
+            case .S16 => binary.write_at(
                 into,
                 at,
-                cast[u16](cast[i16](rounded(cast[f64](value) * 32768.0, -32768.0, 32767.0)))
+                cast[i16le](rounded(cast[f64](value) * 32768.0, -32768.0, 32767.0))
             )
             case .S24 => {
                 bits :: cast[u32](cast[i32](rounded(cast[f64](value) * 8388608.0, -8388608.0, 8388607.0)))
@@ -131,12 +134,12 @@ encode :: fn(samples : f32[], sample : SampleFormat, into : mut u8[]) -> usize {
                 put_byte(into, at + 1, cast[u8](bits >> 8))
                 put_byte(into, at + 2, cast[u8](bits >> 16))
             }
-            case .S32 => write_u32(
+            case .S32 => binary.write_at(
                 into,
                 at,
-                cast[u32](cast[i32](rounded(cast[f64](value) * 2147483648.0, -2147483648.0, 2147483647.0)))
+                cast[i32le](rounded(cast[f64](value) * 2147483648.0, -2147483648.0, 2147483647.0))
             )
-            case .F32 => write_u32(into, at, bit_cast[u32](value))
+            case .F32 => binary.write_at(into, at, cast[f32le](value))
         }
     }
     return count
@@ -178,31 +181,4 @@ put_byte :: fn(into : mut u8[], at : usize, value : u8) {
     if at < into.count {
         into[at] = value
     }
-}
-
-/** A little-endian u32 at a place in bytes; bytes past their end read as 0. */
-read_u32 :: fn(bytes : u8[], at : usize) -> u32 {
-    return cast[u32](byte_at(bytes, at))
-        | cast[u32](byte_at(bytes, at + 1)) << 8
-        | cast[u32](byte_at(bytes, at + 2)) << 16
-        | cast[u32](byte_at(bytes, at + 3)) << 24
-}
-
-/** A little-endian u16 at a place in bytes; bytes past their end read as 0. */
-read_u16 :: fn(bytes : u8[], at : usize) -> u16 {
-    return cast[u16](byte_at(bytes, at)) | cast[u16](byte_at(bytes, at + 1)) << 8
-}
-
-/** Write a little-endian u32 at a place in bytes, as much of it as is within them. */
-write_u32 :: fn(into : mut u8[], at : usize, value : u32) {
-    put_byte(into, at, cast[u8](value))
-    put_byte(into, at + 1, cast[u8](value >> 8))
-    put_byte(into, at + 2, cast[u8](value >> 16))
-    put_byte(into, at + 3, cast[u8](value >> 24))
-}
-
-/** Write a little-endian u16 at a place in bytes, as much of it as is within them. */
-write_u16 :: fn(into : mut u8[], at : usize, value : u16) {
-    put_byte(into, at, cast[u8](value))
-    put_byte(into, at + 1, cast[u8](value >> 8))
 }

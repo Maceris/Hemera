@@ -18,6 +18,7 @@ package os
  */
 import compiler from "base:compiler"
 import runtime from "base:runtime"
+import hashing from "std:hashing"
 import slop_os from "std:os/slop_os"
 import slop_os_abi from "base:slop_os_abi"
 
@@ -157,12 +158,11 @@ end_tag :: fn(type : ptr[compiler.TypeInfo]) -> u64 {
             from = i + 1
         }
     }
-    // FNV-1a, 64-bit
-    hash : u64 = 0xcbf29ce484222325
-    for i in from..<end {
-        hash = (hash ~ cast[u64](cast[u8](name[i]))) * 0x100000001b3
+    bytes :: string_bytes(name)
+    if from > end || end > bytes.count {
+        return 0
     }
-    return hash
+    return hashing.fnv1a_64(bytes[from..<end])
 }
 
 /**
@@ -172,11 +172,7 @@ end_tag :: fn(type : ptr[compiler.TypeInfo]) -> u64 {
  * @return The 64-bit FNV-1a hash of name's bytes.
  */
 name_tag :: fn(name : string) -> u64 {
-    hash : u64 = 0xcbf29ce484222325
-    for character in name {
-        hash = (hash ~ cast[u64](cast[u8](character))) * 0x100000001b3
-    }
-    return hash
+    return hashing.fnv1a_64(string_bytes(name))
 }
 
 /**

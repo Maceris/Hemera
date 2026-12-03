@@ -1,6 +1,7 @@
 package ntp
 
 import compiler from "base:compiler"
+import binary from "std:encoding/binary"
 import crypto from "std:crypto"
 import random from "std:random"
 import tls from "std:tls"
@@ -321,7 +322,7 @@ make_request :: fn(session : ptr[mut Session], into : mut u8[], pending : ptr[mu
     }
     transmit : u8[8]
     random.fill(transmit[0..<8])
-    pending.transmit = get_u64(transmit[0..<8], 0)
+    pending.transmit = binary.read_at[u64be](transmit, 0) or_else 0
     random.fill(pending.identifier[0..<IDENTIFIER_BYTES])
     put_header(into, pending.transmit)
     writer := tls.Writer.{at = HEADER_BYTES}

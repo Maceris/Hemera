@@ -1,5 +1,6 @@
 /**
- * Random numbers from context.random: bytes, integers, and integers in a range without bias.
+ * Random numbers from context.random: bytes, integers, and integers in a range without bias; and Generators,
+ * seeded and repeatable, for what has to give the same numbers every run.
  */
 package random
 

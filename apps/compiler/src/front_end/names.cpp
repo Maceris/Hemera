@@ -128,9 +128,12 @@ namespace hemera {
 			std::string_view(*name)) != std::end(RUNTIME_BUILTIN_NAMES);
 	}
 
+	/*
+	 * Interned each time, not kept in a static: purge_interned_string_cache frees every interned string between
+	 * compiles in one process (tests, the language server), so a kept one would name nothing in the next.
+	 */
 	static InternedString runtime_package() {
-		static const InternedString runtime = intern(std::string(BASE_PACKAGE_PREFIX) + "runtime");
-		return runtime;
+		return intern(std::string(BASE_PACKAGE_PREFIX) + "runtime");
 	}
 
 	// Pointer-like builtins, whose type arguments only need to be declared

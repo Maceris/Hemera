@@ -1,5 +1,7 @@
 package unicode
 
+import slices from "std:slices"
+
 /*
  * Normalization (UAX #15) and case folding, from tables generated from the Unicode Character Database
  * (normalization_tables.hsc, by _generator/generate_normalization.py). Nothing allocates: the caller gives the room,
@@ -53,25 +55,9 @@ HANGUL_S_COUNT : u32 : 11172
  * @return Its class: 0 for a starter, which nothing reorders past.
  */
 combining_class :: fn(point : u32) -> u8 {
-    low := cast[usize](0)
-    high := CLASS_STARTS.count
     // The last run that starts at or before point
-    loop {
-        if high - low <= 1 {
-            break
-        }
-        middle :: low + (high - low) / 2
-        if middle >= CLASS_STARTS.count {
-            break
-        }
-        if CLASS_STARTS[middle] <= point {
-            low = middle
-        }
-        else {
-            high = middle
-        }
-    }
-    found :: low
+    after :: slices.upper_bound(CLASS_STARTS, point)
+    found :: if after > 0 { after - 1 } else { cast[usize](0) }
     if found >= CLASS_VALUES.count {
         return 0
     }
@@ -104,7 +90,7 @@ decompose :: fn(point : u32, into : mut u32[]) -> usize {
         into[2] = HANGUL_T_BASE + trailing
         return 3
     }
-    match index_of(DECOMPOSED[0..<DECOMPOSED.count], point) {
+    match slices.binary_search(DECOMPOSED, point) {
         case Some(
             at
         ) => return copied(
@@ -145,27 +131,11 @@ compose :: fn(first : u32, second : u32) -> u32? {
         return first + (second - HANGUL_T_BASE)
     }
     key :: (cast[u64](first) << 21) | cast[u64](second)
-    low := cast[usize](0)
-    high := COMPOSED_PAIRS.count
-    loop {
-        if low >= high {
-            return null
-        }
-        middle :: low + (high - low) / 2
-        if middle >= COMPOSED_PAIRS.count || middle >= COMPOSITES.count {
-            return null
-        }
-        found :: COMPOSED_PAIRS[middle]
-        if found == key {
-            return COMPOSITES[middle]
-        }
-        if found < key {
-            low = middle + 1
-        }
-        else {
-            high = middle
-        }
+    found :: slices.binary_search(COMPOSED_PAIRS, key) or_return null
+    if found >= COMPOSITES.count {
+        return null
     }
+    return COMPOSITES[found]
 }
 
 /**
@@ -178,7 +148,7 @@ compose :: fn(first : u32, second : u32) -> u32? {
  *     hasn't room.
  */
 fold :: fn(point : u32, into : mut u32[]) -> usize {
-    match index_of(FOLDED[0..<FOLDED.count], point) {
+    match slices.binary_search(FOLDED, point) {
         case Some(at) => return copied(FOLDING_STARTS[0..<FOLDING_STARTS.count], FOLDINGS[0..<FOLDINGS.count], at, into)
         case None => {}
     }
@@ -285,23 +255,14 @@ decomposed :: fn(text : u8[], scratch : mut u32[]) -> usize? {
  * @param points The code points, reordered in place.
  */
 order :: fn(points : mut u32[]) {
-    for i in 1..<points.count {
-        class :: combining_class(points[i])
-        if class == 0 {
-            continue
-        }
-        j := i
-        loop {
-            if j == 0 || j >= points.count {
-                break
+    // Each run of marks, between starters
+    start : usize = 0
+    for i in 0..=points.count {
+        if i == points.count || combining_class(points[i]) == 0 {
+            if start + 1 < i && i <= points.count {
+                slices.sort_stable_by_key(points[start..<i], combining_class)
             }
-            before :: points[j - 1]
-            if combining_class(before) <= class {
-                break
-            }
-            points[j - 1] = points[j]
-            points[j] = before
-            j -= 1
+            start = i + 1
         }
     }
 }
@@ -416,33 +377,3 @@ copied :: fn(starts : u16[], data : u32[], at : usize, into : mut u32[]) -> usiz
     return end - start
 }
 
-/**
- * Find a code point among sorted ones, by binary search.
- *
- * @param points The code points, ascending.
- * @param point The one looked for.
- * @return Its index; null if it isn't there.
- */
-index_of :: fn(points : u32[], point : u32) -> usize? {
-    low := cast[usize](0)
-    high := points.count
-    loop {
-        if low >= high {
-            return null
-        }
-        middle :: low + (high - low) / 2
-        if middle >= points.count {
-            return null
-        }
-        found :: points[middle]
-        if found == point {
-            return middle
-        }
-        if found < point {
-            low = middle + 1
-        }
-        else {
-            high = middle
-        }
-    }
-}

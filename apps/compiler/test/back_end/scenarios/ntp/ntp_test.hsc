@@ -1,6 +1,7 @@
 package ntp_test
 
 import runtime from "base:runtime"
+import binary from "std:encoding/binary"
 import crypto from "std:crypto"
 import ntp from "std:ntp"
 import random from "std:random"
@@ -120,7 +121,7 @@ Found :: struct {
 
 /** Read a request as a server does. */
 read_request :: fn(request: u8[]) -> Found {
-    found := Found.{transmit = ntp.get_u64(request, 40)}
+    found := Found.{transmit = binary.read_at[u64be](request, 40) or_else 0}
     reader := tls.Reader.{at = ntp.HEADER_BYTES, end = request.count}
     loop {
         if reader.end - reader.at < 4 {
@@ -197,9 +198,9 @@ answer :: fn(request: u8[], found: ptr[Found], into: mut u8[], making: Making) -
         for i in 0..<4 {
             header[12 + i] = reference[i]
         }
-        ntp.put_u64(header, 24, found.transmit)
-        ntp.put_u64(header, 32, ntp.timestamp_of(1005 * SECOND + SECOND / 10))
-        ntp.put_u64(header, 40, ntp.timestamp_of(1005 * SECOND + SECOND / 5))
+        binary.write_at(header, 24, cast[u64be](found.transmit))
+        binary.write_at(header, 32, cast[u64be](ntp.timestamp_of(1005 * SECOND + SECOND / 10)))
+        binary.write_at(header, 40, cast[u64be](ntp.timestamp_of(1005 * SECOND + SECOND / 5)))
     }
     identifier :: tls.range(request, found.identifier_at, found.identifier_at + ntp.IDENTIFIER_BYTES)
     other : u8[32]
@@ -307,7 +308,7 @@ any_bytes : testing.Property : fn(t: ptr[mut testing.T], source: ptr[mut testing
     session :: keyed_session()
     defer runtime.free(session)
     _ = ntp.read_ke_response(bytes, session)
-    pending := ntp.Pending.{transmit = if bytes.count >= 32 { ntp.get_u64(bytes, 24) } else { cast[u64](0) }}
+    pending := ntp.Pending.{transmit = binary.read_at[u64be](bytes, 24) or_else 0}
     _ = ntp.read_response(session, &pending, bytes)
     return .Ok
 }

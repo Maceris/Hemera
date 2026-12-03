@@ -1,5 +1,8 @@
 package ssh
 
+import binary from "std:encoding/binary"
+import slices from "std:slices"
+
 /*
  * SSH's encodings (RFC 4251, 5): bytes, booleans, uint32s, strings (a uint32's length, then its bytes), mpints (a
  * string of a big-endian two's complement number, without needless leading bytes) and name-lists (a string of names
@@ -31,10 +34,10 @@ put_bool :: fn(into : mut u8[], writer : ptr[mut Writer], value : bool) {
 
 /** Write a uint32, big-endian. */
 put_u32 :: fn(into : mut u8[], writer : ptr[mut Writer], value : u32) {
-    put_u8(into, writer, cast[u8](value >> 24))
-    put_u8(into, writer, cast[u8](value >> 16))
-    put_u8(into, writer, cast[u8](value >> 8))
-    put_u8(into, writer, cast[u8](value))
+    if !binary.write_at(into, writer.at, cast[u32be](value)) {
+        writer.overflow = true
+    }
+    writer.at += 4
 }
 
 /** Write bytes as they are. */
@@ -88,12 +91,7 @@ start_string :: fn(into : mut u8[], writer : ptr[mut Writer]) -> usize {
 /** End a string start_string started, its length filled in. */
 end_string :: fn(into : mut u8[], writer : ptr[mut Writer], at : usize) {
     length :: writer.at - at - 4
-    for i in cast[usize](0)..<4 {
-        position :: at + i
-        if position < into.count {
-            into[position] = cast[u8](length >> (8 * (3 - i)))
-        }
-    }
+    binary.write_at(into, at, cast[u32be](cast[u32](length)))
 }
 
 /** What's left to read, from where to where in its bytes, and whether anything was short or malformed. */
@@ -126,11 +124,17 @@ get_bool :: fn(from : u8[], reader : ptr[mut Reader]) -> bool {
 
 /** Read a uint32, big-endian. */
 get_u32 :: fn(from : u8[], reader : ptr[mut Reader]) -> u32 {
-    value := cast[u32](0)
-    for i in 0..<4 {
-        value = (value << 8) | cast[u32](get_u8(from, reader))
+    if reader.at <= reader.end && reader.end - reader.at >= 4 {
+        match binary.read_at[u32be](from, reader.at) {
+            case Some(value) => {
+                reader.at += 4
+                return value
+            }
+            case None => {}
+        }
     }
-    return value
+    reader.bad = true
+    return 0
 }
 
 /** Read count bytes as they are; none, the reader bad, if there aren't so many. */
@@ -232,22 +236,9 @@ drop_front :: fn(buffer : mut u8[], held : usize, count : usize) -> usize {
     return held - taken
 }
 
-/** Whether two byte views hold the same bytes. */
-same :: fn(a : u8[], b : u8[]) -> bool {
-    if a.count != b.count {
-        return false
-    }
-    for byte, i in a {
-        if i < b.count && byte != b[i] {
-            return false
-        }
-    }
-    return true
-}
-
 /** Whether bytes are some text. */
 is :: fn(bytes : u8[], text : string) -> bool {
-    return same(bytes, string_bytes(text))
+    return slices.equal(bytes, string_bytes(text))
 }
 
 /**
@@ -261,7 +252,7 @@ has_name :: fn(list : u8[], name : u8[]) -> bool {
     start := cast[usize](0)
     for i in cast[usize](0)..<list.count + 1 {
         if i == list.count || (i < list.count && list[i] == 0x2c) {
-            if same(range(list, start, i), name) {
+            if slices.equal(range(list, start, i), name) {
                 return true
             }
             start = i + 1

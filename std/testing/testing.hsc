@@ -1,6 +1,7 @@
 package testing
 
 import runtime from "base:runtime"
+import hashing from "std:hashing"
 import reflection from "std:reflection"
 import text_buffer from "std:text_buffer"
 
@@ -137,7 +138,7 @@ RunOptions :: struct {
      * Empty runs each test none of whose tags is Excluded. A test left out by a tag is counted apart, as left out.
      */
     tags : string,
-    /** The seed every property test draws its cases from; null for each test's own, from its name (seed_of). */
+    /** The seed every property test draws its cases from; null for each test's own, its name's FNV-1a hash. */
     seed : u64?,
     /** How many cases each property test draws; 0 for DEFAULT_RUNS. */
     runs : usize,
@@ -1452,7 +1453,7 @@ run :: fn(tests : Test[], reporter : Reporter, options : RunOptions = RunOptions
             left_out += 1
             continue
         }
-        t := T.{name = test.name, seed = options.seed or_else seed_of(test.name), runs = options.runs}
+        t := T.{name = test.name, seed = options.seed or_else hashing.fnv1a_64(string_bytes(test.name)), runs = options.runs}
         _ = test.run(&t)
         if t.failure_count == 0 && t.skipped {
             skipped_count += 1

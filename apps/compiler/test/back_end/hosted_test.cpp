@@ -364,6 +364,36 @@ TEST(Hosted, UsesContainers)
 	run_hosted("containers", hemera::TargetStackCheck::Off, 0, "", false, false, false, {}, true);
 }
 
+// std/slices: sorts, stable and not, on fixed and drawn values; searches against a scan; the whole-view functions.
+TEST(Hosted, SortsAndSearchesSlices)
+{
+	run_hosted("slices", hemera::TargetStackCheck::Off, 0, "", false, false, false, {}, true);
+}
+
+// std/random's generators: published outputs, repeatable seeds, their ranges, shuffle and choice.
+TEST(Hosted, DrawsFromSeededGenerators)
+{
+	run_hosted("random_generators", hemera::TargetStackCheck::Off, 0, "", false, false, false, {}, true);
+}
+
+// std/encoding/binary: numbers at offsets in either byte order, nothing past the end, and Reader and Writer
+TEST(Hosted, ReadsAndWritesBytes)
+{
+	run_hosted("binary", hemera::TargetStackCheck::Off, 0, "", false, false, false, {}, true);
+}
+
+// std/strings: finding from the end, trimming, comparing, lines and fields, and the strings join and replace make
+TEST(Hosted, WorksWithStrings)
+{
+	run_hosted("strings", hemera::TargetStackCheck::Off, 0, "", false, false, false, {}, true);
+}
+
+// std/hashing: FNV-1a and wyhash against their published and reference values, and hash_combine
+TEST(Hosted, HashesWithFnvAndWyhash)
+{
+	run_hosted("hashing", hemera::TargetStackCheck::Off, 0, "", false, false, false, {}, true);
+}
+
 // Format string options, in base's output_format and std's text_buffer (docs/format_strings.md).
 TEST(Hosted, FormatsWithOptions)
 {
@@ -1939,6 +1969,8 @@ static CompilerRun run_compiler(std::string_view name, std::string_view argument
  */
 TEST(Hosted, UsesBuiltinHelpers)
 {
+	run_hosted("builtin_helpers", hemera::TargetStackCheck::Off, 42);
+	// Again in the same process, as the language server compiles: runtime's names still found after the first purge
 	run_hosted("builtin_helpers", hemera::TargetStackCheck::Off, 42);
 }
 

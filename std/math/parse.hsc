@@ -155,7 +155,7 @@ equal_ignoring_case :: fn(text : string, word : string) -> bool {
         return false
     }
     for c, i in text {
-        lower :: if c >= 'A' && c <= 'Z' { cast[char](cast[u8](c) + 32) } else { c }
+        lower :: to_lower(c)
         if lower != word[i] {
             return false
         }

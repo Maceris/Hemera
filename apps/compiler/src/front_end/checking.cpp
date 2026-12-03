@@ -1785,6 +1785,64 @@ namespace hemera {
 		if (pattern == nullptr || actual == nullptr) {
 			return;
 		}
+		// (fn(...) -> R), parenthesized as a parameter's type usually is
+		if (ast::NodeType::PAREN_GROUP == pattern->node_type && pattern->children.size() == 1) {
+			unify(checker, pattern->children[0], actual, bound, bound_values, generics);
+			return;
+		}
+		/*
+		 * A function type, like key : (fn(item : T) -> K): its parameters' and result's types against the function
+		 * given's, so sort_by_key(items, key_of) binds K from key_of's result
+		 */
+		if (ast::NodeType::FUNCTION == pattern->node_type) {
+			TypeInfo const* given = base_of(actual);
+			if (given == nullptr || TypeInfoVariant::FUNCTION != given->variant) {
+				return;
+			}
+			auto function = static_cast<TypeInfoFunction const*>(given);
+			bool seen_parameters = false;
+			size_t input = 0;
+			for (ast::Node* child : pattern->children) {
+				if (ast::NodeType::LIST == child->node_type && !seen_parameters) {
+					seen_parameters = true;
+					for (ast::Node* parameter : child->children) {
+						ast::Node* names_and_type = ast::NodeType::BINARY_OPERATOR == parameter->node_type
+							&& !parameter->children.empty() ? parameter->children[0] : parameter;
+						if (ast::NodeType::COLON != names_and_type->node_type) {
+							if (input < function->input.size()) {
+								unify(checker, names_and_type, function->input[input].type, bound, bound_values, generics);
+							}
+							++input;
+							continue;
+						}
+						// Names, each a parameter of the type written after them
+						size_t names = 0;
+						ast::Node* type = nullptr;
+						for (ast::Node* part : names_and_type->children) {
+							if (ast::NodeType::IDENTIFIER == part->node_type && names == 0) {
+								names = 1;
+							}
+							else if (ast::NodeType::LIST == part->node_type) {
+								names += part->children.size();
+							}
+							else if (ast::NodeType::ELLIIPSIS != part->node_type) {
+								type = part;
+							}
+						}
+						for (size_t i = 0; i < names; ++i, ++input) {
+							if (type != nullptr && input < function->input.size()) {
+								unify(checker, type, function->input[input].type, bound, bound_values, generics);
+							}
+						}
+					}
+				}
+				else if ((ast::NodeType::TYPE == child->node_type || ast::NodeType::IDENTIFIER == child->node_type
+					|| ast::NodeType::FUNCTION == child->node_type) && function->output.size() == 1) {
+					unify(checker, child, function->output[0].type, bound, bound_values, generics);
+				}
+			}
+			return;
+		}
 		const std::string name = text_of(pattern->value.value);
 		std::vector<ast::Node*> dimensions;
 		ast::Node* arguments = nullptr;

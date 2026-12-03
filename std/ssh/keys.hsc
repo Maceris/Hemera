@@ -2,6 +2,7 @@ package ssh
 
 import compiler from "base:compiler"
 import crypto from "std:crypto"
+import slices from "std:slices"
 
 /*
  * SSH's keys: public key blobs (RFC 4253, 6.6), as a host key and a user's key are sent, and the signatures they check
@@ -437,7 +438,7 @@ parse_private_key :: fn(text : u8[]) -> crypto.Ed25519SecretKey? {
     start := cast[usize](0)
     found := false
     for i in cast[usize](0)..<text.count {
-        if !found && same(range(text, i, i + begin.count), begin) {
+        if !found && slices.equal(range(text, i, i + begin.count), begin) {
             start = i + begin.count
             found = true
         }
@@ -449,7 +450,7 @@ parse_private_key :: fn(text : u8[]) -> crypto.Ed25519SecretKey? {
     count := cast[usize](0)
     finished := false
     for i in start..<text.count {
-        if !finished && same(range(text, i, i + end.count), end) {
+        if !finished && slices.equal(range(text, i, i + end.count), end) {
             finished = true
         }
         if !finished && text[i] != 0x0a && text[i] != 0x0d && text[i] != 0x20 {
@@ -474,7 +475,7 @@ parse_private_key :: fn(text : u8[]) -> crypto.Ed25519SecretKey? {
 /** Read openssh-key-v1's binary for an Ed25519 key. */
 read_private_key #constant_time :: fn(binary : u8[]) -> crypto.Ed25519SecretKey? {
     magic :: string_bytes(OPENSSH_KEY_MAGIC)
-    if !same(range(binary, 0, magic.count), magic) {
+    if !slices.equal(range(binary, 0, magic.count), magic) {
         return null
     }
     reader := Reader.{at = magic.count, end = binary.count}
@@ -504,7 +505,7 @@ read_private_key #constant_time :: fn(binary : u8[]) -> crypto.Ed25519SecretKey?
     // Its public key has to be the one its seed makes, and the one the file names
     made :: crypto.ed25519_public_key(&secret)
     blob :: ed25519_blob(&made)
-    if !same(made[0..<32], public) || !same(blob[0..<ED25519_BLOB_BYTES], public_blob) {
+    if !slices.equal(made[0..<32], public) || !slices.equal(blob[0..<ED25519_BLOB_BYTES], public_blob) {
         return null
     }
     return secret

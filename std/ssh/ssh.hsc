@@ -3,6 +3,7 @@ package ssh
 import compiler from "base:compiler"
 import crypto from "std:crypto"
 import random from "std:random"
+import slices from "std:slices"
 
 /*
  * An SSH connection, either side's. Its caller makes it with client or server, then:
@@ -594,9 +595,9 @@ read_version :: fn(conn : ptr[mut Connection]) -> bool {
             line_end -= 1
         }
         line :: range(conn.incoming[0..<INCOMING_BYTES], 0, line_end)
-        is_version :: same(range(line, 0, 4), string_bytes("SSH-"))
+        is_version :: slices.equal(range(line, 0, 4), string_bytes("SSH-"))
         if is_version {
-            if !same(range(line, 0, 8), string_bytes("SSH-2.0-")) || line.count > 255 {
+            if !slices.equal(range(line, 0, 8), string_bytes("SSH-2.0-")) || line.count > 255 {
                 conn.ended = true
                 conn.ended_reason = DISCONNECT_PROTOCOL_ERROR
                 event(conn, .Ended)

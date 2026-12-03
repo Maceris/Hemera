@@ -764,7 +764,7 @@ escape :: fn(parser : ptr[mut Parser]) {
  * @return Whether the class is negated, true for the capitals; null for another escape, with nothing added.
  */
 class_escape :: fn(parser : ptr[mut Parser], byte : u8) -> bool? {
-    lower :: if byte >= cast[u8]('A') && byte <= cast[u8]('Z') { byte + 32 } else { byte }
+    lower :: to_lower(byte)
     ranges :: &parser.regex.ranges
     if lower == cast[u8]('d') {
         runtime.array_add(ranges, Range.{low = cast[u32]('0'), high = cast[u32]('9')})

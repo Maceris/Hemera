@@ -18,6 +18,7 @@ import compiler from "base:compiler"
 import runtime from "base:runtime"
 import crypto from "std:crypto"
 import os from "std:os"
+import slices from "std:slices"
 import ssh from "std:ssh"
 import strings from "std:strings"
 
@@ -216,7 +217,7 @@ server_events #constant_time :: fn(side: ptr[mut Side]) {
             }
             case PublicKey(signed) => {
                 offered :: ssh.offered_key_of(&side.conn)
-                ssh.answer_authentication(&side.conn, ssh.same(ssh.blob_of(offered), ssh.blob_of(&side.authorized)))
+                ssh.answer_authentication(&side.conn, slices.equal(ssh.blob_of(offered), ssh.blob_of(&side.authorized)))
             }
             case ChannelOpened(number) => side.channel = number
             case ChannelRequest(number) => {
@@ -315,7 +316,7 @@ client_events :: fn(side: ptr[mut Side]) {
         happened :: ssh.take_event(&side.conn) or_break
         match happened {
             case HostKey => {
-                ssh.trust_host_key(&side.conn, ssh.same(ssh.blob_of(ssh.host_key_of(&side.conn)), ssh.blob_of(&side.known)))
+                ssh.trust_host_key(&side.conn, slices.equal(ssh.blob_of(ssh.host_key_of(&side.conn)), ssh.blob_of(&side.known)))
             }
             case Authenticated => {
                 side.channel = ssh.open_session(&side.conn) or_else 0

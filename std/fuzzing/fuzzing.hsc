@@ -2,7 +2,9 @@ package fuzzing
 
 import intrinsics from "base:intrinsics"
 import runtime from "base:runtime"
+import hashing from "std:hashing"
 import os from "std:os"
+import random from "std:random"
 import strings from "std:strings"
 import testing from "std:testing"
 import text_buffer from "std:text_buffer"
@@ -135,11 +137,7 @@ bucket_of :: fn(count : u8) -> u8 {
  * @param into Where the name goes: 16 hexadecimal digits of its FNV-1a hash.
  */
 name_of :: fn(bytes : u8[], into : ptr[mut text_buffer.TextBuffer]) {
-    hash : u64 = 0xcbf29ce484222325
-    for byte in bytes {
-        hash = (hash ~ cast[u64](byte)) * 0x100000001b3
-    }
-    text_buffer.append_unsigned(into, hash, 16, 16)
+    text_buffer.append_unsigned(into, hashing.fnv1a_64(bytes), 16, 16)
 }
 
 /**
@@ -368,7 +366,7 @@ below :: fn(fuzzer : ptr[mut Fuzzer], bound : usize) -> usize {
     if bound == 0 {
         return 0
     }
-    return cast[usize](testing.next_random(&fuzzer.random) % cast[u64](bound))
+    return cast[usize](random.splitmix64(&fuzzer.random) % cast[u64](bound))
 }
 
 /**

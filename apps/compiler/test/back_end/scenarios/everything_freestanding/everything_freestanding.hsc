@@ -5,17 +5,20 @@
  */
 package everything_freestanding
 
+import binary from "std:encoding/binary"
 import c_string from "std:c_string"
 import generics_sweep from "../generics_sweep"
 import concurrency from "std:concurrency"
 import containers from "std:containers"
 import fiber from "std:fiber"
+import hashing from "std:hashing"
 import io from "std:io"
 import logger from "std:logger"
 import memory from "std:memory"
 import os from "std:os"
 import random from "std:random"
 import reflection from "std:reflection"
+import slices from "std:slices"
 import strings from "std:strings"
 import text_buffer from "std:text_buffer"
 import tiers from "std:tiers"

@@ -3,6 +3,7 @@ package ui
 import runtime from "base:runtime"
 import canvas from "std:canvas"
 import fonts from "std:fonts"
+import hashing from "std:hashing"
 
 /** A widget's identity from frame to frame: a hash of its label, its parent's ID and its key. */
 ID :: u64
@@ -578,11 +579,7 @@ finalize :: fn(value : u64) -> u64 {
 
 /** Text hashed, FNV-1a then finalized: never 0. */
 hash :: fn(text : u8[]) -> u64 {
-    h := cast[u64](0xcbf29ce484222325)
-    for byte in text {
-        h = (h ~ cast[u64](byte)) * 0x100000001b3
-    }
-    made :: finalize(h)
+    made :: finalize(hashing.fnv1a_64(text))
     return if made == 0 { cast[u64](1) } else { made }
 }
 

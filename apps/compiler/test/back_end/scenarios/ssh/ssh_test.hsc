@@ -9,6 +9,7 @@ package ssh_test
 import compiler from "base:compiler"
 import runtime from "base:runtime"
 import crypto from "std:crypto"
+import slices from "std:slices"
 import ssh from "std:ssh"
 import testing from "std:testing"
 
@@ -154,7 +155,7 @@ server_events #constant_time :: fn(pair: ptr[mut Pair]) -> bool {
             }
             case PublicKey(signed) => {
                 offered :: ssh.offered_key_of(&pair.server)
-                ssh.answer_authentication(&pair.server, ssh.same(ssh.blob_of(offered), ssh.blob_of(&pair.key)))
+                ssh.answer_authentication(&pair.server, slices.equal(ssh.blob_of(offered), ssh.blob_of(&pair.key)))
             }
             case ChannelOpened(number) => {
                 pair.server_channel = number
@@ -214,13 +215,13 @@ logs_in_with_a_key_and_runs_a_command #test :: fn(t: ptr[mut testing.T]) -> test
     defer runtime.free(pair)
     pump(pair)
     testing.require(t, pair.authenticated, "the client's authenticated with its key")?
-    testing.expect(t, ssh.same(ssh.user_of(&pair.server), string_bytes("alice")), "as alice")
+    testing.expect(t, slices.equal(ssh.user_of(&pair.server), string_bytes("alice")), "as alice")
     channel :: ssh.open_session(&pair.client) or_else 99
     pump(pair)
     testing.require(t, pair.client_opened && pair.server_opened, "a session channel's open")?
     testing.expect(t, ssh.channel_request(&pair.client, channel, .Exec, "echo hi"), "exec asked")
     pump(pair)
-    testing.expect(t, pair.last_request == .Exec && ssh.same(range(pair.command[0..<64], 0, pair.command_length), string_bytes("echo hi")), "the server got the command")
+    testing.expect(t, pair.last_request == .Exec && slices.equal(range(pair.command[0..<64], 0, pair.command_length), string_bytes("echo hi")), "the server got the command")
     testing.expect_eq(t, pair.answered, cast[u32](1), "and answered it")
     output :: "hi\n"
     testing.expect_eq(t, ssh.channel_write(&pair.server, pair.server_channel, string_bytes(output)), output.count, "the command's output written")
@@ -228,7 +229,7 @@ logs_in_with_a_key_and_runs_a_command #test :: fn(t: ptr[mut testing.T]) -> test
     ssh.channel_eof(&pair.server, pair.server_channel)
     ssh.channel_close(&pair.server, pair.server_channel)
     pump(pair)
-    testing.expect(t, ssh.same(range(pair.client_got[0..<300000], 0, pair.client_got_count), string_bytes(output)), "the client read it")
+    testing.expect(t, slices.equal(range(pair.client_got[0..<300000], 0, pair.client_got_count), string_bytes(output)), "the client read it")
     testing.expect(t, pair.exited && pair.exit_status == 3, "and its exit status")
     testing.expect(t, pair.client_eof && pair.client_closed && pair.server_closed, "the channel closed both ways")
     return .Ok
@@ -375,7 +376,7 @@ reads_and_writes_openssh_keys #test :: fn(t: ptr[mut testing.T]) -> testing.Outc
     length :: ssh.key_line(&key, "vector@test", line[0..<200])
     testing.expect(t, ssh.is(range(line[0..<200], 0, length), OPENSSH_LINE), "its public key's line is ssh-keygen's")
     read :: ssh.parse_key_line(string_bytes(OPENSSH_LINE)) or_else ssh.PublicKey.{}
-    testing.expect(t, ssh.same(ssh.blob_of(&read), ssh.blob_of(&key)), "and ssh-keygen's line is read as the key")
+    testing.expect(t, slices.equal(ssh.blob_of(&read), ssh.blob_of(&key)), "and ssh-keygen's line is read as the key")
     printed :: ssh.fingerprint(ssh.blob_of(&key))
     testing.expect(t, ssh.is(printed[0..<50], OPENSSH_FINGERPRINT), "its fingerprint is ssh-keygen's")
     // Written and read again
@@ -384,7 +385,7 @@ reads_and_writes_openssh_keys #test :: fn(t: ptr[mut testing.T]) -> testing.Outc
     testing.require(t, written > 0, "the key's written")?
     again :: ssh.parse_private_key(range(text[0..<ssh.PRIVATE_KEY_TEXT_BYTES], 0, written)) or_else key_of(0)
     key_again :: public_of(&again)
-    testing.expect(t, ssh.same(ssh.blob_of(&key_again), ssh.blob_of(&key)), "and read back as the same key")
+    testing.expect(t, slices.equal(ssh.blob_of(&key_again), ssh.blob_of(&key)), "and read back as the same key")
     // Damaged, it isn't read
     damaged : u8[600]
     original :: string_bytes(OPENSSH_KEY)
