@@ -239,6 +239,13 @@ namespace hemera {
 		/// </summary>
 		std::unordered_map<const ast::Node*, TypeInfo*> discards;
 		/// <summary>
+		/// Each integer division or remainder whose divisor the bounds prover proved at least 1 every time it's reached,
+		/// by its operator's node (a / b, or a /= b and the like), so it needs no check for 0 (docs/operators.md). The
+		/// value says whether the divisor was also proven at most what its type holds, so it can't be -1 either, and
+		/// a signed division needs nothing for MIN / -1. A division that isn't here keeps its checks.
+		/// </summary>
+		std::unordered_map<const ast::Node*, bool> nonzero_divisors;
+		/// <summary>
 		/// For a call to a function with parameters after a variadic one, which parameter each positional argument went
 		/// to, by its call's node; a call without it gives a variadic the rest (docs/functions.md, Variable Arguments).
 		/// </summary>

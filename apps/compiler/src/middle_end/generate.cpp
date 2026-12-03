@@ -8544,6 +8544,67 @@ namespace hemera {
 		return whole_of(product);
 	}
 
+	// Whether value is a scalar integer constant, and which: a vector's lanes and anything computed aren't.
+	static bool scalar_constant(mlir::Value value, int64_t& known) {
+		if (auto constant = value.getDefiningOp<LLVM::ConstantOp>()) {
+			if (auto integer = llvm::dyn_cast<mlir::IntegerAttr>(constant.getValue())) {
+				known = integer.getValue().getSExtValue();
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/*
+	 * An integer divisor made safe for LLVM's division and remainder, whose results are undefined for 0, and for the
+	 * signed minimum over -1 (docs/operators.md):
+	 *
+	 * - 0, in any lane, ends the program through context.assertion_handler, as a failed check does, naming where;
+	 * - for a signed type, -1 becomes 1, and by_minus_one is set to the lanes that were -1, for the caller to give
+	 *   -x as x / -1; x % 1 is already x % -1, 0.
+	 *
+	 * A constant divisor that is neither needs no check, and by_minus_one is left null; nor does one the bounds prover
+	 * proved at least 1 where it divides (CheckedBody::nonzero_divisors), and if it also proved it at most what the type
+	 * holds, it can't be -1 either. Outside a function, as in a constant's value, nothing can be checked; the checker has
+	 * already refused a constant 0 there.
+	 */
+	static mlir::Value safe_divisor(Generator& generator, mlir::Value right, bool signed_, const ast::Node* where,
+		mlir::Value& by_minus_one) {
+
+		mlir::OpBuilder& b = generator.builder;
+		const mlir::Location l = generator.loc;
+		int64_t known = 0;
+		const bool constant = scalar_constant(right, known);
+		if (!in_function(generator) || (constant && known != 0 && !(signed_ && known == -1))) {
+			return right;
+		}
+		bool proven_nonzero = false;
+		if (generator.state != nullptr && generator.state->checked != nullptr && !llvm::isa<mlir::VectorType>(right.getType())) {
+			auto proven = generator.state->checked->nonzero_divisors.find(where);
+			if (proven != generator.state->checked->nonzero_divisors.end()) {
+				if (proven->second || !signed_) {
+					return right;
+				}
+				proven_nonzero = true;
+			}
+		}
+		if (!proven_nonzero && (!constant || known == 0)) {
+			mlir::Value zero = LLVM::ICmpOp::create(b, l, LLVM::ICmpPredicate::eq, right, constant_int(generator, right.getType(), 0));
+			if (llvm::isa<mlir::VectorType>(right.getType())) {
+				zero = LLVM::vector_reduce_or::create(b, l, b.getI1Type(), zero);
+			}
+			emit_if(generator, zero, [&]() {
+				fail_check(generator, where, "integer division by zero");
+				return true;
+			}, nullptr);
+		}
+		if (!signed_) {
+			return right;
+		}
+		by_minus_one = LLVM::ICmpOp::create(b, l, LLVM::ICmpPredicate::eq, right, constant_int(generator, right.getType(), -1));
+		return LLVM::SelectOp::create(b, l, by_minus_one, constant_int(generator, right.getType(), 1), right);
+	}
+
 	// An arithmetic, bitwise or shift operator on two values of type.
 	static mlir::Value arithmetic(Generator& generator, TokenType op, mlir::Value left, mlir::Value right, TypeInfo const* type,
 		const ast::Node* where) {
@@ -8579,9 +8640,21 @@ namespace hemera {
 		if (TokenType::OPERATOR_MULTIPLY == op) {
 			return LLVM::MulOp::create(b, l, left, right);
 		}
+		mlir::Value by_minus_one;
+		if (TokenType::OPERATOR_DIVIDE == op || TokenType::OPERATOR_MODULUS == op || TokenType::OPERATOR_REMAINDER == op) {
+			right = safe_divisor(generator, right, signed_, where, by_minus_one);
+		}
 		if (TokenType::OPERATOR_DIVIDE == op) {
-			return signed_ ? static_cast<mlir::Value>(LLVM::SDivOp::create(b, l, left, right))
-				: static_cast<mlir::Value>(LLVM::UDivOp::create(b, l, left, right));
+			if (!signed_) {
+				return LLVM::UDivOp::create(b, l, left, right);
+			}
+			// x / -1 is -x, which wraps for the type's minimum, as + - and * do (docs/operators.md)
+			mlir::Value quotient = LLVM::SDivOp::create(b, l, left, right);
+			if (!by_minus_one) {
+				return quotient;
+			}
+			mlir::Value negated = LLVM::SubOp::create(b, l, constant_int(generator, left.getType(), 0), left);
+			return LLVM::SelectOp::create(b, l, by_minus_one, negated, quotient);
 		}
 		if (TokenType::OPERATOR_MODULUS == op || (TokenType::OPERATOR_REMAINDER == op && !signed_)) {
 			// % is truncated, like C's
@@ -8607,17 +8680,51 @@ namespace hemera {
 		if (TokenType::OPERATOR_BITWISE_XOR == op) {
 			return LLVM::XOrOp::create(b, l, left, right);
 		}
-		if (TokenType::OPERATOR_LEFT_SHIFT == op) {
-			return LLVM::ShlOp::create(b, l, left, right);
-		}
-		if (TokenType::OPERATOR_RIGHT_SHIFT_ARITHMETIC == op && signed_) {
-			return LLVM::AShrOp::create(b, l, left, right);
-		}
-		if (TokenType::OPERATOR_RIGHT_SHIFT_ARITHMETIC == op || TokenType::OPERATOR_RIGHT_SHIFT_LOGICAL == op) {
-			return LLVM::LShrOp::create(b, l, left, right);
+		/*
+		 * A shift by the width or more shifts every bit out: 0, or for a signed >> the sign in every bit, as a shift by
+		 * width - 1 gives (docs/operators.md). LLVM's shifts are poison there, so the amount is checked unless it's a
+		 * constant below the width; shift_count has already kept a wider amount from wrapping as it was narrowed.
+		 */
+		const bool shifts = TokenType::OPERATOR_LEFT_SHIFT == op || TokenType::OPERATOR_RIGHT_SHIFT_ARITHMETIC == op
+			|| TokenType::OPERATOR_RIGHT_SHIFT_LOGICAL == op;
+		if (shifts) {
+			const auto vector = llvm::dyn_cast<mlir::VectorType>(left.getType());
+			const unsigned width = (vector ? vector.getElementType() : left.getType()).getIntOrFloatBitWidth();
+			int64_t known = 0;
+			const bool in_range = scalar_constant(right, known) && known >= 0 && static_cast<uint64_t>(known) < width;
+			mlir::Value too_far = in_range ? mlir::Value()
+				: static_cast<mlir::Value>(LLVM::ICmpOp::create(b, l, LLVM::ICmpPredicate::uge, right,
+					constant_int(generator, right.getType(), static_cast<int64_t>(width))));
+			if (TokenType::OPERATOR_RIGHT_SHIFT_ARITHMETIC == op && signed_) {
+				if (too_far) {
+					right = LLVM::SelectOp::create(b, l, too_far, constant_int(generator, right.getType(), static_cast<int64_t>(width) - 1),
+						right);
+				}
+				return LLVM::AShrOp::create(b, l, left, right);
+			}
+			mlir::Value shifted = TokenType::OPERATOR_LEFT_SHIFT == op ? static_cast<mlir::Value>(LLVM::ShlOp::create(b, l, left, right))
+				: static_cast<mlir::Value>(LLVM::LShrOp::create(b, l, left, right));
+			return too_far ? static_cast<mlir::Value>(LLVM::SelectOp::create(b, l, too_far, constant_int(generator, left.getType(), 0),
+				shifted)) : shifted;
 		}
 		unsupported(generator, where, "this operator can't be generated yet");
 		return left;
+	}
+
+	/*
+	 * A shift operator's amount, as wide as what's shifted. An amount wider than that is first held to the width, so one
+	 * too large for the narrower type still shifts everything out rather than wrapping: a u8 shifted by 256 is 0, not
+	 * shifted by 0. rotate_left and rotate_right take theirs from shift_amount, which wraps, as a rotation does.
+	 */
+	static mlir::Value shift_count(Generator& generator, mlir::Value amount, mlir::Type target) {
+		const unsigned from = amount.getType().getIntOrFloatBitWidth();
+		const unsigned to = target.getIntOrFloatBitWidth();
+		if (from > to) {
+			mlir::Value width = constant_int(generator, amount.getType(), static_cast<int64_t>(to));
+			mlir::Value over = LLVM::ICmpOp::create(generator.builder, generator.loc, LLVM::ICmpPredicate::ugt, amount, width);
+			amount = LLVM::SelectOp::create(generator.builder, generator.loc, over, width, amount);
+		}
+		return shift_amount(generator, amount, target);
 	}
 
 	// A shift's amount, as wide as what's shifted.
@@ -8833,7 +8940,7 @@ namespace hemera {
 			}
 			else {
 				mlir::Type lane_type = llvm::cast<mlir::VectorType>(left.getType()).getElementType();
-				amount = splat(generator, shift_amount(generator, emit_as(generator, right_node, amount_type), lane_type), left.getType());
+				amount = splat(generator, shift_count(generator, emit_as(generator, right_node, amount_type), lane_type), left.getType());
 			}
 			return value(arithmetic(generator, op, left, amount, lane, node), type);
 		}
@@ -9248,7 +9355,7 @@ namespace hemera {
 		if (is_shift(op)) {
 			mlir::Value left = emit_as(generator, left_node, result_type);
 			mlir::Value amount = emit_as(generator, right_node, type_at(generator, right_node, BUILTIN_usize));
-			return value(arithmetic(generator, op, left, shift_amount(generator, amount, left.getType()), result_type, node),
+			return value(arithmetic(generator, op, left, shift_count(generator, amount, left.getType()), result_type, node),
 				result_type);
 		}
 		// Pointer arithmetic: a raw pointer and a count of bytes
@@ -10448,7 +10555,7 @@ namespace hemera {
 			mlir::Value v;
 			mlir::Value current = value_of(generator, target);
 			if (is_shift(op)) {
-				v = arithmetic(generator, op, current, shift_amount(generator, value_of(generator, given), current.getType()),
+				v = arithmetic(generator, op, current, shift_count(generator, value_of(generator, given), current.getType()),
 					target.type, node);
 			}
 			else {

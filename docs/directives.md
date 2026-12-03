@@ -53,6 +53,22 @@ saying what went wrong:
 Running out of stack, on a target that doesn't grow its stacks, traps instead (see
 [calling_convention.md](calling_convention.md#prologue-stack-check)).
 
+A hardware fault, like reading memory that isn't there or a trap, doesn't go through the handler, as nothing can
+continue past one, but on x86-64 Windows and Linux the runtime reports it the same way before the process ends (base's
+`runtime/faults.hsc`): what it was, then the stack from the faulting instruction outward. The process still ends as the
+fault would have ended it, with the same exit code or signal, so a debugger or crash reporter sees it unchanged:
+
+```
+fault: access violation reading address 0x0
+    0x1a2b  app.parse+0x4b
+    0x1c05  app.main+0x35
+    (hemera --symbolize=app.exe 0x1a2b 0x1c05 for files and lines)
+```
+
+On Windows only faults in the program's own image are reported, since a DLL may handle its own; on Linux the handler
+runs on an alternate signal stack each thread is given, so it has room after the stack runs out. Only the first fault
+is reported.
+
 Array indexes aren't checked at run time, since they must be proven in bounds at compile time
 (see [types.md](types.md#bounds-checking)). Integer overflow isn't a check either: it wraps (two's complement).
 

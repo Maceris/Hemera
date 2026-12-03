@@ -69,6 +69,12 @@ Normal right-shifts (`>>`) for signed integers will fill displaced bits with the
 In order to have signed integers always fill the displaced bits with 0 when shifting right, the
 `>>>` operator must be used.
 
+A shift by the operand's bit width or more shifts every bit out: `<<`, `>>>` and `>>` of an unsigned integer give 0,
+and `>>` of a signed integer gives 0 or -1, its sign in every bit, as a shift by one less than the width does. With a
+`u64` `x`, `x << 64` is 0, and so is a `u8` shifted by 256; the amount isn't taken modulo the width, as the CPU's own
+shift instructions take it. An amount that's a constant below the width costs nothing; any other is compared with
+the width first. On arrays and vectors, each lane is shifted this way.
+
 For two integers `x` and `y`, the integer quotient `q = x/y` (truncated towards zero) and modulus 
 `m = x%y` satisfies the following relationship
 
@@ -82,10 +88,27 @@ For two integers `x` and `y`, the integer quotient `q = x/y` and remainder `r = 
 r = x - y * floor(x / y)
 ```
 
-The exception is when `x` is the largest non-negative value, and the quotient `q = x/-1` is equal to `x` due to 
-two's complement integer overflow.
+The exception is when `x` is the signed type's minimum, like -2147483648 for an `i32`: `x / -1` would be one past the
+largest value, so it wraps to `x` itself, as `+`, `-` and `*` wrap (see [Integer overflow](#integer-overflow)), and
+`x % -1` and `x %% -1` are 0.
 
-The divisor for division, modulus, and remainder must not be zero if constant. If zero at runtime, there will be a runtime panic.
+The divisor for division, modulus, and remainder must not be zero if constant (an error). If it's zero at run time, the
+program ends through `context.assertion_handler`, as a failed `assert` does, with the message `integer division by
+zero` and where the division is; the hosted programs' handler writes the stack that led there too:
+
+```
+assertion failed: integer division by zero
+    at main.hsc:24:22, in main
+    ...
+```
+
+The check is a comparison and a branch. It's left out where the divisor is a constant other than 0 and -1, and where
+the bounds checks (see [Bounds Checking](types.md#bounds-checking)) prove it's at least 1, from what they know of
+integers, like after `if d > 0`, after `if d != 0` for an unsigned `d`, or in `for i in 1..<n`. The handling of -1 is
+left out too when they also prove the divisor is at most what its type holds. For a type narrower than 64 bits, being
+at least 1 isn't enough on its own, since a larger value converted to it could become 0. LLVM's optimizer leaves out
+more checks where it can see the divisor isn't 0. A function with `#no_context` has no handler to call, so there it
+traps. On arrays and vectors, a 0 in any lane ends the program.
 
 ## Assignment operators
 
@@ -487,7 +510,7 @@ bit width of the unsigned integer's type. This means that the high bit are disca
 and integer values will wrap around.
 
 For signed integers, the operators `+`, `-`, `*`, `/`, and `<<` are computed as determined by the
-two`s compliment binary representation of the integer value. Overflow will not cause a runtime panic.
+two's complement binary representation of the integer value. Overflow will not cause a runtime panic.
 For example, `x < x + 1` cannot be assumed to always be true.
 
 Whether `+`, `-` or `*` would overflow is told by `intrinsics.add_overflows(a, b)`, `subtract_overflows` and

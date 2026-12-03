@@ -48,18 +48,6 @@ free_aligned :: fn[T](pointer : ptr[T], alignment : usize, allocator := context.
 }
 
 /**
- * Give back everything an allocator gave out, at once. Not written yet: calling it stops the program, through
- * todo and context.assertion_handler.
- *
- * @tparam T Unused so far.
- * @param allocator The allocator whose memory would all be given back; the context's by default.
- * @param loc Where it was called, which the assertion handler reports; the caller's own by default.
- */
-free_all :: fn[T](allocator := context.allocator, loc := #caller_location) {
-    todo("free_all")
-}
-
-/**
  * Give back an array from new_array, to the allocator it came from.
  *
  * A #secret T's elements are zeroed first. An empty array is left alone, since new_array allocates nothing for

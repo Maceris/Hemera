@@ -7797,7 +7797,8 @@ namespace hemera {
 			 * through pointers; what isn't proven so is proven again once every body is checked, knowing which calls
 			 * write nothing, and only then reported (check_pending_bounds)
 			 */
-			const bool proven = check_bounds(*checked, body, type, checker.walk.file_path, nullptr, false);
+			const bool proven = check_bounds(*checked, body, type, checker.walk.file_path, nullptr, false,
+				&checked->nonzero_divisors);
 			{
 				ProgramInfo* program = checker.walk.executor.program_info;
 				std::scoped_lock<std::mutex> lock(program->stack_checks_mutex);

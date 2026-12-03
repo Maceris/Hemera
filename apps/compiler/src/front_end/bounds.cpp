@@ -461,6 +461,12 @@ namespace hemera {
 			 * parameter doesn't change, which a return's compared with; none for another kind
 			 */
 			std::vector<std::optional<Term>> entries = {};
+			/*
+			 * Where to record what's proven of each integer division's divisor (note_divisor), by its operator's node:
+			 * 0 for not proven nonzero, 1 for at least 1, 2 for at least 1 and at most what its type holds; null for
+			 * nothing recorded
+			 */
+			std::unordered_map<const ast::Node*, int>* divisors = nullptr;
 		};
 
 		ResultBound result_of(Summaries& summaries, const Declaration* declaration);
@@ -964,6 +970,7 @@ namespace hemera {
 		void walk_statement(Analysis& analysis, Facts& facts, ast::Node* statement);
 		void walk_block(Analysis& analysis, Facts& facts, ast::Node* block);
 		std::pair<Facts, Facts> condition(Analysis& analysis, const Facts& facts, ast::Node* node);
+		void note_divisor(Analysis& analysis, const Facts& facts, const ast::Node* where, const Value& divisor, TypeInfo const* type);
 		void call_result(Analysis& analysis, const Facts& facts, const CheckedNode* found, const ast::Node* paren,
 			const std::vector<ast::Node*>& arguments, bool writes_nothing, Value& result);
 
@@ -1690,6 +1697,10 @@ namespace hemera {
 				}
 				Value left = evaluate(analysis, facts, node->children[0]);
 				Value right = evaluate(analysis, facts, node->children[1]);
+				if (TokenType::OPERATOR_DIVIDE == op || TokenType::OPERATOR_MODULUS == op || TokenType::OPERATOR_REMAINDER == op) {
+					const CheckedNode* result = found_at(analysis, node);
+					note_divisor(analysis, facts, node, right, result != nullptr ? result->type : nullptr);
+				}
 				const CheckedNode* operand = found_at(analysis, node->children[0]);
 				Value result = combine(analysis, facts, op, left, right, operand != nullptr && is_unsigned(operand->type));
 				// Two terms added, like at + i: also the term that's exactly that sum
@@ -1826,6 +1837,33 @@ namespace hemera {
 				}
 			}
 			return value.at_most;
+		}
+
+		/*
+		 * An integer division's divisor, as its operator at where divides by it, converted to type: recorded (Analysis::divisors)
+		 * as proven at least 1, so it can't be 0, and also at most what type holds, so it can't be -1 either. Of a type
+		 * narrower than 64 bits, one bigger than the type holds could become 0 as it's converted, so being at least 1
+		 * isn't enough. Each time where is reached what's proven may be less, and the least is kept. While working out
+		 * what holds around a loop, nothing's recorded, as what's known there isn't settled yet.
+		 */
+		void note_divisor(Analysis& analysis, const Facts& facts, const ast::Node* where, const Value& divisor, TypeInfo const* type) {
+			if (analysis.divisors == nullptr || analysis.quiet > 0) {
+				return;
+			}
+			int level = 0;
+			TypeInfo const* integer = base(type);
+			if (integer != nullptr && TypeInfoVariant::INTEGER == integer->variant && divisor.known
+				&& proves(analysis, facts, ZERO, divisor.term, divisor.offset - 1)) {
+				const uint64_t bits = 8 * integer->size;
+				const int64_t largest = bits >= 64 ? std::numeric_limits<int64_t>::max()
+					: is_unsigned(integer) ? (int64_t{ 1 } << bits) - 1 : (int64_t{ 1 } << (bits - 1)) - 1;
+				const std::optional<int64_t> most = most_of(analysis, facts, divisor);
+				level = most.has_value() && *most <= largest ? 2 : bits >= 64 ? 1 : 0;
+			}
+			auto [entry, added] = analysis.divisors->emplace(where, level);
+			if (!added) {
+				entry->second = std::min(entry->second, level);
+			}
 		}
 
 		/*
@@ -2365,6 +2403,13 @@ namespace hemera {
 			}
 			const Value value = evaluate(analysis, facts, right);
 			const TokenType op = node->value.type;
+			// x /= d and the like divide by d converted to x's type
+			if ((TokenType::OPERATOR_ASSIGN_DIV == op || TokenType::OPERATOR_ASSIGN_MOD == op || TokenType::OPERATOR_ASSIGN_REMAINDER == op)
+				&& targets.size() == 1) {
+				const CheckedNode* head = head_of(analysis, targets[0]);
+				const CheckedNode* target = head != nullptr && targets[0]->children.empty() ? head : found_at(analysis, targets[0]);
+				note_divisor(analysis, facts, node, value, target != nullptr ? target->type : nullptr);
+			}
 			for (ast::Node* target : targets) {
 				if (is_wildcard(target)) {
 					continue;
@@ -2933,15 +2978,25 @@ namespace hemera {
 	}
 
 	bool check_bounds(const CheckedBody& checked, ast::Node* body, TypeInfoFunction const* type, const std::string& file_path,
-		const std::unordered_set<const Declaration*>* writes_nothing, bool reporting) {
+		const std::unordered_set<const Declaration*>* writes_nothing, bool reporting,
+		std::unordered_map<const ast::Node*, bool>* nonzero_divisors) {
 
 		Analysis analysis{ checked, type, file_path, { TermInfo{} }, {}, {}, {}, 0, {}, 0, {}, {} };
 		analysis.writes_nothing = writes_nothing;
 		analysis.silent = !reporting;
+		std::unordered_map<const ast::Node*, int> divisors;
+		analysis.divisors = nonzero_divisors != nullptr ? &divisors : nullptr;
 		find_address_taken(analysis, body);
 		find_deferred_writes(analysis, body, false);
 		Facts facts;
 		walk_block(analysis, facts, body);
+		if (nonzero_divisors != nullptr) {
+			for (const auto& [where, level] : divisors) {
+				if (level > 0) {
+					(*nonzero_divisors)[where] = level == 2;
+				}
+			}
+		}
 		return analysis.errors == 0;
 	}
 

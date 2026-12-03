@@ -399,6 +399,8 @@ import intrinsics from "base:intrinsics"
         tid : u32,
         /** The lowest address of its own stack, THREAD_STACK_SIZE bytes from map_pages. */
         stack_memory : rawptr,
+        /** Its alternate signal stack, SIGNAL_STACK_SIZE bytes from map_pages, which faults are reported on; null without one. */
+        signal_stack : rawptr,
         /** Linking C, the thread's pthread_t, which pthread_join takes; unused otherwise. */
         pthread : u64,
     }
@@ -510,6 +512,7 @@ import intrinsics from "base:intrinsics"
         intrinsics.set_carrier(&thread.carrier)
         register_carrier(&thread.carrier)
         thread.carrier.native_stack_limit = cast[rawptr](cast[usize](thread.stack_memory) + NATIVE_STACK_RESERVE)
+        use_signal_stack(thread.signal_stack)
         thread.carrier.stack_limit = thread.carrier.native_stack_limit
         thread.carrier.segment_allocator = thread.starting_context.allocator
         data : any
@@ -547,6 +550,10 @@ import intrinsics from "base:intrinsics"
             return false
         }
         thread.stack_memory = stack
+        thread.signal_stack = null
+        if SIGNAL_STACK_SIZE > 0 {
+            thread.signal_stack = map_pages(SIGNAL_STACK_SIZE)
+        }
         if intrinsics.uses_c_library() {
             attributes : PthreadAttributes
             pthread_attr_init(cast[rawptr](&attributes))
@@ -559,7 +566,7 @@ import intrinsics from "base:intrinsics"
             )
             pthread_attr_destroy(cast[rawptr](&attributes))
             if created != 0 {
-                unmap_pages(stack, THREAD_STACK_SIZE)
+                free_thread_stacks(thread)
                 return false
             }
             return true
@@ -574,7 +581,7 @@ import intrinsics from "base:intrinsics"
             cast[rawptr](thread)
         )
         if result <= 0 {
-            unmap_pages(stack, THREAD_STACK_SIZE)
+            free_thread_stacks(thread)
             return false
         }
         return true
@@ -592,7 +599,7 @@ import intrinsics from "base:intrinsics"
     os_thread_join :: fn(thread : ptr[mut Thread]) {
         if intrinsics.uses_c_library() {
             pthread_join(thread.pthread, null)
-            unmap_pages(thread.stack_memory, THREAD_STACK_SIZE)
+            free_thread_stacks(thread)
             return void
         }
         loop {
@@ -602,7 +609,20 @@ import intrinsics from "base:intrinsics"
             }
             linux_syscall(SYS_FUTEX, cast[u64](cast[rawptr](&thread.tid)), FUTEX_WAIT, cast[u64](tid))
         }
+        free_thread_stacks(thread)
+    }
+
+    /**
+     * Unmap a thread's own stack and its alternate signal stack, once it has ended or never started.
+     *
+     * @param thread The thread, whose stack_memory os_thread_start mapped; its signal_stack may be null.
+     */
+    free_thread_stacks #no_context :: fn(thread : ptr[mut Thread]) {
         unmap_pages(thread.stack_memory, THREAD_STACK_SIZE)
+        if thread.signal_stack != null {
+            unmap_pages(thread.signal_stack, SIGNAL_STACK_SIZE)
+            thread.signal_stack = null
+        }
     }
 
     /**

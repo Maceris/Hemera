@@ -124,6 +124,17 @@ TESTS = [
     # A struct literal past a selection DAG node's operands, stored a part at a time; built unoptimized too
     ("large_literals", [], 42),
     ("large_literals_unoptimized", ["-O0"], 42),
+    # Division by the minimum's -1 and shifts past the width, defined; built unoptimized too
+    ("integer_edges", [], 42),
+    ("integer_edges_unoptimized", ["-O0"], 42),
+    # A division by 0 at run time, through the assertion handler
+    ("division_by_zero", [], 134),
+    # Divisions whose divisors are proven at least 1, without the check for 0
+    ("proven_divisors", [], 42),
+    # Hardware faults reported by the runtime's handler, ending by their signals (SIGSEGV, then SIGILL), which timeout
+    # passes on and ssh reports as 255
+    ("fault_read", ["--debug"], 255),
+    ("fault_trap", [], 255),
     # Instances of a generic whose parameter is an optional of a generic alias, each with its own
     ("generic_alias_arguments", ["--test"], 0),
     # #test(CASES), each case a test of its own
@@ -140,6 +151,8 @@ TESTS = [
 # How a test is run, in its folder on the Linux machine, where it isn't just the program: its
 # environment and arguments (see each scenario)
 RUN_WITH = {
+    "fault_read": ("", "read"),
+    "fault_trap": ("", "trap"),
     "files": ("HEMERA_FILES_TEST='h\u00e9llo'", "alpha 'two words' ''"),
 }
 
@@ -158,6 +171,9 @@ SCENARIO_OF = {
     "float_casts_unoptimized": "float_casts",
     "checked_arithmetic_unoptimized": "checked_arithmetic",
     "large_literals_unoptimized": "large_literals",
+    "integer_edges_unoptimized": "integer_edges",
+    "fault_read": "fault_report",
+    "fault_trap": "fault_report",
 }
 
 # What hemera --symbolize says about assertion_debug's first frame: assert inlined into check, into main
@@ -170,6 +186,17 @@ SYMBOLIZED = [
 
 # What a failed assertion's report starts with, on standard error
 ASSERTION_REPORT = "assertion failed: count must be positive\n    at "
+
+# What other tests write first on standard error, a failed check or a fault the runtime reported (base's
+# runtime/faults.hsc), and something it has to say further on, like the frame it names with debug info
+REPORTS = {
+    "division_by_zero": ("assertion failed: integer division by zero\n    at ", "division_by_zero.hsc:12:"),
+    "fault_read": ("fault: access to unmapped memory at address 0x0\n    0x", "  fault_report.main+0x"),
+    "fault_trap": ("fault: illegal instruction\n    0x", ""),
+}
+
+# Tests of what only x86-64 does so far, left out through QEMU: reporting faults
+NATIVE_ONLY = {"fault_read", "fault_trap"}
 
 
 # The architectures run through user-mode QEMU: each one's C library folder on the Linux machine, and the variable
@@ -263,7 +290,8 @@ def main() -> int:
     folder = f"hemera-tests-{machine}" if emulated else "hemera-tests"
     architecture, prefix = emulation(machine)
     only = [name for name in os.environ.get("HEMERA_LINUX_TESTS", "").split(",") if name]
-    tests = [test for test in TESTS if (not only or test[0] in only) and not (emulated and test[0] in UNDER_VALGRIND)]
+    tests = [test for test in TESTS if (not only or test[0] in only)
+             and not (emulated and (test[0] in UNDER_VALGRIND or test[0] in NATIVE_ONLY))]
     ssh = ["ssh", "-i", key, "-o", "BatchMode=yes", host]
     if run(ssh + [f"mkdir -p ~/{folder}"]).returncode != 0:
         print(f"can't reach {host}")
@@ -301,6 +329,8 @@ def main() -> int:
                 if expected.exists() and written != expected.read_text(encoding="utf-8"):
                     problems.append(f"wrote {written!r} rather than {stream}")
             if name.startswith("assertion") and not ran.stderr.startswith(ASSERTION_REPORT):
+                problems.append(f"reported {ran.stderr!r}")
+            if name in REPORTS and not (ran.stderr.startswith(REPORTS[name][0]) and REPORTS[name][1] in ran.stderr):
                 problems.append(f"reported {ran.stderr!r}")
             if name == "assertion_debug":
                 offsets = [line.split()[0] for line in ran.stderr.splitlines() if line.startswith("    0x")]

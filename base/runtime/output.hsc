@@ -636,39 +636,68 @@ printing_assertion_handler : AssertionHandler : fn(location : SourceCodeLocation
     addresses : rawptr[32]
     // From the handler's caller: assert, or what called it where assert was inlined
     count :: intrinsics.capture_stack_trace(addresses)
+    program := "<program>"
+    arguments :: process_arguments()
+    if arguments.count > 0 {
+        program = arguments[0]
+    }
+    output_stack_trace(&buffer, addresses, count, false, program)
+    output_flush(&buffer)
+    os_exit_process(ASSERTION_EXIT_CODE)
+}
+
+/**
+ * Write a stack trace, a line per address, then the hemera --symbolize command that turns them into files and lines.
+ *
+ *         0x140a  app.main+0x6a
+ *         0x155d
+ *         (hemera --symbolize=app.exe 0x140a 0x155d for files and lines)
+ *
+ * Each address is written as its offset into the program's image (image_offset), followed, with debug info, by the
+ * Hemera function it's in (function_at). A return address is looked up one byte back, as it may be just past a call
+ * that ends its function; an exact one, like the instruction a fault happened at, is looked up as it is. Nothing is
+ * written when count is 0.
+ *
+ * @param buffer Where the lines go; it isn't flushed.
+ * @param addresses The addresses, innermost first; only the first count are written.
+ * @param count How many of addresses to write, at most addresses.count.
+ * @param first_exact True when the first address is the instruction itself rather than a return address.
+ * @param program The program's file, as it's named on the command line, for the --symbolize line.
+ */
+output_stack_trace #no_context :: fn(
+    buffer : ptr[mut OutputBuffer],
+    addresses : rawptr[],
+    count : usize,
+    first_exact : bool,
+    program : string
+) {
     for address, index in addresses {
         if index >= count {
             break
         }
-        output_text(&buffer, "    ")
-        output_address(&buffer, cast[u64](image_offset(address)))
-        // A return address may be just past a call that ends its function
-        name, offset :: function_at(cast[rawptr](cast[usize](address) - 1))
+        output_text(buffer, "    ")
+        output_address(buffer, cast[u64](image_offset(address)))
+        back : usize = if index == 0 && first_exact { 0 } else { 1 }
+        name, offset :: function_at(cast[rawptr](cast[usize](address) - back))
         if name.count > 0 {
-            output_text(&buffer, "  ")
-            output_text(&buffer, name)
-            output_byte(&buffer, cast[u8]('+'))
-            output_address(&buffer, cast[u64](offset + 1))
+            output_text(buffer, "  ")
+            output_text(buffer, name)
+            output_byte(buffer, cast[u8]('+'))
+            output_address(buffer, cast[u64](offset + back))
         }
-        output_byte(&buffer, cast[u8]('\n'))
+        output_byte(buffer, cast[u8]('\n'))
     }
-    if count > 0 {
-        program := "<program>"
-        arguments :: process_arguments()
-        if arguments.count > 0 {
-            program = arguments[0]
-        }
-        output_text(&buffer, "    (hemera --symbolize=")
-        output_text(&buffer, program)
-        for address, index in addresses {
-            if index >= count {
-                break
-            }
-            output_byte(&buffer, cast[u8](' '))
-            output_address(&buffer, cast[u64](image_offset(address)))
-        }
-        output_text(&buffer, " for files and lines)\n")
+    if count == 0 {
+        return void
     }
-    output_flush(&buffer)
-    os_exit_process(ASSERTION_EXIT_CODE)
+    output_text(buffer, "    (hemera --symbolize=")
+    output_text(buffer, program)
+    for address, index in addresses {
+        if index >= count {
+            break
+        }
+        output_byte(buffer, cast[u8](' '))
+        output_address(buffer, cast[u64](image_offset(address)))
+    }
+    output_text(buffer, " for files and lines)\n")
 }

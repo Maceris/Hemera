@@ -1165,6 +1165,38 @@ TEST(Hosted, ReportsFailedAssertion)
 }
 
 /*
+ * Integer division and shifts at their edges (docs/operators.md): the signed minimum over -1 wraps, and shifts by the
+ * width or more give 0 or the sign, at compile time and at run time, optimized and not.
+ */
+TEST(Hosted, DefinesIntegerEdges)
+{
+	run_hosted("integer_edges", hemera::TargetStackCheck::Off, 42);
+	run_hosted("integer_edges", hemera::TargetStackCheck::Off, 42, "", false, false, false, {}, false, "", "", false, "", true);
+}
+
+// A division by a 0 found at run time fails its check through the assertion handler, where it is, not as the CPU's fault.
+TEST(Hosted, ReportsDivisionByZero)
+{
+	const HostedOutput written = run_hosted("division_by_zero", hemera::TargetStackCheck::Off, 134);
+	EXPECT_TRUE(written.error.starts_with("assertion failed: integer division by zero\n    at ")) << written.error;
+	EXPECT_NE(written.error.find("division_by_zero.hsc:12:"), std::string::npos) << written.error;
+}
+
+/*
+ * A hardware fault is reported by the runtime's handler (base's runtime/faults.hsc), the faulting function named with
+ * debug info, and the process still ends with the fault's own code: an access violation, then an illegal instruction.
+ */
+TEST(Hosted, ReportsFaults)
+{
+	const HostedOutput read = run_hosted("fault_report", hemera::TargetStackCheck::Off, static_cast<int>(0xC0000005u), "read", true);
+	EXPECT_TRUE(read.error.starts_with("fault: access violation reading address 0x0\n    0x")) << read.error;
+	EXPECT_NE(read.error.find("  fault_report.main+0x"), std::string::npos) << read.error;
+	EXPECT_NE(read.error.find("(hemera --symbolize="), std::string::npos) << read.error;
+	const HostedOutput trapped = run_hosted("fault_report", hemera::TargetStackCheck::Off, static_cast<int>(0xC000001Du), "trap");
+	EXPECT_TRUE(trapped.error.starts_with("fault: illegal instruction\n    0x")) << trapped.error;
+}
+
+/*
  * The same with debug info: each frame is named at run time, from the program's table of its
  * functions, and hemera --symbolize turns the offsets into files and lines from its PDB, assert
  * and check inlined into main.
@@ -1899,6 +1931,37 @@ static CompilerRun run_compiler(std::string_view name, std::string_view argument
 	run.output = read_file(output_file);
 	run.error = read_file(error_file);
 	return run;
+}
+
+/*
+ * A division whose divisor the bounds prover proves at least 1 has no check for 0, and one it can't prove keeps it: in
+ * the unoptimized IR, where nothing's folded away, only unproven has the failing path, ending in unreachable. Each
+ * still gives what it should, 42 in all.
+ */
+TEST(Hosted, LeavesOutProvenDivisionChecks)
+{
+	run_hosted("proven_divisors", hemera::TargetStackCheck::Off, 42);
+	const std::filesystem::path output = std::filesystem::path(HEMERA_TEST_OUTPUT_DIR) / "proven_divisors_ir" / "proven_divisors";
+	const CompilerRun run = run_compiler("proven_divisors_ir", std::format("-O0 -S -o \"{}\" \"{}\"", output.string(),
+		std::filesystem::canonical(scenario("proven_divisors")).string()));
+	ASSERT_EQ(run.exit_code, 0) << run.error;
+	const std::string ir = read_file(std::format("{}.ll", output.string()));
+	auto body_of = [&](std::string_view name) {
+		// Its definition's line, not a call's
+		size_t start = ir.find(std::format("@proven_divisors.{}(", name));
+		while (start != std::string::npos && ir.compare(ir.rfind('\n', start) + 1, 7, "define ") != 0) {
+			start = ir.find(std::format("@proven_divisors.{}(", name), start + 1);
+		}
+		const size_t end = start == std::string::npos ? std::string::npos : ir.find("\n}", start);
+		return end == std::string::npos ? std::string() : ir.substr(start, end - start);
+	};
+	for (std::string_view name : { "positive_int", "nonzero_u32", "after_return", "over_range" }) {
+		const std::string body = body_of(name);
+		EXPECT_FALSE(body.empty()) << name;
+		EXPECT_EQ(body.find("unreachable"), std::string::npos) << name << ":\n" << body;
+	}
+	const std::string unproven = body_of("unproven");
+	EXPECT_NE(unproven.find("unreachable"), std::string::npos) << unproven;
 }
 
 // Text's lines, without their line ends.

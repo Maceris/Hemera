@@ -58,6 +58,11 @@ ProcessState :: struct {
     random_lock : u32,
     /** For process_arguments: 0 until someone starts on them, 1 while they're worked out, 2 once they're there. */
     arguments_state : u32,
+    /**
+     * 1 once a thread has started reporting a hardware fault (faults.hsc), so a second fault, in that thread or another,
+     * isn't reported over it; 0 before. Set atomically.
+     */
+    faulting : u32,
     /** The process's arguments, once arguments_state is 2; kept for the rest of the process. */
     arguments : string[],
     /** On SlopOS, the clock page the wall clock is read from (slop_os.hsc), once it's mapped; null before. */
