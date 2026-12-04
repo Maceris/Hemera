@@ -70,6 +70,7 @@ namespace hemera {
 			return ValueKind::UNTYPED_INTEGER == kind || ValueKind::UNTYPED_FLOAT == kind
 				|| ValueKind::UNTYPED_COMPLEX == kind || ValueKind::UNTYPED_QUATERNION == kind
 				|| ValueKind::UNTYPED_STRING == kind || ValueKind::UNTYPED_BOOLEAN == kind
+				|| ValueKind::UNTYPED_CHARACTER == kind
 				|| ValueKind::NULL_VALUE == kind;
 		}
 

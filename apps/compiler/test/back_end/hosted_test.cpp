@@ -2033,6 +2033,12 @@ TEST(Hosted, UsesBuiltinHelpers)
 	run_hosted("builtin_helpers", hemera::TargetStackCheck::Off, 42);
 }
 
+// docs/types.md, Characters: a character constant is a u8 where one is wanted, a char where nothing else decides
+TEST(Hosted, ConvertsCharactersToBytes)
+{
+	run_hosted("character_bytes", hemera::TargetStackCheck::Off, 42);
+}
+
 /*
  * A division whose divisor the bounds prover proves at least 1 has no check for 0, and one it can't prove keeps it: in
  * the unoptimized IR, where nothing's folded away, only unproven has the failing path, ending in unreachable. Each

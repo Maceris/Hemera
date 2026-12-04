@@ -975,6 +975,10 @@ TEST(FrontEnd, ReportsBodyErrors)
 		{ "thread_bound_slow_instance", hemera::ErrorCode::E4036 },
 		{ "secret_in_slow_body", hemera::ErrorCode::E4037 },
 		{ "stack_unrestricted_result_function", hemera::ErrorCode::E4015 },
+		// docs/types.md, Characters: a character is a char or a u8, and a char value isn't a u8
+		{ "character_not_i8", hemera::ErrorCode::E4015 },
+		{ "char_value_not_byte", hemera::ErrorCode::E4015 },
+		{ "character_field_default", hemera::ErrorCode::E4014 },
 		{ "bounds_unchecked", hemera::ErrorCode::E4031 },
 		{ "bounds_past_static", hemera::ErrorCode::E4031 },
 		{ "bounds_wraps", hemera::ErrorCode::E4031 },

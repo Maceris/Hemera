@@ -240,6 +240,7 @@ namespace hemera {
 		}
 		const bool fits = Untyped::STRING == named->untyped ? field != nullptr && TypeInfoVariant::STRING == field->variant
 			: Untyped::FLOAT == named->untyped ? field != nullptr && TypeInfoVariant::FLOAT == field->variant
+			: Untyped::CHARACTER == named->untyped ? field != nullptr && (TypeInfoVariant::CHAR == field->variant || is_byte(field))
 			: can_implicitly_convert_to(named->value_type, field_type);
 		if (!fits) {
 			return type_error(walk, ErrorCode::E4014, node, std::format("{} can't be the default of a {} field",
@@ -1810,7 +1811,18 @@ namespace hemera {
 						return progress;
 					}
 				}
-				if (has_value && StructMember::Default::INTEGER == extra.default_kind) {
+				// A character, a char's or a u8's: its byte (docs/types.md, Implicit Casting)
+				const bool character = has_value && ast::NodeType::LITERAL == default_node->node_type
+					&& TokenType::LITERAL_CHAR == default_node->value.type;
+				if (character) {
+					TypeInfo const* field = get_base_type(field_type);
+					if (field == nullptr || (TypeInfoVariant::CHAR != field->variant && !is_byte(field))) {
+						return type_error(walk, ErrorCode::E4014, default_node, std::format("a character can't be the default of a {} field",
+							to_string(field_type)));
+					}
+					default_value.integer = ast::character_value(default_node);
+				}
+				else if (has_value && StructMember::Default::INTEGER == extra.default_kind) {
 					progress = evaluate_in(walk, default_node, default_value);
 					if (progress != Progress::DONE) {
 						return progress;
@@ -2493,6 +2505,7 @@ namespace hemera {
 				: ValueKind::UNTYPED_BOOLEAN == constant.kind ? Untyped::BOOLEAN
 				: ValueKind::UNTYPED_COMPLEX == constant.kind ? Untyped::COMPLEX
 				: ValueKind::UNTYPED_QUATERNION == constant.kind ? Untyped::QUATERNION
+				: ValueKind::UNTYPED_CHARACTER == constant.kind ? Untyped::CHARACTER
 				: Untyped::NONE;
 			for (Declaration* each : declarations) {
 				each->untyped = untyped;

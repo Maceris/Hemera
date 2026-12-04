@@ -1282,6 +1282,22 @@ namespace hemera::lexer {
 			break;
 		}
 
+		if (result_type == TokenType::LITERAL_CHAR && token_contents) {
+			/*
+			 * A character is one byte, a char's or a u8's (docs/types.md, Characters): one ASCII character, or a
+			 * backslash and one, like \n or \'; not 'ab', 'é' or a \u{...} escape, which a string holds (E2012)
+			 */
+			std::string_view inner(token_contents->data(), token_contents->size());
+			if (inner.size() >= 2 && inner.front() == '\'' && inner.back() == '\'') {
+				inner = inner.substr(1, inner.size() - 2);
+				const bool escape = inner.size() == 2 && inner[0] == '\\' && inner[1] != 'u';
+				const bool one = inner.size() == 1 && inner[0] != '\\' && static_cast<unsigned char>(inner[0]) < 0x80;
+				if (!escape && !one) {
+					report_error(ErrorCode::E2012, file_path, start_line, start_column,
+						"a character is one byte: one ASCII character, or a backslash and one; a string holds more");
+				}
+			}
+		}
 		if (result_type == TokenType::IDENTIFIER && token_contents) {
 			// A name has one spelling: NFKC's, which an ASCII one always is (E2011)
 			const std::string_view name(token_contents->data(), token_contents->size());

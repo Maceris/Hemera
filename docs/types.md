@@ -1016,6 +1016,7 @@ Will implicitly cast:
 * b8, b16, b32, b64 will cast up to booleans of a larger size
 * uintptr and usize will cast to uint
 * Structs will implicitly cast to any structs included inside with the `using` keyword
+* A character literal or constant, like `'a'`, will cast to `u8` (see [Characters](#characters)); a `char` value won't
 
 Will not implicitly cast:
 
@@ -1417,6 +1418,37 @@ The string is each line's text after its `\\`, exactly as written, with the line
 after the last. Escapes aren't worked out in them, so `\\a\n` is the three characters `a`, `\` and `n`.
 
 A string literal, or a constant one, has a string's members and bytes: `"abc".count` is 3 and `"abc"[1]` is `'b'`.
+
+### Characters
+
+A character literal, like `'a'`, is one byte: one ASCII character, or a backslash and one, with a string's escapes
+(`'\n'`, `'\0'`, `'\''`). Anything longer, like `'ab'`, `'é'` (two bytes) or `'\u{E9}'`, is an error (E2012); a string
+holds it.
+
+A character literal, or a constant of one, is a `char` where nothing else decides, and converts to a `u8` where one is
+wanted, so a byte compares with one and takes one without a cast:
+
+```
+SLASH :: '/'
+
+count_slashes :: fn(bytes: u8[]) -> int {
+    count := 0
+    for byte in bytes {
+        if byte == SLASH || byte == '\\' {
+            count += 1
+        }
+    }
+    return count
+}
+
+Header :: struct {
+    mark : u8 = 'H',    // a u8 field's default
+}
+
+letter := 'q'           // a char
+```
+
+It converts to no other integer type, and a `char` value still needs a cast to be a `u8` (`cast[u8](c)`).
 
 ## Structs
 

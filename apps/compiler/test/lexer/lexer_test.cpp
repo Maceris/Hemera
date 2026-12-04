@@ -373,6 +373,28 @@ TEST(LexerTests, UnicodeEscapes)
 	EXPECT_EQ(hemera::ast::string_value(&node), "a\xC3\xA9\xF0\x9F\x98\x80\xE2\x80\xAE\n");
 }
 
+/*
+ * docs/types.md, Characters: a character literal is one byte, one ASCII character or a backslash and one (E2012 where
+ * it starts otherwise), and character_value gives that byte
+ */
+TEST(LexerTests, CharacterLiterals)
+{
+	using Errors = std::vector<std::string>;
+	EXPECT_EQ(text_errors("a :: 'a'\nb :: '\\n'\nc :: '\\''\nd :: '\\\\'\ne :: ' '"), Errors{});
+	EXPECT_EQ(text_errors("a :: 'ab'"), (Errors{ "(1,5) E2012" }));
+	EXPECT_EQ(text_errors("a :: '\xC3\xA9'"), (Errors{ "(1,5) E2012" }));
+	EXPECT_EQ(text_errors("a :: '\\u{41}'"), (Errors{ "(1,5) E2012" }));
+	EXPECT_EQ(text_errors("a :: ''"), (Errors{ "(1,5) E2012" }));
+
+	StringCacheGuard string_cache;
+	for (const auto& [text, byte] : std::vector<std::pair<std::string, uint8_t>>{
+		{ "'a'", 97 }, { "'\\n'", 10 }, { "'\\t'", 9 }, { "'\\r'", 13 }, { "'\\0'", 0 }, { "'\\''", 39 }, { "'\\\\'", 92 } }) {
+		const Token literal(TokenType::LITERAL_CHAR, 0, 1, hemera::intern(text));
+		hemera::ast::Node node(hemera::ast::NodeType::LITERAL, literal);
+		EXPECT_EQ(hemera::ast::character_value(&node), byte) << text;
+	}
+}
+
 // Each token's type and text, end of file left out
 static std::vector<std::pair<TokenType, std::string>> tokens_of(const std::string& text) {
 	auto reporting = hemera::DisableReportingForBlock();

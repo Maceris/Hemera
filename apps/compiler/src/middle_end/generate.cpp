@@ -1128,13 +1128,18 @@ namespace hemera {
 	static bool is_untyped(ValueKind kind) {
 		return ValueKind::UNTYPED_INTEGER == kind || ValueKind::UNTYPED_FLOAT == kind
 			|| ValueKind::UNTYPED_STRING == kind || ValueKind::UNTYPED_BOOLEAN == kind
+			|| ValueKind::UNTYPED_CHARACTER == kind
 			|| ValueKind::UNTYPED_COMPLEX == kind || ValueKind::UNTYPED_QUATERNION == kind
 			|| ValueKind::NULL_VALUE == kind;
 	}
 
-	// The type an untyped value takes where nothing else decides: an int, an f64, a c128, a q256, a string, a bool.
+	/*
+	 * The type an untyped value takes where nothing else decides: an int, an f64, a c128, a q256, a string, a bool,
+	 * a char.
+	 */
 	static TypeInfo* usual(ValueKind kind) {
 		return ValueKind::UNTYPED_FLOAT == kind ? BUILTIN_f64
+			: ValueKind::UNTYPED_CHARACTER == kind ? BUILTIN_char
 			: ValueKind::UNTYPED_COMPLEX == kind ? BUILTIN_c128
 			: ValueKind::UNTYPED_QUATERNION == kind ? BUILTIN_q256
 			: ValueKind::UNTYPED_STRING == kind ? BUILTIN_string
@@ -1169,6 +1174,10 @@ namespace hemera {
 		}
 		if (ValueKind::UNTYPED_BOOLEAN == kind) {
 			return TypeInfoVariant::BOOLEAN == variant;
+		}
+		// A char, or a u8: its one byte
+		if (ValueKind::UNTYPED_CHARACTER == kind) {
+			return TypeInfoVariant::CHAR == variant || is_byte(target);
 		}
 		return ValueKind::NULL_VALUE == kind && (TypeInfoVariant::POINTER == variant || TypeInfoVariant::STRING == variant
 			|| TypeInfoVariant::FUNCTION == variant || TypeInfoVariant::UNION == variant);
@@ -3058,8 +3067,7 @@ namespace hemera {
 			return string_value(generator, ast::string_value(node), type);
 		}
 		if (TokenType::LITERAL_CHAR == token) {
-			const std::string text = literal_text(node->value.value);
-			return constant_int(generator, target, text.empty() ? 0 : static_cast<unsigned char>(text[0]));
+			return constant_int(generator, target, ast::character_value(node));
 		}
 		if (TokenType::KEYWORD_TRUE == token || TokenType::KEYWORD_FALSE == token) {
 			return constant_int(generator, target, TokenType::KEYWORD_TRUE == token ? 1 : 0);
@@ -8042,6 +8050,7 @@ namespace hemera {
 					: ValueKind::UNTYPED_QUATERNION == kind ? BUILTIN_q256
 					: ValueKind::UNTYPED_STRING == kind ? BUILTIN_string
 					: ValueKind::UNTYPED_BOOLEAN == kind ? BUILTIN_bool
+					: ValueKind::UNTYPED_CHARACTER == kind ? BUILTIN_char
 					: ValueKind::TYPE == kind ? BUILTIN_type
 					: expected;
 			}
@@ -12571,7 +12580,8 @@ namespace hemera {
 			TypeInfo* type = constant->value_type;
 			if (type == nullptr) {
 				type = Untyped::INTEGER == constant->untyped ? BUILTIN_int : Untyped::FLOAT == constant->untyped ? BUILTIN_f64
-					: Untyped::STRING == constant->untyped ? BUILTIN_string : Untyped::BOOLEAN == constant->untyped ? BUILTIN_bool : nullptr;
+					: Untyped::STRING == constant->untyped ? BUILTIN_string : Untyped::BOOLEAN == constant->untyped ? BUILTIN_bool
+					: Untyped::CHARACTER == constant->untyped ? BUILTIN_char : nullptr;
 			}
 			return type;
 		}

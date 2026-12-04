@@ -39,6 +39,10 @@ namespace hemera {
 		UNTYPED_STRING,
 		UNTYPED_BOOLEAN,
 		/// <summary>
+		/// A character, like 'a': a char, or a u8 where one is wanted (docs/types.md, Implicit Casting).
+		/// </summary>
+		UNTYPED_CHARACTER,
+		/// <summary>
 		/// A number with an imaginary part, like 1 + 2i, which takes the complex or quaternion type it's used as;
 		/// one with a j or k part only a quaternion.
 		/// </summary>

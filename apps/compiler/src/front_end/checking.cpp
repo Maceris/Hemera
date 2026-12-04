@@ -501,6 +501,9 @@ namespace hemera {
 		if (ValueKind::UNTYPED_BOOLEAN == kind) {
 			return "a boolean";
 		}
+		if (ValueKind::UNTYPED_CHARACTER == kind) {
+			return "a character";
+		}
 		if (ValueKind::NULL_VALUE == kind) {
 			return "null";
 		}
@@ -652,8 +655,8 @@ namespace hemera {
 	/*
 	 * Whether a value can be used as type, converting untyped literals: an integer becomes any
 	 * integer or float; a float any float; a string a string or cstring; true and false any boolean;
-	 * null any pointer, cstring, function or optional. A value fits an optional of its type, and
-	 * anything but null fits an any, a type as a type value.
+	 * a character a char or a u8, its one byte; null any pointer, cstring, function or optional. A value
+	 * fits an optional of its type, and anything but null fits an any, a type as a type value.
 	 */
 	static bool fits(const Value& value, TypeInfo* type) {
 		if (type == nullptr || base_of(type) == nullptr || ValueKind::POISONED == value.kind) {
@@ -668,7 +671,7 @@ namespace hemera {
 			return ValueKind::VALUE == kind || ValueKind::UNTYPED_INTEGER == kind
 				|| ValueKind::UNTYPED_FLOAT == kind || ValueKind::UNTYPED_STRING == kind
 				|| ValueKind::UNTYPED_COMPLEX == kind || ValueKind::UNTYPED_QUATERNION == kind
-				|| ValueKind::UNTYPED_BOOLEAN == kind || ValueKind::TYPE == kind;
+				|| ValueKind::UNTYPED_BOOLEAN == kind || ValueKind::UNTYPED_CHARACTER == kind || ValueKind::TYPE == kind;
 		}
 		if (ValueKind::VALUE == kind) {
 			return assignable(value.type, type) && !elements_read_only(value, type);
@@ -691,6 +694,9 @@ namespace hemera {
 		}
 		if (ValueKind::UNTYPED_BOOLEAN == kind) {
 			return is_boolean(type);
+		}
+		if (ValueKind::UNTYPED_CHARACTER == kind) {
+			return is_variant(type, TypeInfoVariant::CHAR) || is_byte(type);
 		}
 		// null is a rawptr's, or an optional's None: ptr[T], cstring and functions are never null
 		if (ValueKind::NULL_VALUE == kind) {
@@ -718,7 +724,7 @@ namespace hemera {
 			return true;
 		}
 		for (ValueKind kind : { ValueKind::UNTYPED_INTEGER, ValueKind::UNTYPED_FLOAT, ValueKind::UNTYPED_STRING, ValueKind::UNTYPED_BOOLEAN,
-			ValueKind::NULL_VALUE, ValueKind::UNTYPED_COMPLEX, ValueKind::UNTYPED_QUATERNION }) {
+			ValueKind::UNTYPED_CHARACTER, ValueKind::NULL_VALUE, ValueKind::UNTYPED_COMPLEX, ValueKind::UNTYPED_QUATERNION }) {
 			Value literal;
 			literal.kind = kind;
 			literal.integer_known = true;
@@ -752,6 +758,9 @@ namespace hemera {
 		}
 		if (ValueKind::UNTYPED_BOOLEAN == kind) {
 			return BUILTIN_bool;
+		}
+		if (ValueKind::UNTYPED_CHARACTER == kind) {
+			return BUILTIN_char;
 		}
 		if (ValueKind::TYPE == kind) {
 			return BUILTIN_type;
@@ -879,6 +888,7 @@ namespace hemera {
 			: Untyped::BOOLEAN == untyped ? ValueKind::UNTYPED_BOOLEAN
 			: Untyped::COMPLEX == untyped ? ValueKind::UNTYPED_COMPLEX
 			: Untyped::QUATERNION == untyped ? ValueKind::UNTYPED_QUATERNION
+			: Untyped::CHARACTER == untyped ? ValueKind::UNTYPED_CHARACTER
 			: ValueKind::POISONED;
 		(void)checker;
 		return value;
@@ -3561,6 +3571,7 @@ namespace hemera {
 		const ValueKind kind = value.kind;
 		return ValueKind::UNTYPED_INTEGER == kind || ValueKind::UNTYPED_FLOAT == kind
 			|| ValueKind::UNTYPED_STRING == kind || ValueKind::UNTYPED_BOOLEAN == kind
+			|| ValueKind::UNTYPED_CHARACTER == kind
 			|| ValueKind::UNTYPED_COMPLEX == kind || ValueKind::UNTYPED_QUATERNION == kind
 			|| ValueKind::NULL_VALUE == kind;
 	}
@@ -4675,9 +4686,10 @@ namespace hemera {
 		}
 		/*
 		 * An untyped constant becomes what it's cast to, except an address: only an integer is one, so 1.5 or "text"
-		 * cast to a pointer is checked as its own type
+		 * cast to a pointer is checked as its own type. A character is cast as a char, as it's only a char or a u8.
 		 */
-		else if ((!is_untyped(value) || is_address(target)) && !castable(source, target)) {
+		else if ((!is_untyped(value) || is_address(target) || ValueKind::UNTYPED_CHARACTER == value.kind)
+			&& !castable(source, target)) {
 			TypeInfoArchetype const* archetype = archetype_of(source) != nullptr ? archetype_of(source) : archetype_of(target);
 			if (archetype != nullptr) {
 				not_promised(checker, node, archetype, "a cast", CAPABILITY_ARITHMETIC);
@@ -5094,7 +5106,7 @@ namespace hemera {
 			result.kind = ValueKind::UNTYPED_STRING;
 		}
 		else if (TokenType::LITERAL_CHAR == token) {
-			result = typed(BUILTIN_char);
+			result.kind = ValueKind::UNTYPED_CHARACTER;
 		}
 		else if (TokenType::KEYWORD_TRUE == token || TokenType::KEYWORD_FALSE == token) {
 			result.kind = ValueKind::UNTYPED_BOOLEAN;

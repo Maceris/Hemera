@@ -1007,6 +1007,12 @@ namespace hemera {
 		return std::find(types.begin(), types.end(), type) != types.end();
 	}
 
+	bool is_byte(TypeInfo const* type) {
+		TypeInfo const* found = type != nullptr ? get_base_type(type) : nullptr;
+		return found != nullptr && TypeInfoVariant::INTEGER == found->variant && found->size == 1
+			&& !static_cast<TypeInfoInteger const*>(found)->is_signed;
+	}
+
 	bool can_implicitly_convert_to(TypeInfo const* from, TypeInfo const* to) {
 		if (from == nullptr || to == nullptr) {
 			return false;

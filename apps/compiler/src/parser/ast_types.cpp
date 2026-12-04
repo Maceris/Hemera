@@ -109,6 +109,21 @@ namespace hemera::ast {
 		}
 	}
 
+	uint8_t character_value(const Node* literal) {
+		std::string_view text = literal->value.value != nullptr ? std::string_view(*literal->value.value) : std::string_view();
+		if (text.size() >= 2 && text.front() == '\'') {
+			text = text.substr(1, text.size() - 2);
+		}
+		if (text.empty()) {
+			return 0;
+		}
+		if (text[0] != '\\' || text.size() < 2) {
+			return static_cast<uint8_t>(text[0]);
+		}
+		const char escaped = text[1];
+		return static_cast<uint8_t>(escaped == 'n' ? '\n' : escaped == 't' ? '\t' : escaped == 'r' ? '\r' : escaped == '0' ? '\0' : escaped);
+	}
+
 	/*
 	 * A quoted string's text, with its escapes, or a multiline string's lines (docs/types.md, Strings):
 	 * each line's text after its \\, as it is, joined by newlines, with no newline after the last.

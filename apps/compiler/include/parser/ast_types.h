@@ -127,6 +127,13 @@ namespace hemera::ast {
 	std::string string_value(const Node* literal);
 
 	/// <summary>
+	/// The byte a character literal stands for, like 97 for 'a': its first byte, or what its escape gives (a
+	/// backslash and n, t, r or 0 give a newline, tab, carriage return or zero; and any other character, that
+	/// character). 0 for an empty literal.
+	/// </summary>
+	uint8_t character_value(const Node* literal);
+
+	/// <summary>
 	/// The tree under node, one node to a line, for debugging and tests.
 	/// </summary>
 	std::string dump(const Node* node);

@@ -632,6 +632,12 @@ namespace hemera {
 	bool can_implicitly_convert_to(TypeInfo const* from, TypeInfo const* to);
 
 	/// <summary>
+	/// Whether type is u8, through aliases: what a character constant converts to besides char (docs/types.md,
+	/// Implicit Casting). False for null.
+	/// </summary>
+	bool is_byte(TypeInfo const* type);
+
+	/// <summary>
 	/// If the provided type is an alias, look up the true base type, ignoring anything to do with
 	/// distinct aliases.
 	/// </summary>

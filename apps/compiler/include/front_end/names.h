@@ -161,6 +161,7 @@ namespace hemera {
 		BOOLEAN,
 		COMPLEX,
 		QUATERNION,
+		CHARACTER,
 	};
 
 	struct Declaration {
