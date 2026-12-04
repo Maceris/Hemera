@@ -457,6 +457,9 @@ about an element's fields is forgotten when its index changes, as well as when t
 * the count of a fixed array through a pointer, like `p.count` with `p` a `ptr[u8[8]]`, which is the constant 8
 * an `if` expression's integer value, what each branch gives, so `n :: if want < text.count { want } else { text.count }`
   is at most `text.count`, and `text[0..<n]` is in bounds
+* base's `min`, `max` and `clamp` of integers, as the `if` each stands for, so `buffer[min(n, buffer.count - 1)]` is in
+  bounds and `min(x, LIMIT)` keeps a field `#at_most(LIMIT)`; a package's own function of one of those names isn't
+  known to do what base's does
 * a store into one field of what a local reaches, like `named.name[i] = byte`, keeps what's known of its other fields,
   like `named.count`, when their bytes are apart (not a `#union`'s), at whatever index it's proven within; and a store
   into a local's own field or fixed array, through no pointer, with its address never taken, keeps what's known of

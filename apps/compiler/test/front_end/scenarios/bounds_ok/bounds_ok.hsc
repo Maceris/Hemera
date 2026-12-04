@@ -451,3 +451,24 @@ Pair :: struct {
     keys : u8[..],
     values : u8[..],
 }
+
+// base's min, max and clamp keep what the ifs they stand for prove: an index, a slice's end and a bounded field
+CHOSEN_LIMIT :: 16
+
+Chosen :: struct {
+    size #at_most(CHOSEN_LIMIT) : usize,
+}
+
+chosen :: fn(buffer: u8[8], values: int[], n: usize, i: int, chosen: ptr[mut Chosen]) -> int {
+    total := cast[int](buffer[min(n, buffer.count - 1)])
+    total += cast[int](buffer[0..<min(n, buffer.count)].count)
+    chosen.size = min(n, CHOSEN_LIMIT)
+    if values.count == 0 {
+        return total
+    }
+    total += values[clamp(i, 0, cast[int](values.count) - 1)]
+    if n < values.count {
+        total += values[max(n, 1) - 1]
+    }
+    return total
+}

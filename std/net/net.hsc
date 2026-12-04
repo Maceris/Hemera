@@ -875,7 +875,7 @@ package net
         match os.message_of[datagrams.Response](&incoming)^ {
             case Datagram(arrived) => {
                 bytes :: os.items(&incoming, arrived.bytes)
-                count :: if bytes.count < into.count { bytes.count } else { into.count }
+                count :: min(bytes.count, into.count)
                 for i in 0..<count {
                     if i < bytes.count {
                         into[i] = bytes[i]

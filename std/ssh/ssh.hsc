@@ -430,7 +430,7 @@ push_out :: fn(conn : ptr[mut Connection], byte : u8) {
  */
 received :: fn(conn : ptr[mut Connection], bytes : u8[]) -> usize {
     room :: conn.incoming.count - conn.incoming_count
-    count :: if bytes.count < room { bytes.count } else { room }
+    count :: min(bytes.count, room)
     for i in cast[usize](0)..<count {
         if conn.incoming_count < conn.incoming.count {
             conn.incoming[conn.incoming_count] = bytes[i]

@@ -1000,6 +1000,8 @@ TEST(FrontEnd, ReportsBodyErrors)
 		{ "bounds_if_value_past", hemera::ErrorCode::E4031 },
 		// A call to what calls a function that writes through its pointer forgets what's known through it
 		{ "bounds_call_writes", hemera::ErrorCode::E4031 },
+		// Only base's min, max and clamp are known to pick one of their values; a package's own min isn't
+		{ "bounds_own_min", hemera::ErrorCode::E4031 },
 		// docs/types.md, Bounded Fields: what's stored past a field's #at_most, its address, and the directive misused
 		{ "bounds_at_most_store", hemera::ErrorCode::E4048 },
 		{ "bounds_at_most_grows", hemera::ErrorCode::E4048 },

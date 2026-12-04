@@ -1160,6 +1160,68 @@ namespace hemera {
 				&& std::string_view(*called->package_path).ends_with("runtime");
 		}
 
+		void compare(Analysis& analysis, Facts& facts, TokenType op, const Value& left, const Value& right);
+
+		/*
+		 * Whether a call is base's own min or max of two values, or clamp of three, given in order: not a package's own
+		 * function of the same name, which may do anything.
+		 */
+		bool is_builtin_choice(const Declaration* called, const std::vector<ast::Node*>& arguments, const std::vector<Value>& values) {
+			if (called == nullptr || called->package_path != builtin_package()) {
+				return false;
+			}
+			for (const ast::Node* argument : arguments) {
+				if (ast::NodeType::BINARY_OPERATOR == argument->node_type && is_assign(argument)) {
+					return false;
+				}
+			}
+			return ((is_text(called->name, "min") || is_text(called->name, "max")) && values.size() == 2)
+				|| (is_text(called->name, "clamp") && values.size() == 3);
+		}
+
+		/*
+		 * min(a, b), max(a, b) and clamp(value, low, high), as the ifs in their bodies (base/builtin/numbers.hsc): a term of
+		 * their own, which each case says is the value it picks, knowing the comparison that picked it, joined after. So
+		 * min(n, buffer.count) is at most buffer.count, as if n < buffer.count { n } else { buffer.count } is. Each call is
+		 * a value of its own, what was known of an earlier one forgotten.
+		 */
+		Value choose(Analysis& analysis, Facts& facts, const Declaration* called, const ast::Node* call, TypeInfo const* type,
+			const std::vector<Value>& values) {
+
+			const Term result = bounded_by_type(analysis,
+				term_for(analysis, TermKind::LOCAL, call, std::string(std::string_view(*called->name)), is_unsigned(type)), type);
+			forget_local(analysis, facts, call);
+			// op holds of left and right: the result is picked
+			auto picked = [&](const Facts& before, TokenType op, const Value& left, const Value& right, const Value& value) {
+				Facts after = before;
+				compare(analysis, after, op, left, right);
+				add_value_equal(analysis, after, result, value);
+				return after;
+			};
+			if (is_text(called->name, "min")) {
+				// if b < a { b } else { a }
+				facts = join(analysis, picked(facts, TokenType::SYM_LT, values[1], values[0], values[1]),
+					picked(facts, TokenType::OPERATOR_GREATER_THAN_OR_EQUAL, values[1], values[0], values[0]));
+			}
+			else if (is_text(called->name, "max")) {
+				// if a < b { b } else { a }
+				facts = join(analysis, picked(facts, TokenType::SYM_LT, values[0], values[1], values[1]),
+					picked(facts, TokenType::OPERATOR_GREATER_THAN_OR_EQUAL, values[0], values[1], values[0]));
+			}
+			else {
+				// if value < low { low } else if high < value { high } else { value }
+				const Value& value = values[0];
+				const Value& low = values[1];
+				const Value& high = values[2];
+				Facts above_low = facts;
+				compare(analysis, above_low, TokenType::OPERATOR_GREATER_THAN_OR_EQUAL, value, low);
+				facts = join(analysis, picked(facts, TokenType::SYM_LT, value, low, low),
+					join(analysis, picked(above_low, TokenType::SYM_LT, high, value, high),
+						picked(above_low, TokenType::OPERATOR_GREATER_THAN_OR_EQUAL, high, value, value)));
+			}
+			return of_term(result);
+		}
+
 		Chain evaluate_steps(Analysis& analysis, Facts& facts, ast::Node* node, size_t start, Chain current) {
 			for (size_t i = start; i < node->children.size(); ++i) {
 				ast::Node* child = node->children[i];
@@ -1253,8 +1315,12 @@ namespace hemera {
 						&& values.size() == 2) {
 						next.count = values[1];
 					}
+					// base's min, max and clamp of integers: what the if each stands for gives
+					if (is_variant(found->type, TypeInfoVariant::INTEGER) && is_builtin_choice(called, arguments, values)) {
+						next.value = choose(analysis, facts, called, child, found->type, values);
+					}
 					// An integer result: what the function's returns are proven to be, once every body's checked
-					if (analysis.summaries != nullptr && found->called_declaration != nullptr
+					else if (analysis.summaries != nullptr && found->called_declaration != nullptr
 						&& is_variant(found->type, TypeInfoVariant::INTEGER)) {
 						call_result(analysis, facts, found, child, arguments, writes_nothing, next.value);
 					}

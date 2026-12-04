@@ -226,7 +226,7 @@ set_byte :: fn(view : mut u8[], at : usize, value : u8) {
 
 /** Move bytes from the back of a buffer to its front, dropping count at the front; gives how many are left. */
 drop_front :: fn(buffer : mut u8[], held : usize, count : usize) -> usize {
-    taken :: if count < held { count } else { held }
+    taken :: min(count, held)
     for i in taken..<held {
         to :: i - taken
         if i < buffer.count {

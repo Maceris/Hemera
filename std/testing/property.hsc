@@ -635,7 +635,7 @@ replay :: fn(
      * the case's bytes, so never more than it holds, which the proof can't see through the source
      */
     read :: read_bytes(&source).count
-    into.count = if read < into.bytes.count { read } else { into.bytes.count }
+    into.count = min(read, into.bytes.count)
     return attempt.failure_count > 0 || source.unsupported.count > 0
 }
 

@@ -60,7 +60,7 @@ read_wav :: fn(bytes : u8[]) -> Result[Wav, WavError] {
         size :: cast[usize](binary.read_at[u32le](bytes, at + 4) or_else 0)
         body :: at + 8
         // What's there of it, past which the file ends
-        there :: if size > bytes.count - body { bytes.count - body } else { size }
+        there :: min(size, bytes.count - body)
         if has_tag(bytes, at, "fmt ") {
             format = .Some(fmt_of(bytes[body..<body + there])?)
         }

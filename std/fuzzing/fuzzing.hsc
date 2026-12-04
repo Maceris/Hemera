@@ -237,7 +237,7 @@ run_input :: fn(fuzzer : ptr[mut Fuzzer], input : u8[]) -> Ran {
      * the room, so never more than it holds, which the proof can't see through the source
      */
     read :: testing.read_bytes(&source).count
-    fuzzer.room.count = if read < room.bytes.count { read } else { room.bytes.count }
+    fuzzer.room.count = min(read, room.bytes.count)
     ran := Ran.{failed = attempt.failure_count > 0 || source.unsupported.count > 0}
     for count, i in fuzzer.counters {
         bit :: bucket_of(count)
@@ -402,7 +402,7 @@ mutate :: fn(fuzzer : ptr[mut Fuzzer], parent : u8[], other : u8[], into : ptr[m
     edges :: u64.[0, 1, 0x7f, 0x80, 0xff, 0x7fff, 0x8000, 0xffff, 0x7fff_ffff, 0x8000_0000, 0xffff_ffff, ~cast[u64](0)]
     changes :: 1 + below(fuzzer, MAX_CHANGES)
     for change in 0..<changes {
-        count :: if into.count < into.bytes.count { into.count } else { into.bytes.count }
+        count :: min(into.count, into.bytes.count)
         kind :: below(fuzzer, 10)
         switch kind {
             case 0:

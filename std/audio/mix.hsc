@@ -10,7 +10,7 @@ package audio
  * @return How many were added: the fewer of into's and from's.
  */
 mix :: fn(into : mut f32[], from : f32[], gain : f32) -> usize {
-    count :: if from.count < into.count { from.count } else { into.count }
+    count :: min(from.count, into.count)
     for i in 0..<count {
         if i < from.count {
             into[i] += from[i] * gain

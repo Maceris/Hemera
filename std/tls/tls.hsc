@@ -608,7 +608,7 @@ write :: fn(connection : ptr[mut Connection], data : u8[]) -> usize {
  * @return How many bytes; 0 when there's none waiting, as when the peer's closed, or nothing's arrived yet.
  */
 read :: fn(connection : ptr[mut Connection], into : mut u8[]) -> usize {
-    count := if into.count < connection.plaintext_count { into.count } else { connection.plaintext_count }
+    count := min(into.count, connection.plaintext_count)
     // What's left, before writing into, which could be anywhere as far as the proof knows
     left :: connection.plaintext_count - count
     for i in 0..<count {
@@ -728,7 +728,7 @@ is_protocol :: fn(connection : ptr[Connection], name : u8[]) -> bool {
 /** Keep the host's name, as much as fits. */
 set_host :: fn(connection : ptr[mut Connection], host : string) {
     bytes :: string_bytes(host)
-    count :: if bytes.count < connection.host.count { bytes.count } else { connection.host.count }
+    count :: min(bytes.count, connection.host.count)
     for byte, i in range(bytes, 0, count) {
         if i < connection.host.count {
             connection.host[i] = byte
@@ -751,7 +751,7 @@ host_of :: fn(connection : ptr[Connection]) -> u8[] {
  * @return How many are left in use, at most count.
  */
 remove_front :: fn[N : usize](buffer : ptr[mut u8[N]], count : usize, taken : usize) -> usize {
-    dropped :: if taken < count { taken } else { count }
+    dropped :: min(taken, count)
     left :: count - dropped
     for i in 0..<left {
         if i < buffer.count && i + dropped < buffer.count {
