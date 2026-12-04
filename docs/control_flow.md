@@ -142,6 +142,10 @@ for value, index in some_array {
 }
 ```
 
+A range's value has its bounds' type. A literal bound takes the other bound's type, so with `n : usize`,
+`for i in 1..<n` counts in `usize` without a cast. Two literals give `int`. Two typed bounds of different widths give
+the wider type; a signed bound with an unsigned one is an error.
+
 You can iterate arrays and views by reference:
 
 ```

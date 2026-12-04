@@ -37,7 +37,8 @@ max #no_context :: fn[T : compiler.Ordered](a : T, b : T) -> T {
  * @tparam T Their type, bound by the arguments: an integer, float or char.
  * @param value The value to hold within the range.
  * @param low The range's smallest value.
- * @param high The range's largest value, at least low. When it's less, the result is low.
+ * @param high The range's largest value, at least low. When it's less, the result is low for a value below low
+ *     and high for any other.
  * @return low when value is less than low; otherwise high when high is less than value; otherwise value, which a NaN
  *     value is too.
  */

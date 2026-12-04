@@ -272,3 +272,19 @@ addresses :: fn(value: ptr[u64]) -> u64 {
     fixed :: cast[ptr[u8]](0x1000)
     return cast[u64](fixed) + cast[u64](to_suit)
 }
+
+// A range takes its type from a typed bound, the wider of two (docs/control_flow.md, Range-based for)
+wants_usize :: fn(x: usize) -> usize { return x }
+
+typed_ranges :: fn(n: usize, narrow: u8, wide: u32) -> usize {
+    total : usize = 0
+    for i in 1..<n {
+        total += wants_usize(i)
+    }
+    for i in narrow..<wide {
+        held := i
+        wide_only : ptr[u32] = &held
+        total += cast[usize](wide_only^)
+    }
+    return total
+}

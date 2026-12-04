@@ -429,3 +429,25 @@ from_results :: fn(kept: ptr[mut Kept], given: u8[]) {
     kept.count = copy_bounded(&kept.name, given)
     kept.count = fewer(kept.count, 3)
 }
+
+// After two counts are found equal, an index proven for one holds for the other
+equal_counts :: fn(a: u8[], b: mut u8[], pair: ptr[Pair]) -> u8 {
+    total : u8 = 0
+    if a.count == b.count {
+        for x, i in a {
+            b[i] = x
+        }
+    }
+    if pair.keys.count != pair.values.count {
+        return total
+    }
+    for key, i in pair.keys {
+        total += pair.values[i]
+    }
+    return total
+}
+
+Pair :: struct {
+    keys : u8[..],
+    values : u8[..],
+}
