@@ -301,7 +301,7 @@ knows which parts of `std` it can use.
 
 | Tier | Needs | Packages |
 |---|---|---|
-| `Freestanding` | Nothing but `base` | `c_string`, `concurrency`, `containers`, `encoding/base64`, `encoding/binary`, `encoding/hex`, `hashing`, `locale`, `random`, `reflection`, `slices`, `slop_os`, `text_buffer`, `tiers`, `time`, `unicode` |
+| `Freestanding` | Nothing but `base` | `c_string`, `concurrency`, `containers`, `encoding/base64`, `encoding/binary`, `encoding/hex`, `hashing`, `locale`, `memory/mmio`, `random`, `reflection`, `slices`, `slop_os`, `text_buffer`, `tiers`, `time`, `unicode` |
 | `Allocating` | An `Allocator` in `context` | `encoding/json`, `maps`, `memory`, `schema`, `strings`, `time_zones` |
 | `Os` | System calls | `fiber`, `io`, `logger`, `os` |
 

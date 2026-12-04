@@ -413,6 +413,15 @@ TEST(Hosted, HashesWithFnvAndWyhash)
 	run_hosted("hashing", hemera::TargetStackCheck::Off, 0, "", false, false, false, {}, true);
 }
 
+/*
+ * std/memory/mmio over ordinary memory standing in for a register block: each width, both byte orders, 64-bit
+ * registers as halves, bits set, cleared and changed, and waiting for bits a bounded number of reads
+ */
+TEST(Hosted, AccessesRegistersWithMmio)
+{
+	run_hosted("mmio", hemera::TargetStackCheck::Off, 0, "", false, false, false, {}, true);
+}
+
 // Format string options, in base's output_format and std's text_buffer (docs/format_strings.md).
 TEST(Hosted, FormatsWithOptions)
 {

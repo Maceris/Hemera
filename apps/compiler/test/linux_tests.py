@@ -39,6 +39,7 @@ TESTS = [
     ("slices", ["--test"], 0),
     ("random_generators", ["--test"], 0),
     ("hashing", ["--test"], 0),
+    ("mmio", ["--test"], 0),
     ("binary", ["--test"], 0),
     ("strings", ["--test"], 0),
     ("math_numbers", ["--test"], 0),
