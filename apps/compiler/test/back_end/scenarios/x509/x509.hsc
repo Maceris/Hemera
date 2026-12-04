@@ -96,20 +96,6 @@ matches_host_names #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
     return .Ok
 }
 
-decodes_base64_strictly #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
-    output : u8[64]
-    count := crypto.base64_decode(bit_cast[u8[]]("aGVs\r\nbG8="), output) or_else 99
-    testing.expect(t, count == 5 && output[0] == cast[u8]('h') && output[4] == cast[u8]('o'), "hello, across a line break")
-    testing.expect(t, crypto.base64_decode(bit_cast[u8[]]("aGVsbG9="), output) == null, "left-over bits that aren't 0 are refused")
-    testing.expect(t, crypto.base64_decode(bit_cast[u8[]]("aGVsbG8"), output) == null, "a group cut short")
-    testing.expect(t, crypto.base64_decode(bit_cast[u8[]]("aG=sbG8="), output) == null, "padding before the end")
-    testing.expect(t, crypto.base64_decode(bit_cast[u8[]]("aGVs-G8="), output) == null, "a character outside the alphabet")
-    text : u8[64]
-    written := crypto.base64_encode(bit_cast[u8[]]("hello"), text) or_else 0
-    testing.expect(t, written == 8 && text[6] == cast[u8]('8') && text[7] == cast[u8]('='), "hello encodes to aGVsbG8=")
-    return .Ok
-}
-
 // A time's element: its tag, then its text
 time_of :: fn(tag: u8, text: string, buffer: ptr[mut u8[32]]) -> crypto.DerElement {
     buffer[0] = tag

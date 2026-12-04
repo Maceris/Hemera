@@ -382,10 +382,25 @@ TEST(Hosted, ReadsAndWritesBytes)
 	run_hosted("binary", hemera::TargetStackCheck::Off, 0, "", false, false, false, {}, true);
 }
 
-// std/strings: finding from the end, trimming, comparing, lines and fields, and the strings join and replace make
+/*
+ * std/strings: finding from the end, trimming, comparing, lines and fields, the strings join and replace make, and
+ * the Builder
+ */
 TEST(Hosted, WorksWithStrings)
 {
 	run_hosted("strings", hemera::TargetStackCheck::Off, 0, "", false, false, false, {}, true);
+}
+
+// std/math's whole-number helpers: gcd, lcm, powers, saturating and checked arithmetic, lerp and round
+TEST(Hosted, WorksWithNumbers)
+{
+	run_hosted("math_numbers", hemera::TargetStackCheck::Off, 0, "", false, false, false, {}, true);
+}
+
+// std/encoding's base64 and hex: RFC 4648's vectors, the URL alphabet, unpadded text, and what decoding refuses
+TEST(Hosted, EncodesBase64AndHex)
+{
+	run_hosted("encoding", hemera::TargetStackCheck::Off, 0, "", false, false, false, {}, true);
 }
 
 // std/hashing: FNV-1a and wyhash against their published and reference values, and hash_combine
@@ -969,7 +984,7 @@ TEST(Hosted, RunsProcesses)
 	run_hosted("processes", hemera::TargetStackCheck::Off);
 }
 
-// std/maps' HashMap, made with the hash function it uses: std's, and one of its own.
+// std/maps' HashMap, made with the hash function it uses, std's and one of its own; in-place values, entries, HashSet
 TEST(Hosted, UsesHashMaps)
 {
 	run_hosted("maps", hemera::TargetStackCheck::Off, 0, "", false, false, false, {}, true);

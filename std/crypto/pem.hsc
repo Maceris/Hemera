@@ -1,7 +1,9 @@
 package crypto
 
+import base64 from "std:encoding/base64"
+
 /*
- * Base64 (RFC 4648, section 4) and PEM (RFC 7468): the text forms keys and certificates are kept in.
+ * PEM (RFC 7468): the text form keys and certificates are kept in, base64 between BEGIN and END lines.
  *
  *     -----BEGIN CERTIFICATE-----
  *     MIIBszCCAVmgAwIBAgIU...
@@ -13,152 +15,16 @@ package crypto
  *     count := crypto.pem_certificates(file_text, der_buffer) or_else ...
  *     verdict := crypto.x509_verify_chain(chain, der_buffer[0..<count], now, .SERVER)
  *
- * Decoding is strict: only the standard alphabet, padding to whole groups of four, and no bits left over
- * that aren't 0, so a value has one encoding. Whitespace between characters is skipped, as PEM wraps lines.
+ * The base64 is decoded with std:encoding/base64's decode, strictly: only the standard alphabet, padding to whole
+ * groups of four, and no bits left over that aren't 0, so a value has one encoding. Whitespace between characters is
+ * skipped, as PEM wraps lines.
  */
-
-/** Base64's 64 characters, in order: A to Z, a to z, 0 to 9, + and /. */
-BASE64_ALPHABET :: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-
-/**
- * Say what a base64 character stands for.
- *
- * @param c The character.
- * @return Its value, 0 to 63; 64 for =, padding; 65 for whitespace (space, tab, CR, LF); 66 for anything else.
- */
-base64_value :: fn(c : u8) -> u8 {
-    if c >= cast[u8]('A') && c <= cast[u8]('Z') {
-        return c - cast[u8]('A')
-    }
-    if c >= cast[u8]('a') && c <= cast[u8]('z') {
-        return c - cast[u8]('a') + 26
-    }
-    if c >= cast[u8]('0') && c <= cast[u8]('9') {
-        return c - cast[u8]('0') + 52
-    }
-    if c == cast[u8]('+') {
-        return 62
-    }
-    if c == cast[u8]('/') {
-        return 63
-    }
-    if c == cast[u8]('=') {
-        return 64
-    }
-    if c == cast[u8](' ') || c == cast[u8]('\t') || c == cast[u8]('\r') || c == cast[u8]('\n') {
-        return 65
-    }
-    return 66
-}
-
-/**
- * Decode base64 text (RFC 4648, section 4), strictly.
- *
- * @param text The text: groups of four characters from the standard alphabet, the last padded with = to four;
- *     whitespace anywhere between them is skipped. Empty is allowed, and decodes to nothing.
- * @param output Where the bytes go: 3 for each group of four, less one for each =.
- * @return How many bytes were written, from the start of output; or null when the text isn't base64 (another
- *     character, a group cut short, padding before the end or more than two of it, or left-over bits that aren't 0),
- *     or output is too small, with what was written so far left there.
- */
-base64_decode :: fn(text : u8[], output : mut u8[]) -> usize? {
-    written : usize = 0
-    group : u32 = 0
-    filled : usize = 0
-    padding : usize = 0
-    for c in text {
-        value := base64_value(c)
-        if value == 65 {
-            continue
-        }
-        if value == 66 || (padding > 0 && value != 64) {
-            return null
-        }
-        if value == 64 {
-            // Padding only in a group's last two places
-            if filled < 2 {
-                return null
-            }
-            padding += 1
-            value = 0
-        }
-        group = (group << 6) | cast[u32](value)
-        filled += 1
-        if filled == 4 {
-            bytes := 3 - padding
-            if padding > 2 || written + bytes > output.count {
-                return null
-            }
-            // Bits the padding leaves over have to be 0
-            if (padding == 1 && (group & 0xff) != 0) || (padding == 2 && (group & 0xffff) != 0) {
-                return null
-            }
-            for i in 0..<bytes {
-                if written < output.count {
-                    output[written] = cast[u8](group >> (16 - 8 * cast[u32](i)))
-                    written += 1
-                }
-            }
-            group = 0
-            filled = 0
-            if padding > 0 {
-                // Nothing but whitespace after the padded group
-                padding = 3
-            }
-        }
-    }
-    if filled != 0 {
-        return null
-    }
-    return written
-}
-
-/**
- * Encode bytes as base64 (RFC 4648, section 4), padded, on one line.
- *
- * @param data The bytes, of any number.
- * @param output Where the text goes: 4 characters for each 3 bytes or part of 3.
- * @return How many characters were written, from the start of output; or null when output is too small, with
- *     nothing written.
- */
-base64_encode :: fn(data : u8[], output : mut u8[]) -> usize? {
-    needed := (data.count + 2) / 3 * 4
-    if needed > output.count {
-        return null
-    }
-    written : usize = 0
-    at : usize = 0
-    loop {
-        group : u32 = 0
-        present : usize = 0
-        for i in cast[usize](0)..<3 {
-            group = group << 8
-            if at + i < data.count {
-                group = group | cast[u32](data[at + i])
-                present += 1
-            }
-        }
-        for i in cast[usize](0)..<4 {
-            character := cast[u8]('=')
-            if i <= present {
-                character = cast[u8](BASE64_ALPHABET[(group >> (18 - 6 * cast[u32](i))) & 63])
-            }
-            if written < output.count {
-                output[written] = character
-                written += 1
-            }
-        }
-        at += 3
-    }
-    while at < data.count
-    return written
-}
 
 /** A PEM block found in text: its label, and its base64 body, views of the text. */
 PemBlock :: struct {
     /** The label between BEGIN and the dashes, like CERTIFICATE or PRIVATE KEY. */
     label : u8[],
-    /** The base64 text between the BEGIN and END lines, line breaks and all, for base64_decode. */
+    /** The base64 text between the BEGIN and END lines, line breaks and all, for base64.decode. */
     body : u8[],
     /** The text after the END line's dashes, where the next block may be. */
     rest : u8[],
@@ -247,7 +113,7 @@ pem_certificates :: fn(text : u8[], output : mut u8[]) -> usize? {
             if written > output.count {
                 return null
             }
-            count := base64_decode(block.body, output[written % (output.count + 1)..<output.count]) or_return null
+            count := base64.decode(block.body, output[written % (output.count + 1)..<output.count]) or_return null
             written += count
         }
     }

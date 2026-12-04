@@ -121,6 +121,146 @@ map_get :: fn[K : compiler.Equatable, V, hash : (fn(key : K) -> u64)](map : ptr[
 }
 
 /**
+ * Find a key's value in place, to read or change it there without copying it.
+ *
+ *     count :: maps.map_get_pointer(&counts, word) or_return
+ *     count^ += 1
+ *
+ * @tparam K The keys' type, compared with ==.
+ * @tparam V The values' type.
+ * @tparam hash The map's hash function.
+ * @param map A map to look in; the value can be changed through the pointer, but not the key.
+ * @param key The key to look for, found by its hash and compared with ==.
+ * @return A pointer to key's value in its slot, good until the map next grows, is resized, freed, or has key removed,
+ *     since those move or drop the slots; null if the map doesn't have it.
+ */
+map_get_pointer :: fn[K : compiler.Equatable, V, hash : (fn(key : K) -> u64)](
+    map : ptr[mut HashMap[K, V, hash]],
+    key : K
+) -> ptr[mut V]? {
+    at, found :: map_slot(map, key)
+    values :: map.values
+    if !found || at >= values.count {
+        return null
+    }
+    return &values[at]
+}
+
+/**
+ * Find a key's value in place, putting the key in with a first value if the map doesn't have it.
+ *
+ * It looks the key up once, where map_get then map_put would twice, so it suits counting and gathering:
+ *
+ *     maps.map_get_or_put(&counts, word, 0)^ += 1
+ *
+ * If growing for a new key needs memory that can't be had, the assertion fails ("a hash map couldn't grow: out of
+ * memory"); map_try_get_or_put gives null instead.
+ *
+ * @tparam K The keys' type, compared with ==.
+ * @tparam V The values' type.
+ * @tparam hash The map's hash function.
+ * @param map A map, zeroed or from earlier calls here. Adding the key may grow it first, moving every key and value
+ *     to new slots from context.allocator.
+ * @param key The key, kept by value when it's added; what it points to has to outlive the map.
+ * @param first The value a new key starts with, kept by value; unused when the key is already there.
+ * @param location Where the call is, for the report if growing fails.
+ * @return A pointer to key's value in its slot, good until the map next grows, is resized, freed, or has key removed.
+ */
+map_get_or_put :: fn[K : compiler.Equatable, V, hash : (fn(key : K) -> u64)](
+    map : ptr[mut HashMap[K, V, hash]],
+    key #escaping : K,
+    first #escaping : V,
+    location := #caller_location
+) -> ptr[mut V] {
+    match map_try_get_or_put(map, key, first, location) {
+        case Some(value) => return value
+        case None => context.assertion_handler(location, "a hash map couldn't grow: out of memory")
+    }
+}
+
+/**
+ * Find a key's value in place, putting the key in with a first value if the map doesn't have it, as map_get_or_put
+ * does, but give null rather than stopping when growing needs memory the allocator doesn't have.
+ *
+ * @tparam K The keys' type, compared with ==.
+ * @tparam V The values' type.
+ * @tparam hash The map's hash function.
+ * @param map A map, zeroed or from earlier calls here. Adding the key may grow it first, moving every key and value
+ *     to new slots from context.allocator.
+ * @param key The key, kept by value when it's added; what it points to has to outlive the map.
+ * @param first The value a new key starts with, kept by value; unused when the key is already there.
+ * @param location Where the call is, the caller's by default; it's passed on, but a failure gives null rather than a
+ *     report.
+ * @return A pointer to key's value in its slot, good until the map next grows, is resized, freed, or has key removed;
+ *     null if the key was new and the map needed to grow without the memory, leaving the map as it was.
+ */
+map_try_get_or_put :: fn[K : compiler.Equatable, V, hash : (fn(key : K) -> u64)](
+    map : ptr[mut HashMap[K, V, hash]],
+    key #escaping : K,
+    first #escaping : V,
+    location := #caller_location
+) -> ptr[mut V]? {
+    existing :: map_get_pointer(map, key)
+    if existing != null {
+        return existing
+    }
+    if map_try_put(map, key, first, location) != null {
+        return null
+    }
+    return map_get_pointer(map, key)
+}
+
+/**
+ * One of a map's keys with its value, as map_next gives them.
+ *
+ * @tparam K The keys' type.
+ * @tparam V The values' type.
+ */
+MapEntry :: struct[K, V] {
+    /** A copy of the key. */
+    key : K,
+    /** The key's value in its slot, which can be changed through it while going through the map. */
+    value : ptr[mut V],
+}
+
+/**
+ * Give a map's keys and values one at a time, in no particular order, going on from a cursor:
+ *
+ *     at : usize = 0
+ *     loop {
+ *         entry :: maps.map_next(&ages, &at) or_break
+ *         io.printf("% is %\n", entry.key, entry.value^)
+ *     }
+ *
+ * Changing values on the way is fine; putting or removing keys isn't, since they move others between slots, so
+ * some would be given twice or not at all.
+ *
+ * @tparam K The keys' type, compared with ==.
+ * @tparam V The values' type.
+ * @tparam hash The map's hash function.
+ * @param map The map to go through.
+ * @param at The cursor: 0 to start, then left for the next call, which moves it past the entry given. Its value is the
+ *     slot to look from, which means nothing else.
+ * @return The next key and its value; null once every key has been given, and from then on.
+ */
+map_next :: fn[K : compiler.Equatable, V, hash : (fn(key : K) -> u64)](
+    map : ptr[mut HashMap[K, V, hash]],
+    at : ptr[mut usize]
+) -> MapEntry[K, V]? {
+    used :: map.used
+    keys :: map.keys
+    values :: map.values
+    for slot in at^..<used.count {
+        if used[slot] && slot < keys.count && slot < values.count {
+            at^ = slot + 1
+            return MapEntry[K, V].{key = keys[slot], value = &values[slot]}
+        }
+    }
+    at^ = used.count
+    return null
+}
+
+/**
  * Tell whether the map has a key.
  *
  * @tparam K The keys' type, compared with ==.

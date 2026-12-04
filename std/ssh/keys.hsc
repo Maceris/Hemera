@@ -2,6 +2,7 @@ package ssh
 
 import compiler from "base:compiler"
 import crypto from "std:crypto"
+import base64 from "std:encoding/base64"
 import slices from "std:slices"
 
 /*
@@ -264,7 +265,7 @@ key_line :: fn(key : ptr[PublicKey], comment : string, into : mut u8[]) -> usize
     put_bytes(into, &writer, string_bytes(key_type_name(key.kind)))
     put_u8(into, &writer, 0x20)
     encoded : u8[1500]
-    count :: crypto.base64_encode(blob_of(key), encoded[0..<1500]) or_return 0
+    count :: base64.encode(blob_of(key), encoded[0..<1500]) or_return 0
     put_bytes(into, &writer, range(encoded[0..<1500], 0, count))
     if comment.count > 0 {
         put_u8(into, &writer, 0x20)
@@ -305,7 +306,7 @@ parse_key_line :: fn(line : u8[]) -> PublicKey? {
     name :: range(line, words[0].start, words[0].end)
     encoded :: range(line, words[1].start, words[1].end)
     blob : u8[KEY_BLOB_BYTES]
-    length :: crypto.base64_decode(encoded, blob[0..<KEY_BLOB_BYTES]) or_return null
+    length :: base64.decode(encoded, blob[0..<KEY_BLOB_BYTES]) or_return null
     key :: parse_public_key(range(blob[0..<KEY_BLOB_BYTES], 0, length)) or_return null
     if !is(name, key_type_name(key.kind)) {
         return null
@@ -335,7 +336,7 @@ fingerprint :: fn(blob : u8[]) -> u8[50] {
     }
     digest :: crypto.sha256(blob)
     encoded : u8[44]
-    _ = crypto.base64_encode(digest[0..<32], encoded[0..<44])
+    _ = base64.encode(digest[0..<32], encoded[0..<44])
     for i in cast[usize](0)..<43 {
         out[7 + i] = encoded[i]
     }
@@ -404,7 +405,7 @@ private_key_text #constant_time :: fn(
         return 0
     }
     encoded : u8[800]
-    count :: crypto.base64_encode(range(binary[0..<600], 0, writer.at), encoded[0..<800]) or_return 0
+    count :: base64.encode(range(binary[0..<600], 0, writer.at), encoded[0..<800]) or_return 0
     text := Writer.{}
     put_bytes(into, &text, string_bytes(OPENSSH_KEY_BEGIN))
     put_u8(into, &text, 0x0a)
@@ -464,7 +465,7 @@ parse_private_key :: fn(text : u8[]) -> crypto.Ed25519SecretKey? {
         return null
     }
     binary : u8[800]
-    length :: crypto.base64_decode(range(encoded[0..<PRIVATE_KEY_TEXT_BYTES], 0, count), binary[0..<800]) or_return null
+    length :: base64.decode(range(encoded[0..<PRIVATE_KEY_TEXT_BYTES], 0, count), binary[0..<800]) or_return null
     key :: read_private_key(range(binary[0..<800], 0, length))
     for &byte in binary {
         byte^ = 0

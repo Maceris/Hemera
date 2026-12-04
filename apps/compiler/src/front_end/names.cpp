@@ -92,7 +92,8 @@ namespace hemera {
 		"free_array_aligned", "Allocator", "AllocatorError",
 		// Dynamic arrays (array.hsc)
 		"array_reserve", "array_try_reserve", "array_add", "array_try_add", "array_copy", "array_try_copy", "array_find",
-		"array_free", "array_release", "array_reset", "array_remove", "array_remove_fast",
+		"array_free", "array_release", "array_reset", "array_remove", "array_remove_fast", "array_insert",
+		"array_try_insert", "array_remove_range", "array_resize", "array_try_resize", "array_clone",
 		// Assertions (assertion.hsc)
 		"assert", "AssertionHandler",
 		// Logging (logger.hsc)

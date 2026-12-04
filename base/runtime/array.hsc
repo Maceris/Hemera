@@ -393,6 +393,165 @@ array_remove_fast :: fn[T](array : ptr[mut T[..]], position : usize, location :=
 }
 
 /**
+ * Insert a value at a position, moving the elements from there on up one, so their order is kept.
+ *
+ * It takes time in proportion to the elements after the position. A full array grows as array_add grows it; without
+ * the memory, calls context.assertion_handler, which ends the program; array_try_insert gives the error instead.
+ *
+ * @tparam T The element type.
+ * @param array The array, one element longer afterwards. When it grows, its elements move, so addresses of them taken
+ *     before are no longer good.
+ * @param position Where the value goes, counted from 0: from 0, before the first, to count, after the last, as
+ *     array_add puts it. Past count, it calls context.assertion_handler, which ends the program.
+ * @param value The value, copied in; #escaping, since the array keeps it after the call.
+ * @param location Where it was called, which the allocator and the assertion handler may report; the caller's own
+ *     by default.
+ */
+array_insert :: fn[T](array : ptr[mut T[..]], position : usize, value #escaping : T, location := #caller_location) {
+    if array_try_insert(array, position, value, location) != null {
+        context.assertion_handler(location, "out of memory")
+    }
+}
+
+/**
+ * Insert a value at a position, as array_insert does, but give back the error without the memory to grow.
+ *
+ * @tparam T The element type.
+ * @param array The array. When it grows, its elements move, so addresses of them taken before are no longer good.
+ * @param position Where the value goes, from 0 to count. Past count, it calls context.assertion_handler, which ends
+ *     the program.
+ * @param value The value, copied in; #escaping, since the array keeps it after the call.
+ * @param location Where it was called, which the allocator and the assertion handler may report; the caller's own
+ *     by default.
+ * @return Null when it was inserted, or the allocator's error, OutOfMemory when there wasn't the memory; the array is
+ *     then as it was, without value.
+ */
+array_try_insert :: fn[T](
+    array : ptr[mut T[..]],
+    position : usize,
+    value #escaping : T,
+    location := #caller_location
+) -> AllocatorError? {
+    raw :: resizable(array)
+    if position > raw.count {
+        context.assertion_handler(location, "array_insert past the end of the array")
+    }
+    if raw.count >= raw.capacity {
+        error :: array_try_reserve(array, grown_capacity(raw), location)
+        if error != null {
+            return error
+        }
+    }
+    after :: raw.count - position
+    if after > 0 {
+        intrinsics.mem_copy(
+            cast[mut rawptr](element_address(raw, position + 1, T)),
+            cast[rawptr](element_address(raw, position, T)),
+            after * size_of(T)
+        )
+    }
+    element_address(raw, position, T)^ = value
+    raw.count += 1
+    return null
+}
+
+/**
+ * Remove the elements from start up to end, moving the ones after them down, so their order is kept.
+ *
+ * The elements removed aren't released.
+ *
+ * @tparam T The element type.
+ * @param array The array, end - start elements shorter afterwards; its capacity stays.
+ * @param start The first element removed, counted from 0.
+ * @param end The element after the last removed, not itself removed; start for none. When start is past end or end is
+ *     past count, it calls context.assertion_handler, which ends the program.
+ * @param location Where it was called, which the assertion handler reports; the caller's own by default.
+ */
+array_remove_range :: fn[T](array : ptr[mut T[..]], start : usize, end : usize, location := #caller_location) {
+    raw :: resizable(array)
+    if start > end || end > raw.count {
+        context.assertion_handler(location, "array_remove_range outside the array")
+    }
+    if start == end {
+        return void
+    }
+    after :: raw.count - end
+    if after > 0 {
+        intrinsics.mem_copy(
+            cast[mut rawptr](element_address(raw, start, T)),
+            cast[rawptr](element_address(raw, end, T)),
+            after * size_of(T)
+        )
+    }
+    raw.count -= end - start
+}
+
+/**
+ * Make a dynamic array a given length: cut short, or grown with zeroed elements.
+ *
+ * Without the memory to grow, calls context.assertion_handler, which ends the program; array_try_resize gives the
+ * error instead.
+ *
+ * @tparam T The element type; one whose zero isn't a valid value, like an #owned one, shouldn't be grown this way.
+ * @param array The array. When it grows past its capacity, its elements move to a block of exactly count, so addresses
+ *     of them taken before are no longer good; cutting it short keeps its capacity.
+ * @param count Its new length, in elements. The elements cut off aren't released.
+ * @param location Where it was called, which the allocator and the assertion handler may report; the caller's own
+ *     by default.
+ */
+array_resize :: fn[T](array : ptr[mut T[..]], count : usize, location := #caller_location) {
+    if array_try_resize(array, count, location) != null {
+        context.assertion_handler(location, "out of memory")
+    }
+}
+
+/**
+ * Make a dynamic array a given length, as array_resize does, but give back the error without the memory to grow.
+ *
+ * @tparam T The element type.
+ * @param array The array.
+ * @param count Its new length, in elements.
+ * @param location Where it was called, which the allocator may report; the caller's own by default.
+ * @return Null when it's that length now, or the allocator's error, OutOfMemory when there wasn't the memory; the
+ *     array is then as it was.
+ */
+array_try_resize :: fn[T](array : ptr[mut T[..]], count : usize, location := #caller_location) -> AllocatorError? {
+    raw :: resizable(array)
+    if count > raw.capacity {
+        error :: array_try_reserve(array, count, location)
+        if error != null {
+            return error
+        }
+    }
+    if count > raw.count {
+        intrinsics.mem_zero(cast[mut rawptr](element_address(raw, raw.count, T)), (count - raw.count) * size_of(T))
+    }
+    raw.count = count
+    return null
+}
+
+/**
+ * Copy a view's elements into a new dynamic array.
+ *
+ * @tparam T The element type.
+ * @param source The elements, copied in order; source itself isn't changed. Empty gives an empty array with no memory.
+ * @param allocator Where the new array's memory comes from; it keeps it to grow and free with.
+ * @param location Where it was called, which the allocator may report; the caller's own by default.
+ * @return The new array, the caller's to free with array_free, with exactly source.count elements and capacity; and
+ *     null, or the allocator's error, OutOfMemory when there wasn't the memory, with an empty array.
+ */
+array_clone :: fn[T](
+    source : T[],
+    allocator := context.allocator,
+    location := #caller_location
+) -> (T[..], AllocatorError?) {
+    made : T[..]
+    resizable(&made).allocator = allocator
+    error :: array_try_copy(source, &made, location)
+    return made, error
+}
+
+/**
  * Give an array's last element, leaving it there.
  *
  * @tparam T The element type.

@@ -1,5 +1,6 @@
 /*
- * std/maps' HashMap, with the hash functions std gives and one of its own.
+ * std/maps' HashMap, with the hash functions std gives and one of its own; values changed in place, going through
+ * every entry, and HashSet.
  */
 package maps_test
 
@@ -93,9 +94,15 @@ tries_to_put_without_memory #test :: fn(t: ptr[mut testing.T]) -> testing.Outcom
     }
     // Six of eight slots: a seventh needs more, which an allocator with no memory can't give
     failed : runtime.AllocatorError? = null
+    new_key : ptr[mut u64]? = null
+    old_key : ptr[mut u64]? = null
     push_context starved (allocator = runtime.FAILING_ALLOCATOR) {
         failed = maps.map_try_put(&counts, 6, 12)
+        new_key = maps.map_try_get_or_put(&counts, 7, 0)
+        old_key = maps.map_try_get_or_put(&counts, 5, 0)
     }
+    testing.expect_none(t, new_key, "a new key can't be put in without growing")
+    testing.expect_some(t, old_key, "but one already there needs no memory")
     testing.expect_some(t, failed, "the seventh key needs the map to grow, which an allocator with no memory refuses")
     testing.expect_eq(t, counts.count, 6, "the refused key isn't counted")
     testing.expect(t, !maps.map_has(&counts, 6), "nor found")
@@ -103,5 +110,74 @@ tries_to_put_without_memory #test :: fn(t: ptr[mut testing.T]) -> testing.Outcom
     again :: maps.map_try_put(&counts, 6, 12)
     testing.expect_none(t, again, "with memory again, the map grows")
     testing.expect_eq(t, maps.map_get(&counts, 6) or_else 0, 12, "and the key is put")
+    return .Ok
+}
+
+changes_values_in_place #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
+    counts : StringMap[int]
+    defer maps.map_free(&counts)
+    words :: string.["to", "be", "or", "not", "to", "be"]
+    for word in words {
+        maps.map_get_or_put(&counts, word, 0)^ += 1
+    }
+    testing.expect_eq(t, counts.count, 4, "four different words")
+    testing.expect_eq(t, maps.map_get(&counts, "to"), 2, "to came twice")
+    testing.expect_eq(t, maps.map_get(&counts, "not"), 1, "not once")
+    found :: testing.require_some(t, maps.map_get_pointer(&counts, "or"), "or is there")?
+    found^ = 10
+    testing.expect_eq(t, maps.map_get(&counts, "or"), 10, "changed through its pointer")
+    testing.expect_none(t, maps.map_get_pointer(&counts, "maybe"), "a word never put has no pointer")
+    testing.expect_eq(t, counts.count, 4, "and isn't added by looking")
+    return .Ok
+}
+
+goes_through_every_entry #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
+    squares : maps.HashMap[int, int, maps.hash_integer[int]]
+    defer maps.map_free(&squares)
+    at : usize = 0
+    testing.expect_none(t, maps.map_next(&squares, &at), "an empty map has none")
+    for i in 0..<100 {
+        maps.map_put(&squares, i, i * i)
+    }
+    keys := 0
+    key_total := 0
+    at = 0
+    loop {
+        entry :: maps.map_next(&squares, &at) or_break
+        keys += 1
+        key_total += entry.key
+        testing.expect_eq(t, entry.value^, entry.key * entry.key, "each key with its own value")
+        entry.value^ = -entry.key
+    }
+    testing.expect_eq(t, keys, 100, "every key given once")
+    testing.expect_eq(t, key_total, 4950, "0 to 99, each once")
+    testing.expect_eq(t, maps.map_get(&squares, 7), -7, "values changed on the way")
+    testing.expect_none(t, maps.map_next(&squares, &at), "and none after the last")
+    return .Ok
+}
+
+holds_a_set #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
+    seen : maps.HashSet[string, maps.hash_string]
+    defer maps.set_free(&seen)
+    testing.expect(t, maps.set_add(&seen, "ant"), "ant is new")
+    testing.expect(t, maps.set_add(&seen, "bee"), "bee is new")
+    testing.expect(t, !maps.set_add(&seen, "ant"), "ant isn't new the second time")
+    testing.expect_eq(t, maps.set_count(&seen), 2, "two keys")
+    testing.expect(t, maps.set_has(&seen, "bee"), "bee is there")
+    testing.expect(t, !maps.set_has(&seen, "cat"), "cat never was")
+    testing.expect_none(t, maps.set_try_add(&seen, "cat"), "cat tried and added")
+    given := 0
+    at : usize = 0
+    loop {
+        name :: maps.set_next(&seen, &at) or_break
+        testing.expect(t, name == "ant" || name == "bee" || name == "cat", "only what was added")
+        given += 1
+    }
+    testing.expect_eq(t, given, 3, "each key given once")
+    testing.expect(t, maps.set_remove(&seen, "ant"), "ant taken out")
+    testing.expect(t, !maps.set_remove(&seen, "ant"), "and only once")
+    maps.set_clear(&seen)
+    testing.expect_eq(t, maps.set_count(&seen), 0, "cleared")
+    testing.expect(t, !maps.set_has(&seen, "bee"), "of everything")
     return .Ok
 }

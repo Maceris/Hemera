@@ -179,7 +179,8 @@ A few of `base/runtime`'s names can be used in every file without `import runtim
 
 * Allocation: `new`, `new_array`, `free`, `free_array`, their `_aligned` forms, `Allocator` and `AllocatorError`.
 * Dynamic arrays: `array_add`, `array_try_add`, `array_reserve`, `array_try_reserve`, `array_copy`, `array_try_copy`,
-  `array_find`, `array_free`, `array_release`, `array_reset`, `array_remove` and `array_remove_fast`.
+  `array_find`, `array_free`, `array_release`, `array_reset`, `array_remove`, `array_remove_fast`, `array_insert`,
+  `array_try_insert`, `array_remove_range`, `array_resize`, `array_try_resize` and `array_clone`.
 * `assert` and `AssertionHandler`.
 * Logging: `log_trace`, `log_debug`, `log_info`, `log_warn`, `log_error`, `log_fatal`, `Logger` and `LogLevel`.
 * `Context`, the type of `context`, and `SourceCodeLocation`.
@@ -300,7 +301,7 @@ knows which parts of `std` it can use.
 
 | Tier | Needs | Packages |
 |---|---|---|
-| `Freestanding` | Nothing but `base` | `c_string`, `concurrency`, `containers`, `encoding/binary`, `hashing`, `locale`, `random`, `reflection`, `slices`, `slop_os`, `text_buffer`, `tiers`, `time`, `unicode` |
+| `Freestanding` | Nothing but `base` | `c_string`, `concurrency`, `containers`, `encoding/base64`, `encoding/binary`, `encoding/hex`, `hashing`, `locale`, `random`, `reflection`, `slices`, `slop_os`, `text_buffer`, `tiers`, `time`, `unicode` |
 | `Allocating` | An `Allocator` in `context` | `maps`, `memory`, `schema`, `strings`, `time_zones` |
 | `Os` | System calls | `fiber`, `io`, `logger`, `os` |
 

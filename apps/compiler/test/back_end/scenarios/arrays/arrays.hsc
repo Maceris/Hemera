@@ -1,10 +1,11 @@
 /*
- * Dynamic arrays: growing, removing, finding and copying, with ints, strings and structs, and
- * every block given back to the allocator it came from.
+ * Dynamic arrays: growing, inserting, removing, resizing, finding, copying and cloning, with ints, strings and
+ * structs, refused memory leaving them as they were, and every block given back to the allocator it came from.
  */
 package arrays_test
 
 import runtime from "base:runtime"
+import memory from "std:memory"
 import testing from "std:testing"
 
 /** What a counting allocator passes requests on to, and what it's counted. */
@@ -161,6 +162,117 @@ copies_from_views_and_arrays #test :: fn(t: ptr[mut testing.T]) -> testing.Outco
     return .Ok
 }
 
+inserts_resizes_and_clones #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
+    numbers : int[..]
+    defer runtime.array_free(&numbers)
+    // Insert at the end, the start and the middle, growing from nothing
+    runtime.array_insert(&numbers, 0, 2)
+    runtime.array_insert(&numbers, 0, 0)
+    runtime.array_insert(&numbers, 1, 1)
+    runtime.array_insert(&numbers, numbers.count, 3)
+    testing.require_eq(t, numbers.count, 4, "four inserted")?
+    if numbers.count == 4 {
+        // Read before any call, which could change the array
+        first, second, third, fourth :: numbers[0], numbers[1], numbers[2], numbers[3]
+        testing.expect_eq(t, first, 0, "the one inserted at the start")
+        testing.expect_eq(t, second, 1, "the one inserted in the middle")
+        testing.expect_eq(t, third, 2, "the first one inserted")
+        testing.expect_eq(t, fourth, 3, "the one inserted at the end")
+    }
+    // Many at the front, growing past several blocks
+    for i in 0..<100 {
+        runtime.array_insert(&numbers, 0, -1 - i)
+    }
+    testing.require_eq(t, numbers.count, 104, "a hundred more at the front")?
+    if numbers.count == 104 {
+        first, moved, last :: numbers[0], numbers[100], numbers[103]
+        testing.expect_eq(t, first, -100, "the last inserted is first")
+        testing.expect_eq(t, moved, 0, "the first four moved up past them")
+        testing.expect_eq(t, last, 3, "and kept their order")
+    }
+    // Remove the hundred at the front, then none, then the middle two
+    runtime.array_remove_range(&numbers, 0, 100)
+    testing.require_eq(t, numbers.count, 4, "a hundred removed")?
+    if numbers.count == 4 {
+        first :: numbers[0]
+        testing.expect_eq(t, first, 0, "the rest moved down")
+    }
+    runtime.array_remove_range(&numbers, 2, 2)
+    testing.expect_eq(t, numbers.count, 4, "an empty range removes none")
+    runtime.array_remove_range(&numbers, 1, 3)
+    testing.require_eq(t, numbers.count, 2, "the middle two removed")?
+    if numbers.count == 2 {
+        second :: numbers[1]
+        testing.expect_eq(t, second, 3, "and the last moved down")
+    }
+    // Grow with zeroes past the capacity, then cut short keeping it
+    runtime.array_resize(&numbers, 300)
+    testing.require_eq(t, numbers.count, 300, "resized up")?
+    if numbers.count == 300 {
+        kept, new, last :: numbers[1], numbers[2], numbers[299]
+        testing.expect_eq(t, kept, 3, "keeping what was there")
+        testing.expect_eq(t, new, 0, "the new ones zero")
+        testing.expect_eq(t, last, 0, "to the last")
+    }
+    testing.expect_eq(t, numbers.capacity, 300, "in a block of exactly that")
+    runtime.array_resize(&numbers, 1)
+    testing.expect_eq(t, numbers.count, 1, "resized down")
+    testing.expect_eq(t, numbers.capacity, 300, "keeping the block")
+    // Grown again in its capacity, the elements come back zeroed
+    runtime.array_resize(&numbers, 3)
+    testing.require_eq(t, numbers.count, 3, "resized up in its block")?
+    if numbers.count == 3 {
+        second :: numbers[1]
+        testing.expect_eq(t, second, 0, "zeroed, not the old 3")
+    }
+    // A clone has its own memory
+    clone, error :: runtime.array_clone(numbers[0..<numbers.count])
+    copy := clone
+    defer runtime.array_free(&copy)
+    testing.expect_none(t, error, "cloned")
+    testing.require_eq(t, copy.count, 3, "with every element")?
+    testing.expect_eq(t, copy.capacity, 3, "and room for exactly them")
+    if numbers.count == 3 {
+        numbers[0] = 42
+    }
+    if copy.count == 3 {
+        first :: copy[0]
+        testing.expect_eq(t, first, 0, "not changed with the original")
+    }
+    empty, empty_error :: runtime.array_clone(numbers[0..<0])
+    testing.expect_none(t, empty_error, "an empty clone")
+    testing.expect_eq(t, empty.capacity, 0, "has no memory")
+    return .Ok
+}
+
+insert_and_resize_fail_without_memory #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
+    failing :: testing.require_some(t, memory.make_failing(2), "a failing allocator")?
+    defer memory.free_failing(failing)
+    numbers : int[..]
+    push_context refused (allocator = memory.failing_allocator(failing)) {
+        runtime.array_insert(&numbers, 0, 5)
+    }
+    defer runtime.array_free(&numbers)
+    runtime.array_reserve(&numbers, 0)
+    for i in numbers.count..<numbers.capacity {
+        runtime.array_insert(&numbers, 0, cast[int](i))
+    }
+    full :: numbers.count
+    testing.expect_eq(t, runtime.array_try_insert(&numbers, 0, 7), runtime.AllocatorError.OutOfMemory, "insert refused")
+    testing.expect_eq(t, numbers.count, full, "leaving the array as it was")
+    // The next allocation fails too
+    failing.fail_at = failing.allocations + 1
+    resized :: runtime.array_try_resize(&numbers, full * 4)
+    testing.expect_eq(t, resized, runtime.AllocatorError.OutOfMemory, "resize refused")
+    testing.expect_eq(t, numbers.count, full, "leaving it as it was again")
+    testing.expect_none(t, runtime.array_try_resize(&numbers, 1), "cutting short needs no memory")
+    if numbers.count == 1 {
+        front :: numbers[0]
+        testing.expect_eq(t, front, cast[int](full - 1), "the last one inserted at the front kept")
+    }
+    return .Ok
+}
+
 gives_back_every_block #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
     counter :: runtime.new(Counter)
     defer runtime.free(counter)
@@ -170,6 +282,7 @@ gives_back_every_block #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
         _ = grows_removes_and_finds_ints(t)
         _ = holds_strings_and_structs(t)
         _ = copies_from_views_and_arrays(t)
+        _ = inserts_resizes_and_clones(t)
     }
     testing.expect_eq(t, counter.live, 0, "each array is freed, and growing gives back the block it outgrew")
     testing.expect_ge(t, counter.allocations, 8, "the arrays grew several times, through the context's allocator")

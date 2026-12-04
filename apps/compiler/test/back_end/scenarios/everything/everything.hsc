@@ -5,6 +5,7 @@
  */
 package everything
 
+import base64 from "std:encoding/base64"
 import binary from "std:encoding/binary"
 import c_string from "std:c_string"
 import generics_sweep from "../generics_sweep"
@@ -12,6 +13,7 @@ import concurrency from "std:concurrency"
 import containers from "std:containers"
 import fiber from "std:fiber"
 import hashing from "std:hashing"
+import hex from "std:encoding/hex"
 import io from "std:io"
 import logger from "std:logger"
 import memory from "std:memory"

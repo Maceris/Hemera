@@ -41,6 +41,8 @@ TESTS = [
     ("hashing", ["--test"], 0),
     ("binary", ["--test"], 0),
     ("strings", ["--test"], 0),
+    ("math_numbers", ["--test"], 0),
+    ("encoding", ["--test"], 0),
     ("maps", ["--test"], 0),
     ("code_values", ["--test"], 0),
     ("inserted_code", ["--test"], 0),
