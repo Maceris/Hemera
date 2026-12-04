@@ -1192,7 +1192,8 @@ TEST(Hosted, UsesStdLibrary)
  * std/os: the program's arguments, an environment variable with a character outside ASCII, and
  * files and folders it makes in the current directory and removes again; paths taken apart, joined and
  * normalized, folders made all the way down, listed all the way down, a file copied, a sleep
- * timed, CPUs counted and lines read.
+ * timed, CPUs counted and lines read; temporary files and folders made under the system's temporary folder,
+ * a file's metadata, and environment variables set, listed and removed.
  */
 TEST(Hosted, UsesFilesAndArguments)
 {

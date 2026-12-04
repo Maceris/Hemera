@@ -100,6 +100,8 @@ import runtime from "base:runtime"
     O_CREAT : u64 : 0x40
     /** The openat flag to empty a file that's there. */
     O_TRUNC : u64 : 0x200
+    /** The openat flag that, with O_CREAT, fails with EEXIST when anything is at the path. */
+    O_EXCL : u64 : 0x80
     /** The openat flag for every write to go at the file's end. */
     O_APPEND : u64 : 0x400
     /** The flag, to openat and pipe2, for the descriptor to be closed in a program execve starts, not inherited. */
@@ -264,8 +266,9 @@ import runtime from "base:runtime"
      * Open a file relative to a directory, with openat, as system_open opens it.
      *
      * READ opens for reading; WRITE for writing, made if it isn't there and emptied if it is; APPEND for writing at
-     * the end, made if it isn't there; READ_WRITE for both, not made. A file that's made gets 0666, less the
-     * process's umask. The descriptor isn't inherited by programs run_process starts.
+     * the end, made if it isn't there; READ_WRITE for both, not made; CREATE_NEW for both, made, and EEXIST if
+     * anything is there. A file that's made gets 0666, less the process's umask. The descriptor isn't inherited by
+     * programs run_process starts.
      *
      * @param at The directory's descriptor, or AT_FDCWD for the current directory; only used, not closed.
      * @param path The file's path, relative to at unless it's absolute; links in it are followed.
@@ -288,6 +291,9 @@ import runtime from "base:runtime"
         }
         else if mode == .READ_WRITE {
             flags = O_RDWR
+        }
+        else if mode == .CREATE_NEW {
+            flags = O_RDWR | O_CREAT | O_EXCL
         }
         // 0666, rw-rw-rw-, less the process's umask
         result :: runtime.linux_syscall(SYS_OPENAT, at, cast[u64](&buffer[0]), flags | O_CLOEXEC, 438)

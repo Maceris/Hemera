@@ -36,6 +36,8 @@ OsError :: enum {
      * the _in functions, isn't beneath the directory (is_beneath).
      */
     InvalidPath,
+    /** An environment variable's name that can't be one: empty, or holding '=' or a 0 byte. */
+    InvalidName,
     /** Memory for a result, or for a path's conversion for the system, couldn't be had. */
     OutOfMemory,
     /** A typed file isn't of the type asked for, or the file system keeps no types. */
@@ -115,6 +117,11 @@ OpenMode :: enum {
     APPEND,
     /** Reading and writing a file that's there, from the start, without emptying it; a missing file is NotFound. */
     READ_WRITE,
+    /**
+     * Reading and writing a new file, made here: AlreadyExists if anything is at the path, so two programs making the
+     * same name can't both think it's theirs, as temporary files need.
+     */
+    CREATE_NEW,
 }
 
 /**
@@ -897,4 +904,34 @@ copy_string :: fn(bytes : string, allocator : runtime.Allocator) -> (copy #unres
     }
     intrinsics.mem_copy_non_overlapping(cast[mut rawptr](memory.data), cast[rawptr](bytes.data), bytes.count)
     return string_of(&memory[0], memory.count), null
+}
+
+/** What metadata tells about a file or folder. */
+Metadata :: struct {
+    /** FILE or DIRECTORY. */
+    kind : PathKind,
+    /** A file's size in bytes; 0 for a folder. */
+    size : u64,
+    /** When its contents were last changed, by the system's clock; null where the system doesn't keep it, as SlopOS. */
+    modified : runtime.Instant?,
+}
+
+/**
+ * Find a file's or folder's kind, size and when it last changed, without opening it.
+ *
+ * On Linux, links are followed, so it's what a link leads to; on Windows a link's own (GetFileAttributesExW).
+ *
+ * @param path The path, as open takes it.
+ * @return What's there.
+ * @error NotFound Nothing is there.
+ * @error AccessDenied The system doesn't allow looking.
+ * @error InvalidPath The path is too long or holds a 0 byte, or on SlopOS isn't beneath the working directory.
+ * @error OutOfMemory The path's conversion for the system couldn't be allocated.
+ * @error Unsupported The target has no file system.
+ * @error Other Anything else the system reported.
+ */
+metadata :: fn(path : string) -> Result[Metadata, OsError] {
+    noted(path, .Probed)
+    found, error :: system_metadata(path)
+    return as_result(found, error)
 }

@@ -200,6 +200,7 @@ import runtime from "base:runtime"
     /** FILE_SHARE_READ, FILE_SHARE_WRITE and FILE_SHARE_DELETE: others may read, write, delete and rename it. */
     FILE_SHARE_ALL : u32 : 7
     /** CreateFileW's disposition to make a file, or empty one that's there. */
+    CREATE_NEW : u32 : 1
     CREATE_ALWAYS : u32 : 2
     /** CreateFileW's disposition to open only what's there. */
     OPEN_EXISTING : u32 : 3
@@ -412,8 +413,8 @@ import runtime from "base:runtime"
      *
      * Others may read, write, delete and rename it while it's open. READ opens what's there to read; WRITE makes it,
      * or empties what's there, to write; APPEND opens or makes it only to append, so every write goes at the end, even
-     * after another process has written there; READ_WRITE opens what's there for both. The handle isn't inherited by
-     * programs run_process starts.
+     * after another process has written there; READ_WRITE opens what's there for both; CREATE_NEW makes it for both,
+     * failing with AlreadyExists when anything is there. The handle isn't inherited by programs run_process starts.
      *
      * @param path The file's path, UTF-8.
      * @param mode How it's opened.
@@ -442,6 +443,10 @@ import runtime from "base:runtime"
         }
         else if mode == .READ_WRITE {
             access = GENERIC_READ | GENERIC_WRITE
+        }
+        else if mode == .CREATE_NEW {
+            access = GENERIC_READ | GENERIC_WRITE
+            disposition = CREATE_NEW
         }
         handle :: CreateFileW(
             cast[rawptr](units.data),
@@ -1164,7 +1169,7 @@ import runtime from "base:runtime"
      *
      * READ opens what's there to read; WRITE makes it, or empties what's there, to write; APPEND opens or makes it
      * only to append, so every write goes at the end and it can't be read or its size changed otherwise; READ_WRITE
-     * opens what's there for both.
+     * opens what's there for both; CREATE_NEW makes it for both, or fails with AlreadyExists.
      *
      * @param directory The open directory, which stays the caller's.
      * @param path The file's path beneath it; files.hsc has checked it's beneath it.
@@ -1187,6 +1192,10 @@ import runtime from "base:runtime"
         }
         else if mode == .READ_WRITE {
             access = GENERIC_READ | GENERIC_WRITE
+        }
+        else if mode == .CREATE_NEW {
+            access = GENERIC_READ | GENERIC_WRITE
+            disposition = FILE_CREATE
         }
         handle, error :: open_relative(
             cast[rawptr](directory.handle),

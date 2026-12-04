@@ -222,3 +222,88 @@ reads_lines #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
     }
     return .Ok
 }
+
+makes_temporary_files #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
+    folder :: testing.require_ok(t, os.temporary_directory(), "the folder for temporary files")?
+    testing.expect(t, os.is_directory(folder), "is there")
+    testing.expect(t, os.path_is_absolute(folder), "and absolute")
+    strings.free_string(folder)
+
+    first :: testing.require_ok(t, os.make_temporary_file("hemera-test"), "a temporary file")?
+    second :: testing.require_ok(t, os.make_temporary_file("hemera-test"), "another")?
+    testing.expect(t, first.path != second.path, "each with a name of its own")
+    testing.expect(t, strings.starts_with(os.path_file_name(first.path), "hemera-test-"), "starting with the prefix")
+    testing.expect_eq(t, os.path_file_name(first.path).count, 12 + 16, "then 16 hex digits")
+    testing.expect_none(t, os.write(first.file, "kept"), "written")
+    testing.expect_eq(t, testing.require_ok(t, os.read_entire_file(first.path), "read back")?, "kept", "the same")
+    // Made only where nothing is
+    testing.expect_error(t, os.open(second.path, .CREATE_NEW), OsError.AlreadyExists, "not over a file that's there")
+    path_copy :: testing.require_ok(t, strings.clone(first.path), "its path")?
+    testing.expect_none(t, os.remove_temporary_file(first), "removed")
+    testing.expect_none(t, os.remove_temporary_file(second), "removed")
+    testing.expect(t, !os.exists(path_copy), "and gone")
+    strings.free_string(path_copy)
+    testing.expect_error(t, os.make_temporary_file("a/b"), OsError.InvalidPath, "a prefix is a name")
+
+    directory :: testing.require_ok(t, os.make_temporary_directory("hemera-test"), "a temporary folder")?
+    testing.expect(t, os.is_directory(directory), "made")
+    inside :: testing.require_ok(t, os.make_temporary_file("inner", directory), "a file in it")?
+    testing.expect_eq(t, os.path_parent(inside.path), directory, "in that folder")
+    testing.expect_none(t, os.remove_temporary_file(inside), "removed")
+    testing.expect_none(t, os.remove_directory(directory), "and the folder")
+    strings.free_string(directory)
+    return .Ok
+}
+
+tells_metadata #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
+    temporary :: testing.require_ok(t, os.make_temporary_file("hemera-metadata"), "a file")?
+    testing.expect_none(t, os.write(temporary.file, "twelve bytes"), "written")
+    found :: testing.require_ok(t, os.metadata(temporary.path), "its metadata")?
+    testing.expect_eq(t, found.kind, os.PathKind.FILE, "a file")
+    testing.expect_eq(t, found.size, 12, "its size")
+    modified :: testing.require_some(t, found.modified, "when it changed")?
+    now :: testing.require_ok(t, time.now(), "the time")?
+    testing.expect_lt(t, time.between(modified, now).seconds, 60, "just now, by the same clock")
+    testing.expect_gt(t, time.between(modified, now).seconds, -60, "not in the future")
+    folder :: testing.require_ok(t, os.metadata(os.path_parent(temporary.path)), "its folder's")?
+    testing.expect_eq(t, folder.kind, os.PathKind.DIRECTORY, "a folder")
+    testing.expect_eq(t, folder.size, 0, "of no size")
+    os.remove_temporary_file(temporary)
+    testing.expect_error(t, os.metadata("hemera_no_such_file"), OsError.NotFound, "nothing there")
+    return .Ok
+}
+
+sets_and_lists_the_environment #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
+    testing.require_none(t, os.set_environment("HEMERA_SET_TEST", "first"), "set")?
+    testing.require_none(t, os.set_environment("HEMERA_SET_TEST", "zwëi"), "set again")?
+    value :: testing.require_ok(t, os.get_environment("HEMERA_SET_TEST"), "read back")?
+    testing.expect_eq(t, value, "zwëi", "the last value, beyond ASCII")
+    strings.free_string(value)
+    testing.require_none(t, os.set_environment("HEMERA_EMPTY_TEST", ""), "set empty")?
+    empty :: testing.require_ok(t, os.get_environment("HEMERA_EMPTY_TEST"), "set but empty")?
+    testing.expect_eq(t, empty, "", "empty")
+
+    listing :: testing.require_ok(t, os.list_environment(), "every variable")?
+    found := 0
+    for variable in listing {
+        if variable.name == "HEMERA_SET_TEST" {
+            found += 1
+            testing.expect_eq(t, variable.value, "zwëi", "its value")
+        }
+        if variable.name == "HEMERA_FILES_TEST" {
+            testing.expect_eq(t, variable.value, "héllo", "what the test set before it ran")
+        }
+        testing.expect(t, variable.name.count > 0, "every name has something")
+    }
+    testing.expect_eq(t, found, 1, "listed once")
+    testing.expect_gt(t, listing.count, 1, "among others")
+    os.free_environment_list(listing)
+
+    testing.require_none(t, os.unset_environment("HEMERA_SET_TEST"), "removed")?
+    testing.require_none(t, os.unset_environment("HEMERA_EMPTY_TEST"), "removed")?
+    testing.expect_none(t, os.unset_environment("HEMERA_SET_TEST"), "removing it again is fine")
+    testing.expect_error(t, os.get_environment("HEMERA_SET_TEST"), OsError.NotFound, "gone")
+    testing.expect_eq(t, os.set_environment("", "x"), OsError.InvalidName, "no empty name")
+    testing.expect_eq(t, os.set_environment("A=B", "x"), OsError.InvalidName, "nor one with =")
+    return .Ok
+}

@@ -411,7 +411,7 @@ package os
      * or it's WrongType (the SlopOS repository's 0046, 0108).
      *
      * READ opens it with read_only_file; the other modes with file, WRITE making or emptying it, APPEND making it if
-     * it's missing and starting at its end, and READ_WRITE needing it there.
+     * it's missing and starting at its end, READ_WRITE needing it there, and CREATE_NEW needing nothing there.
      *
      * @param directory The open directory path is beneath, which stays the caller's.
      * @param path The path, relative to directory.
@@ -442,6 +442,9 @@ package os
             }
             else if mode == .APPEND {
                 creation = .Either
+            }
+            else if mode == .CREATE_NEW {
+                creation = .New
             }
             request^ = .OpenFile(dir.OpenFile.{path = relative_path(&out, path), creation = creation, schema = schema})
         }
