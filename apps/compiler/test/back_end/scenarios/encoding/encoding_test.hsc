@@ -1,6 +1,6 @@
 /*
  * std/encoding's base64 and hex: RFC 4648's test vectors both ways, the URL alphabet and unpadded text, and the text
- * decoding refuses.
+ * decoding refuses. JSON is in json_test.hsc.
  */
 package encoding_test
 

@@ -397,8 +397,12 @@ TEST(Hosted, WorksWithNumbers)
 	run_hosted("math_numbers", hemera::TargetStackCheck::Off, 0, "", false, false, false, {}, true);
 }
 
-// std/encoding's base64 and hex: RFC 4648's vectors, the URL alphabet, unpadded text, and what decoding refuses
-TEST(Hosted, EncodesBase64AndHex)
+/*
+ * std/encoding's base64 and hex: RFC 4648's vectors, the URL alphabet, unpadded text, and what decoding refuses; and
+ * JSON: every kind read, escapes and surrogate pairs, exact integers, each error and where, nesting limits, compact and
+ * indented writing, a writer's misuse, and each allocation failing in turn
+ */
+TEST(Hosted, EncodesBase64HexAndJson)
 {
 	run_hosted("encoding", hemera::TargetStackCheck::Off, 0, "", false, false, false, {}, true);
 }
