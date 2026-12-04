@@ -1,5 +1,5 @@
 /**
- * Clocks, calendar dates and time zones.
+ * Clocks, calendar dates, durations and their text, a stopwatch, and RFC 3339 text.
  *
  * Freestanding: time comes from context.clock, which every context has (a freestanding program's may be NO_CLOCK, or
  * its own), and the rest is arithmetic. Dates are on the proleptic Gregorian calendar in UTC. Time zones, which

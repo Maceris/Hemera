@@ -100,6 +100,66 @@ channel_receive :: fn[T, capacity : usize](channel : ptr[mut Channel[T, capacity
 }
 
 /**
+ * Add a value if there's room now, without waiting, and wake a receiver.
+ *
+ * @tparam T The values' type.
+ * @tparam capacity How many values the channel holds.
+ * @param channel The channel, shared with other fibers and threads.
+ * @param value The value, moved into the channel when there's room; it can't point into a stack.
+ * @return What wasn't sent: null once the value is in the channel, or the value back when the channel is full or
+ *     closed (channel_is_closed tells which), so a value that's #owned is still the caller's.
+ */
+channel_try_send :: fn[T, capacity : usize](
+    channel : ptr[mut Channel[T, capacity]],
+    value #escaping #crosses_threads : T
+) -> T? {
+    mutex_lock(&channel.lock)
+    defer mutex_unlock(&channel.lock)
+    if channel.closed || channel.count >= capacity {
+        return value
+    }
+    channel.items[(channel.head + channel.count) % capacity] = value
+    channel.count += 1
+    condition_signal(&channel.not_empty)
+    return null
+}
+
+/**
+ * Take the oldest value if there's one now, without waiting, and wake a sender.
+ *
+ * @tparam T The values' type.
+ * @tparam capacity How many values the channel holds.
+ * @param channel The channel, shared with other fibers and threads.
+ * @return The value, now the caller's; null when the channel is empty, open or closed (channel_is_closed tells which).
+ */
+channel_try_receive :: fn[T, capacity : usize](channel : ptr[mut Channel[T, capacity]]) -> T? {
+    mutex_lock(&channel.lock)
+    defer mutex_unlock(&channel.lock)
+    if channel.count == 0 {
+        return null
+    }
+    value :: channel.items[channel.head % capacity]
+    channel.head = (channel.head + 1) % capacity
+    channel.count -= 1
+    condition_signal(&channel.not_full)
+    return value
+}
+
+/**
+ * Tell whether a channel is closed.
+ *
+ * @tparam T The values' type.
+ * @tparam capacity How many values the channel holds.
+ * @param channel The channel.
+ * @return Whether channel_close has been called on it; once it's true, it stays.
+ */
+channel_is_closed :: fn[T, capacity : usize](channel : ptr[mut Channel[T, capacity]]) -> bool {
+    mutex_lock(&channel.lock)
+    defer mutex_unlock(&channel.lock)
+    return channel.closed
+}
+
+/**
  * Close the channel: no more values go in.
  *
  * Senders waiting are woken and fail, given their values back, and receivers get what's left, then fail. Closing

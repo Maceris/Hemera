@@ -422,6 +422,34 @@ TEST(Hosted, AccessesRegistersWithMmio)
 	run_hosted("mmio", hemera::TargetStackCheck::Off, 0, "", false, false, false, {}, true);
 }
 
+/*
+ * std/time's durations, stopwatch and RFC 3339: durations made, counted, compared, written and read back as Go writes
+ * them; a stopwatch on a clock the test moves; RFC 3339 in UTC and offsets, read back, and what's refused
+ */
+TEST(Hosted, WritesAndReadsTimeText)
+{
+	run_hosted("time_text", hemera::TargetStackCheck::Off, 0, "", false, false, false, {}, true);
+}
+
+/*
+ * std/containers/growable: a priority queue in its orders, taken from the middle and sorting many; a deque from both
+ * ends across its growing; a bit set grown, searched and cleared; and each try_ form when the allocator fails
+ */
+TEST(Hosted, GrowsQueuesDequesAndBitSets)
+{
+	run_hosted("growable", hemera::TargetStackCheck::Off, 0, "", false, false, false, {}, true);
+}
+
+/*
+ * std/concurrency between threads: a wait group counting them out, a semaphore never letting in more than its
+ * permits, a read-write lock never showing a write half done, a Once running its action once; and each try_ form,
+ * a Channel's among them
+ */
+TEST(Hosted, CoordinatesThreads)
+{
+	run_hosted("coordination", hemera::TargetStackCheck::Off, 0, "", false, false, false, {}, true);
+}
+
 // Format string options, in base's output_format and std's text_buffer (docs/format_strings.md).
 TEST(Hosted, FormatsWithOptions)
 {

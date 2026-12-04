@@ -1,6 +1,6 @@
 /**
- * Tasks that need to run concurrently: locks, conditions and channels shared by threads and fibers, and spin locks
- * taken in a checked order.
+ * Tasks that need to run concurrently: locks, conditions, channels, wait groups, semaphores, read-write locks and
+ * once, shared by threads and fibers; and spin locks taken in a checked order.
  */
 package concurrency
 
