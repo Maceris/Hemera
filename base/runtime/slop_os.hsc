@@ -156,7 +156,7 @@ import slop_os_abi from "base:slop_os_abi"
         if cast[u64](size) > startup.free_size {
             return null
         }
-        total :: cast[u64]((size + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1))
+        total :: cast[u64](align_up(size, PAGE_SIZE))
         // The offset moves only past what fits, so the range's end is never passed
         offset := intrinsics.atomic_load_u64_acquire(&state.mapped)
         loop {
@@ -185,7 +185,7 @@ import slop_os_abi from "base:slop_os_abi"
         }
         startup :: cast[ptr[slop_os_abi.Startup]](state.startup_block)
         offset :: address - startup.free_base
-        total :: cast[u64]((size + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1))
+        total :: cast[u64](align_up(size, PAGE_SIZE))
         _, _ :: intrinsics.interlocked_compare_exchange_u64(&state.mapped, offset, offset + total)
     }
 
@@ -271,7 +271,7 @@ import slop_os_abi from "base:slop_os_abi"
         if cast[u64](size) > startup.free_size {
             return null
         }
-        total :: cast[u64]((size + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1)) + cast[u64](PAGE_SIZE)
+        total :: cast[u64](align_up(size, PAGE_SIZE)) + cast[u64](PAGE_SIZE)
         created :: slop_os_call(slop_os_abi.CALL_MEMORY_CREATE, cast[u64](startup.budget), total)
         if created.tag != 0 {
             return null
@@ -1079,7 +1079,7 @@ import slop_os_abi from "base:slop_os_abi"
                 return null
             }
             header :: cast[ptr[slop_os_abi.Arguments]](cast[uintptr](first))
-            total :: (header.total + cast[u64](PAGE_SIZE) - 1) & ~(cast[u64](PAGE_SIZE) - 1)
+            total :: align_up(header.total, cast[u64](PAGE_SIZE))
             if header.magic != slop_os_abi.ARGUMENTS_MAGIC || total == 0 || total > cast[u64](1) << 24 {
                 return null
             }

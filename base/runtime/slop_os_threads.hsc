@@ -45,7 +45,7 @@ import slop_os_abi from "base:slop_os_abi"
     os_thread_start :: fn(thread #escaping : ptr[mut Thread]) -> bool {
         size := SLOP_OS_THREAD_STACK
         match thread.stack {
-            case Fixed(bytes) => size = (bytes + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1)
+            case Fixed(bytes) => size = align_up(bytes, PAGE_SIZE)
             case Segmented(_) => {}
         }
         stack :: map_pages(size)

@@ -194,10 +194,10 @@ package runtime
         highest : u64 = 0
         for each in program {
             if each.type == PT_LOAD {
-                start :: each.address & ~(PAGE - 1)
-                end :: (each.address + each.memory_size + PAGE - 1) & ~(PAGE - 1)
-                lowest = if start < lowest { start } else { lowest }
-                highest = if end > highest { end } else { highest }
+                start :: align_down(each.address, PAGE)
+                end :: align_up(each.address + each.memory_size, PAGE)
+                lowest = min(start, lowest)
+                highest = max(end, highest)
             }
         }
         if highest <= lowest {
@@ -214,8 +214,8 @@ package runtime
             if each.type != PT_LOAD {
                 continue
             }
-            start :: each.address & ~(PAGE - 1)
-            end :: (each.address + each.memory_size + PAGE - 1) & ~(PAGE - 1)
+            start :: align_down(each.address, PAGE)
+            end :: align_up(each.address + each.memory_size, PAGE)
             mapped :: linux_syscall(
                 SYS_MMAP,
                 base + start,
@@ -250,8 +250,8 @@ package runtime
             protection |= if each.flags & 4 != 0 { cast[u64](1) } else { cast[u64](0) }
             protection |= if each.flags & 2 != 0 { cast[u64](2) } else { cast[u64](0) }
             protection |= if each.flags & 1 != 0 { cast[u64](4) } else { cast[u64](0) }
-            start :: each.address & ~(PAGE - 1)
-            end :: (each.address + each.memory_size + PAGE - 1) & ~(PAGE - 1)
+            start :: align_down(each.address, PAGE)
+            end :: align_up(each.address + each.memory_size, PAGE)
             if syscall_failed(linux_syscall(SYS_MPROTECT, base + start, end - start, protection)) {
                 return null
             }

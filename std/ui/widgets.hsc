@@ -208,10 +208,10 @@ list :: fn(ui : ptr[mut Ui], label : string, count : usize, row_height : f32, bo
     place :: kept_of(ui, id)
     // Its first frame shows what its height says, or nothing until it's laid out
     shown :: if place.id != 0 { place.h } else if box.height.kind == .Fixed { box.height.value } else { cast[f32](0) }
-    first := cast[usize](floor_of(place.scroll / row_height))
-    first = if first > count { count } else { first }
-    after :: cast[usize](ceil_of((place.scroll + shown) / row_height)) + 1
-    last :: if after > count { count } else { after }
+    first := cast[usize](intrinsics.floor(place.scroll / row_height))
+    first = min(first, count)
+    after :: cast[usize](intrinsics.ceil((place.scroll + shown) / row_height)) + 1
+    last :: min(after, count)
     if first > 0 {
         _ = open_node(ui, key("above"), Box.{height = fixed(cast[f32](first) * row_height)})
         close(ui)
@@ -367,7 +367,7 @@ is_continuation :: fn(byte : u8) -> bool {
 
 /** The start of the character before an offset in text. */
 before :: fn(text : u8[], at : usize) -> usize {
-    place := if at > text.count { text.count } else { at }
+    place := min(at, text.count)
     if place == 0 {
         return 0
     }
@@ -403,8 +403,8 @@ after :: fn(text : u8[], at : usize) -> usize {
 edit :: fn(ui : ptr[mut Ui], id : ID, text : ptr[mut u8[..]], secret : bool) -> bool {
     changed := false
     editing :: &ui.editing
-    editing.cursor = if editing.cursor > text.count { text.count } else { editing.cursor }
-    editing.anchor = if editing.anchor > text.count { text.count } else { editing.anchor }
+    editing.cursor = min(editing.cursor, text.count)
+    editing.anchor = min(editing.anchor, text.count)
     for i in cast[usize](0)..<ui.input.key_count {
         if i >= ui.input.keys.count {
             break
@@ -484,19 +484,14 @@ contents :: fn(text : ptr[u8[..]]) -> u8[] {
     return held[0..<held.count]
 }
 
-/** Bytes as a string, for an insertion. */
-string_of_bytes :: fn(bytes : u8[]) -> string {
-    return if bytes.count > 0 { string_of(&bytes[0], bytes.count) } else { "" }
-}
-
 /** The selection's start. */
 low_end :: fn(editing : ptr[Editing]) -> usize {
-    return if editing.cursor < editing.anchor { editing.cursor } else { editing.anchor }
+    return min(editing.cursor, editing.anchor)
 }
 
 /** The selection's end. */
 high_end :: fn(editing : ptr[Editing]) -> usize {
-    return if editing.cursor < editing.anchor { editing.anchor } else { editing.cursor }
+    return max(editing.cursor, editing.anchor)
 }
 
 /** Move the cursor, the selection's other end staying with Shift, or coming with it. */

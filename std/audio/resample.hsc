@@ -62,7 +62,7 @@ resampler_for :: fn(resampler : ptr[mut Resampler], from_rate : u32, to_rate : u
     }
     // Cut off at the lower rate's half, as a fraction of the input's half, below its rolloff
     ratio :: cast[f64](to_rate) / cast[f64](from_rate)
-    cutoff :: (if ratio < 1.0 { ratio } else { 1.0 }) * RESAMPLE_ROLLOFF
+    cutoff :: min(ratio, 1.0) * RESAMPLE_ROLLOFF
     half :: cast[f64](RESAMPLE_TAPS / 2)
     for phase in 0..<(RESAMPLE_PHASES + 1) {
         offset :: cast[f64](phase) / cast[f64](RESAMPLE_PHASES)

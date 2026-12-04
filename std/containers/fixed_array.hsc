@@ -90,7 +90,7 @@ fixed_remove_swap :: fn[T, capacity : usize](array : ptr[mut FixedArray[T, capac
  *     longer than the array lives.
  */
 fixed_view :: fn[T, capacity : usize](array : ptr[mut FixedArray[T, capacity]]) -> T[] {
-    count :: if array.count < capacity { array.count } else { capacity }
+    count :: min(array.count, capacity)
     return view_of(&array.items[0], count)
 }
 

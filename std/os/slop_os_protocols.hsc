@@ -154,7 +154,7 @@ begin :: fn[T](out : ptr[mut Outgoing]) -> ptr[mut T] {
  */
 append :: fn[E](out : ptr[mut Outgoing], items : E[]) -> slop_os.Relative[E] {
     alignment :: cast[u32](align_of(E))
-    start :: (out.used + alignment - 1) & ~(alignment - 1)
+    start :: align_up(out.used, alignment)
     bytes :: cast[u32](items.count * size_of(E))
     if cast[u64](start) + cast[u64](bytes) > cast[u64](MESSAGE_BYTES) {
         runtime.assert(false, "a message's variable-size data fits MESSAGE_BYTES")

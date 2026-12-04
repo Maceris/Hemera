@@ -184,7 +184,7 @@ copied :: fn(text : string) -> string {
             copy[i] = cast[u8](character)
         }
     }
-    return string_of(&copy[0], copy.count)
+    return string_of_bytes(copy)
 }
 
 /**
@@ -260,9 +260,7 @@ run_input :: fn(fuzzer : ptr[mut Fuzzer], input : u8[]) -> Ran {
  */
 add_input :: fn(fuzzer : ptr[mut Fuzzer], bytes : u8[], save : bool) {
     kept := Input.{}
-    for byte in bytes {
-        runtime.array_add(&kept.bytes, byte)
-    }
+    runtime.array_copy(bytes, &kept.bytes)
     runtime.array_add(&fuzzer.corpus, kept)
     if save {
         storage : u8[PATH_BYTES]
@@ -319,9 +317,7 @@ run_folder :: fn(fuzzer : ptr[mut Fuzzer], folder : string, keep_new : bool) -> 
         defer strings.free_string(contents)
         bytes : u8[..]
         defer runtime.array_free(&bytes)
-        for character in contents {
-            runtime.array_add(&bytes, cast[u8](character))
-        }
+        runtime.array_copy(string_bytes(contents), &bytes)
         ran :: run_input(fuzzer, bytes)
         if ran.failed {
             report_finding(fuzzer, bytes, if keep_new { "the corpus" } else { "an input kept from an earlier run" })

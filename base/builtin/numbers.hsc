@@ -15,7 +15,7 @@ import compiler from "base:compiler"
  * @param b The second value.
  * @return b when it's less than a; a otherwise, so a when they're equal or unordered, as when either is a NaN.
  */
-min :: fn[T : compiler.Ordered](a : T, b : T) -> T {
+min #no_context :: fn[T : compiler.Ordered](a : T, b : T) -> T {
     return if b < a { b } else { a }
 }
 
@@ -27,7 +27,7 @@ min :: fn[T : compiler.Ordered](a : T, b : T) -> T {
  * @param b The second value.
  * @return b when a is less than it; a otherwise, so a when they're equal or unordered, as when either is a NaN.
  */
-max :: fn[T : compiler.Ordered](a : T, b : T) -> T {
+max #no_context :: fn[T : compiler.Ordered](a : T, b : T) -> T {
     return if a < b { b } else { a }
 }
 
@@ -41,7 +41,7 @@ max :: fn[T : compiler.Ordered](a : T, b : T) -> T {
  * @return low when value is less than low; otherwise high when high is less than value; otherwise value, which a NaN
  *     value is too.
  */
-clamp :: fn[T : compiler.Ordered](value : T, low : T, high : T) -> T {
+clamp #no_context :: fn[T : compiler.Ordered](value : T, low : T, high : T) -> T {
     if value < low {
         return low
     }
@@ -57,7 +57,7 @@ clamp :: fn[T : compiler.Ordered](value : T, low : T, high : T) -> T {
  * @return The smallest multiple of alignment that's at least value: value itself when it's one already. When that
  *     multiple is more than T holds, it wraps to 0.
  */
-align_up :: fn[T : compiler.Unsigned](value : T, alignment : T) -> T {
+align_up #no_context :: fn[T : compiler.Unsigned](value : T, alignment : T) -> T {
     return (value + (alignment - 1)) & ~(alignment - 1)
 }
 
@@ -69,7 +69,7 @@ align_up :: fn[T : compiler.Unsigned](value : T, alignment : T) -> T {
  * @param alignment What to round to: a power of two, 1 or more. Anything else gives a meaningless result.
  * @return The largest multiple of alignment that's at most value: value itself when it's one already.
  */
-align_down :: fn[T : compiler.Unsigned](value : T, alignment : T) -> T {
+align_down #no_context :: fn[T : compiler.Unsigned](value : T, alignment : T) -> T {
     return value & ~(alignment - 1)
 }
 
@@ -80,7 +80,7 @@ align_down :: fn[T : compiler.Unsigned](value : T, alignment : T) -> T {
  * @param value The number.
  * @return True for 1, 2, 4, 8 and so on; false for 0 and for any number with more than one bit set.
  */
-is_power_of_two :: fn[T : compiler.Unsigned](value : T) -> bool {
+is_power_of_two #no_context :: fn[T : compiler.Unsigned](value : T) -> bool {
     return value != 0 && value & (value - 1) == 0
 }
 
@@ -92,7 +92,7 @@ is_power_of_two :: fn[T : compiler.Unsigned](value : T) -> bool {
  * @return The smallest power of two that's at least value: value itself when it's one already, and 1 for 0. When
  *     value is more than T's largest power of two, it's 0.
  */
-next_power_of_two :: fn[T : compiler.Unsigned](value : T) -> T {
+next_power_of_two #no_context :: fn[T : compiler.Unsigned](value : T) -> T {
     if value <= 1 {
         return 1
     }

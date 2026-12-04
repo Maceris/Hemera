@@ -218,10 +218,10 @@ import slop_os_abi from "base:slop_os_abi"
                     || (each.offset & (LIBRARY_PAGE - 1)) != (each.address & (LIBRARY_PAGE - 1)) {
                     return null
                 }
-                start :: each.address & ~(LIBRARY_PAGE - 1)
-                end :: (each.address + each.memory_size + LIBRARY_PAGE - 1) & ~(LIBRARY_PAGE - 1)
-                lowest = if start < lowest { start } else { lowest }
-                highest = if end > highest { end } else { highest }
+                start :: align_down(each.address, LIBRARY_PAGE)
+                end :: align_up(each.address + each.memory_size, LIBRARY_PAGE)
+                lowest = min(start, lowest)
+                highest = max(end, highest)
             }
         }
         if highest <= lowest {
@@ -235,11 +235,11 @@ import slop_os_abi from "base:slop_os_abi"
             if each.type != LIBRARY_PT_LOAD {
                 continue
             }
-            start :: each.address & ~(LIBRARY_PAGE - 1)
-            end :: (each.address + each.memory_size + LIBRARY_PAGE - 1) & ~(LIBRARY_PAGE - 1)
+            start :: align_down(each.address, LIBRARY_PAGE)
+            end :: align_up(each.address + each.memory_size, LIBRARY_PAGE)
             if each.flags & LIBRARY_PF_WRITE == 0 {
                 // Shared: mapped from the library's memory, the pages it's in, which must all be the file's
-                from :: each.offset & ~(LIBRARY_PAGE - 1)
+                from :: align_down(each.offset, LIBRARY_PAGE)
                 if end - start > file_size - from {
                     return null
                 }

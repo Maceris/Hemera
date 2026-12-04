@@ -562,10 +562,9 @@ upper_name :: fn(name : string, upper : ptr[mut u8[64]]) -> string {
     for character in name {
         if count < 64 {
             byte :: cast[u8](character)
-            // a to z
-            upper^[count] = if byte >= 97 && byte <= 122 { byte - 32 } else { byte }
+            upper^[count] = to_upper(byte)
             count += 1
         }
     }
-    return string_of(&upper^[0], count)
+    return string_of_bytes(upper^[0..<count])
 }

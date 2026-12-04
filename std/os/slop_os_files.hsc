@@ -923,10 +923,7 @@ package os
             match message_of[dir.Response](&into)^ {
                 case Listed(listing) => {
                     name :: items(&into, listing.name)
-                    copy, error :: copy_string(
-                        if name.count == 0 { "" } else { string_of(&name[0], name.count) },
-                        allocator
-                    )
+                    copy, error :: copy_string(string_of_bytes(name), allocator)
                     if error != null {
                         return error
                     }

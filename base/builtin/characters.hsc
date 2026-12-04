@@ -14,7 +14,7 @@ package builtin
  * @param character The byte.
  * @return True for '0' to '9'; false for anything else.
  */
-is_digit :: fn[T](character : T) -> bool {
+is_digit #no_context :: fn[T](character : T) -> bool {
     #assert types_are_aliases(T, char) || types_are_aliases(T, u8)
     byte := cast[u8](character)
     return byte >= 0x30 && byte <= 0x39
@@ -27,7 +27,7 @@ is_digit :: fn[T](character : T) -> bool {
  * @param character The byte.
  * @return True for 'a' to 'z' and 'A' to 'Z'; false for anything else.
  */
-is_alpha :: fn[T](character : T) -> bool {
+is_alpha #no_context :: fn[T](character : T) -> bool {
     #assert types_are_aliases(T, char) || types_are_aliases(T, u8)
     // Setting 0x20 makes an uppercase letter lowercase, and leaves a lowercase one as it is
     lower := cast[u8](character) | 0x20
@@ -41,7 +41,7 @@ is_alpha :: fn[T](character : T) -> bool {
  * @param character The byte.
  * @return True when is_alpha or is_digit is; false for anything else, '_' included.
  */
-is_alphanumeric :: fn[T](character : T) -> bool {
+is_alphanumeric #no_context :: fn[T](character : T) -> bool {
     return is_alpha(character) || is_digit(character)
 }
 
@@ -52,7 +52,7 @@ is_alphanumeric :: fn[T](character : T) -> bool {
  * @param character The byte.
  * @return True for '0' to '9', 'a' to 'f' and 'A' to 'F'; false for anything else.
  */
-is_hex_digit :: fn[T](character : T) -> bool {
+is_hex_digit #no_context :: fn[T](character : T) -> bool {
     #assert types_are_aliases(T, char) || types_are_aliases(T, u8)
     byte := cast[u8](character)
     lower := byte | 0x20
@@ -67,7 +67,7 @@ is_hex_digit :: fn[T](character : T) -> bool {
  * @return True for a space, tab, newline, vertical tab, form feed or carriage return, as C's isspace; false for
  *     anything else, other Unicode spaces included.
  */
-is_space :: fn[T](character : T) -> bool {
+is_space #no_context :: fn[T](character : T) -> bool {
     #assert types_are_aliases(T, char) || types_are_aliases(T, u8)
     byte := cast[u8](character)
     return byte == 0x20 || (byte >= 0x09 && byte <= 0x0D)
@@ -80,7 +80,7 @@ is_space :: fn[T](character : T) -> bool {
  * @param character The byte.
  * @return 'a' to 'z' for 'A' to 'Z'; any other byte as it is.
  */
-to_lower :: fn[T](character : T) -> T {
+to_lower #no_context :: fn[T](character : T) -> T {
     #assert types_are_aliases(T, char) || types_are_aliases(T, u8)
     byte := cast[u8](character)
     return if byte >= 0x41 && byte <= 0x5A { cast[T](byte | 0x20) } else { character }
@@ -93,7 +93,7 @@ to_lower :: fn[T](character : T) -> T {
  * @param character The byte.
  * @return 'A' to 'Z' for 'a' to 'z'; any other byte as it is.
  */
-to_upper :: fn[T](character : T) -> T {
+to_upper #no_context :: fn[T](character : T) -> T {
     #assert types_are_aliases(T, char) || types_are_aliases(T, u8)
     byte := cast[u8](character)
     return if byte >= 0x61 && byte <= 0x7A { cast[T](byte & 0xDF) } else { character }

@@ -244,7 +244,7 @@ arena_free_chunks :: fn(arena : ptr[mut Arena], keep : ptr[mut ArenaChunk]?) {
 arena_take_from_newest :: fn(arena : ptr[mut Arena], size : usize, align : usize) -> rawptr {
     chunk :: arena.current or_return null
     start :: arena_chunk_start(chunk)
-    at :: (start + chunk.used + align - 1) & ~(align - 1)
+    at :: align_up(start + chunk.used, align)
     offset :: at - start
     if offset > chunk.capacity || size > chunk.capacity - offset {
         return null
@@ -324,7 +324,7 @@ arena_take :: fn(arena : ptr[mut Arena], size : usize, alignment : usize) -> raw
         return null
     }
     needed :: ARENA_CHUNK_HEADER + size + align
-    total :: if needed > arena.chunk_size { needed } else { arena.chunk_size }
+    total :: max(needed, arena.chunk_size)
     memory, error :: arena.backing.function(arena.backing.data, total, 16, null, 0)
     if error != null {
         return null
@@ -333,7 +333,7 @@ arena_take :: fn(arena : ptr[mut Arena], size : usize, alignment : usize) -> raw
     chunk^ = ArenaChunk.{previous = arena.current, capacity = total - ARENA_CHUNK_HEADER}
     arena.current = chunk
     start :: arena_chunk_start(chunk)
-    at :: (start + align - 1) & ~(align - 1)
+    at :: align_up(start, align)
     chunk.used = (at - start) + size
     intrinsics.mem_zero(cast[mut rawptr](at), size)
     return cast[rawptr](at)
@@ -384,7 +384,7 @@ arena_function : runtime.AllocatorFn : fn(
         return empty, runtime.AllocatorError.OutOfMemory
     }
     if old_memory != null {
-        intrinsics.mem_copy(cast[mut rawptr](block), old_memory, if old_size < size { old_size } else { size })
+        intrinsics.mem_copy(cast[mut rawptr](block), old_memory, min(old_size, size))
     }
     arena.last = cast[usize](block)
     return view_of(cast[ptr[mut u8]](block), size), null

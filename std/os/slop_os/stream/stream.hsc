@@ -608,7 +608,7 @@ package stream
             }
             case None => return .Error(.Gone)
         }
-        if !same_hash(opening.schema, schema) {
+        if opening.schema != schema {
             _ = slop_os.handle_close(cast[slop_os.Handle](opening.ring))
             reply(reader.end, reader.port, .WrongType)
             return .Error(.WrongType)
@@ -846,22 +846,6 @@ package stream
             reader.marks[at] = mark
             reader.mark_count = at + 1
         }
-    }
-
-    /**
-     * Tell whether two schema hashes are the same.
-     *
-     * @param a A schema hash, as runtime.schema_hash gives one, read and not kept.
-     * @param b The hash compared with a, byte by byte, also not kept; which side is which doesn't matter.
-     * @return True if every byte is the same.
-     */
-    same_hash :: fn(a : u8[32], b : u8[32]) -> bool {
-        for byte, i in a {
-            if byte != b[i] {
-                return false
-            }
-        }
-        return true
     }
 
     /**

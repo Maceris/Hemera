@@ -105,5 +105,5 @@ stopwatch_nanoseconds :: fn(watch : ptr[Stopwatch]) -> i64 {
  */
 nanoseconds_from :: fn(start : runtime.MonotonicTime, end : runtime.MonotonicTime) -> i64 {
     difference :: cast[i64](end) - cast[i64](start)
-    return if difference > 0 { difference } else { 0 }
+    return max(difference, 0)
 }

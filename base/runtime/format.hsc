@@ -65,16 +65,6 @@ is_format_kind #no_context :: fn(character : char) -> bool {
 }
 
 /**
- * Check whether a character is a decimal digit, as a format spec's width and precision are written.
- *
- * @param character A character from a format string, any code point.
- * @return Whether it's 0 to 9; other Unicode digits aren't.
- */
-is_format_digit #no_context :: fn(character : char) -> bool {
-    return character >= '0' && character <= '9'
-}
-
-/**
  * Read the options after a placeholder in a format string: {...}, or none.
  *
  * A width or precision too large for a usize isn't caught, and wraps.
@@ -119,7 +109,7 @@ parse_format_spec #no_context :: fn(format : string, start : usize) -> (FormatSp
         index += 1
     }
     for step in 0..<format.count {
-        if index >= format.count || !is_format_digit(format[index]) {
+        if index >= format.count || !is_digit(format[index]) {
             break
         }
         spec.width = spec.width * 10 + cast[usize](format[index]) - cast[usize]('0')
@@ -129,9 +119,9 @@ parse_format_spec #no_context :: fn(format : string, start : usize) -> (FormatSp
     if index < format.count && format[index] == '.' {
         index += 1
         spec.has_precision = true
-        valid = index < format.count && is_format_digit(format[index])
+        valid = index < format.count && is_digit(format[index])
         for step in 0..<format.count {
-            if index >= format.count || !is_format_digit(format[index]) {
+            if index >= format.count || !is_digit(format[index]) {
                 break
             }
             spec.precision = spec.precision * 10 + cast[usize](format[index]) - cast[usize]('0')

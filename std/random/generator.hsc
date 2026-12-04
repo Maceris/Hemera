@@ -24,7 +24,7 @@ Generator :: struct {
  * @param seed Any number, 0 included; SplitMix64 spreads it over the state, so close seeds give unrelated sequences.
  * @return The generator, ready to draw from.
  */
-seeded :: fn(seed : u64) -> Generator {
+seeded #no_context :: fn(seed : u64) -> Generator {
     mixer := seed
     generator : Generator
     for &word in generator.state {
@@ -39,7 +39,7 @@ seeded :: fn(seed : u64) -> Generator {
  * @param state The generator's state, any value, advanced by each call.
  * @return The next number, any u64.
  */
-splitmix64 :: fn(state : ptr[mut u64]) -> u64 {
+splitmix64 #no_context :: fn(state : ptr[mut u64]) -> u64 {
     state^ += 0x9e3779b97f4a7c15
     mixed := state^
     mixed = (mixed ~ (mixed >> 30)) * 0xbf58476d1ce4e5b9
@@ -53,7 +53,7 @@ splitmix64 :: fn(state : ptr[mut u64]) -> u64 {
  * @param generator The generator, advanced.
  * @return Any u64, each as likely as the others over the generator's period, 2^256 - 1.
  */
-generator_u64 :: fn(generator : ptr[mut Generator]) -> u64 {
+generator_u64 #no_context :: fn(generator : ptr[mut Generator]) -> u64 {
     s0 := generator.state[0]
     s1 := generator.state[1]
     s2 := generator.state[2]
@@ -76,7 +76,7 @@ generator_u64 :: fn(generator : ptr[mut Generator]) -> u64 {
  * @param limit One more than the largest number wanted. 0 gives 0, drawing nothing.
  * @return A number from 0 to limit - 1; 0 for a limit of 0.
  */
-generator_below :: fn(generator : ptr[mut Generator], limit : u64) -> u64 {
+generator_below #no_context :: fn(generator : ptr[mut Generator], limit : u64) -> u64 {
     if limit == 0 {
         return 0
     }
@@ -98,7 +98,7 @@ generator_below :: fn(generator : ptr[mut Generator], limit : u64) -> u64 {
  * @param high The largest; the whole range of i64 is allowed.
  * @return A number from low to high; low, drawing nothing, if high isn't above it.
  */
-generator_between :: fn(generator : ptr[mut Generator], low : i64, high : i64) -> i64 {
+generator_between #no_context :: fn(generator : ptr[mut Generator], low : i64, high : i64) -> i64 {
     if high <= low {
         return low
     }
@@ -115,7 +115,7 @@ generator_between :: fn(generator : ptr[mut Generator], low : i64, high : i64) -
  * @param generator The generator, advanced once.
  * @return One of the 2^53 multiples of 2^-53 from 0 to 1 - 2^-53, each as likely as the others.
  */
-generator_f64 :: fn(generator : ptr[mut Generator]) -> f64 {
+generator_f64 #no_context :: fn(generator : ptr[mut Generator]) -> f64 {
     return unit_f64(generator_u64(generator))
 }
 
@@ -135,7 +135,7 @@ next_f64 :: fn() -> f64 {
  * @param generator The generator, advanced once for each value but the first.
  * @param items The values, shuffled where they are.
  */
-shuffle :: fn[T](generator : ptr[mut Generator], items : mut T[]) {
+shuffle #no_context :: fn[T](generator : ptr[mut Generator], items : mut T[]) {
     if items.count < 2 {
         return void
     }
@@ -160,7 +160,7 @@ shuffle :: fn[T](generator : ptr[mut Generator], items : mut T[]) {
  * @param items The values to choose from.
  * @return A copy of the value chosen; null for an empty view, drawing nothing.
  */
-choice :: fn[T](generator : ptr[mut Generator], items : T[]) -> T? {
+choice #no_context :: fn[T](generator : ptr[mut Generator], items : T[]) -> T? {
     if items.count == 0 {
         return null
     }
@@ -172,11 +172,11 @@ choice :: fn[T](generator : ptr[mut Generator], items : T[]) -> T? {
 }
 
 /** x's bits rotated left by count, 1 to 63. */
-rotate_left :: fn(x : u64, count : u64) -> u64 {
+rotate_left #no_context :: fn(x : u64, count : u64) -> u64 {
     return (x << count) | (x >> (64 - count))
 }
 
 /** A float from 0 up to 1 from the top 53 bits of a draw. */
-unit_f64 :: fn(draw : u64) -> f64 {
+unit_f64 #no_context :: fn(draw : u64) -> f64 {
     return cast[f64](draw >> 11) * (1.0 / 9007199254740992.0)
 }

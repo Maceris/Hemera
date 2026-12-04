@@ -88,7 +88,7 @@ output_buffer #no_context :: fn(stream : OutputStream) -> OutputBuffer {
  * @param buffer The buffer; written even when it captures. When it's empty, nothing is written.
  */
 output_flush #no_context :: fn(buffer : ptr[mut OutputBuffer]) {
-    count :: if buffer.count < OUTPUT_BUFFER_SIZE { buffer.count } else { OUTPUT_BUFFER_SIZE }
+    count :: min(buffer.count, OUTPUT_BUFFER_SIZE)
     if count > 0 {
         os_write(buffer.stream, cast[rawptr](&buffer.bytes[0]), count)
     }
@@ -225,7 +225,7 @@ output_format :: fn(buffer : ptr[mut OutputBuffer], format_string : string, valu
         number : usize = 0
         numbered := false
         for step in 0..<format_string.count {
-            if index >= format_string.count || !is_format_digit(format_string[index]) {
+            if index >= format_string.count || !is_digit(format_string[index]) {
                 break
             }
             number = number * 10 + cast[usize](format_string[index]) - cast[usize]('0')
@@ -327,7 +327,7 @@ output_value_with :: fn(buffer : ptr[mut OutputBuffer], value : any, spec : Form
     scratch := output_buffer(buffer.stream)
     scratch.capture = true
     output_value(&scratch, value)
-    count :: if scratch.count < OUTPUT_BUFFER_SIZE { scratch.count } else { OUTPUT_BUFFER_SIZE }
+    count :: min(scratch.count, OUTPUT_BUFFER_SIZE)
     text :: if count > 0 { string_of(&scratch.bytes[0], count) } else { "" }
     format_text(sink, spec, text)
 }

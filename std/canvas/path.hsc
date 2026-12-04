@@ -98,8 +98,8 @@ circle :: fn(path : ptr[mut Path], cx : f32, cy : f32, radius : f32) {
 
 /** A rectangle with its corners rounded by a radius, no more than half its shorter side. */
 rounded_rect :: fn(path : ptr[mut Path], x : f32, y : f32, width : f32, height : f32, radius : f32) {
-    half :: (if width < height { width } else { height }) / 2
-    r :: if radius < half { radius } else { half }
+    half :: min(width, height) / 2
+    r :: min(radius, half)
     if r <= 0 {
         rect(path, x, y, width, height)
         return void

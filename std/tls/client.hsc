@@ -525,7 +525,7 @@ take_certificate :: fn(connection : ptr[mut Connection], message : u8[]) {
             return void
         }
         host :: host_of(connection)
-        if host.count == 0 || !crypto.x509_matches_host(&leaf, string_of(&host[0], host.count)) {
+        if host.count == 0 || !crypto.x509_matches_host(&leaf, string_of_bytes(host)) {
             connection.wrong_name = true
             fail(connection, ALERT_BAD_CERTIFICATE)
             return void

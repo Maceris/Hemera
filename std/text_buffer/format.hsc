@@ -185,16 +185,6 @@ strings_after :: fn(text : string, start : usize) -> string {
 }
 
 /**
- * Tell whether a character is an ASCII digit, 0 to 9.
- *
- * @param character Any character; only the ten ASCII digits count, not other scripts' digits.
- * @return True for a digit.
- */
-is_digit :: fn(character : char) -> bool {
-    return character >= '0' && character <= '9'
-}
-
-/**
  * Append a value as text: numbers in decimal, strings and characters as they are, enum members by name,
  * pointers as addresses, structs as Name{member = value, ...}, arrays as [a, b, ...], optionals as
  * their value or none, other unions as Variant(values), and types by name. Pointers aren't
@@ -497,7 +487,7 @@ append_float_bits :: fn(
         mantissa |= one << fraction_bits
         exponent = cast[i64](biased) - bias - cast[i64](fraction_bits)
     }
-    places :: if decimals < 9 { decimals } else { 9 }
+    places :: min(decimals, 9)
     scale : u64 = 1
     for place in 0..<places {
         scale *= 10
@@ -569,7 +559,7 @@ append_shifted :: fn(text : ptr[mut TextBuffer], mantissa : u64, shift : u64) ->
     }
     loop {
         runtime.assert(used <= limbs.count, "a double's digits fit in 36 limbs")
-        step :: if left < 31 { left } else { 31 }
+        step :: min(left, 31)
         carry : u64 = 0
         for index in 0..<used {
             shifted :: (cast[u64](limbs[index]) << step) | carry

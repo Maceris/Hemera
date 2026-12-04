@@ -2,6 +2,7 @@ package testing
 
 import intrinsics from "base:intrinsics"
 import runtime from "base:runtime"
+import random from "std:random"
 import text_buffer from "std:text_buffer"
 import time from "std:time"
 
@@ -132,8 +133,8 @@ Model :: struct {
     replayed : usize,
     /** How many preemptions this execution has made. */
     preempted : u32,
-    /** The random generator's state, for random schedules. */
-    random : u64,
+    /** The generator for random schedules, seeded from options.seed. */
+    random : random.Generator,
     /** Why the execution failed, of the checker's own: a deadlock or a schedule too long; empty for none. */
     problem : string,
 }
@@ -171,7 +172,7 @@ check_model :: fn(
     if model.options.most_steps == 0 || model.options.most_steps > MAX_MODEL_STEPS {
         model.options.most_steps = MAX_MODEL_STEPS
     }
-    model.random = if options.seed != 0 { options.seed } else { cast[u64](cast[i64](time.monotonic())) | 1 }
+    model.random = random.seeded(if options.seed != 0 { options.seed } else { cast[u64](cast[i64](time.monotonic())) })
     model.checker = runtime.ModelChecker.{
         data = cast[rawptr](model),
         atomic = model_atomic,
@@ -444,7 +445,7 @@ choose_option #no_context :: fn(model : ptr[mut Model], options : usize, record_
         chosen = model.choices[step].chosen
     }
     else if model.options.random_runs > 0 {
-        chosen = cast[usize](next_model_random(model) % cast[u64](options))
+        chosen = cast[usize](random.generator_below(&model.random, cast[u64](options)))
     }
     if chosen >= options {
         chosen = options - 1
@@ -492,7 +493,7 @@ parse_schedule :: fn(model : ptr[mut Model], text : string) -> usize {
     value : usize = 0
     any_digit := false
     for character in text {
-        if character >= '0' && character <= '9' {
+        if is_digit(character) {
             value = value * 10 + cast[usize](cast[u8](character) - cast[u8]('0'))
             any_digit = true
         }
@@ -508,21 +509,6 @@ parse_schedule :: fn(model : ptr[mut Model], text : string) -> usize {
         count += 1
     }
     return count
-}
-
-/**
- * Get the next random number for a random schedule, xorshift64*.
- *
- * @param model The model, whose generator moves on.
- * @return A number, any u64.
- */
-next_model_random #no_context :: fn(model : ptr[mut Model]) -> u64 {
-    x := model.random | 1
-    x = x ~ (x >> 12)
-    x = x ~ (x << 25)
-    x = x ~ (x >> 27)
-    model.random = x
-    return x * 0x2545f4914f6cdd1d
 }
 
 /**

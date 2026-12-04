@@ -1097,7 +1097,7 @@ LaunchEvents :: struct {
                     count += 1
                 }
             }
-            if !add_grant(&load, string_of(&label[0], count), cast[slop_os.Handle](library.memory)) {
+            if !add_grant(&load, string_of_bytes(label[0..<count]), cast[slop_os.Handle](library.memory)) {
                 return .Error(.BadGrants)
             }
         }
@@ -1375,17 +1375,17 @@ LaunchEvents :: struct {
         written : u8[..]
         defer runtime.array_free(&written)
         header := slop_os_abi.Arguments.{magic = slop_os_abi.ARGUMENTS_MAGIC, count = cast[u32](values.count)}
-        add_bytes(&written, view_of(cast[ptr[u8]](&header), size_of(slop_os_abi.Arguments)))
+        runtime.array_copy(view_of(cast[ptr[u8]](&header), size_of(slop_os_abi.Arguments)), &written)
         for each in values {
             argument := slop_os_abi.Argument.{
                 name_bytes = cast[u32](each.name.count),
                 value_bytes = cast[u32](each.value.count),
                 hash = each.hash,
             }
-            add_bytes(&written, view_of(cast[ptr[u8]](&argument), size_of(slop_os_abi.Argument)))
-            add_bytes(&written, string_bytes(each.name))
+            runtime.array_copy(view_of(cast[ptr[u8]](&argument), size_of(slop_os_abi.Argument)), &written)
+            runtime.array_copy(string_bytes(each.name), &written)
             pad(&written)
-            add_bytes(&written, each.value)
+            runtime.array_copy(each.value, &written)
             pad(&written)
         }
         header.total = cast[u64](written.count)
@@ -1414,18 +1414,6 @@ LaunchEvents :: struct {
      */
     address_of :: fn(grants : any) -> u64 {
         return cast[u64](cast[uintptr](grants.data))
-    }
-
-    /**
-     * Append bytes to a growing array, from its own allocator.
-     *
-     * @param into The array, grown as needed.
-     * @param bytes What's appended; only read.
-     */
-    add_bytes :: fn(into : ptr[mut u8[..]], bytes : u8[]) {
-        for byte in bytes {
-            runtime.array_add(into, byte)
-        }
     }
 
     /**

@@ -86,7 +86,7 @@ clone :: fn(text : string, allocator := context.allocator) -> Result[string, run
             bytes[index] = cast[u8](character)
         }
     }
-    return .Ok(string_of(&bytes[0], bytes.count))
+    return .Ok(string_of_bytes(bytes))
 }
 
 /**
@@ -132,7 +132,7 @@ equal :: fn(a : string, b : string) -> bool {
  *     character: indices are bytes.
  */
 slice :: fn(text : string, start : usize, end : usize) -> string {
-    last :: if end < text.count { end } else { text.count }
+    last :: min(end, text.count)
     if start >= last {
         return ""
     }

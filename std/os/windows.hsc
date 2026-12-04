@@ -367,7 +367,7 @@ import runtime from "base:runtime"
             return "", OsError.OutOfMemory
         }
         runtime.utf16_to_utf8(units, bytes)
-        return string_of(&bytes[0], bytes.count), null
+        return string_of_bytes(bytes), null
     }
 
     /**
@@ -498,7 +498,7 @@ import runtime from "base:runtime"
         if buffer.count >= 6 && GetConsoleMode(cast[rawptr](file.handle), &mode) != 0 {
             return read_console(file, buffer)
         }
-        asked ::if buffer.count > MOST_PER_CALL { MOST_PER_CALL } else { buffer.count }
+        asked :: min(buffer.count, MOST_PER_CALL)
         read : u32 = 0
         if ReadFile(cast[rawptr](file.handle), cast[rawptr](buffer.data), cast[u32](asked), &read, null) == 0 {
             code :: GetLastError()
@@ -585,7 +585,7 @@ import runtime from "base:runtime"
      *     volume; or null.
      */
     system_write :: fn(file : File, bytes : rawptr, count : usize) -> (written : usize, error : OsError?) {
-        asked :: if count > MOST_PER_CALL { MOST_PER_CALL } else { count }
+        asked :: min(count, MOST_PER_CALL)
         written : u32 = 0
         if WriteFile(cast[rawptr](file.handle), bytes, cast[u32](asked), &written, null) == 0 {
             return 0, last_error()

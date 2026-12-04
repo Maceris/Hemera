@@ -267,7 +267,7 @@ fill_run :: fn(canvas : ptr[mut Canvas], y : usize, x0 : usize, x1 : usize, byte
             break
         }
         after :: run[done..<run.count]
-        step :: if done < after.count { done } else { after.count }
+        step :: min(done, after.count)
         intrinsics.mem_copy_non_overlapping(cast[mut rawptr](after.data), cast[rawptr](run.data), step)
         done += step
     }
@@ -304,8 +304,8 @@ fill_box :: fn(canvas : ptr[mut Canvas], x0 : f32, y0 : f32, x1 : f32, y1 : f32,
     // The columns every pixel of which is inside, within the region: written as a run on a row covered whole
     inside_x0 :: cast[i32](intrinsics.ceil(intrinsics.maximum(x0, -limit)))
     inside_x1 :: cast[i32](intrinsics.floor(intrinsics.minimum(x1, limit)))
-    inner_x0 :: if inside_x0 > region.x0 { inside_x0 } else { region.x0 }
-    inner_x1 :: if inside_x1 < region.x1 { inside_x1 } else { region.x1 }
+    inner_x0 :: max(inside_x0, region.x0)
+    inner_x1 :: min(inside_x1, region.x1)
     touched := Rect.{}
     for row in region.y0..<region.y1 {
         y :: cast[f32](row)
@@ -415,7 +415,7 @@ fill_flat :: fn(canvas : ptr[mut Canvas], paint : Paint, rule : FillRule) {
                 }
                 blend(canvas, x, y, colour, covered)
             }
-            first = if column < first { column } else { first }
+            first = min(column, first)
             last = column
         }
         if first < width {

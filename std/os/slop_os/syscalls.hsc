@@ -2233,7 +2233,7 @@ channel_memory_size :: fn(ring_bytes : u32) -> u64 {
  */
 channel_max_payload :: fn(ring_bytes : u32) -> u32 {
     half :: ring_bytes / 2
-    return (if half < 65536 { half } else { 65536 }) - cast[u32](size_of(MessageHeader))
+    return min(half, 65536) - cast[u32](size_of(MessageHeader))
 }
 
 /** What a call on a handle can fail with. */

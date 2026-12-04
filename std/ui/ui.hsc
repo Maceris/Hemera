@@ -870,7 +870,7 @@ begin :: fn(ui : ptr[mut Ui], input : Input, width : f32, height : f32) {
         place :: kept_of(ui, ui.hover_scroll)
         most :: if place.content_h > place.h { place.content_h - place.h } else { cast[f32](0) }
         scroll :: place.scroll - input.wheel * 3 * line_height(ui, ui.theme.text_size)
-        set_scroll(ui, ui.hover_scroll, if scroll < 0 { cast[f32](0) } else if scroll > most { most } else { scroll })
+        set_scroll(ui, ui.hover_scroll, clamp(scroll, 0, most))
     }
     for i in cast[usize](0)..<input.key_count {
         if i < input.keys.count && input.keys[i].key == .Tab {
@@ -1027,10 +1027,10 @@ visible :: fn(ui : ptr[mut Ui], index : u32) -> Hit {
         }
         above :: node(ui, at)
         if above.box.clip {
-            shown.x0 = max_of(shown.x0, above.x)
-            shown.y0 = max_of(shown.y0, above.y)
-            shown.x1 = if above.x + above.w < shown.x1 { above.x + above.w } else { shown.x1 }
-            shown.y1 = if above.y + above.h < shown.y1 { above.y + above.h } else { shown.y1 }
+            shown.x0 = max(shown.x0, above.x)
+            shown.y0 = max(shown.y0, above.y)
+            shown.x1 = min(above.x + above.w, shown.x1)
+            shown.y1 = min(above.y + above.h, shown.y1)
         }
         at = above.parent
     }

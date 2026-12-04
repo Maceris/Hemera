@@ -94,9 +94,7 @@ run_process :: fn(
  * @param count How many bytes to add, which may be 0.
  */
 append_bytes :: fn(buffer : ptr[mut u8[..]], bytes : rawptr, count : usize) {
-    for i in 0..<count {
-        runtime.array_add(buffer, cast[ptr[u8]](bytes + i)^)
-    }
+    runtime.array_copy(view_of(cast[ptr[u8]](bytes), count), buffer)
 }
 
 /**

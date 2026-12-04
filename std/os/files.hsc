@@ -318,7 +318,7 @@ read_all :: fn(file : File, allocator : runtime.Allocator) -> Result[string, OsE
     }
     intrinsics.mem_copy_non_overlapping(cast[mut rawptr](contents.data), cast[rawptr](bytes.data), count)
     runtime.free_array(bytes, allocator)
-    return .Ok(string_of(&contents[0], contents.count))
+    return .Ok(string_of_bytes(contents))
 }
 
 /**
@@ -903,7 +903,7 @@ copy_string :: fn(bytes : string, allocator : runtime.Allocator) -> (copy #unres
         return "", OsError.OutOfMemory
     }
     intrinsics.mem_copy_non_overlapping(cast[mut rawptr](memory.data), cast[rawptr](bytes.data), bytes.count)
-    return string_of(&memory[0], memory.count), null
+    return string_of_bytes(memory), null
 }
 
 /** What metadata tells about a file or folder. */

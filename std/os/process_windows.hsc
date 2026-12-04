@@ -240,7 +240,7 @@ import runtime from "base:runtime"
             return false, false
         }
         chunk : u8[4096]
-        wanted :: if available < 4096 { available } else { 4096 }
+        wanted :: min(available, 4096)
         read : u32 = 0
         if ReadFile(pipe, cast[rawptr](&chunk[0]), wanted, &read, null) == 0 {
             return false, true

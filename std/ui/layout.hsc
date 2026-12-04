@@ -63,7 +63,7 @@ lay_out :: fn(ui : ptr[mut Ui]) {
 
 /** A size kept within an axis's least and most (0 for no most). */
 clamp_axis :: fn(size : f32, axis : Axis) -> f32 {
-    low :: if size < axis.min { axis.min } else { size }
+    low :: max(size, axis.min)
     return if axis.max > 0 && low > axis.max { axis.max } else { low }
 }
 
@@ -80,7 +80,7 @@ fit_width :: fn(ui : ptr[mut Ui], faces : ptr[Faces], index : u32, lines : ptr[m
         runtime.array_reset(lines)
         fonts.wrap(font, style.size, text, 1.0e9, lines)
         for line in lines^ {
-            want = if line.width > want { line.width } else { want }
+            want = max(line.width, want)
         }
         least = if style.wrap { longest_word(font, style.size, text) } else { want }
     }
@@ -98,8 +98,8 @@ fit_width :: fn(ui : ptr[mut Ui], faces : ptr[Faces], index : u32, lines : ptr[m
                 least += each.min_w
             }
             else {
-                want = if each.fit_w > want { each.fit_w } else { want }
-                least = if each.min_w > least { each.min_w } else { least }
+                want = max(each.fit_w, want)
+                least = max(each.min_w, least)
             }
             children += 1
             child = each.next
@@ -138,7 +138,7 @@ longest_word :: fn(font : ptr[fonts.Font], size : f32, text : u8[]) -> f32 {
         if breaks {
             if i > start && i <= text.count {
                 width :: fonts.measure(font, size, text[start..<i])
-                longest = if width > longest { width } else { longest }
+                longest = max(width, longest)
             }
             start = i + 1
         }
@@ -152,7 +152,7 @@ give_widths :: fn(ui : ptr[mut Ui], index : u32) {
     if index == 0 {
         parent.w = parent.fit_w
     }
-    inner :: max_of(parent.w - 2 * parent.box.padding_x, 0)
+    inner :: max(parent.w - 2 * parent.box.padding_x, 0)
     if parent.box.direction == .Column {
         child := parent.first
         for step in cast[usize](0)..<MAX_NODES {
@@ -178,14 +178,9 @@ across :: fn(each : ptr[Node], axis : Axis, fit : f32, least : f32, inner : f32)
             fit
         }
         else {
-            max_of(least, inner)
+            max(least, inner)
         }
     }
-}
-
-/** The larger of two sizes. */
-max_of :: fn(a : f32, b : f32) -> f32 {
-    return if a > b { a } else { b }
 }
 
 /**
@@ -334,7 +329,7 @@ fit_height :: fn(ui : ptr[mut Ui], faces : ptr[Faces], index : u32, lines : ptr[
                 want += each.fit_h
             }
             else {
-                want = if each.fit_h > want { each.fit_h } else { want }
+                want = max(each.fit_h, want)
             }
             children += 1
             child = each.next
@@ -362,7 +357,7 @@ give_heights :: fn(ui : ptr[mut Ui], index : u32) {
     if index == 0 {
         parent.h = parent.fit_h
     }
-    inner :: max_of(parent.h - 2 * parent.box.padding_y, 0)
+    inner :: max(parent.h - 2 * parent.box.padding_y, 0)
     if parent.box.direction == .Row {
         child := parent.first
         for step in cast[usize](0)..<MAX_NODES {
@@ -395,8 +390,8 @@ give_heights :: fn(ui : ptr[mut Ui], index : u32) {
 place_children :: fn(ui : ptr[mut Ui], index : u32) {
     parent :: node(ui, index)
     row :: parent.box.direction == .Row
-    inner_w :: max_of(parent.w - 2 * parent.box.padding_x, 0)
-    inner_h :: max_of(parent.h - 2 * parent.box.padding_y, 0)
+    inner_w :: max(parent.w - 2 * parent.box.padding_x, 0)
+    inner_h :: max(parent.h - 2 * parent.box.padding_y, 0)
     used := cast[f32](0)
     children := cast[f32](0)
     child := parent.first
@@ -419,8 +414,8 @@ place_children :: fn(ui : ptr[mut Ui], index : u32) {
     main_align :: if row { parent.box.align_x } else { parent.box.align_y }
     offset := match main_align {
         case .Start => cast[f32](0)
-        case .Center => max_of(room, 0) / 2
-        case .End => max_of(room, 0)
+        case .Center => max(room, 0) / 2
+        case .End => max(room, 0)
     }
     scroll :: if parent.scrolls { kept_of(ui, parent.id).scroll } else { cast[f32](0) }
     child = parent.first
@@ -447,7 +442,7 @@ place_children :: fn(ui : ptr[mut Ui], index : u32) {
 aligned :: fn(align : Align, room : f32) -> f32 {
     return match align {
         case .Start => cast[f32](0)
-        case .Center => max_of(room, 0) / 2
-        case .End => max_of(room, 0)
+        case .Center => max(room, 0) / 2
+        case .End => max(room, 0)
     }
 }

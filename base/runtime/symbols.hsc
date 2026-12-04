@@ -120,8 +120,8 @@ image_size #no_context :: fn(base : usize) -> usize {
             }
             start :: read_at[u64](at, 0x10)
             end :: start + read_at[u64](at, 0x28)
-            lowest = if start < lowest { start } else { lowest }
-            highest = if end > highest { end } else { highest }
+            lowest = min(start, lowest)
+            highest = max(end, highest)
         }
         return if highest > lowest { cast[usize](highest - lowest) } else { 0 }
     }

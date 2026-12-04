@@ -83,7 +83,7 @@ builder_string :: fn(builder : ptr[Builder]) -> string {
     if builder.count == 0 || builder.count > builder.bytes.count {
         return ""
     }
-    return string_of(&builder.bytes[0], builder.count)
+    return string_of_bytes(builder.bytes[0..<builder.count])
 }
 
 /**

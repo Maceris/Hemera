@@ -342,7 +342,8 @@ static std::filesystem::path hemera_root() {
 TEST(FrontEnd, BuiltinNamesMatchBase)
 {
 	std::set<std::string> in_base;
-	const std::regex declaration(R"(^([A-Za-z_][A-Za-z0-9_]*)\s*(\[[^\]]*\])?\s*:)");
+	// A name, then type parameters and tags like #no_context, if any, then its ::
+	const std::regex declaration(R"(^([A-Za-z_][A-Za-z0-9_]*)\s*(\[[^\]]*\])?\s*(#[A-Za-z_]+\s*)*:)");
 	for (const auto& entry : std::filesystem::directory_iterator(hemera_root() / "base" / "builtin")) {
 		if (entry.path().extension() != ".hsc") {
 			continue;

@@ -109,7 +109,7 @@ bind_libraries :: fn() {
             if record.magic != LIBRARY_MAGIC {
                 refuse_library(each, "has no interface record")
             }
-            if record.convention != table.convention || !same_hash(record.context_hash, table.context_hash) {
+            if record.convention != table.convention || record.context_hash != table.context_hash {
                 refuse_library(each, "was built for another calling convention or Context")
             }
             // The library's base sees the program's process state, its startup block and what it's reserved, as its own
@@ -124,7 +124,7 @@ bind_libraries :: fn() {
         bound := false
         for export in record.exports {
             if export.name == each.name {
-                if !same_hash(export.type_hash, each.type_hash) {
+                if export.type_hash != each.type_hash {
                     refuse_library(each, "exports it with another type")
                 }
                 each.slot^ = export.function
@@ -136,22 +136,6 @@ bind_libraries :: fn() {
             refuse_library(each, "doesn't export it")
         }
     }
-}
-
-/**
- * Compare two schema hashes.
- *
- * @param a One 32-byte schema hash, only read.
- * @param b The hash a is compared with, only read; which is which doesn't matter.
- * @return True when all 32 bytes are the same. Not constant-time: hashes here aren't secret.
- */
-same_hash #no_context :: fn(a : u8[32], b : u8[32]) -> bool {
-    for byte, i in a {
-        if byte != b[i] {
-            return false
-        }
-    }
-    return true
 }
 
 /**

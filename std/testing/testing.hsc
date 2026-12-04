@@ -177,7 +177,7 @@ text_of :: fn(text : ptr[Text]) -> string {
     if text.count == 0 {
         return ""
     }
-    return string_of(&text.bytes[0], text.count)
+    return string_of_bytes(text.bytes[0..<text.count])
 }
 
 /**
@@ -1549,7 +1549,7 @@ report_text :: fn(buffer : ptr[BufferReporter]) -> string {
     if buffer.count == 0 || buffer.count > buffer.bytes.count {
         return ""
     }
-    return string_of(&buffer.bytes[0], buffer.count)
+    return string_of_bytes(buffer.bytes[0..<buffer.count])
 }
 
 /**

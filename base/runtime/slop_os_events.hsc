@@ -598,7 +598,7 @@ import slop_os_abi from "base:slop_os_abi"
             return true
         }
         doubled :: capacity * 2
-        return array_try_reserve(entries, if doubled > needed { doubled } else { needed }) == null
+        return array_try_reserve(entries, max(doubled, needed)) == null
     }
 
     /**

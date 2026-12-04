@@ -52,12 +52,7 @@ is_empty :: fn(rect : Rect) -> bool {
 
 /** Where two rectangles overlap; empty if they don't. */
 intersect :: fn(a : Rect, b : Rect) -> Rect {
-    return Rect.{
-        x0 = if a.x0 > b.x0 { a.x0 } else { b.x0 },
-        y0 = if a.y0 > b.y0 { a.y0 } else { b.y0 },
-        x1 = if a.x1 < b.x1 { a.x1 } else { b.x1 },
-        y1 = if a.y1 < b.y1 { a.y1 } else { b.y1 },
-    }
+    return Rect.{x0 = max(a.x0, b.x0), y0 = max(a.y0, b.y0), x1 = min(a.x1, b.x1), y1 = min(a.y1, b.y1)}
 }
 
 /** The smallest rectangle holding both; one that's empty is left out. */
@@ -68,12 +63,7 @@ union_of :: fn(a : Rect, b : Rect) -> Rect {
     if is_empty(b) {
         return a
     }
-    return Rect.{
-        x0 = if a.x0 < b.x0 { a.x0 } else { b.x0 },
-        y0 = if a.y0 < b.y0 { a.y0 } else { b.y0 },
-        x1 = if a.x1 > b.x1 { a.x1 } else { b.x1 },
-        y1 = if a.y1 > b.y1 { a.y1 } else { b.y1 },
-    }
+    return Rect.{x0 = min(a.x0, b.x0), y0 = min(a.y0, b.y0), x1 = max(a.x1, b.x1), y1 = max(a.y1, b.y1)}
 }
 
 /** A point transformed. */

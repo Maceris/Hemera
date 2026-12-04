@@ -52,7 +52,7 @@ render :: fn(format_string : string, arguments : Argument[], into : ptr[mut u8[.
         number : usize = 0
         numbered := false
         for step in 0..<format_string.count {
-            if index >= format_string.count || !runtime.is_format_digit(format_string[index]) {
+            if index >= format_string.count || !is_digit(format_string[index]) {
                 break
             }
             number = number * 10 + cast[usize](format_string[index]) - cast[usize]('0')
@@ -154,9 +154,7 @@ sink_byte :: fn(target : rawptr, byte : u8) {
  * @param text The text, copied.
  */
 add_text :: fn(into : ptr[mut u8[..]], text : string) {
-    for byte in view_of(cast[ptr[u8]](text.data), text.count) {
-        runtime.array_add(into, byte)
-    }
+    runtime.array_copy(string_bytes(text), into)
 }
 
 /**
@@ -196,7 +194,7 @@ render_value :: fn(into : ptr[mut u8[..]], schema : u8[], given : usize, value :
         }
     }
     else if kind == cast[u8](Kind.Boolean) {
-        add_text(into, if read(value, at, if size <= 8 { size } else { 8 }) != 0 { "true" } else { "false" })
+        add_text(into, if read(value, at, min(size, 8)) != 0 { "true" } else { "false" })
     }
     else if kind == cast[u8](Kind.Char) {
         runtime.array_add(into, byte_at(value, at))
@@ -226,7 +224,7 @@ render_value :: fn(into : ptr[mut u8[..]], schema : u8[], given : usize, value :
         name_count :: cast[usize](read(schema, name_at, 4))
         members_at :: name_at + 4 + name_count + 4
         member_count :: cast[usize](read(schema, members_at, 4))
-        raw :: read(value, at, if size <= 8 { size } else { 8 })
+        raw :: read(value, at, min(size, 8))
         cursor := members_at + 4
         for member in cast[usize](0)..<member_count {
             count :: cast[usize](read(schema, cursor, 4))

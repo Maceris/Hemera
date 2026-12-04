@@ -161,12 +161,7 @@ release_kept :: fn(kept : ptr[mut Kept]) {
  * @return The source.
  */
 source_in :: fn(room : mut u8[], given : usize, random : u64?, kept : ptr[mut Kept]? = null) -> Source {
-    return Source.{
-        room = room,
-        count = if given > room.count { room.count } else { given },
-        random = random,
-        kept = kept,
-    }
+    return Source.{room = room, count = min(given, room.count), random = random, kept = kept}
 }
 
 /**
@@ -176,7 +171,7 @@ source_in :: fn(room : mut u8[], given : usize, random : u64?, kept : ptr[mut Ke
  * @return A view of its room, good while the room is unchanged.
  */
 read_bytes :: fn(source : ptr[Source]) -> u8[] {
-    end :: if source.at < source.count { source.at } else { source.count }
+    end :: min(source.at, source.count)
     if end <= source.room.count {
         return source.room[0..<end]
     }
@@ -760,7 +755,7 @@ shrink :: fn(shrinking : ptr[mut Shrinking], test : ptr[T]) {
                 }
                 if try_candidate(shrinking, test, &candidate) {
                     improved = true
-                    end = if end > shrinking.best.count { shrinking.best.count } else { end }
+                    end = min(end, shrinking.best.count)
                     continue
                 }
                 end -= 1

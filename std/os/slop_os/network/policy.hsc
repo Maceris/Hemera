@@ -351,7 +351,7 @@ overlaps_any :: fn(address : net_address.Address, prefix_length : u8, table : u8
             }
         }
         length :: if at + 4 < table.count { table[at + 4] } else { cast[u8](0) }
-        if prefix_matches(address, special, if length < prefix_length { length } else { prefix_length }) {
+        if prefix_matches(address, special, min(length, prefix_length)) {
             return true
         }
         at += 5

@@ -225,7 +225,7 @@ case_label :: fn(test : string, cases : ptr[Cases], index : usize) -> string {
             copy[i] = cast[u8](character)
         }
     }
-    return string_of(&copy[0], copy.count)
+    return string_of_bytes(copy)
 }
 
 /**

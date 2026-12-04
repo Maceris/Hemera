@@ -182,26 +182,22 @@ import intrinsics from "base:intrinsics"
         }
         result := empty
         if size > 0 {
-            align :: if alignment > 16 { alignment } else { cast[usize](16) }
-            if align & (align - 1) != 0 {
+            align :: max(alignment, 16)
+            if !is_power_of_two(align) {
                 return empty, AllocatorError.InvalidArgument
             }
             raw : rawptr = null
             if services.allocate_pool(UEFI_LOADER_DATA, size + align + 16, &raw) != UEFI_SUCCESS || raw == null {
                 return empty, AllocatorError.OutOfMemory
             }
-            start :: (cast[usize](raw) + 8 + align - 1) & ~(align - 1)
+            start :: align_up(cast[usize](raw) + 8, align)
             cast[ptr[mut usize]](cast[rawptr](start - 8))^ = cast[usize](raw)
             result = view_of(cast[ptr[mut u8]](cast[rawptr](start)), size)
             intrinsics.mem_zero(cast[mut rawptr](result.data), size)
         }
         if old_memory != null {
             if size > 0 {
-                intrinsics.mem_copy(
-                    cast[mut rawptr](result.data),
-                    old_memory,
-                    if old_size < size { old_size } else { size }
-                )
+                intrinsics.mem_copy(cast[mut rawptr](result.data), old_memory, min(old_size, size))
             }
             raw :: cast[ptr[usize]](cast[rawptr](cast[usize](old_memory) - 8))^
             _ = services.free_pool(cast[rawptr](raw))

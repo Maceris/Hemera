@@ -139,8 +139,8 @@ make_shared :: fn[T, atomic = true](
     location := #caller_location
 ) -> SharedPtr[mut T, atomic] {
     // The header right before the value, at an offset that keeps the value aligned
-    alignment :: if align_of(T) > align_of(SharedHeader) { align_of(T) } else { align_of(SharedHeader) }
-    offset :: (size_of(SharedHeader) + alignment - 1) / alignment * alignment
+    alignment :: max(align_of(T), align_of(SharedHeader))
+    offset :: align_up(size_of(SharedHeader), alignment)
     size :: offset + size_of(T)
     memory, error :: allocator.function(allocator.data, size, alignment, null, 0, location)
     runtime.assert(error == null, "make_shared couldn't allocate: out of memory", location)

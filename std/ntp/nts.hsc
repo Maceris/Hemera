@@ -379,7 +379,7 @@ authenticator_bytes :: fn() -> usize {
 field_bytes :: fn(body : usize) -> usize {
     padded :: (body + 3) / 4 * 4
     total :: 4 + padded
-    return if total < FIELD_LEAST { FIELD_LEAST } else { total }
+    return max(total, FIELD_LEAST)
 }
 
 /**
@@ -515,7 +515,7 @@ take_sealed_cookies #constant_time :: fn(session : ptr[mut Session], fields : cr
             plain[i] = compiler.declassify(cast[u8](byte))
         }
     }
-    count :: if fields.count < plain.count { fields.count } else { plain.count }
+    count :: min(fields.count, plain.count)
     bytes :: tls.range(plain, 0, count)
     reader := tls.reader_of(bytes)
     loop {

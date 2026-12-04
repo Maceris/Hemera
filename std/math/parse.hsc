@@ -498,7 +498,7 @@ shift_decimal_left :: fn(decimal : ptr[mut SlowDecimal], k : u32) {
     }
     decimal.point += made - decimal.count
     // Back, most significant first, as many as fit
-    kept :: if made < DECIMAL_DIGITS { made } else { DECIMAL_DIGITS }
+    kept :: min(made, DECIMAL_DIGITS)
     for i in 0..<made {
         from :: made - 1 - i
         digit :: if from >= 0 && cast[usize](from) < product.count { cast[u64](product[cast[usize](from)]) } else { 0 }

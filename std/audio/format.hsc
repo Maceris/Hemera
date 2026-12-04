@@ -155,7 +155,7 @@ clipped :: fn(value : f32) -> f32 {
     if value != value {
         return 0.0
     }
-    return if value > 1.0 { 1.0 } else if value < -1.0 { -1.0 } else { value }
+    return clamp(value, -1.0, 1.0)
 }
 
 /**
@@ -168,7 +168,7 @@ clipped :: fn(value : f32) -> f32 {
  */
 rounded :: fn(scaled : f64, least : f64, most : f64) -> i64 {
     near :: cast[f64](cast[i64](if scaled < 0.0 { scaled - 0.5 } else { scaled + 0.5 }))
-    return cast[i64](if near > most { most } else if near < least { least } else { near })
+    return cast[i64](clamp(near, least, most))
 }
 
 /** A byte at a place in bytes; 0 past their end. */

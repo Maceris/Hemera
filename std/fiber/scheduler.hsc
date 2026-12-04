@@ -3,6 +3,7 @@ package fiber
 import intrinsics from "base:intrinsics"
 import runtime from "base:runtime"
 import concurrency from "std:concurrency"
+import random from "std:random"
 
 /**
  * A pool of fibers that one or more carriers share (docs/multitasking.md, Fiber Pools).
@@ -110,8 +111,8 @@ PoolCarrier :: struct {
     queue : rawptr[LOCAL_QUEUE_SIZE],
     /** Turns taken, for SHARED_QUEUE_INTERVAL. */
     turns : u64,
-    /** The state of an xorshift generator, for choosing which carrier to take from; never 0. */
-    random : u64,
+    /** The generator for choosing which carrier to take from, seeded from the carrier's index. */
+    random : random.Generator,
     /** The waiter of the fiber that's parking, from park_fiber until its switch back is done; null otherwise. */
     parking : ptr[mut runtime.Waiter]?,
 }
@@ -251,7 +252,7 @@ run_carrier :: fn(pool #escaping : ptr[mut FiberPool]) {
         pool.carriers[index] = cast[rawptr](here)
         intrinsics.atomic_store_u64_release(&pool.carrier_count, index + 1)
         // Different carriers start their searches in different places
-        here.random = (index + 1) * 0x9e3779b97f4a7c15
+        here.random = random.seeded(index)
     }
     intrinsics.interlocked_exchange_add_u64(&pool.active_carriers, 1)
 
@@ -586,11 +587,7 @@ steal_any :: fn(here : ptr[mut PoolCarrier]) -> ptr[mut runtime.Fiber]? {
     if count < 2 {
         return null
     }
-    // xorshift
-    here.random ~= here.random << 13
-    here.random ~= here.random >> 7
-    here.random ~= here.random << 17
-    start :: here.random % count
+    start :: random.generator_below(&here.random, count)
     for i in 0..<count {
         index :: (start + i) % count
         if index < MAX_CARRIERS && pool.carriers[index] != cast[rawptr](here) {
@@ -691,8 +688,8 @@ take_shared :: fn(here : ptr[mut PoolCarrier]) -> ptr[mut runtime.Fiber]? {
     head :: intrinsics.atomic_load_u64_acquire(&here.head)
     tail :: here.tail
     half :: cast[u64](LOCAL_QUEUE_SIZE / 2)
-    room :: half - min_of(tail - head, half)
-    share :: min_of(remaining / (if carriers == 0 { cast[u64](1) } else { carriers }), room)
+    room :: half - min(tail - head, half)
+    share :: min(remaining / (if carriers == 0 { cast[u64](1) } else { carriers }), room)
     walk := result.next
     for i in 0..<share {
         fiber :: walk or_break
@@ -707,17 +704,6 @@ take_shared :: fn(here : ptr[mut PoolCarrier]) -> ptr[mut runtime.Fiber]? {
     intrinsics.atomic_store_u64_release(&here.tail, tail + share)
     result.next = null
     return result
-}
-
-/**
- * Pick the smaller of two counts.
- *
- * @param a A count, in any unit, as long as b's is the same.
- * @param b The count compared with a, in a's unit.
- * @return Whichever is smaller; either when they're equal.
- */
-min_of :: fn(a, b : u64) -> u64 {
-    return if a < b { a } else { b }
 }
 
 /**

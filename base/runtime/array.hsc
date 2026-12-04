@@ -165,8 +165,8 @@ array_try_reserve :: fn[T](
  */
 grown_capacity :: fn(raw : ptr[ResizableArray]) -> usize {
     doubled :: raw.capacity * 2
-    wanted :: if doubled > ARRAY_MINIMUM_CAPACITY { doubled } else { ARRAY_MINIMUM_CAPACITY }
-    return if wanted > raw.count { wanted } else { raw.count + 1 }
+    wanted :: max(doubled, ARRAY_MINIMUM_CAPACITY)
+    return max(wanted, raw.count + 1)
 }
 
 /**

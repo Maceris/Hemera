@@ -1,5 +1,6 @@
 package ui
 
+import intrinsics from "base:intrinsics"
 import runtime from "base:runtime"
 import canvas from "std:canvas"
 import fonts from "std:fonts"
@@ -93,14 +94,14 @@ emit_text :: fn(ui : ptr[mut Ui], faces : ptr[Faces], lines : ptr[mut fonts.Line
     fonts.wrap(font, style.size, text, if style.wrap { made.w + 0.5 } else { cast[f32](1.0e9) }, lines)
     height :: if font.units_per_em == 0 { style.size * 1.4 } else { fonts.line_height(font, style.size) }
     editing :: made.edited
-    low :: if ui.editing.cursor < ui.editing.anchor { ui.editing.cursor } else { ui.editing.anchor }
-    high :: if ui.editing.cursor < ui.editing.anchor { ui.editing.anchor } else { ui.editing.cursor }
+    low :: min(ui.editing.cursor, ui.editing.anchor)
+    high :: max(ui.editing.cursor, ui.editing.anchor)
     cursor_drawn := false
     for line, i in lines^ {
         top :: made.y + cast[f32](i) * height
         if editing && high > low && low < line.end && high > line.start {
-            from :: if low > line.start { low } else { line.start }
-            to :: if high < line.end { high } else { line.end }
+            from :: max(low, line.start)
+            to :: min(high, line.end)
             left :: made.x + fonts.measure(font, style.size, slice(text, line.start, from))
             right :: made.x + fonts.measure(font, style.size, slice(text, line.start, to))
             add_command(
@@ -126,7 +127,7 @@ emit_text :: fn(ui : ptr[mut Ui], faces : ptr[Faces], lines : ptr[mut fonts.Line
         // The cursor on the line it's in, or at the end of the last
         last :: i + 1 == lines.count
         if editing && !cursor_drawn && ui.editing.cursor >= line.start && (ui.editing.cursor <= line.end || last) {
-            at :: if ui.editing.cursor < line.end { ui.editing.cursor } else { line.end }
+            at :: min(ui.editing.cursor, line.end)
             x :: made.x + fonts.measure(font, style.size, slice(text, line.start, at))
             add_command(
                 ui,
@@ -184,23 +185,11 @@ same_command :: fn(ui : ptr[Ui], now : Command, before : Command) -> bool {
 /** A command's rectangle, in whole pixels covering it. */
 rect_of :: fn(command : Command) -> canvas.Rect {
     return canvas.Rect.{
-        x0 = cast[i32](floor_of(command.x)),
-        y0 = cast[i32](floor_of(command.y)),
-        x1 = cast[i32](ceil_of(command.x + command.w)),
-        y1 = cast[i32](ceil_of(command.y + command.h)),
+        x0 = cast[i32](intrinsics.floor(command.x)),
+        y0 = cast[i32](intrinsics.floor(command.y)),
+        x1 = cast[i32](intrinsics.ceil(command.x + command.w)),
+        y1 = cast[i32](intrinsics.ceil(command.y + command.h)),
     }
-}
-
-/** The largest whole number at most a value. */
-floor_of :: fn(value : f32) -> f32 {
-    whole :: cast[f32](cast[i64](value))
-    return if whole > value { whole - 1 } else { whole }
-}
-
-/** The smallest whole number at least a value. */
-ceil_of :: fn(value : f32) -> f32 {
-    whole :: cast[f32](cast[i64](value))
-    return if whole < value { whole + 1 } else { whole }
 }
 
 /**
@@ -230,7 +219,7 @@ compare_commands :: fn(ui : ptr[mut Ui]) -> canvas.Rect {
         }
     }
     if !same_length {
-        start :: if first_different < before.count { first_different } else { before.count }
+        start :: min(first_different, before.count)
         for command, i in now {
             if i >= start {
                 damage = grown(damage, rect_of(command))
@@ -242,7 +231,7 @@ compare_commands :: fn(ui : ptr[mut Ui]) -> canvas.Rect {
             }
         }
     }
-    frame :: canvas.Rect.{x1 = cast[i32](ceil_of(ui.width)), y1 = cast[i32](ceil_of(ui.height))}
+    frame :: canvas.Rect.{x1 = cast[i32](intrinsics.ceil(ui.width)), y1 = cast[i32](intrinsics.ceil(ui.height))}
     return canvas.intersect(damage, frame)
 }
 

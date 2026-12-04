@@ -140,7 +140,7 @@ import unicode from "std:unicode"
         if text.count < joined.count {
             joined[text.count] = 0x0a
         }
-        return protocol.write(terminal.end, terminal.port, string_of(&joined[0], joined.count), style)
+        return protocol.write(terminal.end, terminal.port, string_of_bytes(joined), style)
     }
 
     /**
@@ -763,7 +763,7 @@ import unicode from "std:unicode"
         widest : usize = 0
         for candidate in found.candidates {
             width :: unicode.text_width(string_bytes(candidate))
-            widest = if width > widest { width } else { widest }
+            widest = max(width, widest)
         }
         for candidate, i in found.candidates {
             description :: if i < found.descriptions.count { found.descriptions[i] } else { "" }
@@ -880,7 +880,7 @@ import unicode from "std:unicode"
                 made[i] = byte
             }
         }
-        return if made.count > 0 { string_of(&made[0], made.count) } else { "" }
+        return string_of_bytes(made)
     }
 
     /**
@@ -890,7 +890,7 @@ import unicode from "std:unicode"
      * @return A string over the same bytes, good while they are and the array isn't resized; empty for no bytes.
      */
     as_text :: fn(bytes : u8[..]) -> string {
-        return if bytes.count > 0 { string_of(&bytes[0], bytes.count) } else { "" }
+        return string_of_bytes(bytes)
     }
 }
 

@@ -11,7 +11,7 @@ import intrinsics from "base:intrinsics"
  * @return How many elements were copied: the smaller of the two counts, 0 when either is empty.
  */
 copy :: fn[T](into : mut T[], from : T[]) -> usize {
-    count :: if into.count < from.count { into.count } else { from.count }
+    count :: min(into.count, from.count)
     if count == 0 {
         return 0
     }

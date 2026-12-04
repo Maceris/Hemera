@@ -364,7 +364,7 @@ package os
                             copy[i] = byte
                         }
                     }
-                    text :: if copy.count == 0 { "" } else { string_of(&copy[0], copy.count) }
+                    text :: string_of_bytes(copy)
                     runtime.array_add(&found, QueryMatch.{name = text, file = matched.file})
                     cursor = matched.next
                 }
@@ -459,7 +459,7 @@ package os
         match message_of[query.Response](&into)^ {
             case Event(event) => {
                 bytes :: items(&into, event.name)
-                count :: if bytes.count < name.count { bytes.count } else { name.count }
+                count :: min(bytes.count, name.count)
                 for i in 0..<count {
                     if i < bytes.count && i < name.count {
                         name[i] = bytes[i]

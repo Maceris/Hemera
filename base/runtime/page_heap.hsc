@@ -47,11 +47,7 @@ import intrinsics from "base:intrinsics"
         }
         if old_memory != null {
             if size > 0 {
-                intrinsics.mem_copy(
-                    cast[mut rawptr](result.data),
-                    old_memory,
-                    if old_size < size { old_size } else { size }
-                )
+                intrinsics.mem_copy(cast[mut rawptr](result.data), old_memory, min(old_size, size))
             }
             heap_free(old_memory)
         }
@@ -94,7 +90,7 @@ import intrinsics from "base:intrinsics"
         if least <= PAGE_HEAP_CHUNK {
             return PAGE_HEAP_CHUNK
         }
-        return (least + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1)
+        return align_up(least, PAGE_SIZE)
     }
 
     /**
@@ -138,12 +134,12 @@ import intrinsics from "base:intrinsics"
         if class >= PAGE_HEAP_CLASSES || alignment > 16 {
             // Pages of its own, with what freeing them needs in front
             align :: if alignment > 16 { alignment } else { cast[usize](16) }
-            total :: (size + align + 16 + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1)
+            total :: align_up(size + align + 16, PAGE_SIZE)
             pages :: map_pages(total)
             if pages == null {
                 return null
             }
-            start :: (cast[usize](pages) + 16 + align - 1) & ~(align - 1)
+            start :: align_up(cast[usize](pages) + 16, align)
             cast[ptr[mut usize]](cast[rawptr](start - 16))^ = total
             cast[ptr[mut usize]](cast[rawptr](start - 8))^ = cast[usize](pages)
             return cast[rawptr](start)

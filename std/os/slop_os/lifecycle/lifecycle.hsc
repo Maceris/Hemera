@@ -122,7 +122,7 @@ import slop_os_abi from "base:slop_os_abi"
             return Reply.{answer = .Stopping, sequence = message.sequence}
         }
         if message.kind == slop_os_abi.LIFECYCLE_PROGRESS {
-            return Reply.{answer = .Progress, sequence = if message.sequence > 1000 { 1000 } else { message.sequence }}
+            return Reply.{answer = .Progress, sequence = min(message.sequence, 1000)}
         }
         return null
     }

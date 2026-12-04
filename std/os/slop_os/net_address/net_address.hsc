@@ -69,7 +69,7 @@ parse_v4 :: fn(text : string) -> Address? {
             part = 0
             digits = 0
         }
-        else if character >= '0' && character <= '9' {
+        else if is_digit(character) {
             part = part * 10 + (cast[u32](character) - cast[u32]('0'))
             digits += 1
             if part > 255 || digits > 3 {

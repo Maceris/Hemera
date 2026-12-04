@@ -201,11 +201,8 @@ ParseError :: enum {
  */
 try_parse :: fn(bytes : u8[]) -> Result[Schema, ParseError] {
     schema := Schema.{}
-    if bytes.count > 0 && runtime.array_try_reserve(&schema.bytes, bytes.count) != null {
+    if runtime.array_try_copy(bytes, &schema.bytes) != null {
         return .Error(.OutOfMemory)
-    }
-    for byte in bytes {
-        runtime.array_add(&schema.bytes, byte)
     }
     read :: read_types(&schema)
     if schema.short_of_memory {
@@ -352,7 +349,7 @@ write_rooted :: fn(schema : ptr[Schema], place : usize, into : ptr[mut u8[..]]) 
         }
         next += 1
     }
-    error := add_all(into, u8.[0x48, 0x53, 0x43, 0x48])
+    error := runtime.array_try_copy(u8.[0x48, 0x53, 0x43, 0x48], into)
     if error == null {
         error = add_number(into, cast[u64](VERSION), 2)
     }
@@ -405,23 +402,6 @@ hash_rooted :: fn(schema : ptr[Schema], place : usize) -> u8[32] {
         return nothing
     }
     return runtime.hash_blake3(bytes)
-}
-
-/**
- * Add bytes to the end of an array, stopping at the first that doesn't fit.
- *
- * @param into The array, grown with its own allocator.
- * @param bytes The bytes, in order.
- * @return Null when every byte was added; otherwise the allocator's error, with the bytes before it left added.
- */
-add_all :: fn(into : ptr[mut u8[..]], bytes : u8[]) -> runtime.AllocatorError? {
-    for byte in bytes {
-        error :: runtime.array_try_add(into, byte)
-        if error != null {
-            return error
-        }
-    }
-    return null
 }
 
 /**

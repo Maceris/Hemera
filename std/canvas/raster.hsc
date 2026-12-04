@@ -136,9 +136,9 @@ accumulate :: fn(raster : ptr[mut Raster], ax : f32, ay : f32, bx : f32, by : f3
     }
     direction :: if ay < by { cast[f32](1) } else { cast[f32](-1) }
     x0 :: if ay < by { ax } else { bx }
-    y0 :: if ay < by { ay } else { by }
+    y0 :: min(ay, by)
     x1 :: if ay < by { bx } else { ax }
-    y1 :: if ay < by { by } else { ay }
+    y1 :: max(ay, by)
     h :: cast[f32](raster.height)
     if y1 <= 0 || y0 >= h {
         return void
@@ -162,8 +162,8 @@ accumulate :: fn(raster : ptr[mut Raster], ax : f32, ay : f32, bx : f32, by : f3
         w :: cast[f32](raster.width)
         here :: intrinsics.minimum(intrinsics.maximum(x, 0), w)
         there :: intrinsics.minimum(intrinsics.maximum(x_next, 0), w)
-        left :: if here < there { here } else { there }
-        right :: if here < there { there } else { here }
+        left :: min(here, there)
+        right :: max(here, there)
         left_floor :: intrinsics.floor(left)
         left_cell :: cast[usize](left_floor)
         right_ceil :: intrinsics.ceil(right)
