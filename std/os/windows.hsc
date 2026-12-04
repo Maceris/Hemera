@@ -180,6 +180,18 @@ import runtime from "base:runtime"
      * @return Nonzero once it's changed; 0 if not, with GetLastError saying why.
      */
     SetCurrentDirectoryW #foreign(KERNEL32) : fn(name : rawptr) -> i32 : ---
+    GetStdHandle #foreign(KERNEL32) : fn(which : u32) -> rawptr : ---
+    GetConsoleMode #foreign(KERNEL32) : fn(console : rawptr, mode : ptr[mut u32]) -> i32 : ---
+    ReadConsoleW #foreign(KERNEL32) : fn(
+        console : rawptr,
+        buffer : rawptr,
+        count : u32,
+        read : ptr[mut u32],
+        control : rawptr
+    ) -> i32 : ---
+
+    /** GetStdHandle's choice of standard input, (DWORD)-10. */
+    STD_INPUT_HANDLE : u32 : 0xfffffff6
 
     /** CreateFileW's access to read. */
     GENERIC_READ : u32 : 0x80000000
@@ -477,7 +489,11 @@ import runtime from "base:runtime"
         if buffer.count == 0 {
             return 0, null
         }
-        asked :: if buffer.count > MOST_PER_CALL { MOST_PER_CALL } else { buffer.count }
+        mode : u32 = 0
+        if buffer.count >= 6 && GetConsoleMode(cast[rawptr](file.handle), &mode) != 0 {
+            return read_console(file, buffer)
+        }
+        asked ::if buffer.count > MOST_PER_CALL { MOST_PER_CALL } else { buffer.count }
         read : u32 = 0
         if ReadFile(cast[rawptr](file.handle), cast[rawptr](buffer.data), cast[u32](asked), &read, null) == 0 {
             code :: GetLastError()
@@ -488,6 +504,69 @@ import runtime from "base:runtime"
             return 0, error_of(code)
         }
         return cast[usize](read), null
+    }
+
+    /** The most UTF-16 units read_console reads at once. */
+    CONSOLE_UNITS :: 4096
+
+    /**
+     * Read typed text from a console, with ReadConsoleW, as UTF-8: ReadFile would give it in the console's code page.
+     *
+     * A line typed with Ctrl+Z at its start is the end, as cmd takes it.
+     *
+     * @param file A console's input handle.
+     * @param buffer Where the UTF-8 goes, at least 6 bytes, room for a surrogate pair however it's split.
+     * @return count How many bytes were written at buffer's start: 0 at the end. 0 on failure.
+     * @return error ReadConsoleW's error (error_of), or null.
+     */
+    read_console :: fn(file : File, buffer : mut u8[]) -> (count : usize, error : OsError?) {
+        units : u16[CONSOLE_UNITS]
+        // Each unit is at most 3 bytes of UTF-8, and a pair 4; one unit is kept back for a pair's second half
+        room :: buffer.count / 3
+        asked := if room > CONSOLE_UNITS { cast[usize](CONSOLE_UNITS) } else { room }
+        if asked > 1 {
+            asked -= 1
+        }
+        read : u32 = 0
+        if ReadConsoleW(cast[rawptr](file.handle), cast[rawptr](&units[0]), cast[u32](asked), &read, null) == 0 {
+            return 0, error_of(GetLastError())
+        }
+        got := cast[usize](read)
+        if got > asked {
+            return 0, OsError.Other
+        }
+        if got > 0 && units[0] == 0x1a {
+            return 0, null
+        }
+        // A pair cut in two: its second half is next
+        if got > 0 && got < CONSOLE_UNITS && units[got - 1] >= 0xd800 && units[got - 1] <= 0xdbff {
+            more : u32 = 0
+            if ReadConsoleW(cast[rawptr](file.handle), cast[rawptr](&units[got]), 1, &more, null) != 0 && more == 1 {
+                got += 1
+            }
+        }
+        if got > CONSOLE_UNITS {
+            return 0, OsError.Other
+        }
+        written :: runtime.utf16_to_utf8(units[0..<got], buffer)
+        if written > buffer.count {
+            return 0, OsError.Other
+        }
+        return written, null
+    }
+
+    /**
+     * Give the process's standard input, from GetStdHandle.
+     *
+     * @return file Its handle, which isn't closed; the zero File on failure.
+     * @return error Other when the process has none, like one started without a console or a redirection; or null.
+     */
+    system_standard_input :: fn() -> (file : File, error : OsError?) {
+        handle :: GetStdHandle(STD_INPUT_HANDLE)
+        if handle == null || cast[u64](handle) == INVALID_HANDLE {
+            return File.{}, OsError.Other
+        }
+        return File.{handle = cast[u64](handle)}, null
     }
 
     /**

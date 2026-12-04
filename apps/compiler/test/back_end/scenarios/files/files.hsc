@@ -1,7 +1,8 @@
 /*
  * std/os in a hosted program: its arguments, an environment variable, files and folders in a folder it makes in
  * the current directory and removes again, and the same through an open directory, which keeps working after the
- * folder it is is renamed. The test runs it as
+ * folder it is is renamed. paths_test.hsc takes paths apart and joins them; makes, lists and copies beneath a folder
+ * of its own; sleeps, counts CPUs and reads lines. The test runs it as
  *
  *     files alpha "two words" ""
  *

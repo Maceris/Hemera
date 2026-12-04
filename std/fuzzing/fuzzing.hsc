@@ -169,27 +169,6 @@ keep :: fn(folder : string, bytes : u8[], path : ptr[mut text_buffer.TextBuffer]
 }
 
 /**
- * Make a folder, and each folder above it that isn't there.
- *
- * @param path The folder's path, its parts separated by /.
- * @return Whether it's there now.
- */
-make_folders :: fn(path : string) -> bool {
-    for character, i in path {
-        if character == '/' && i > 0 && i <= path.count {
-            above :: path[0..<i]
-            if !os.is_directory(above) {
-                _ = os.make_directory(above)
-            }
-        }
-    }
-    if !os.is_directory(path) {
-        _ = os.make_directory(path)
-    }
-    return os.is_directory(path)
-}
-
-/**
  * Copy text to the heap, as what a context extension holds has to be.
  *
  * @param text The text.
@@ -588,7 +567,8 @@ fuzz :: fn(property : testing.Property, name : string, options : FuzzOptions) ->
     findings_storage : u8[PATH_BYTES]
     findings_path := text_buffer.make(findings_storage)
     text_buffer.append_format(&findings_path, "%/findings", text_buffer.as_string(&folder))
-    if !make_folders(text_buffer.as_string(&corpus_path)) || !make_folders(text_buffer.as_string(&findings_path)) {
+    corpus_error :: os.make_directories(text_buffer.as_string(&corpus_path))
+    if corpus_error != null || os.make_directories(text_buffer.as_string(&findings_path)) != null {
         say("fuzz %: can't make the folders in %", name, text_buffer.as_string(&folder))
         return 2
     }

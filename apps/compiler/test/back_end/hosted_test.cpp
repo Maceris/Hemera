@@ -1190,12 +1190,14 @@ TEST(Hosted, UsesStdLibrary)
 
 /*
  * std/os: the program's arguments, an environment variable with a character outside ASCII, and
- * files and folders it makes in the current directory and removes again.
+ * files and folders it makes in the current directory and removes again; paths taken apart, joined and
+ * normalized, folders made all the way down, listed all the way down, a file copied, a sleep
+ * timed, CPUs counted and lines read.
  */
 TEST(Hosted, UsesFilesAndArguments)
 {
 	// What a run that stopped part way left behind, which the program would find already there
-	for (const char* left : { "hemera_files_test", "hemera_directory_test", "hemera_directory_moved" }) {
+	for (const char* left : { "hemera_files_test", "hemera_directory_test", "hemera_directory_moved", "hemera_paths_test" }) {
 		std::error_code ignored;
 		std::filesystem::remove_all(left, ignored);
 	}
