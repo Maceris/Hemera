@@ -676,7 +676,8 @@ for `morestack`.
 
 ## Linking
 
-The compiler links the output itself, with LLVM's `lld`: `lld-link` for PE/COFF and `ld.lld` for ELF, found in the
+The compiler links the output itself, with LLVM's `lld`: `lld-link` for PE/COFF, `ld.lld` for ELF and `ld64.lld` for
+Mach-O, found in the
 compiler's own folder first and then on the PATH. Hemera's build puts the ones its own LLVM builds there, beside
 `hemera`, with Hemera's patches, so a compiler and its linkers come together, whatever the PATH has. A build package can
 give a target another with `TargetOptions.linker`: a program's name, found the same way, or its path, relative to the
@@ -706,6 +707,19 @@ runtime.array_add(&options.target_options.library_paths, "../third_party/vulkan/
 
 On Windows, lld-link finds the Windows SDK's libraries itself when the `LIB` environment variable isn't set, and only
 looks where `LIB` says when it is, so a library path is the way to add a folder.
+
+### macOS Programs
+
+A program for `OS == .Mac` is a hosted program for macOS 13 or later, on Apple silicon (`--arch=aarch64`) or an Intel
+Mac (`--arch=x86_64`). Its system calls aren't a stable interface there, so `base`'s runtime calls libSystem, the C
+library every program links, through `#foreign` functions. A program built elsewhere is linked against the macOS SDK
+given with `--sysroot=<folder>`: the SDK itself, or any folder holding a copy of its `usr/lib`, whose `.tbd` files list
+what libSystem has. dyld starts the program at its entry, which it calls as C's `main`, and the program exits with
+`main`'s result. `ld64.lld` signs it ad hoc, which Apple silicon requires of every program it runs.
+
+So far the runtime has memory, output, the command line, clocks and random numbers there; threads, faults reported by
+the runtime and `std/os`'s files and processes aren't there yet, and give `Unsupported`, and only hosted programs are
+linked, not typed libraries.
 
 ### UEFI Applications
 

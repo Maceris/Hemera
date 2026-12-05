@@ -28,7 +28,7 @@ deterministic_turn :: fn() #no_context {
     }
 }
 
-// Windows' are in windows.hsc, Linux's on x86-64 and AArch64 in linux.hsc, and SlopOS's in slop_os_threads.hsc
+// Windows' are in windows.hsc, Linux's on x86-64 and AArch64 in linux.hsc, and SlopOS's in slop_os_threads.hsc; macOS's threads don't start yet
 #if OS != .Windows
     && !(OS == .Linux && (TARGET_ARCH == .x86_64 || TARGET_ARCH == .arm64 || TARGET_ARCH == .riscv64))
     && !(OS == .SlopOS && (TARGET_ARCH == .x86_64 || TARGET_ARCH == .arm64 || TARGET_ARCH == .riscv64)) {
@@ -73,7 +73,13 @@ deterministic_turn :: fn() #no_context {
      * @param thread The thread, which is left as it is.
      */
     os_thread_join :: fn(thread : ptr[mut Thread]) {}
+}
 
+// macOS's is in mac.hsc
+#if OS != .Windows
+    && !(OS == .Linux && (TARGET_ARCH == .x86_64 || TARGET_ARCH == .arm64 || TARGET_ARCH == .riscv64))
+    && !(OS == .SlopOS && (TARGET_ARCH == .x86_64 || TARGET_ARCH == .arm64 || TARGET_ARCH == .riscv64))
+    && !(OS == .Mac && (TARGET_ARCH == .x86_64 || TARGET_ARCH == .arm64)) {
     /**
      * Fetch the program's command-line arguments: here there's no command line, so none.
      *
@@ -89,6 +95,7 @@ deterministic_turn :: fn() #no_context {
 #if OS != .Windows
     && !(OS == .Linux && (TARGET_ARCH == .x86_64 || TARGET_ARCH == .arm64 || TARGET_ARCH == .riscv64))
     && !(OS == .SlopOS && (TARGET_ARCH == .x86_64 || TARGET_ARCH == .arm64 || TARGET_ARCH == .riscv64))
+    && !(OS == .Mac && (TARGET_ARCH == .x86_64 || TARGET_ARCH == .arm64))
     && OS != .UEFI {
     /**
      * Write bytes to standard output or error: here there's neither, so they're dropped.

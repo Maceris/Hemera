@@ -1854,7 +1854,7 @@ namespace hemera {
 
 		// Room for the frame, the parameters, the return address, alignment, and the guard
 		const uint64_t extra = header_and_guard + 32;
-		std::string text = std::format("\t.text\n\t.p2align 4\n{}:\n{}", MORESTACK_SYMBOL, landing_pad(cfi, false));
+		std::string text = std::format("\t.text\n\t.p2align 4\n{}:\n{}", assembly_name(MORESTACK_SYMBOL), landing_pad(cfi, false));
 		text += "\tpushq %rbp\n\tmovq %rsp, %rbp\n";
 		text += std::format("\tpushq {}(%r14)\n\tpushq {}(%r14)\n\tpushq %rbx\n\tpushq %r12\n", limit, segment);
 		text += std::format("\tleaq {}(%r10,%r11), %rbx\n", extra);
@@ -1878,7 +1878,7 @@ namespace hemera {
 		text += "\tmovq 32(%rbp,%r12), %r10\n\tmovq %r10, (%rbx,%r12)\n\taddq $8, %r12\n\tjmp 2b\n";
 		text += "4:\n\tmovq %rbx, %r10\n\tmovq -24(%rbp), %rbx\n\tmovq -32(%rbp), %r12\n\tmovq %r10, %rsp\n";
 		// Where a body on a new segment returns: stack walks leave this frame out, and .grow's too
-		text += std::format("\tcallq *%rax\n{}:\n{}", MORESTACK_CONTINUE_SYMBOL, landing_pad(cfi, false));
+		text += std::format("\tcallq *%rax\n{}:\n{}", assembly_name(MORESTACK_CONTINUE_SYMBOL), landing_pad(cfi, false));
 		// Back: the segment just left is the spare now, and an older spare goes to the cache
 		text += "\tleaq -16(%rbp), %rsp\n";
 		text += std::format("\tmovq {}(%r14), %r10\n\tmovq {}(%r14), %r11\n\ttestq %r11, %r11\n\tjz 5f\n", segment, spare);
@@ -1949,7 +1949,7 @@ namespace hemera {
 		 * entry is the frame pointer plus 16, as in every Hemera frame (docs/calling_convention.md, Resuming); with
 		 * control-flow integrity the return address is signed with it.
 		 */
-		std::string text = std::format("\t.text\n\t.p2align 4\n{}:\n{}", MORESTACK_SYMBOL, cfi ? "\tpaciasp\n" : "");
+		std::string text = std::format("\t.text\n\t.p2align 4\n{}:\n{}", assembly_name(MORESTACK_SYMBOL), cfi ? "\tpaciasp\n" : "");
 		text += "\tstp x29, x30, [sp, #-16]!\n\tmov x29, sp\n\tsub sp, sp, #32\n";
 		text += std::format("\tldr x12, [x28, #{}]\n\tldr x13, [x28, #{}]\n\tstp x12, x13, [x29, #-32]\n\tstp x19, x20, [x29, #-16]\n",
 			limit, segment);
@@ -1972,7 +1972,7 @@ namespace hemera {
 		text += "\tldr x12, [x14, x15]\n\tstr x12, [x13, x15]\n\tadd x15, x15, #8\n\tb 2b\n";
 		text += "4:\n\tldp x19, x20, [x29, #-16]\n\tmov sp, x13\n";
 		// Where a body on a new segment returns: stack walks leave this frame out, and the check's too
-		text += std::format("\tblr x11\n{}:\n{}", MORESTACK_CONTINUE_SYMBOL, landing_pad(cfi, true, false));
+		text += std::format("\tblr x11\n{}:\n{}", assembly_name(MORESTACK_CONTINUE_SYMBOL), landing_pad(cfi, true, false));
 		// Back: the segment just left is the spare now, and an older spare goes to the cache
 		text += "\tsub sp, x29, #32\n";
 		text += std::format("\tldr x12, [x28, #{}]\n\tldr x13, [x28, #{}]\n\tcbz x13, 5f\n", segment, spare);
@@ -2074,7 +2074,7 @@ namespace hemera {
 		const size_t limit = o.limit, segment = o.segment, spare = o.spare, cache = o.cache, cache_count = o.cache_count;
 		const size_t segment_size = o.segment_size, next_free = o.next_free;
 		const uint64_t extra = header_and_guard + 32;
-		std::string text = std::format("\t.text\n{}\t.p2align 2\n{}:\n{}", riscv64_extensions_open(fp, vector), MORESTACK_SYMBOL,
+		std::string text = std::format("\t.text\n{}\t.p2align 2\n{}:\n{}", riscv64_extensions_open(fp, vector), assembly_name(MORESTACK_SYMBOL),
 			riscv64_landing_pad(cfi));
 		if (cfi) {
 			text += riscv64_shadow_stack("sspush ra");
@@ -6874,7 +6874,7 @@ namespace hemera {
 		};
 		std::string text = "\t.text\n";
 		// fiber_start(fiber, stack top, stack limit): onto the fiber's first segment, into fiber_entry
-		text += std::format("\t.p2align 4\n{}:\n{}", FIBER_START_SYMBOL, pad);
+		text += std::format("\t.p2align 4\n{}:\n{}", assembly_name(FIBER_START_SYMBOL), pad);
 		text += save_scheduler;
 		text += std::format("\tmovq %rdi, {}(%r14)\n\tmovq %rdx, {}(%r14)\n\tmovq $0, {}(%r14)\n\tmovq $0, {}(%r14)\n",
 			o.current_fiber, o.carrier_limit, o.carrier_segment, o.resume_frame);
@@ -6886,7 +6886,7 @@ namespace hemera {
 		text += std::format("\tcallq {}\n{}", assembly_name(run), pad);
 		text += back_to_scheduler(1);
 		// fiber_resume(fiber): the carrier's segment and limit back from the fiber's stack, then re-enter its frames, innermost first
-		text += std::format("\t.p2align 4\n{}:\n{}", FIBER_RESUME_SYMBOL, pad);
+		text += std::format("\t.p2align 4\n{}:\n{}", assembly_name(FIBER_RESUME_SYMBOL), pad);
 		text += save_scheduler;
 		text += std::format("\tmovq %rdi, {}(%r14)\n", o.current_fiber);
 		text += set_state(o, o.running);
@@ -6901,7 +6901,7 @@ namespace hemera {
 		text += std::format("\tmovq (%r10), %r9\n\tmovq %r9, {}(%r14)\n", o.resume_parent);
 		text += "\tleaq 16(%r10), %rsp\n\tcallq hemera.fiber_reenter\n";
 		// The frame returned, to here: on to its caller, whose frame bottom the stack pointer is at now
-		text += std::format("{}:\n\tmovq %rsp, %rcx\n", FIBER_LOOP_RETURN_SYMBOL);
+		text += std::format("{}:\n\tmovq %rsp, %rcx\n", assembly_name(FIBER_LOOP_RETURN_SYMBOL));
 		text += std::format("\tmovq {}(%r14), %r11\n\tmovq {}(%r14), %r10\n", o.resume_return, o.resume_parent);
 		text += "\txorl %esi, %esi\n\tjmp hemera.fiber_reenter_next\n";
 		// fiber_reenter: only reached by the call above, which put the loop's address in the frame's return slot
@@ -6913,7 +6913,7 @@ namespace hemera {
 		text += "\tpopq %r15\n\tpopq %r13\n\tpopq %r12\n\tpopq %rbx\n\taddq $8, %rsp\n\tjmpq *%r11\n";
 		text += "1:\n\tmovq %rcx, %rsp\n\tjmpq *%r11\n";
 		// fiber_suspend(fiber): its state on its own stack, where it is, and back to the scheduler
-		text += std::format("\t.p2align 4\n{}:\n{}", FIBER_SUSPEND_SYMBOL, pad);
+		text += std::format("\t.p2align 4\n{}:\n{}", assembly_name(FIBER_SUSPEND_SYMBOL), pad);
 		text += "\tpushq %rbx\n\tpushq %r12\n\tpushq %r13\n\tpushq %r15\n";
 		text += std::format("\tpushq {}(%r14)\n\tpushq {}(%r14)\n\tpushq %rbp\n", o.carrier_segment, o.carrier_limit);
 		text += save_floating;
@@ -7000,7 +7000,7 @@ namespace hemera {
 		};
 		std::string text = "\t.text\n";
 		// fiber_start(fiber, stack top, stack limit): onto the fiber's first segment, into fiber_entry
-		text += std::format("\t.p2align 4\n{}:\n{}", FIBER_START_SYMBOL, landing_pad(cfi, true));
+		text += std::format("\t.p2align 4\n{}:\n{}", assembly_name(FIBER_START_SYMBOL), landing_pad(cfi, true));
 		text += save_scheduler;
 		text += std::format("\tstr x0, [x28, #{}]\n\tstr x2, [x28, #{}]\n\tstr xzr, [x28, #{}]\n\tstr xzr, [x28, #{}]\n",
 			o.current_fiber, o.carrier_limit, o.carrier_segment, o.resume_frame);
@@ -7013,7 +7013,7 @@ namespace hemera {
 		text += std::format("\tbl {}\n{}", assembly_name(run), landing_pad(cfi, true, false));
 		text += back_to_scheduler(1);
 		// fiber_resume(fiber): the carrier's segment and limit back from the fiber's stack, then re-enter its frames, innermost first
-		text += std::format("\t.p2align 4\n{}:\n{}", FIBER_RESUME_SYMBOL, landing_pad(cfi, true));
+		text += std::format("\t.p2align 4\n{}:\n{}", assembly_name(FIBER_RESUME_SYMBOL), landing_pad(cfi, true));
 		text += save_scheduler;
 		text += std::format("\tstr x0, [x28, #{}]\n", o.current_fiber);
 		text += set_state_aarch64(o, o.running);
@@ -7027,7 +7027,7 @@ namespace hemera {
 		text += std::format("\tldr x9, [x10]\n\tstr x9, [x28, #{}]\n", o.resume_parent);
 		text += "\tbl hemera.fiber_reenter\n";
 		// The frame returned, to here: on to its caller, whose frame bottom the stack pointer is at now
-		text += std::format("{}:\n", FIBER_LOOP_RETURN_SYMBOL);
+		text += std::format("{}:\n", assembly_name(FIBER_LOOP_RETURN_SYMBOL));
 		if (cfi) {
 			// The continuation, signed with the stack pointer at the returned frame's entry: its frame pointer plus 16
 			text += std::format("\tldr x17, [x28, #{}]\n\tldr x16, [x28, #{}]\n\tadd x16, x16, #16\n\thint #12\n\tmov x11, x17\n",
@@ -7053,7 +7053,7 @@ namespace hemera {
 		text += std::format("\tadd sp, sp, #{}\n", suspended_size);
 		text += "1:\n\tbr x11\n";
 		// fiber_suspend(fiber): its state on its own stack, where it is, and back to the scheduler
-		text += std::format("\t.p2align 4\n{}:\n{}", FIBER_SUSPEND_SYMBOL, landing_pad(cfi, true));
+		text += std::format("\t.p2align 4\n{}:\n{}", assembly_name(FIBER_SUSPEND_SYMBOL), landing_pad(cfi, true));
 		text += std::format("\tsub sp, sp, #{}\n", suspended_size);
 		text += std::format("\tldr x9, [x28, #{}]\n\tldr x10, [x28, #{}]\n\tstr x29, [sp]\n\tstp x9, x10, [sp, #8]\n",
 			o.carrier_limit, o.carrier_segment);
@@ -7145,7 +7145,7 @@ namespace hemera {
 		const std::string push_return = cfi ? riscv64_shadow_stack("sspush ra") : std::string();
 		std::string text = "\t.text\n" + riscv64_extensions_open(fp, false);
 		// fiber_start(fiber, stack top, stack limit): onto the fiber's first segment, into fiber_entry
-		text += std::format("\t.p2align 2\n{}:\n{}", FIBER_START_SYMBOL, riscv64_landing_pad(cfi));
+		text += std::format("\t.p2align 2\n{}:\n{}", assembly_name(FIBER_START_SYMBOL), riscv64_landing_pad(cfi));
 		text += push_return;
 		text += save_scheduler;
 		text += std::format("\tsd a0, {}(s11)\n\tsd a2, {}(s11)\n\tsd zero, {}(s11)\n\tsd zero, {}(s11)\n",
@@ -7158,7 +7158,7 @@ namespace hemera {
 		text += riscv64_call_landing(cfi, std::format("call {}", assembly_name(run)));
 		text += back_to_scheduler(1);
 		// fiber_resume(fiber): the carrier's segment and limit back from the fiber's stack, then re-enter its frames, innermost first
-		text += std::format("\t.p2align 2\n{}:\n{}", FIBER_RESUME_SYMBOL, riscv64_landing_pad(cfi));
+		text += std::format("\t.p2align 2\n{}:\n{}", assembly_name(FIBER_RESUME_SYMBOL), riscv64_landing_pad(cfi));
 		text += push_return;
 		text += save_scheduler;
 		text += std::format("\tsd a0, {}(s11)\n", o.current_fiber);
@@ -7173,7 +7173,7 @@ namespace hemera {
 		text += std::format("\tld t6, -16(t3)\n\tsd t6, {}(s11)\n", o.resume_parent);
 		text += "\tcall hemera.fiber_reenter\n";
 		// The frame returned, to here: on to its caller, whose frame bottom the stack pointer is at now
-		text += std::format("{}:\n", FIBER_LOOP_RETURN_SYMBOL);
+		text += std::format("{}:\n", assembly_name(FIBER_LOOP_RETURN_SYMBOL));
 		text += std::format("\tld t4, {}(s11)\n\tld t3, {}(s11)\n", o.resume_return, o.resume_parent);
 		text += "\tli t5, 0\n\tj hemera.fiber_reenter_next\n";
 		// fiber_reenter: only reached by the call above, whose return address the frame returns through now
@@ -7188,7 +7188,7 @@ namespace hemera {
 		}
 		text += "\tjr t4\n";
 		// fiber_suspend(fiber): its state on its own stack, where it is, and back to the scheduler
-		text += std::format("\t.p2align 2\n{}:\n{}", FIBER_SUSPEND_SYMBOL, riscv64_landing_pad(cfi));
+		text += std::format("\t.p2align 2\n{}:\n{}", assembly_name(FIBER_SUSPEND_SYMBOL), riscv64_landing_pad(cfi));
 		text += std::format("\taddi sp, sp, -{}\n", suspended_size);
 		text += std::format("\tld t6, {}(s11)\n\tld t5, {}(s11)\n\tsd s0, {}(sp)\n\tsd t6, {}(sp)\n\tsd t5, {}(sp)\n",
 			o.carrier_limit, o.carrier_segment, layout.top_frame, layout.limit, layout.segment);
@@ -11780,6 +11780,13 @@ namespace hemera {
 			&& (ArchType::x86_64 == architecture || ArchType::aarch64 == architecture || ArchType::riscv64 == architecture);
 	}
 
+	// A hosted program for macOS, whose entry dyld calls as C's main, after libSystem has set itself up.
+	static bool hosted_mac(const Generator& generator) {
+		const ArchType architecture = generator.options->architecture;
+		return (OSType::MacOSX == generator.options->os || OSType::Darwin == generator.options->os)
+			&& (ArchType::x86_64 == architecture || ArchType::aarch64 == architecture);
+	}
+
 	/*
 	 * A hosted program's entry: a zeroed context for main, whose result, if it has one, is the
 	 * exit code.
@@ -11794,9 +11801,10 @@ namespace hemera {
 		mlir::Type i32 = integer_type(generator, 4);
 		/*
 		 * On Linux the entry is called as C's main is, with argc, argv and envp: by libc when the
-		 * program links C, and by _start otherwise, which finds them on the stack the kernel set up
+		 * program links C, and by _start otherwise, which finds them on the stack the kernel set up. On macOS
+		 * dyld calls it the same way, as the program's LC_MAIN, and exits with its result
 		 */
-		const bool linux_x86 = hosted_linux(generator);
+		const bool linux_x86 = hosted_linux(generator) || hosted_mac(generator);
 		/*
 		 * On SlopOS the entry is where the process starts, called as a function is with one argument, the
 		 * process's startup block, and nothing to return to: it ends the process with main's result
@@ -12479,8 +12487,9 @@ namespace hemera {
 			return;
 		}
 		std::vector<mlir::Attribute> lines;
+		const bool mach_o = ObjectFormatType::MachO == generator.options->object_format;
 		for (const std::string& text : generator.module_assembly) {
-			lines.push_back(generator.builder.getStringAttr(text));
+			lines.push_back(generator.builder.getStringAttr(mach_o ? with_mach_o_names(text) : text));
 		}
 		generator.module->setAttr(LLVM::LLVMDialect::getModuleLevelAsmAttrName(), generator.builder.getArrayAttr(lines));
 	}
@@ -14755,6 +14764,29 @@ namespace hemera {
 		}
 		scratch.erase();
 		return ran;
+	}
+
+	/*
+	 * Module assembly with its symbols as Mach-O has them, each with a leading underscore, as LLVM gives the functions
+	 * the assembly calls and defines: every symbol in it is quoted by assembly_name, and nothing else in it is quoted.
+	 */
+	std::string with_mach_o_names(std::string_view text) {
+		std::string result;
+		result.reserve(text.size() + 16);
+		bool quoted = false;
+		for (size_t i = 0; i < text.size(); ++i) {
+			result += text[i];
+			if (text[i] == '\\' && quoted && i + 1 < text.size()) {
+				result += text[++i];
+			}
+			else if (text[i] == '"') {
+				quoted = !quoted;
+				if (quoted) {
+					result += '_';
+				}
+			}
+		}
+		return result;
 	}
 
 	std::string assembly_name(std::string_view symbol) {

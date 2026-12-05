@@ -45,6 +45,10 @@ namespace hemera {
 	 * one with a dot or a letter outside ASCII, is one symbol to the assembler wherever it's written.
 	 */
 	std::string assembly_name(std::string_view symbol);
+	/// <summary>
+	/// Module assembly with each quoted symbol given Mach-O's leading underscore.
+	/// </summary>
+	std::string with_mach_o_names(std::string_view text);
 
 	/// <summary>
 	/// Runs an evaluation's compile-time code while the program is still being checked
@@ -70,6 +74,8 @@ namespace hemera {
 	constexpr const char* HOSTED_ENTRY_SYMBOL = "hemera_entry";
 	// Where a hosted program for Linux starts, which calls HOSTED_ENTRY_SYMBOL and exits with its result
 	constexpr const char* LINUX_START_SYMBOL = "_start";
+	// The oldest macOS a program for it runs on (docs/compilation.md, Linking), as its triple and the linker are told
+	constexpr const char* MAC_MINIMUM_VERSION = "13.0";
 	// What intrinsics.capture_stack_trace calls, defined by lower_to_llvm
 	constexpr const char* STACK_WALKER_SYMBOL = "hemera_capture_stack_trace";
 	// What intrinsics.capture_fiber_stack_trace calls, defined by lower_to_llvm

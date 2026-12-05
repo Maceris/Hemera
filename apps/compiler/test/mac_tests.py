@@ -1,0 +1,92 @@
+"""
+Cross-compiles hosted test programs for macOS with the compiler built here, copies them to a Mac over SSH and runs them
+there, checking each the way linux_tests.py does, from its list: an exit code of 42 if everything it checks worked, or
+the number of the first check that failed, and output.txt or error.txt where a scenario has them. Exits 0 if every test
+passed.
+
+    HEMERA_MAC_HOST=user@address python apps/compiler/test/mac_tests.py
+
+HEMERA_MAC_KEY is the SSH key to log in with (default ~/.ssh/hemera_mac), HEMERA the compiler (default the Release
+build if there is one, otherwise Debug), HEMERA_MAC_SYSROOT the macOS SDK, or a copy of its usr/lib folder's parent,
+which programs link libSystem's stubs from (default ~/hemera-mac-sysroot), and HEMERA_MAC_ARCH the Mac's architecture,
+aarch64 (the default) or x86_64. HEMERA_MAC_TESTS, names separated by commas, runs only those. The programs go in
+~/hemera-tests on the Mac, which needs nothing but its own system: a test's time limit is kept with Perl's alarm.
+"""
+
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+import linux_tests
+from linux_tests import ASSERTION_REPORT, REPORTS, RUN_WITH, SCENARIO_OF, SCENARIOS, TESTS, TIME_LIMITS, run
+
+# Tests of Linux alone: under Valgrind, linking Linux's C library, and against OpenSSH and typed libraries' ELF loader
+LINUX_ONLY = {"ctgrind", "ctgrind_leak", "libc"}
+
+# Not on macOS yet (the plan's 5.13): threads, faults reported by the runtime, and what needs them
+NOT_YET = set(filter(None, os.environ.get("HEMERA_MAC_SKIP", "").split(",")))
+
+
+def main() -> int:
+    host = os.environ.get("HEMERA_MAC_HOST")
+    if not host:
+        print("HEMERA_MAC_HOST isn't set: user@address of a Mac to run the tests on")
+        return 2
+    key = os.environ.get("HEMERA_MAC_KEY", str(Path.home() / ".ssh" / "hemera_mac"))
+    release = linux_tests.BUILT / "Release" / "hemera.exe"
+    compiler = os.environ.get("HEMERA", str(release if release.exists() else linux_tests.BUILT / "Debug" / "hemera-debug.exe"))
+    sysroot = os.environ.get("HEMERA_MAC_SYSROOT", str(Path.home() / "hemera-mac-sysroot"))
+    machine = os.environ.get("HEMERA_MAC_ARCH", "aarch64")
+    if machine not in ("aarch64", "x86_64"):
+        print(f"HEMERA_MAC_ARCH is {machine}: aarch64 or x86_64")
+        return 2
+    target = [f"--arch={machine}", "--vendor=apple", "--os=macosx", f"--sysroot={sysroot}"]
+    only = [name for name in os.environ.get("HEMERA_MAC_TESTS", "").split(",") if name]
+    tests = [test for test in TESTS if (not only or test[0] in only) and test[0] not in LINUX_ONLY and test[0] not in NOT_YET]
+    ssh = ["ssh", "-i", key, "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", host]
+    folder = "hemera-tests"
+    if run(ssh + [f"mkdir -p ~/{folder}"]).returncode != 0:
+        print(f"can't reach {host}")
+        return 2
+    failures = 0
+    with tempfile.TemporaryDirectory(prefix="hemera-mac-tests-") as temporary:
+        for name, arguments, exit_code in tests:
+            output = Path(temporary) / name
+            scenario = SCENARIOS / SCENARIO_OF.get(name, name)
+            built = run([compiler, *target, f"--output={output}", *arguments, str(scenario)])
+            if built.returncode != 0 or not output.exists():
+                print(f"FAILED: {name} doesn't build\n{built.stdout}{built.stderr}")
+                failures += 1
+                continue
+            copied = run(["scp", "-q", "-i", key, "-o", "IdentitiesOnly=yes", str(output), f"{host}:{folder}/{name}"])
+            if copied.returncode != 0:
+                print(f"FAILED: {name} couldn't be copied\n{copied.stderr}")
+                failures += 1
+                continue
+            environment, program_arguments = RUN_WITH.get(name, ("", ""))
+            # macOS has no timeout(1): alarm's SIGALRM ends the program past its limit, which exec keeps
+            launch = f"perl -e 'alarm shift; exec @ARGV' {TIME_LIMITS.get(name, 120)} ./{name}"
+            ran = run(ssh + [f"chmod +x ~/{folder}/{name} && cd ~/{folder} && {environment} {launch} {program_arguments}"])
+            problems = []
+            if ran.returncode != exit_code:
+                problems.append(f"exited with {ran.returncode}")
+            for stream, written in (("output.txt", ran.stdout), ("error.txt", ran.stderr)):
+                expected = scenario / stream
+                if expected.exists() and written != expected.read_text(encoding="utf-8"):
+                    problems.append(f"wrote {written!r} rather than {stream}")
+            if name.startswith("assertion") and not ran.stderr.startswith(ASSERTION_REPORT):
+                problems.append(f"reported {ran.stderr!r}")
+            if name in REPORTS and not (ran.stderr.startswith(REPORTS[name][0]) and REPORTS[name][1] in ran.stderr):
+                problems.append(f"reported {ran.stderr!r}")
+            if not problems:
+                print(f"passed: {name}")
+            else:
+                print(f"FAILED: {name} {', '.join(problems)}\n{ran.stdout}{ran.stderr}")
+                failures += 1
+    print(f"{len(tests) - failures} of {len(tests)} passed")
+    return 0 if failures == 0 else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

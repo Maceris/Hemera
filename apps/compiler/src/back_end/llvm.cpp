@@ -358,9 +358,12 @@ namespace hemera {
 		 * functions' shims and fibers' switches, without making them global, since one object file had them all
 		 */
 		std::string globals;
+		// The assembler's own labels, which stay local: .L on ELF, L (and l, for the linker's) on Mach-O
+		const bool mach_o = module.getTargetTriple().isOSBinFormatMachO();
 		llvm::ModuleSymbolTable::CollectAsmSymbols(module, [&](llvm::StringRef name, llvm::object::BasicSymbolRef::Flags flags) {
 			const bool local = (flags & (llvm::object::BasicSymbolRef::SF_Global | llvm::object::BasicSymbolRef::SF_Undefined)) == 0;
-			if (local && !name.empty() && !name.starts_with(".L")) {
+			const bool label = name.starts_with(".L") || (mach_o && (name.starts_with("L") || name.starts_with("l")));
+			if (local && !name.empty() && !label) {
 				globals += std::format("\t.globl {}\n", assembly_name(name.str()));
 			}
 		});
@@ -885,6 +888,33 @@ namespace hemera {
 	}
 
 	/*
+	 * ld64.lld's arguments, for Mach-O: a hosted macOS program, which dyld starts at its LC_MAIN, the entry, after
+	 * libSystem has set itself up, linked against libSystem's stubs in the SDK given as the sysroot. Nothing else is
+	 * linked yet, which link reports.
+	 */
+	static std::vector<std::string> macho_arguments(const Options& options, const std::vector<std::string>& libraries) {
+		std::vector<std::string> args{ "-arch", ArchType::aarch64 == options.architecture ? "arm64" : "x86_64",
+			// The oldest macOS it runs on, and the SDK it's built with, which only has to be at least that
+			"-platform_version", "macos", MAC_MINIMUM_VERSION, MAC_MINIMUM_VERSION };
+		if (!options.sysroot.empty()) {
+			args.insert(args.end(), { "-syslibroot", options.sysroot.string() });
+		}
+		for (const std::filesystem::path& folder : options.library_paths) {
+			args.insert(args.end(), { "-L", folder.string() });
+		}
+		// libSystem is C's library, its maths and threads included, and the system's calls
+		args.push_back("-lSystem");
+		for (const std::string& library : libraries) {
+			if (library != "c" && library != "m" && library != "pthread" && library != "System") {
+				args.push_back(std::format("-l{}", library));
+			}
+		}
+		// Mach-O's symbols have a leading underscore
+		args.insert(args.end(), { "-e", std::format("_{}", HOSTED_ENTRY_SYMBOL), "-o", options.output_name });
+		return args;
+	}
+
+	/*
 	 * Whether the program's debug info goes in a file of its own (docs/compilation.md, Debug Info): a SlopOS program's
 	 * does, so the program is loaded without it and a debugger is given it.
 	 */
@@ -966,8 +996,19 @@ namespace hemera {
 			linker = "lld-link";
 			args = coff_arguments(options, libraries);
 		}
+		else if (ObjectFormatType::MachO == options.object_format && options.startup_code && !options.typed_library
+			&& (OSType::MacOSX == options.os || OSType::Darwin == options.os)
+			&& (ArchType::aarch64 == options.architecture || ArchType::x86_64 == options.architecture)) {
+			linker = "ld64.lld";
+			args = macho_arguments(options, libraries);
+		}
+		else if (ObjectFormatType::MachO == options.object_format) {
+			report_error(ErrorCode::E7000, object_file, 0, 0,
+				"of Mach-O outputs, only hosted macOS programs for AArch64 and x86-64 can be linked yet");
+			return;
+		}
 		else {
-			report_error(ErrorCode::E7000, object_file, 0, 0, "only ELF and PE/COFF outputs can be linked yet");
+			report_error(ErrorCode::E7000, object_file, 0, 0, "only ELF, PE/COFF and Mach-O outputs can be linked yet");
 			return;
 		}
 		args.insert(args.end(), files.begin(), files.end());
