@@ -124,7 +124,9 @@ Compile-time code is the program's own code, with the `#if` choices made for the
 doing the compiling. Code that only computes runs the same either way; code that uses the operating system only works
 at compile time when the target's operating system is the one compiling it, as it is for a build package. Another
 architecture's instructions, from `base/intrinsics`' package for it, are compiled as traps there: a constant holding a
-function that uses them gets compiled, but calling it at compile time stops with the trap.
+function that uses them gets compiled, but calling it at compile time stops with the trap. So are `base`'s `#foreign`
+functions when the target's operating system isn't the one compiling it, like libSystem's for a macOS program compiled
+on Windows, which that machine may not have.
 
 Compile-time code can look at the program through `base/compiler`: `compiler.package_info` for a package the file
 imports, with its files, imports, functions, constants and types, `find_function` and `find_constant` in one, and
@@ -718,9 +720,9 @@ given with `--sysroot=<folder>`: the SDK itself, or any folder holding a copy of
 what libSystem has. dyld starts the program at its entry, which it calls as C's `main`, and the program exits with
 `main`'s result. `ld64.lld` signs it ad hoc, which Apple silicon requires of every program it runs.
 
-So far the runtime has memory, output, the command line, clocks, random numbers, threads (through pthreads, each on a
-stack the runtime maps), callbacks from foreign code, and fault reports there. `std/os`'s files and processes aren't
-there yet, and give `Unsupported`, and only hosted programs are linked, not typed libraries.
+The runtime has memory, output, the command line, clocks, random numbers, threads (through pthreads, each on a stack
+the runtime maps), callbacks from foreign code, and fault reports there, and `std/os` has files, directories, the
+environment, processes, sleeping and the CPU count. So far only hosted programs are linked, not typed libraries.
 
 ### UEFI Applications
 

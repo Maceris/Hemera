@@ -6,9 +6,9 @@ import runtime from "base:runtime"
 /** What a process run by run_process left behind: how it ended, and everything it wrote. */
 ProcessResult :: struct {
     /**
-     * How it ended: the code it exited with, 0 usually meaning success. On Linux, the low 8 bits of its exit status,
-     * 0 to 255, or 128 plus the signal's number if a signal killed it, as shells give; on Windows, its whole 32-bit
-     * exit code, from 0 to 4294967295 (an NTSTATUS like 0xC0000005 when it crashed).
+     * How it ended: the code it exited with, 0 usually meaning success. On Linux and macOS, the low 8 bits of its exit
+     * status, 0 to 255, or 128 plus the signal's number if a signal killed it, as shells give; on Windows, its whole
+     * 32-bit exit code, from 0 to 4294967295 (an NTSTATUS like 0xC0000005 when it crashed).
      */
     exit_code : int,
     /**
@@ -42,7 +42,8 @@ ProcessError :: enum {
  * Run a program, wait for it to finish, and give back its exit code and what it wrote.
  *
  * Its standard output and error are read as it runs, both at once, so a program that fills one while the other is
- * being waited on can't stall. On Windows it has no standard input; on Linux it shares the caller's.
+ * being waited on can't stall. On Windows it has no standard input; on Linux and macOS it shares the
+ * caller's.
  *
  *     match os.run_process("git", string.["rev-parse", "HEAD"]) {
  *         case Ok(result) => commit = strings.trim(result.output)
@@ -53,18 +54,19 @@ ProcessError :: enum {
  * with --allow-run. Otherwise this reports a compile error at the caller and returns NotPermitted, so each caller
  * doesn't have to check.
  *
- * @param program The program: a path, or only a name, which is looked for on the PATH. On Linux, a name without a '/'
- *     is tried in each folder of the PATH in turn, an empty entry being the current folder, or in /usr/bin and the
- *     current folder without a PATH; on Windows, CreateProcessW looks for it, adding ".exe" when it has no extension.
- * @param arguments The arguments after the program's name, each passed as it is: on Linux as execve takes them, on
- *     Windows quoted so the C runtime's splitting gives each back whole. May be empty.
- * @param working_directory The folder the program starts in, or null for the caller's current directory. On Linux,
- *     one that can't be entered is ignored, and the program starts in the caller's.
+ * @param program The program: a path, or only a name, which is looked for on the PATH. On Linux and macOS, a name
+ *     without a '/' is tried in each folder of the PATH in turn, an empty entry being the current folder, or in
+ *     /usr/bin and the current folder without a PATH; on Windows, CreateProcessW looks for it, adding ".exe" when it
+ *     has no extension.
+ * @param arguments The arguments after the program's name, each passed as it is: on Linux and macOS as execve takes
+ *     them, on Windows quoted so the C runtime's splitting gives each back whole. May be empty.
+ * @param working_directory The folder the program starts in, or null for the caller's current directory. On Linux and
+ *     macOS, one that can't be entered is ignored, and the program starts in the caller's.
  * @param location Where the call is, for the compile error when running isn't allowed; left as the caller's.
  * @return The exit code and the output, which the caller owns (ProcessResult). A program that ran and failed is
  *     still Ok, with its exit code.
  * @error NotPermitted At compile time without --allow-run; a compile error has been reported too.
- * @error NotFound The program wasn't found: on Linux, no path tried has anything at it.
+ * @error NotFound The program wasn't found: on Linux and macOS, no path tried has anything at it.
  * @error FailedToStart The OS couldn't start it: what was found isn't executable, pipes or the process couldn't be
  *     made, or on Windows working_directory doesn't exist.
  * @error Unsupported The target has no processes to run, like OS == .None or SlopOS.

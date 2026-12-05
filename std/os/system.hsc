@@ -13,7 +13,8 @@ import runtime from "base:runtime"
  *
  * It may pause for longer, as the system's timers and scheduling allow: on Windows a high-resolution timer when the
  * system has one (Windows 10, 1803 and later), else Sleep's milliseconds, rounded up; on Linux clock_nanosleep on the
- * monotonic clock, carried on after a signal; on SlopOS a port_wait to a deadline on the monotonic clock.
+ * monotonic clock, and on macOS nanosleep, each carried on after a signal; on SlopOS a port_wait to a deadline on the
+ * monotonic clock.
  *
  * @param duration How long, at least; 0 or negative returns at once. Where there's no system to wait with, like
  *     OS == .None, it returns at once whatever the duration.
@@ -41,7 +42,8 @@ sleep_milliseconds :: fn(milliseconds : u64) {
  * Count the CPUs the process can run threads on: how many run at once, for sizing a pool of threads.
  *
  * @return At least 1: on Windows the active processors in every group; on Linux those in the process's affinity
- *     mask, so fewer than the machine has when it's limited, as by taskset; on SlopOS every CPU the system has; 1 where
+ *     mask, so fewer than the machine has when it's limited, as by taskset; on macOS those online; on SlopOS every CPU
+ *     the system has; 1 where
  *     there's no system to ask, like OS == .None, or when asking fails.
  */
 cpu_count :: fn() -> usize {
@@ -314,16 +316,6 @@ cpu_count :: fn() -> usize {
     }
 
     /**
-     * Give the process's standard input, descriptor 0.
-     *
-     * @return file Descriptor 0, whether or not it's open: reading a closed one fails then.
-     * @return error Always null.
-     */
-    system_standard_input :: fn() -> (file : File, error : OsError?) {
-        return File.{handle = 0}, null
-    }
-
-    /**
      * Count the CPUs in the process's affinity mask, with sched_getaffinity.
      *
      * @return Their count; 0 when sched_getaffinity fails.
@@ -378,133 +370,91 @@ cpu_count :: fn() -> usize {
             modified = written,
         }, null
     }
-
-    /**
-     * Find whether an environment entry, NAME=value, is a name's.
-     *
-     * @param entry The entry, a 0-terminated string.
-     * @param name The name.
-     * @return Whether the entry starts with name and an '='.
-     */
-    entry_is_named :: fn(entry : rawptr, name : string) -> bool {
-        for character, index in name {
-            if cast[ptr[u8]](entry + index)^ != cast[u8](character) {
-                return false
-            }
-        }
-        return cast[ptr[u8]](entry + name.count)^ == cast[u8]('=')
+}
+#else_if OS == .Mac && (TARGET_ARCH == .x86_64 || TARGET_ARCH == .arm64) {
+    /** A struct timespec: seconds and nanoseconds. */
+    Timespec :: struct {
+        seconds : i64,
+        nanoseconds : i64,
     }
 
     /**
-     * Set or remove an environment variable: a new envp, the process state's environment_pointers, with every entry
-     * but name's, then name's new one when setting. The new list and entry come from runtime.PAGES_ALLOCATOR, as the
-     * environment lasts as long as the process, and the old list is left, as another thread may be reading it.
+     * Pause the calling thread, nanosleep(2).
      *
-     * @param name The name, checked by environment.hsc.
-     * @param value The value, checked; not used when removing.
-     * @param setting Whether it's set to value, or removed.
-     * @return Null once it's done, or OutOfMemory.
+     * @param wanted How long.
+     * @param left Where what was left is written when a signal ends it early.
+     * @return 0, or -1 with errno set: EINTR after a signal.
      */
-    system_set_environment :: fn(name : string, value : string, setting : bool) -> OsError? {
-        state :: intrinsics.process_state()
-        old :: state.environment_pointers
-        count : usize = 0
-        if old != null {
-            loop {
-                if cast[ptr[rawptr]](old + count * 8)^ == null {
-                    break
-                }
-                count += 1
-            }
-        }
-        pointers, list_error :: runtime.new_array(rawptr, count + 2, runtime.PAGES_ALLOCATOR)
-        if list_error != null {
-            return OsError.OutOfMemory
-        }
-        kept : usize = 0
-        for index in 0..<count {
-            entry :: cast[ptr[rawptr]](old + index * 8)^
-            if !entry_is_named(entry, name) && kept < pointers.count {
-                pointers[kept] = entry
-                kept += 1
-            }
-        }
-        if setting {
-            // NAME=value and its 0
-            text, text_error :: runtime.new_array(u8, name.count + value.count + 2, runtime.PAGES_ALLOCATOR)
-            if text_error != null {
-                runtime.free_array(pointers, runtime.PAGES_ALLOCATOR)
-                return OsError.OutOfMemory
-            }
-            for character, index in name {
-                if index < text.count {
-                    text[index] = cast[u8](character)
-                }
-            }
-            if name.count < text.count {
-                text[name.count] = cast[u8]('=')
-            }
-            for character, index in value {
-                at :: name.count + 1 + index
-                if at < text.count {
-                    text[at] = cast[u8](character)
-                }
-            }
-            if kept < pointers.count {
-                pointers[kept] = cast[rawptr](text.data)
-                kept += 1
-            }
-        }
-        if kept < pointers.count {
-            pointers[kept] = null
-        }
-        state.environment_pointers = cast[rawptr](pointers.data)
-        return null
-    }
+    c_nanosleep #foreign(LIBSYSTEM) #link_name("nanosleep") : fn(
+        wanted : ptr[Timespec],
+        left : ptr[mut Timespec]
+    ) -> i32 : ---
+    /**
+     * Read a system setting, sysconf(3).
+     *
+     * @param name Which, like SC_NPROCESSORS_ONLN.
+     * @return Its value, or -1.
+     */
+    c_sysconf #foreign(LIBSYSTEM) #link_name("sysconf") : fn(name : i32) -> i64 : ---
+    /** sysconf's name for how many CPUs are online. */
+    SC_NPROCESSORS_ONLN : i32 : 58
 
     /**
-     * List the environment's variables, from the process state's environment_pointers.
+     * Pause for a duration with nanosleep, carrying on with what's left after a signal.
      *
-     * @param listing Where they're added, grown from context.allocator.
-     * @param allocator Where names and values are allocated from.
-     * @return Null, or OutOfMemory.
+     * @param duration How long, more than 0.
      */
-    system_list_environment :: fn(listing : ptr[mut EnvironmentVariable[..]], allocator : runtime.Allocator) -> OsError? {
-        pointers :: intrinsics.process_state().environment_pointers
-        if pointers == null {
-            return null
-        }
-        index : usize = 0
+    system_sleep :: fn(duration : runtime.Duration) {
+        wanted := Timespec.{seconds = duration.seconds, nanoseconds = cast[i64](duration.nanos)}
+        left := Timespec.{}
         loop {
-            entry :: cast[ptr[rawptr]](pointers + index * 8)^
-            if entry == null {
-                return null
+            if c_nanosleep(&wanted, &left) == 0 || cast[u64](errno_location()^) != EINTR {
+                return void
             }
-            index += 1
-            text :: runtime.cstring_view(entry, runtime.ARGUMENT_TEXT_LIMIT) or_continue
-            error :: add_environment_entry(listing, text, allocator)
-            if error != null {
-                return error
-            }
+            wanted = left
         }
     }
 
     /**
-     * Give the folder for temporary files: TMPDIR when it's set and not empty, or /tmp.
+     * Count the CPUs online, with sysconf.
      *
-     * @param allocator Where the path is allocated from.
-     * @return path The path, which the caller owns.
-     * @return error OutOfMemory when it couldn't be allocated, or null.
+     * @return Their count; 0 when sysconf fails.
      */
-    system_temporary_directory :: fn(allocator : runtime.Allocator) -> (path #unrestricted : string, error : OsError?) {
-        value, error :: system_get_environment("TMPDIR", allocator)
-        if error == null && value.count > 0 {
-            return value, null
+    system_cpu_count :: fn() -> usize {
+        count :: c_sysconf(SC_NPROCESSORS_ONLN)
+        if count < 0 {
+            return 0
         }
-        if error == .OutOfMemory {
-            return "", error
+        return cast[usize](count)
+    }
+
+    /**
+     * Find what's at a path, with fstatat, following links.
+     *
+     * @param path The path, at most PATH_BUFFER_SIZE - 1 bytes.
+     * @return found Its kind, size and modification time; a zeroed Metadata on failure.
+     * @return error InvalidPath for a path too long or holding a 0 byte; fstatat's error (errno_error), like NotFound;
+     *     or null.
+     */
+    system_metadata :: fn(path : string) -> (found : Metadata, error : OsError?) {
+        buffer : u8[PATH_BUFFER_SIZE]
+        if !terminated(path, buffer) {
+            return Metadata.{}, OsError.InvalidPath
         }
-        return copy_string("/tmp", allocator)
+        status : Stat
+        if c_fstatat(cast[i32](AT_FDCWD), cast[rawptr](&buffer[0]), &status, 0) != 0 {
+            return Metadata.{}, errno_error()
+        }
+        folder :: mode_of(&status) & S_IFMT == S_IFDIR
+        written :: runtime.Instant.{
+            seconds = cast[i64](status.words[STAT_MODIFIED_WORD]),
+            nanos = cast[u32](status.words[STAT_MODIFIED_WORD + 1] % 1_000_000_000),
+        }
+        return Metadata.{
+            kind = if folder { PathKind.DIRECTORY } else { PathKind.FILE },
+            size = if folder { cast[u64](0) } else { status.words[STAT_SIZE_WORD] },
+            modified = written,
+        }, null
     }
 }
 #else_if OS == .SlopOS {

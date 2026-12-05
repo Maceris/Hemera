@@ -209,6 +209,47 @@ static bool build_from(const std::filesystem::path& sources, const std::filesyst
 }
 
 /*
+ * Compile-time code for a macOS program, compiled here: base's code for macOS calls libSystem, which this host doesn't
+ * have, so its foreign functions are stand-ins that stop if they're run, and the constant that reaches them is still
+ * worked out. Only the object file is made, which needs no SDK.
+ */
+TEST(Hosted, WorksOutConstantsForAnotherSystem)
+{
+	hemera::reset_reporting_storage();
+	StringCacheGuard string_cache;
+	mlir::MLIRContext context;
+	context.loadDialect<mlir::BuiltinDialect>();
+	context.loadDialect<hmir::HemeraDialect>();
+	mlir::OpBuilder builder(&context);
+	mlir::ModuleOp module = mlir::ModuleOp::create(builder, builder.getUnknownLoc(), "elsewhere");
+	auto program_info = std::make_unique<hemera::ProgramInfo>(&context, &builder, &module);
+
+	const std::filesystem::path output = std::filesystem::path(HEMERA_TEST_OUTPUT_DIR) / "compile_time_elsewhere";
+	std::filesystem::create_directories(output);
+	hemera::Options options;
+	options.input = std::filesystem::canonical(scenario("compile_time_elsewhere"));
+	options.builtin_paths[hemera::BuiltinPackage::STD] = std::filesystem::canonical(std_folder());
+	options.output_name = (output / "program").string();
+	options.architecture = hemera::ArchType::aarch64;
+	options.vendor = hemera::VendorType::Apple;
+	options.os = hemera::OSType::MacOSX;
+	options.environment = hemera::EnvironmentType::UnknownEnvironment;
+	options.object_format = hemera::ObjectFormatType::MachO;
+	hemera::kick_off_processing(program_info.get(), &options);
+	ASSERT_EQ(hemera::error_count(), 0u);
+	ASSERT_TRUE(hemera::generate_program(program_info.get(), options, module));
+	llvm::LLVMContext llvm_context;
+	std::unique_ptr<llvm::Module> lowered = hemera::lower_to_llvm(module, llvm_context, options);
+	ASSERT_NE(lowered, nullptr);
+	hemera::BackendLLVM backend;
+	ASSERT_TRUE(backend.initialize(options));
+	EXPECT_TRUE(backend.generate_object_file(options, *lowered, (output / "program.o").string()));
+	backend.destroy();
+	module.erase();
+	EXPECT_EQ(hemera::error_count(), 0u);
+}
+
+/*
  * docs/compilation.md, Linking: with nothing on the PATH, a program for Windows and one for Linux are linked by the
  * lld-link and ld.lld beside the compiler, which its build puts there with the DLLs they load; the tests run from the
  * same folder.

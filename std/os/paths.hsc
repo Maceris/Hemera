@@ -6,8 +6,8 @@ import runtime from "base:runtime"
  * Paths as text: their parts found, joined and normalized without looking at what's there. '/' separates a path's
  * parts everywhere, and on Windows '\\' does too; what these functions add is always '/', which Windows takes as well.
  *
- * A path's root is what's before its first part: "/" on Linux; on Windows a drive ("C:" or "C:\\"), a lone separator,
- * or a UNC share ("\\\\server\\share\\"). A path with no root, like "notes/a.txt", is relative.
+ * A path's root is what's before its first part: "/" on Linux and macOS; on Windows a drive ("C:" or "C:\\"), a lone
+ * separator, or a UNC share ("\\\\server\\share\\"). A path with no root, like "notes/a.txt", is relative.
  */
 
 /**
@@ -62,8 +62,8 @@ path_root_length :: fn(path : string) -> usize {
  * Tell whether a path is absolute: the same wherever the current directory is.
  *
  * @param path The path; only its text is looked at.
- * @return On Linux and SlopOS, whether it starts with '/'. On Windows, whether it has a drive and a separator, like
- *     "C:\\", or is a UNC path; "\\a" and "C:a" depend on the current drive or its directory, so they aren't.
+ * @return On Linux, macOS and SlopOS, whether it starts with '/'. On Windows, whether it has a drive and a separator,
+ *     like "C:\\", or is a UNC path; "\\a" and "C:a" depend on the current drive or its directory, so they aren't.
  */
 path_is_absolute :: fn(path : string) -> bool {
     #if SEPARATORS_ON_WINDOWS {

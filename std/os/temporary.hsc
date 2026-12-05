@@ -7,8 +7,8 @@ import runtime from "base:runtime"
  *
  * @param allocator Where the path is allocated from.
  * @return The folder's path, without a separator at its end (but a root's): on Windows GetTempPathW's, from TMP,
- *     TEMP or USERPROFILE; on Linux TMPDIR when it's set and not empty, else /tmp. A new string from allocator that
- *     the caller owns and gives back with strings.free_string. It isn't checked to be there.
+ *     TEMP or USERPROFILE; on Linux and macOS TMPDIR when it's set and not empty, else /tmp. A new string from
+ *     allocator that the caller owns and gives back with strings.free_string. It isn't checked to be there.
  * @error OutOfMemory The path couldn't be allocated.
  * @error Unsupported The target has no such folder: SlopOS, whose programs have paths only beneath the folders they
  *     were given, or no file system.

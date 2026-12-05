@@ -101,8 +101,8 @@ as_result :: fn[T](value : T, error : OsError?) -> Result[T, OsError] {
  */
 File :: struct #unrestricted {
     /**
-     * What the system knows it by: a file descriptor on Linux, a HANDLE on Windows, and on SlopOS the address of this
-     * package's own record of its connection.
+     * What the system knows it by: a file descriptor on Linux and macOS, a HANDLE on Windows, and on SlopOS the address
+     * of this package's own record of its connection.
      */
     handle : u64,
 }
@@ -356,7 +356,8 @@ delete_file :: fn(path : string) -> OsError? {
 /**
  * Move a file or folder to another path, replacing a file that's at the new one.
  *
- * On Linux it has to stay on the same volume; on Windows a file may be copied to another volume and then deleted.
+ * On Linux and macOS it has to stay on the same volume; on Windows a file may be copied to another volume and then
+ * deleted.
  *
  * @param from What's moved: its path, as open takes it.
  * @param to Where it goes: its new path, whose folder has to be there already.
@@ -566,23 +567,23 @@ set_current_directory :: fn(path : string) -> OsError? {
 /**
  * An open directory, from open_directory, working_directory or open_directory_in, which close_directory closes.
  *
- * The _in functions take one, and a path beneath it: relative, its components separated by '/', none of them empty,
- * "." or "..", so nothing it names is above the directory (on Windows, '\\' and ':' aren't allowed either). They open
+ * The _in functions take one, and a path beneath it: relative, its components separated by '/', none of them empty, "."
+ * or "..", so nothing it names is above the directory (on Windows, '\\' and ':' aren't allowed either). They open
  * relative to the directory itself, not to its path, so they reach it wherever it's moved to: through openat and its
- * kin on Linux, NtCreateFile with the directory as the root on Windows, and the directory's own connection on SlopOS,
- * which has no paths but these (the SlopOS repository's decisions 0046, 0087):
+ * kin on Linux and macOS, NtCreateFile with the directory as the root on Windows, and the directory's own connection on
+ * SlopOS, which has no paths but these (the SlopOS repository's decisions 0046, 0087):
  *
  *     assets :: os.open_directory("assets") or_return
  *     defer os.close_directory(assets)
  *     text :: os.read_entire_file_in(assets, "fonts/readme.txt") or_return
  *
- * Symbolic links within the directory are followed, so on Linux and Windows one can lead outside it. Like File, it's
- * only a handle, so copies are the same open directory, closed once.
+ * Symbolic links within the directory are followed, so on Linux, macOS and Windows one can lead outside it. Like File,
+ * it's only a handle, so copies are the same open directory, closed once.
  */
 Directory :: struct #unrestricted {
     /**
-     * What the system knows it by: a file descriptor on Linux, a HANDLE on Windows, and on SlopOS the address of this
-     * package's own record of its connection.
+     * What the system knows it by: a file descriptor on Linux and macOS, a HANDLE on Windows, and on SlopOS the address
+     * of this package's own record of its connection.
      */
     handle : u64,
 }
@@ -646,8 +647,8 @@ open_directory :: fn(path : string) -> Result[Directory, OsError] {
 /**
  * Open the directory relative paths start from.
  *
- * That's the current directory on Linux and Windows, opened as it is now, and on SlopOS the directory the program was
- * given as its "working_directory" grant.
+ * That's the current directory on Linux, macOS and Windows, opened as it is now, and on SlopOS the directory the
+ * program was given as its "working_directory" grant.
  *
  * @return The open directory, which the caller owns and closes with close_directory.
  * @error NotFound On SlopOS, the program was given no "working_directory" grant.
@@ -919,7 +920,7 @@ Metadata :: struct {
 /**
  * Find a file's or folder's kind, size and when it last changed, without opening it.
  *
- * On Linux, links are followed, so it's what a link leads to; on Windows a link's own (GetFileAttributesExW).
+ * On Linux and macOS, links are followed, so it's what a link leads to; on Windows a link's own (GetFileAttributesExW).
  *
  * @param path The path, as open takes it.
  * @return What's there.

@@ -38,9 +38,9 @@ is_environment_name :: fn(name : string) -> bool {
 /**
  * Set an environment variable for this process and the programs it starts after.
  *
- * On Linux, which keeps the environment in the process's own memory, each call makes a new list of the variables,
- * and the one before is kept, since another thread may be reading it, so a program that sets variables in a loop
- * keeps every list it made.
+ * On Linux and macOS, whose environment is kept in the process's own memory, each call makes a new list of the
+ * variables, and the one before is kept, since another thread may be reading it, so a program that sets variables in a
+ * loop keeps every list it made.
  *
  * @param name The variable's name, matched exactly (on Windows, ignoring case).
  * @param value Its value, UTF-8 without a 0 byte; "" sets it, empty.

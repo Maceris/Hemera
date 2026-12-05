@@ -231,6 +231,11 @@ namespace hemera {
 		/// </summary>
 		bool compile_time = false;
 		/// <summary>
+		/// For compile-time code, the operating system of the program being compiled, which base's code
+		/// is chosen for, while the code runs on the host's (options->os).
+		/// </summary>
+		OSType target_os = OSType::UnknownOS;
+		/// <summary>
 		/// Which x86 extensions the target has, by LLVM's name, as they're asked about (x86_has).
 		/// </summary>
 		std::map<std::string, bool, std::less<>> x86_features;
@@ -2632,9 +2637,14 @@ namespace hemera {
 		const std::string shim = std::format("hemera.foreign.{}", symbol);
 		/*
 		 * base's C library functions on Linux, like pthread_create, are only called when the program
-		 * links C (intrinsics.uses_c_library); otherwise the shim is never run, and stops if it is
+		 * links C (intrinsics.uses_c_library); otherwise the shim is never run, and stops if it is. So
+		 * are base's in compile-time code when the program is for another system than the host's, like
+		 * libSystem's for a macOS program compiled on Windows: base's code for that system can't run on
+		 * the host's, and the host may not have the function to link
 		 */
-		if (OSType::Linux == generator.options->os && !generator.c_library && is_base_package(declaration->package_path)) {
+		const bool other_system = generator.compile_time && generator.target_os != generator.options->os;
+		if (((OSType::Linux == generator.options->os && !generator.c_library) || other_system)
+			&& is_base_package(declaration->package_path)) {
 			if (!generator.module.lookupSymbol<LLVM::LLVMFuncOp>(shim)) {
 				const ArchType architecture = generator.options->architecture;
 				const char* stop = ArchType::aarch64 == architecture ? "brk #1" : ArchType::riscv64 == architecture ? "ebreak" : "ud2";
@@ -4017,6 +4027,7 @@ namespace hemera {
 		compiled.options = &options;
 		compiled.input_package = generator.input_package;
 		compiled.compile_time = true;
+		compiled.target_os = generator.compile_time ? generator.target_os : generator.options->os;
 		compiled.links.library = &compile_time_library(generator.program);
 		// Quietly: anything that can't be generated just fails the run, like a constant reflection can't show
 		std::vector<Declaration*> ignored;

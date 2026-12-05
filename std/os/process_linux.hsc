@@ -117,68 +117,6 @@ import runtime from "base:runtime"
 }
 
 #if OS == .Linux && (TARGET_ARCH == .x86_64 || TARGET_ARCH == .arm64 || TARGET_ARCH == .riscv64) {
-    /** The poll event for a descriptor with something to read, or at its end. */
-    POLLIN : i16 : 1
-    /** The errno for nothing being at a path. */
-    ENOENT : u64 : 2
-    /** The errno for a system call a signal interrupted, which is worth making again. */
-    EINTR : u64 : 4
-
-    /** The C struct pollfd: a descriptor poll watches, and what it found. */
-    PollDescriptor :: struct {
-        /** The descriptor, or a negative number for poll to skip this one. */
-        descriptor : i32,
-        /** The events waited for, like POLLIN. */
-        events : i16,
-        /** The events that happened, filled in by poll: nonzero when the descriptor is ready, ended or broken. */
-        returned : i16,
-    }
-
-    /**
-     * Join up to three strings, with a terminator after them, as execve takes its strings.
-     *
-     * @param made Where the copy is kept, so every copy is freed together; the caller frees each, then made.
-     * @param first What the copy starts with, its bytes copied as they are; it can be empty, and a 0 byte in it ends
-     *     the string execve sees early.
-     * @param second The second part, or "" for none.
-     * @param third The third part, or "" for none.
-     * @return The copy's first byte, in memory from the context's allocator that made holds, good until that's
-     *     freed. Null if it couldn't be allocated, and then nothing is added to made.
-     */
-    c_copy :: fn(
-        made : ptr[mut u8[..][]],
-        first : string,
-        second : string = "",
-        third : string = ""
-    ) -> rawptr #unrestricted {
-        bytes, error :: runtime.new_array(u8, first.count + second.count + third.count + 1)
-        if error != null || bytes.count == 0 {
-            return null
-        }
-        at : usize = 0
-        for character in first {
-            if at < bytes.count {
-                bytes[at] = cast[u8](character)
-            }
-            at += 1
-        }
-        for character in second {
-            if at < bytes.count {
-                bytes[at] = cast[u8](character)
-            }
-            at += 1
-        }
-        for character in third {
-            if at < bytes.count {
-                bytes[at] = cast[u8](character)
-            }
-            at += 1
-        }
-        bytes[bytes.count - 1] = 0
-        runtime.array_add(made, bytes)
-        return cast[rawptr](&bytes[0])
-    }
-
     /**
      * Read what's in a pipe, with one read of up to 4096 bytes, into a buffer.
      *
@@ -244,37 +182,7 @@ import runtime from "base:runtime"
         // Where to look for it: as given when it's a path, otherwise each folder on the PATH
         candidates : rawptr[..]
         defer runtime.array_free(&candidates)
-        is_path := false
-        for character in program {
-            is_path = is_path || character == '/'
-        }
-        if is_path {
-            runtime.array_add(&candidates, c_copy(&made, program))
-        }
-        else {
-            search, missing :: system_get_environment("PATH", context.allocator)
-            if missing != null {
-                runtime.array_add(&candidates, c_copy(&made, "/usr/bin/", program))
-            }
-            start : usize = 0
-            for i in 0..<search.count + 1 {
-                if i < search.count && search[i] != ':' {
-                    continue
-                }
-                // An empty entry is the current folder
-                folder :: if start < i && i <= search.count {
-                    string_of(cast[ptr[u8]](search.data + start), i - start)
-                }
-                else {
-                    "."
-                }
-                runtime.array_add(&candidates, c_copy(&made, folder, "/", program))
-                start = i + 1
-            }
-            if missing == null {
-                runtime.free_array(view_of(cast[ptr[u8]](search.data), search.count))
-            }
-        }
+        program_candidates(&made, &candidates, program)
         directory : rawptr = null
         match working_directory {
             case Some(path) => directory = c_copy(&made, path)
@@ -361,10 +269,8 @@ import runtime from "base:runtime"
         _ = runtime.linux_syscall(SYS_CLOSE, cast[u64](pipes[0]))
         _ = runtime.linux_syscall(SYS_CLOSE, cast[u64](pipes[2]))
         _ = runtime.linux_syscall(SYS_WAIT4, child, cast[u64](&status), 0, 0)
-        // Exited: the code in the second byte; killed by a signal: 128 and the signal, as shells give
-        code :: if status & 0x7f == 0 { (status >> 8) & 0xff } else { 128 + (status & 0x7f) }
         result := ProcessResult.{
-            exit_code = cast[int](code),
+            exit_code = exit_code_of(status),
             output = as_text(output),
             error_output = as_text(error_output),
         }
