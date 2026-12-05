@@ -1,6 +1,6 @@
 /*
- * std/encoding/binary: numbers read and written at offsets in either byte order, nothing past a buffer's end, and Reader and
- * Writer going through a buffer in order.
+ * std/encoding/binary: numbers read and written at offsets in either byte order, nothing past a buffer's end (or 0 and
+ * dropped, for parsers), and Reader and Writer going through a buffer in order.
  */
 package binary_test
 
@@ -52,6 +52,33 @@ writes_nothing_past_the_end #test :: fn(t: ptr[mut testing.T]) -> testing.Outcom
     testing.expect(t, !binary.write_at(buffer, 1, cast[u32be](0xffffffff)), "one byte short")
     testing.expect(t, !binary.write_at(buffer, 0xffff_ffff_ffff_fffe, cast[u64le](1)), "an offset whose end wraps")
     testing.expect_eq(t, buffer, u8.[0, 0, 0, 0], "and nothing written")
+    return .Ok
+}
+
+zero_past_the_end #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
+    data :: u8.[0x12, 0x34, 0x56, 0x78]
+    big : u32 = binary.read_or_zero[u32be](data, 0)
+    testing.expect_eq(t, big, 0x12345678, "a whole number reads as read_at reads it")
+    testing.expect_eq(t, binary.read_or_zero[u8](data, 3), 0x78, "up to the end")
+    short : u32 = binary.read_or_zero[u32le](data, 1)
+    testing.expect_eq(t, short, 0, "one byte short is 0, not its first three bytes")
+    testing.expect_eq(t, binary.read_or_zero[u8](data, 4), 0, "at the end")
+    wrapped : u64 = binary.read_or_zero[u64le](data, 0xffff_ffff_ffff_fffe)
+    testing.expect_eq(t, wrapped, 0, "an offset whose end wraps")
+    float : f64 = binary.read_or_zero[f64be](data, 0)
+    testing.expect_eq(t, float, 0.0, "a float too")
+    return .Ok
+}
+
+drops_what_doesnt_fit #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
+    buffer : u8[4]
+    binary.write_if_fits(buffer, 0, cast[u16be](0x0102))
+    binary.write_if_fits(buffer, 2, cast[u16le](0x0304))
+    testing.expect_eq(t, buffer, u8.[1, 2, 4, 3], "what fits is written")
+    binary.write_if_fits(buffer, 1, cast[u32be](0xffffffff))
+    binary.write_if_fits(buffer, 4, cast[u8](0xff))
+    binary.write_if_fits(buffer, 0xffff_ffff_ffff_fffe, cast[u64le](0xffff))
+    testing.expect_eq(t, buffer, u8.[1, 2, 4, 3], "and nothing of what doesn't")
     return .Ok
 }
 

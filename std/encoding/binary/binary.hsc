@@ -54,6 +54,34 @@ write_at :: fn[T : compiler.Numeric](into : mut u8[], at : usize, value : T) -> 
 }
 
 /**
+ * Read a number from bytes at an offset, as 0 when it isn't all there: for a format parser that has already checked
+ * the size of what it reads, or for which a field past the end means the same as a field of 0.
+ *
+ * @tparam T The number's type, which says its size and byte order, as read_at takes it.
+ * @param bytes The bytes to read from.
+ * @param at Where the number starts, counted in bytes from the start of bytes.
+ * @return The number in bytes[at..<at + size_of(T)], or 0 when that range isn't all within bytes, even when part of it
+ *     is.
+ */
+read_or_zero :: fn[T : compiler.Numeric](bytes : u8[], at : usize) -> T {
+    return read_at[T](bytes, at) or_else 0
+}
+
+/**
+ * Write a number into bytes at an offset when it fits, and drop it when it doesn't: for a format writer that has
+ * already sized what it writes into.
+ *
+ * @tparam T The number's type, which says its size and byte order, as write_at takes it.
+ * @param into The bytes to write into.
+ * @param at Where the number starts, counted in bytes from the start of into.
+ * @param value The number, written to into[at..<at + size_of(T)] when that range is all within into; when it isn't,
+ *     nothing is written, not even the part that would fit. write_at says which happened.
+ */
+write_if_fits :: fn[T : compiler.Numeric](into : mut u8[], at : usize, value : T) {
+    _ = write_at(into, at, value)
+}
+
+/**
  * A place in bytes being read in order: each take reads what's next and moves past it. It views the bytes, so it's
  * #scoped: it can live on the stack beside a stack buffer, and can't outlive them.
  */
