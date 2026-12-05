@@ -1,6 +1,6 @@
 /*
  * std/memory/mmio over ordinary memory standing in for a register block: each width read and written, the byte
- * orders, 64-bit registers as halves, bits changed, and waiting for bits.
+ * orders, 64-bit registers as halves, plain and little-endian, bits changed, and waiting for bits.
  */
 package mmio_test
 
@@ -65,6 +65,12 @@ splits_64_bits_into_halves #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome
     testing.expect_eq(t, mmio.read_u32(base, 8), 0x1234_5678, "the low half at the offset")
     testing.expect_eq(t, mmio.read_u32(base, 12), 0xcafe_f00d, "the high half after it")
     testing.expect_eq(t, mmio.read_u64_halves(base, 8), 0xcafe_f00d_1234_5678, "read back as halves")
+    mmio.write_u64_halves_le(base, 16, 0x0102_0304_0506_0708)
+    testing.expect_eq(t, mmio.read_u8(base, 16), 0x08, "little-endian halves: the low half's low byte first")
+    testing.expect_eq(t, mmio.read_u8(base, 19), 0x05, "and its high byte")
+    testing.expect_eq(t, mmio.read_u8(base, 20), 0x04, "then the high half's low byte")
+    testing.expect_eq(t, mmio.read_u8(base, 23), 0x01, "to its high byte")
+    testing.expect_eq(t, mmio.read_u64_halves_le(base, 16), 0x0102_0304_0506_0708, "read back as halves")
     return .Ok
 }
 

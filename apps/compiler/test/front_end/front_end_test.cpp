@@ -1036,7 +1036,6 @@ TEST(FrontEnd, ReportsBodyErrors)
 		{ "macro_local_hidden", hemera::ErrorCode::E4008 },
 		// docs/functions.md, Nesting Functions
 		{ "nested_uses_outer_local", hemera::ErrorCode::E4008 },
-		{ "nested_generic", hemera::ErrorCode::E4024 },
 		// docs/types.md, Mutability
 		{ "view_read_only", hemera::ErrorCode::E4016 },
 		{ "view_from_read_only", hemera::ErrorCode::E4016 },

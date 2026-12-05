@@ -121,9 +121,10 @@ main :: fn() {
 
 Nested functions cannot access local variables from the outer function.
 It's like the inner function being hoisted out into the global scope, but without the name being defined. A nested
-function has one name, and can't be generic yet. It does see the types declared before it in the function (see
+function has one name. It does see the types declared before it in the function (see
 [types.md](types.md#types-declared-in-functions)), and in a generic function's instance, that instance's generic
-parameters.
+parameters. It can be generic itself, like `larger :: fn[T](a: T, b: T) -> T`, with instances made where it's called,
+as at the top level; each instance of an outer generic function has its own.
 
 ```
 foo :: fn() {

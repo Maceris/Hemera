@@ -1098,6 +1098,12 @@ TEST(Hosted, DeclaresGenericTypesInFunctions)
 	run_hosted("local_generic_types", hemera::TargetStackCheck::Off, 0, "", false, false, false, {}, true);
 }
 
+// docs/functions.md, Nesting Functions: generic functions declared in a function, plain or generic.
+TEST(Hosted, DeclaresGenericFunctionsInFunctions)
+{
+	run_hosted("local_generic_functions", hemera::TargetStackCheck::Off, 0, "", false, false, false, {}, true);
+}
+
 // runtime.in_image: whether an address is in the program's image, from its headers, as a literal is and the heap isn't.
 TEST(Hosted, FindsWhatsInTheImage)
 {

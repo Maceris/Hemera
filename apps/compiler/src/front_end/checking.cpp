@@ -6019,7 +6019,7 @@ namespace hemera {
 		return result;
 	}
 
-	static Progress check_nested_function(Checker& checker, ast::Node* definition, ast::Node* function, Value& result);
+	static Progress check_nested_function(Checker& checker, ast::Node* definition, Value& result);
 
 	static Progress check_local_type(Checker& checker, ast::Node* definition, const LocalDefinition& parts) {
 		if (parts.names.size() != 1 || ast::NodeType::IDENTIFIER != parts.names[0]->node_type) {
@@ -6054,7 +6054,7 @@ namespace hemera {
 		std::vector<Value> values;
 		if (parts.value != nullptr && ast::NodeType::FUNCTION == parts.value->node_type) {
 			Value function;
-			Progress progress = check_nested_function(checker, definition, parts.value, function);
+			Progress progress = check_nested_function(checker, definition, function);
 			if (progress != Progress::DONE) {
 				return progress;
 			}
@@ -7667,13 +7667,7 @@ namespace hemera {
 	 * resolved, checked and generated as one at the top level would be, without its name in the package. It
 	 * sees the package's names, not the function's locals.
 	 */
-	static Progress check_nested_function(Checker& checker, ast::Node* definition, ast::Node* function, Value& result) {
-		for (const ast::Node* child : function->children) {
-			if (ast::NodeType::GENERIC_TAG == child->node_type) {
-				result = error_at(checker, ErrorCode::E4024, function, "a generic function declared inside a function isn't supported yet");
-				return Progress::DONE;
-			}
-		}
+	static Progress check_nested_function(Checker& checker, ast::Node* definition, Value& result) {
 		if (ast::NodeType::LIST == definition->children[0]->node_type) {
 			result = error_at(checker, ErrorCode::E4018, definition, "a function declared inside a function has one name");
 			return Progress::DONE;
@@ -7739,17 +7733,18 @@ namespace hemera {
 			{},
 			{},
 		};
-		// A function declared in a function sees the types declared before it there, and in an instance, its arguments
+		/*
+		 * A function declared in a function sees the types declared before it there, and in an instance of the outer
+		 * function, its arguments; so do the instances of one that's generic itself
+		 */
 		walk.local_types = function->local_types;
-		if (function->generic == nullptr) {
-			for (const auto& [name, type] : function->outer_generic_types) {
-				walk.generic_types[name] = type;
-				walk.locals.push_back(intern(name));
-			}
-			for (const auto& [name, value] : function->outer_generic_values) {
-				walk.generic_values[name] = value;
-				walk.locals.push_back(intern(name));
-			}
+		for (const auto& [name, type] : function->outer_generic_types) {
+			walk.generic_types[name] = type;
+			walk.locals.push_back(intern(name));
+		}
+		for (const auto& [name, value] : function->outer_generic_values) {
+			walk.generic_values[name] = value;
+			walk.locals.push_back(intern(name));
 		}
 		// An instance's own tree, if it has one, or else the generic's, which its instances share
 		ast::Node* function_node_ = function_node(function);

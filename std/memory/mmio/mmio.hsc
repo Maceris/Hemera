@@ -264,6 +264,33 @@ write_u64_halves :: fn(base : uintptr, offset : uintptr, value : u64) #no_contex
 }
 
 /**
+ * Read a little-endian 64-bit register as two little-endian 32-bit reads, the low half at offset and then the high
+ * half at offset + 4, as read_u64_halves does: for devices like virtio, NVMe and xHCI on any CPU.
+ *
+ * @param base The register block's address.
+ * @param offset The low half's offset in bytes, a multiple of 4 from an aligned base (8 for most devices).
+ * @return The two halves together, turned into the CPU's byte order.
+ */
+read_u64_halves_le :: fn(base : uintptr, offset : uintptr) -> u64 #no_context {
+    low :: read_u32_le(base, offset)
+    high :: read_u32_le(base, offset + 4)
+    return cast[u64](low) | (cast[u64](high) << 32)
+}
+
+/**
+ * Write a little-endian 64-bit register as two little-endian 32-bit writes, the low half at offset and then the high
+ * half at offset + 4, as write_u64_halves does.
+ *
+ * @param base The register block's address.
+ * @param offset The low half's offset in bytes, a multiple of 4 from an aligned base (8 for most devices).
+ * @param value What's written, in the CPU's byte order; each half is stored little-endian.
+ */
+write_u64_halves_le :: fn(base : uintptr, offset : uintptr, value : u64) #no_context {
+    write_u32_le(base, offset, cast[u32](value & 0xffff_ffff))
+    write_u32_le(base, offset + 4, cast[u32](value >> 32))
+}
+
+/**
  * Change some bits of a 32-bit register: read it, clear mask's bits, set value's within mask, and write it back. The
  * read and the write are two accesses, so the register mustn't change between them in a way that matters (another
  * CPU writing it, or bits that clear when read).
