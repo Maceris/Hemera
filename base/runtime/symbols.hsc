@@ -80,8 +80,8 @@ image_offset #no_context :: fn(address : rawptr) -> usize {
 /**
  * Tell whether an address is in the program's image (intrinsics.image_base).
  *
- * The image's span comes from its own headers: the span of an ELF image's loaded segments, or a PE/COFF image's
- * SizeOfImage. A string literal is in it; what's on the heap or the stack isn't.
+ * The image's span comes from its own headers: the span of an ELF image's loaded segments or a Mach-O image's mapped
+ * segments, or a PE/COFF image's SizeOfImage. A string literal is in it; what's on the heap or the stack isn't.
  *
  * @param address Any address.
  * @return True when address is within the image's span; false when it isn't, and wherever the image's start isn't
@@ -99,9 +99,11 @@ in_image #no_context :: fn(address : rawptr) -> bool {
 /**
  * Measure how many bytes the image starting at base spans, from its headers.
  *
- * @param base The image's first byte, where its ELF or PE/COFF headers are; it has to be readable memory.
- * @return For ELF, the distance from the lowest address of its loaded segments to the highest they reach; for
- *     PE/COFF, its SizeOfImage. 0 if its headers aren't ones this reads, or an ELF image has no loaded segments.
+ * @param base The image's first byte, where its ELF, PE/COFF or 64-bit Mach-O headers are; it has to be readable
+ *     memory.
+ * @return For ELF, the distance from the lowest address of its loaded segments to the highest they reach, and for
+ *     Mach-O of its segments that map anything; for PE/COFF, its SizeOfImage. 0 if its headers aren't ones this
+ *     reads, or the image has no such segments.
  */
 image_size #no_context :: fn(base : usize) -> usize {
     header :: cast[ptr[u8]](base)
@@ -132,6 +134,30 @@ image_size #no_context :: fn(base : usize) -> usize {
             return 0
         }
         return cast[usize](read_at[u32](signature, 24 + 56))
+    }
+    //SPEC: Apple's <mach-o/loader.h>: mach_header_64, then ncmds load commands, each starting with cmd and cmdsize
+    if read_at[u32](base, 0) == 0xfeedfacf {
+        // 64-bit Mach-O: its segments that map anything, from the lowest address any has to the highest it reaches
+        count :: cast[usize](read_at[u32](base, 16))
+        at := base + 32
+        lowest := ~cast[u64](0)
+        highest : u64 = 0
+        for i in cast[usize](0)..<count {
+            command :: read_at[u32](at, 0)
+            size :: cast[usize](read_at[u32](at, 4))
+            // LC_SEGMENT_64, skipping __PAGEZERO and other reservations, whose maximum protection is none
+            if command == 0x19 && read_at[u32](at, 56) != 0 {
+                start :: read_at[u64](at, 24)
+                end :: start + read_at[u64](at, 32)
+                lowest = min(start, lowest)
+                highest = max(end, highest)
+            }
+            if size == 0 {
+                break
+            }
+            at += size
+        }
+        return if highest > lowest { cast[usize](highest - lowest) } else { 0 }
     }
     return 0
 }

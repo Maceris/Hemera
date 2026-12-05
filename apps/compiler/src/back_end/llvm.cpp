@@ -698,6 +698,10 @@ namespace hemera {
 			environment_type,
 			object_format_type
 		);
+		// macOS's oldest version, which decides what the code generator may use, like thread-local variables
+		if (llvm::Triple::MacOSX == os_type) {
+			target_triple->setOSName(std::string("macosx") + MAC_MINIMUM_VERSION);
+		}
 
 		std::string target_lookup_error;
 		target = llvm::TargetRegistry::lookupTarget(*target_triple,

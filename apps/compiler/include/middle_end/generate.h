@@ -75,7 +75,7 @@ namespace hemera {
 	// Where a hosted program for Linux starts, which calls HOSTED_ENTRY_SYMBOL and exits with its result
 	constexpr const char* LINUX_START_SYMBOL = "_start";
 	// The oldest macOS a program for it runs on (docs/compilation.md, Linking), as its triple and the linker are told
-	constexpr const char* MAC_MINIMUM_VERSION = "13.0";
+	constexpr const char* MAC_MINIMUM_VERSION = "14.4";
 	// What intrinsics.capture_stack_trace calls, defined by lower_to_llvm
 	constexpr const char* STACK_WALKER_SYMBOL = "hemera_capture_stack_trace";
 	// What intrinsics.capture_fiber_stack_trace calls, defined by lower_to_llvm

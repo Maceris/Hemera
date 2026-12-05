@@ -2223,6 +2223,7 @@ namespace hemera {
 		std::string_view text, std::string_view constraints);
 	static LLVM::GlobalOp process_state_global(Generator& generator);
 	static LLVM::GlobalOp thread_carrier_global(Generator& generator);
+	static bool hosted_mac(const Generator& generator);
 	static void emit_if(Generator& generator, mlir::Value condition, const std::function<bool()>& then,
 		const std::function<bool()>& otherwise);
 
@@ -2233,7 +2234,7 @@ namespace hemera {
 	 * it makes some itself), and calls the body with the context the foreign call it's inside saved,
 	 * or HOSTED_CONTEXT on a thread Hemera didn't start. The body runs where the shim was called:
 	 * the native stack, which a foreign call from a fiber moved to, with foreign_depth still counting
-	 * it, so nothing yields. Windows x64, Linux linking C, and SlopOS, whose runtime points each thread's
+	 * it, so nothing yields. Windows x64, Linux linking C, macOS, and SlopOS, whose runtime points each thread's
 	 * thread pointer at a word holding its carrier block (runtime.register_carrier), so far.
 	 */
 	static const char* carrier_to_operand(const Generator& generator);
@@ -2249,7 +2250,8 @@ namespace hemera {
 		size_t foreign_depth = 0;
 		size_t foreign_context = 0;
 		const ArchType architecture = generator.options->architecture;
-		const bool linux_c = OSType::Linux == generator.options->os && generator.c_library
+		// Linux linking C and macOS keep it in the thread-local hemera.thread_carrier
+		const bool linux_c = (OSType::Linux == generator.options->os || hosted_mac(generator)) && generator.c_library
 			&& (ArchType::x86_64 == architecture || ArchType::aarch64 == architecture || ArchType::riscv64 == architecture);
 		const bool slop_os = OSType::SlopOS == generator.options->os
 			&& (ArchType::x86_64 == architecture || ArchType::aarch64 == architecture || ArchType::riscv64 == architecture);
@@ -2258,7 +2260,7 @@ namespace hemera {
 			|| !runtime_offset(generator, "CarrierBlock", "foreign_depth", foreign_depth)
 			|| !runtime_offset(generator, "CarrierBlock", "foreign_context", foreign_context)) {
 			unsupported(generator, declaration->node,
-				"callbacks from foreign code (.c functions with a context) are only made for Windows x64, Linux linking C, and SlopOS, so far");
+				"callbacks from foreign code (.c functions with a context) are only made for Windows x64, Linux linking C, macOS and SlopOS, so far");
 			return;
 		}
 		TypeInfo* carrier_type = carrier_declaration->type_value;
@@ -2672,8 +2674,9 @@ namespace hemera {
 	static mlir::Value zero_of(Generator& generator, mlir::Type type);
 
 	/*
-	 * Each thread's carrier block, for callbacks from foreign code on Linux with the C library, in
-	 * ELF thread-local storage, which libc sets up for every thread (intrinsics.set_thread_carrier).
+	 * Each thread's carrier block, for callbacks from foreign code on Linux with the C library and on
+	 * macOS, in thread-local storage, which the C library sets up for every thread
+	 * (intrinsics.set_thread_carrier).
 	 */
 	static LLVM::GlobalOp thread_carrier_global(Generator& generator) {
 		constexpr const char* THREAD_CARRIER_SYMBOL = "hemera.thread_carrier";
@@ -7708,23 +7711,28 @@ namespace hemera {
 		}
 		/*
 		 * Where the program's image starts, for addresses relative to it: __ImageBase, which lld-link
-		 * defines, for PE/COFF, and __ehdr_start for ELF, weak, since a linker script may leave the
-		 * headers out of memory. Null where there's neither.
+		 * defines, for PE/COFF; __ehdr_start for ELF, weak, since a linker script may leave the
+		 * headers out of memory; and a macOS program's Mach-O header, __mh_execute_header, which ld64
+		 * defines. Null where there's none.
 		 */
 		if (name == "image_base") {
 			const bool coff = ObjectFormatType::COFF == generator.options->object_format;
 			const bool elf = ObjectFormatType::ELF == generator.options->object_format;
-			if (generator.compile_time || (!coff && !elf)) {
+			const bool mach_o = ObjectFormatType::MachO == generator.options->object_format && hosted_mac(generator)
+				&& !generator.options->typed_library;
+			if (generator.compile_time || (!coff && !elf && !mach_o)) {
 				return value(zero_of(generator, pointer_type(generator)), result_type);
 			}
 			// A UEFI image made from an ELF starts a page below the ELF's headers, where its linking defines __ImageBase
-			const char* symbol = coff || OSType::UEFI == generator.options->os ? "__ImageBase" : "__ehdr_start";
+			// Mach-O's underscore is added to "_mh_execute_header" as to every other name
+			const char* symbol = coff || OSType::UEFI == generator.options->os ? "__ImageBase"
+				: mach_o ? "_mh_execute_header" : "__ehdr_start";
 			LLVM::GlobalOp base = generator.module.lookupSymbol<LLVM::GlobalOp>(symbol);
 			if (!base) {
 				mlir::OpBuilder::InsertionGuard guard(generator.builder);
 				generator.builder.setInsertionPointToEnd(generator.module.getBody());
 				base = LLVM::GlobalOp::create(generator.builder, generator.loc, integer_type(generator, 1), true,
-					coff ? LLVM::Linkage::External : LLVM::Linkage::ExternWeak, symbol, mlir::Attribute());
+					coff || mach_o ? LLVM::Linkage::External : LLVM::Linkage::ExternWeak, symbol, mlir::Attribute());
 			}
 			return value(LLVM::AddressOfOp::create(b, l, base), result_type);
 		}
@@ -15031,6 +15039,10 @@ namespace hemera {
 					break;
 				}
 			}
+		}
+		// A macOS program always links libSystem, its C library
+		if (options.startup_code && hosted_mac(generator)) {
+			generator.c_library = true;
 		}
 		Declaration* entry = nullptr;
 		if (options.typed_library) {

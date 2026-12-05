@@ -16,7 +16,7 @@ import intrinsics from "base:intrinsics"
  *
  * The first address is the faulting instruction; the rest are return addresses, found by following frame pointers from
  * the fault's (docs/calling_convention.md, Walking the Stack). Only the first fault is reported, as the process ends
- * with it. x86-64 Windows and Linux, so far.
+ * with it. x86-64 Windows and Linux, and macOS, so far.
  */
 
 /** The most addresses a fault's report lists. */
@@ -350,6 +350,173 @@ fault_stack #no_context :: fn(addresses : mut rawptr[], pc : rawptr, frame : raw
     /** The restorer rt_sigaction needs on x86-64; never reached, as linux_fault_handler doesn't return. */
     no_signal_return #calling_convention(.c) #no_context :: fn() {
         linux_syscall(SYS_EXIT_GROUP, 134)
+    }
+}
+#else_if OS == .Mac && (TARGET_ARCH == .x86_64 || TARGET_ARCH == .arm64) {
+    /** SA_ONSTACK, SA_RESETHAND, SA_NODEFER and SA_SIGINFO: given a siginfo and the registers, on the alternate stack, once. */
+    FAULT_SIGNAL_FLAGS : i32 : 0x1 | 0x4 | 0x10 | 0x40
+    /** The bytes of each thread's alternate signal stack, which fault handlers run on. */
+    SIGNAL_STACK_SIZE : usize : 65536
+    /** Where a ucontext_t holds its uc_mcontext, a pointer to the thread's registers. */
+    FAULT_UCONTEXT_MCONTEXT :: 48
+    #if TARGET_ARCH == .arm64 {
+        /** Where an AArch64 __darwin_mcontext64 holds the pc: after the 16-byte exception state, past x0-x28, fp, lr and sp. */
+        FAULT_MCONTEXT_PC :: 272
+        /** Where an AArch64 __darwin_mcontext64 holds the frame pointer, x29. */
+        FAULT_MCONTEXT_FRAME :: 248
+    }
+    #else {
+        /** Where an x86-64 __darwin_mcontext64 holds rip: after the 16-byte exception state, the 17th register. */
+        FAULT_MCONTEXT_PC :: 144
+        /** Where an x86-64 __darwin_mcontext64 holds rbp, the 7th register. */
+        FAULT_MCONTEXT_FRAME :: 64
+    }
+
+    /** libc's struct sigaction on macOS, for sigaction. */
+    SignalAction :: struct {
+        /** The handler, or null for the signal's default. */
+        handler : rawptr,
+        /** Signals blocked while the handler runs. */
+        mask : u32,
+        /** SA_ flags. */
+        flags : i32,
+    }
+    #assert size_of(SignalAction) == 16
+
+    /** A thread's alternate signal stack, stack_t, for sigaltstack, in macOS's order, its address as a number. */
+    SignalStack :: struct {
+        /** Its lowest address. */
+        base : u64,
+        /** Its size in bytes. */
+        size : usize,
+        /** SS_ flags; 0 to use it. */
+        flags : i32,
+    }
+    #assert size_of(SignalStack) == 24
+
+    /** The start of macOS's siginfo_t: the signal, the error, the reason, then the sender, and the address. */
+    SignalInformation :: struct {
+        /** The signal's number. */
+        signal : i32,
+        /** An errno, usually 0. */
+        error : i32,
+        /** Why it was sent, like SEGV_MAPERR (1) for an address that isn't mapped. */
+        code : i32,
+        /** The sending process, for a signal one sent. */
+        process : i32,
+        /** The sending user, for a signal one sent. */
+        user : u32,
+        /** The exit value, for SIGCHLD. */
+        status : i32,
+        /** For SIGSEGV, SIGBUS, SIGILL, SIGFPE and SIGTRAP, the address involved. */
+        address : u64,
+    }
+
+    /**
+     * Set what a signal does, sigaction(2).
+     *
+     * @param signal The signal.
+     * @param action What it's to do, read during the call.
+     * @param previous Where what it did is stored, or null.
+     * @return 0, or -1 with errno set.
+     */
+    sigaction #foreign(LIBSYSTEM) : fn(signal : i32, action : ptr[SignalAction], previous : rawptr) -> i32 : ---
+
+    /**
+     * Set the calling thread's alternate signal stack, sigaltstack(2).
+     *
+     * @param stack The stack, read during the call.
+     * @param previous Where the one before is stored, or null.
+     * @return 0, or -1 with errno set.
+     */
+    sigaltstack #foreign(LIBSYSTEM) : fn(stack : ptr[SignalStack], previous : rawptr) -> i32 : ---
+
+    /**
+     * Install the fault handler for SIGSEGV, SIGBUS, SIGFPE, SIGILL and SIGTRAP, and the main thread's alternate signal
+     * stack, before main (the entry calls this with its carrier block).
+     *
+     * @param carrier The main thread's carrier block; unused here.
+     */
+    os_prepare_carrier #no_context :: fn(carrier : ptr[mut CarrierBlock]) {
+        use_signal_stack(map_pages(SIGNAL_STACK_SIZE))
+        action := SignalAction.{handler = cast[rawptr](mac_fault_handler), mask = 0, flags = FAULT_SIGNAL_FLAGS}
+        // SIGSEGV, SIGBUS, SIGFPE, SIGILL and SIGTRAP, which AArch64's brk raises
+        for signal in i32.[11, 10, 8, 4, 5] {
+            _ = sigaction(signal, &action, null)
+        }
+    }
+
+    /**
+     * Make memory the calling thread's alternate signal stack, which the fault handler runs on, so it has room even
+     * when the fault is on a fiber's small stack segment or the thread's stack is used up.
+     *
+     * @param memory SIGNAL_STACK_SIZE bytes, which have to last as long as the thread; null to leave the thread without
+     *     one, when they couldn't be mapped, and the handler then runs where the fault happened.
+     */
+    use_signal_stack #no_context :: fn(memory : rawptr) {
+        if memory == null {
+            return void
+        }
+        stack := SignalStack.{base = cast[u64](cast[usize](memory)), size = SIGNAL_STACK_SIZE, flags = 0}
+        _ = sigaltstack(&stack, null)
+    }
+
+    /**
+     * Report a fault signal in the program's own code (report_fault), then return, the signal's handler set back to the
+     * default, so the faulting instruction faults again and the process ends by the signal as it would have, with its
+     * crash report and exit status.
+     *
+     * SA_RESETHAND has done that already for every signal but SIGILL and SIGTRAP, which macOS never resets, so it's
+     * done here, with a temporary carrier block loaded for sigaction's foreign call, as the carrier register may hold
+     * anything when the fault is in foreign code. Only faults whose instruction is in the program's image are reported,
+     * as only there does the carrier register hold the thread's carrier block, which writing the report needs.
+     *
+     * @param signal The signal's number.
+     * @param information What the kernel says about it, a siginfo_t.
+     * @param registers The thread's registers when it was raised, a ucontext_t.
+     */
+    mac_fault_handler #calling_convention(.c) #no_context :: fn(signal : i32, information : ptr[SignalInformation], registers : rawptr) {
+        callers :: intrinsics.carrier()
+        // Counting a foreign call, so sigaction's shim stays on this stack
+        temporary := CarrierBlock.{}
+        temporary.foreign_depth = 1
+        intrinsics.set_carrier(&temporary)
+        default := SignalAction.{handler = null, mask = 0, flags = 0}
+        _ = sigaction(signal, &default, null)
+        intrinsics.set_carrier(callers)
+        machine :: cast[ptr[usize]](cast[rawptr](cast[usize](registers) + FAULT_UCONTEXT_MCONTEXT))^
+        pc :: cast[ptr[rawptr]](cast[rawptr](machine + FAULT_MCONTEXT_PC))^
+        frame :: cast[ptr[rawptr]](cast[rawptr](machine + FAULT_MCONTEXT_FRAME))^
+        if !in_image(pc) {
+            return void
+        }
+        what := "fault"
+        access := ""
+        has_address := false
+        switch signal {
+            case 11:
+                what = "access to unmapped memory"
+                if information.code == 2 {
+                    what = "access not allowed"
+                }
+                access = "at"
+                has_address = true
+            case 10:
+                what = "bus error"
+                access = "at"
+                has_address = true
+            case 8:
+                what = "arithmetic fault"
+                if information.code == 7 {
+                    what = "integer division by zero"
+                }
+                if information.code == 8 {
+                    what = "integer overflow"
+                }
+            case 4: what = "illegal instruction"
+            case 5: what = "trap instruction"
+        }
+        report_fault(what, access, has_address, information.address, pc, frame)
     }
 }
 #else_if OS == .Linux {

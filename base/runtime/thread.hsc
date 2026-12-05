@@ -8,8 +8,8 @@ package runtime
  */
 ThreadFunction :: fn(data #escaping : any) -> void
 
-// Windows' is in windows.hsc, and SlopOS's in slop_os_threads.hsc
-#if OS == .Mac {
+// Windows' is in windows.hsc, SlopOS's in slop_os_threads.hsc, and macOS's in mac.hsc
+#if OS == .Mac && TARGET_ARCH != .x86_64 && TARGET_ARCH != .arm64 {
     /** A thread's system-specific state, which Thread includes: none, since threads don't start here yet. */
     ThreadSpecificOS :: struct {}
 }

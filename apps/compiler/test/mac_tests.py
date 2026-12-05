@@ -24,8 +24,16 @@ from linux_tests import ASSERTION_REPORT, REPORTS, RUN_WITH, SCENARIO_OF, SCENAR
 # Tests of Linux alone: under Valgrind, linking Linux's C library, and against OpenSSH and typed libraries' ELF loader
 LINUX_ONLY = {"ctgrind", "ctgrind_leak", "libc"}
 
-# Not on macOS yet (the plan's 5.13): threads, faults reported by the runtime, and what needs them
+# Tests left out, named in HEMERA_MAC_SKIP, separated by commas
 NOT_YET = set(filter(None, os.environ.get("HEMERA_MAC_SKIP", "").split(",")))
+
+# What reports say differently on a Mac: address 0 is in __PAGEZERO, mapped with no access, which SEGV_ACCERR reports;
+# and AArch64's trap instruction, brk, raises SIGTRAP rather than SIGILL
+NULL_READ = ("fault: access not allowed at address 0x0\n    0x", "  fault_report.main+0x")
+MAC_REPORTS = {
+    "aarch64": {"fault_read": NULL_READ, "fault_trap": ("fault: trap instruction\n    0x", "")},
+    "x86_64": {"fault_read": NULL_READ},
+}
 
 
 def main() -> int:
@@ -49,6 +57,7 @@ def main() -> int:
     if run(ssh + [f"mkdir -p ~/{folder}"]).returncode != 0:
         print(f"can't reach {host}")
         return 2
+    reports = {**REPORTS, **MAC_REPORTS.get(machine, {})}
     failures = 0
     with tempfile.TemporaryDirectory(prefix="hemera-mac-tests-") as temporary:
         for name, arguments, exit_code in tests:
@@ -77,7 +86,7 @@ def main() -> int:
                     problems.append(f"wrote {written!r} rather than {stream}")
             if name.startswith("assertion") and not ran.stderr.startswith(ASSERTION_REPORT):
                 problems.append(f"reported {ran.stderr!r}")
-            if name in REPORTS and not (ran.stderr.startswith(REPORTS[name][0]) and REPORTS[name][1] in ran.stderr):
+            if name in reports and not (ran.stderr.startswith(reports[name][0]) and reports[name][1] in ran.stderr):
                 problems.append(f"reported {ran.stderr!r}")
             if not problems:
                 print(f"passed: {name}")
