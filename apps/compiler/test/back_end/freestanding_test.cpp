@@ -328,6 +328,9 @@ TEST(Freestanding, BuildsKernel)
 	std::set<std::string> generated{ "freestanding.breakpoint_entry", "freestanding.breakpoint_entry.paranoid",
 		"freestanding.breakpoint_entry.vector.0", "freestanding.breakpoint_entry.vector.255", "freestanding.system_call",
 		"hemera.return_to_user", "hemera.fiber_start", "hemera.fiber_resume", "hemera.fiber_suspend", "runtime.fiber_run" };
+	// Exports renamed by #link_name have the given symbol, not their own name (docs/directives.md, #export)
+	std::set<std::string> renamed{ "_Exit", "__exit_code" };
+	bool kept_own_name = false;
 	for (const llvm::object::SymbolRef& symbol : elf.symbols()) {
 		auto name = symbol.getName();
 		auto address = symbol.getAddress();
@@ -337,9 +340,13 @@ TEST(Freestanding, BuildsKernel)
 		}
 		if (name) {
 			generated.erase(name->str());
+			renamed.erase(name->str());
+			kept_own_name = kept_own_name || *name == "exit_now" || *name == "exit_code";
 		}
 	}
 	EXPECT_TRUE(found_entry);
+	EXPECT_TRUE(renamed.empty()) << "missing " << (renamed.empty() ? std::string() : *renamed.begin());
+	EXPECT_FALSE(kept_own_name) << "an export renamed by #link_name kept its own name";
 	EXPECT_TRUE(generated.empty()) << "missing " << (generated.empty() ? std::string() : *generated.begin());
 	auto start = elf.getStartAddress();
 	ASSERT_TRUE(static_cast<bool>(start));

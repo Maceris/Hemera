@@ -1229,6 +1229,11 @@ namespace hemera {
 	// ---------------------------------------------------------------------------------------------
 	// Functions and strings, made as they're first used
 
+	// The symbol an #export is exported as: its #link_name's, or else its own name (docs/directives.md, #export).
+	static std::string export_symbol(const Declaration* declaration) {
+		return text_of(declaration->link_name != nullptr ? declaration->link_name : declaration->name);
+	}
+
 	static std::string symbol_for(Generator& generator, Declaration* declaration) {
 		std::string package = text_of(declaration->package_path);
 		const size_t slash = package.find_last_of("/\\");
@@ -1757,7 +1762,7 @@ namespace hemera {
 	 */
 	static LLVM::LLVMFuncOp entry_function_for(Generator& generator, Declaration* declaration, TypeInfoFunction const* type) {
 		const bool exported = has_name_directive(declaration, "#export");
-		const std::string symbol = exported ? text_of(declaration->name) : symbol_for(generator, declaration);
+		const std::string symbol = exported ? export_symbol(declaration) : symbol_for(generator, declaration);
 		const std::string body_symbol = symbol + ".body";
 		generator.symbols.insert(symbol);
 		generator.symbols.insert(body_symbol);
@@ -2810,7 +2815,7 @@ namespace hemera {
 		const bool exported = has_name_directive(declaration, "#export") || is_freestanding_entry(generator, declaration);
 		mlir::OpBuilder::InsertionGuard guard(generator.builder);
 		generator.builder.setInsertionPointToEnd(generator.module.getBody());
-		std::string name = exported ? text_of(declaration->name) : symbol_for(generator, declaration);
+		std::string name = exported ? export_symbol(declaration) : symbol_for(generator, declaration);
 		if (exported) {
 			generator.symbols.insert(name);
 		}
@@ -11736,7 +11741,7 @@ namespace hemera {
 		}
 		if (has_name_directive(declaration, "#export")) {
 			global.setLinkage(LLVM::Linkage::External);
-			global.setSymName(text_of(declaration->name));
+			global.setSymName(export_symbol(declaration));
 		}
 		generator.globals[declaration] = global;
 		generator.builder.setInsertionPointToStart(generator.builder.createBlock(&global.getInitializerRegion()));

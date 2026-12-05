@@ -2215,10 +2215,8 @@ namespace hemera {
 				conflict = directive;
 			}
 		}
+		// Without #foreign, a #link_name is an #export's, which name_directives took
 		if (foreign == nullptr) {
-			if (link_name != nullptr) {
-				return type_error(walk, ErrorCode::E4014, link_name, "#link_name is only for #foreign functions");
-			}
 			return Progress::DONE;
 		}
 		if (conflict != nullptr) {
@@ -2255,7 +2253,8 @@ namespace hemera {
 		declaration->link_name = declaration->name;
 		if (link_name != nullptr) {
 			ast::Node* symbol = directive_argument(link_name);
-			if (symbol == nullptr || ast::NodeType::LITERAL != symbol->node_type || TokenType::LITERAL_STRING != symbol->value.type) {
+			if (symbol == nullptr || ast::NodeType::LITERAL != symbol->node_type || TokenType::LITERAL_STRING != symbol->value.type
+				|| symbol->value.value->size() <= 2) {
 				return type_error(walk, ErrorCode::E4014, link_name, "#link_name needs a string, the symbol's name");
 			}
 			std::string_view symbol_text(*symbol->value.value);
@@ -2317,8 +2316,20 @@ namespace hemera {
 			}
 		}
 		ast::Node* section = nullptr;
+		ast::Node* link_name = nullptr;
+		bool exported = false;
+		bool foreign = false;
 		for (ast::Node* directive : name_node->children) {
-			if (is_text(directive->value.value, "#externally_initialized")) {
+			if (is_text(directive->value.value, "#link_name")) {
+				link_name = directive;
+			}
+			else if (is_text(directive->value.value, "#export")) {
+				exported = true;
+			}
+			else if (is_text(directive->value.value, "#foreign")) {
+				foreign = true;
+			}
+			else if (is_text(directive->value.value, "#externally_initialized")) {
 				declaration->externally_initialized = true;
 			}
 			else if (is_text(directive->value.value, "#section")) {
@@ -2340,6 +2351,19 @@ namespace hemera {
 		if (declaration->externally_initialized && DeclarationKind::VALUE != declaration->kind) {
 			return type_error(walk, ErrorCode::E4014, name_node,
 				"#externally_initialized is only for constants");
+		}
+		// #link_name("symbol") on an #export: the symbol it's exported as (a #foreign function's is foreign_directives')
+		if (link_name != nullptr && !exported && !foreign) {
+			return type_error(walk, ErrorCode::E4014, link_name, "#link_name is only for #foreign and #export declarations");
+		}
+		if (link_name != nullptr && exported && !foreign) {
+			ast::Node* symbol = directive_argument(link_name);
+			if (symbol == nullptr || ast::NodeType::LITERAL != symbol->node_type || TokenType::LITERAL_STRING != symbol->value.type
+				|| symbol->value.value->size() <= 2) {
+				return type_error(walk, ErrorCode::E4014, link_name, "#link_name needs a string, the symbol's name");
+			}
+			std::string_view symbol_text(*symbol->value.value);
+			declaration->link_name = intern(std::string(symbol_text.substr(1, symbol_text.size() - 2)));
 		}
 		return Progress::DONE;
 	}

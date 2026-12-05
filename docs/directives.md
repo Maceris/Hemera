@@ -218,6 +218,14 @@ programs call through it (see [compilation.md](compilation.md#typed-libraries)).
 example #export :: fn() {/* ... */}
 ```
 
+An `#export` is exported by its own name, or by `#link_name("symbol")` when that has to be different, as for a name a
+Hemera identifier can't have, like C's `_Exit`. Hemera code still calls it by its own name; the symbol is only what's
+outside the program sees. A typed library's interface lists its exports by their own names.
+
+```
+exit_now #export #link_name("_Exit") #calling_convention(.c) #no_context :: fn(code: i32) #never_returns {/* ... */}
+```
+
 You could in theory put this on a function inside other functions, as they are effectively hoisted out anyway.
 However that is a fairly confusing thing to do, since it's visible outside the program by name but must be passed 
 around by function pointer inside the program, so it's discouraged.

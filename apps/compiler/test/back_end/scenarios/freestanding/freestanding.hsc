@@ -146,6 +146,16 @@ overflows :: fn() {
     exit_qemu(10)
 }
 
+// Exported as _Exit, a name a Hemera identifier can't have (docs/directives.md, #export): the ELF has that symbol
+exit_now #export #link_name("_Exit") #calling_convention(.c) #no_context :: fn(code: i32) #never_returns {
+    loop {
+        x86_64.hlt()
+    }
+}
+
+// A constant exported by another name, as __exit_code
+exit_code #export #link_name("__exit_code") : i32 : 0
+
 kernel_entry #calling_convention(.c) #no_context :: fn() #never_returns {
     // A carrier block for this stack before anything else, then a context
     carrier : runtime.CarrierBlock

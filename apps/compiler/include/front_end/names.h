@@ -242,6 +242,10 @@ namespace hemera {
 		/// gives another. Null for every other declaration.
 		/// </summary>
 		InternedString foreign_library = nullptr;
+		/// <summary>
+		/// A foreign function's symbol, as above, or an #export's from #link_name("symbol"); null for an #export
+		/// without one, which is exported by its own name.
+		/// </summary>
 		InternedString link_name = nullptr;
 		/// <summary>
 		/// From #target_features("aes,pclmul"): CPU features the function's code may use beyond the
