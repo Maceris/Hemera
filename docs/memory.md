@@ -370,7 +370,9 @@ ordering them) are defined, not undefined behavior:
 * Larger values may be torn: a racing load can see parts of different stores.
 * Nothing orders racing accesses against each other or anything else. That takes atomics and fences
   (`base/intrinsics/atomics.hsc`), like `atomic_load(&ready, .ACQUIRE)` and `atomic_store(&ready, 1, .RELEASE)`, or
-  `atomic_load_u32_acquire`, which names the type and ordering.
+  `atomic_load_u32_acquire`, which names the type and ordering. A compare-exchange that fails only reads, ordered by
+  its failure ordering: the strongest load ordering its own allows unless it's given one, as in
+  `interlocked_compare_exchange(&owner, me, 0, .ACQUIRE_RELEASE, .NO_FENCE)`.
 
 The compiler can't invent loads or stores of shared memory, or assume a value it loaded can't change underneath
 it, so races give stale or torn values, but never break unrelated code.

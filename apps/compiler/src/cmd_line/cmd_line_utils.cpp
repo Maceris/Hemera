@@ -88,7 +88,7 @@ namespace hemera {
 		using std::cout;
 		using std::endl;
 
-		cout << "Usage: hemera [<optional flags>...] <package path>" << endl;
+		cout << "Usage: hemera [<optional flags>...] <package path> [<optional flags>...]" << endl;
 		cout << "       hemera --list=<type(s)>" << endl;
 		cout << "       hemera --symbolize=<program> <offset>...   Files and lines of a stack trace's offsets" << endl;
 		cout << "       hemera --check-interface=<old> <new>       Whether a typed library can stand in for an older one" << endl;

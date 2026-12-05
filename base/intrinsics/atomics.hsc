@@ -48,6 +48,11 @@ import compiler from "base:compiler"
  *   atomic_store(&shared.ready, 1, .RELEASE)
  *   old :: interlocked_decrement(&object.references)
  *   _, claimed :: interlocked_compare_exchange_weak(&slot.owner, me, 0, .ACQUIRE)
+ *
+ * A generic compare-exchange also takes how it's ordered when it fails, after order, which the named ones work out
+ * from their suffix (failure_order_of):
+ *
+ *   _, claimed :: interlocked_compare_exchange_weak(&slot.owner, me, 0, .ACQUIRE, .NO_FENCE)
  */
 
 #insert atomic_operations()
@@ -191,15 +196,18 @@ interlocked_decrement : fn[T : Atomic, order](target : ptr[mut T], order : Memor
  * @param target The value to compare and replace, naturally aligned.
  * @param exchange What to store when target holds expected.
  * @param expected What target has to hold.
- * @param order How it's ordered when it stores: sequentially consistent unless given. When it doesn't store, it's
- *     ordered as order's load would be, without any release.
+ * @param order How it's ordered when it stores: sequentially consistent unless given.
+ * @param failure_order How it's ordered when it doesn't store, which only reads: as order's own read unless given, so
+ *     ACQUIRE for ACQUIRE_RELEASE and NO_FENCE for RELEASE (failure_order_of). It may be stronger than order's, like
+ *     .ACQUIRE with .RELEASE; a retry loop often gives .NO_FENCE, since it reads again anyway.
  * @return What target held before, and whether exchange was stored.
  */
-interlocked_compare_exchange : fn[T : Atomic, order](
+interlocked_compare_exchange : fn[T : Atomic, order, failure_order](
     target : ptr[mut T],
     exchange : T,
     expected : T,
-    order : MemoryOrder = .SEQUENTIALLY_CONSISTENT
+    order : MemoryOrder = .SEQUENTIALLY_CONSISTENT,
+    failure_order : LoadOrder = failure_order_of(order)
 ) -> (old : T, success : bool) : ---
 /**
  * Store exchange in target atomically, if target holds expected, but maybe not even then: success can be false when
@@ -209,16 +217,33 @@ interlocked_compare_exchange : fn[T : Atomic, order](
  * @param target The value to compare and replace, naturally aligned.
  * @param exchange What to store when target holds expected.
  * @param expected What target has to hold.
- * @param order How it's ordered when it stores: sequentially consistent unless given. When it doesn't store, it's
- *     ordered as order's load would be, without any release.
+ * @param order How it's ordered when it stores: sequentially consistent unless given.
+ * @param failure_order How it's ordered when it doesn't store, as interlocked_compare_exchange takes it.
  * @return What target held before, and whether exchange was stored.
  */
-interlocked_compare_exchange_weak : fn[T : Atomic, order](
+interlocked_compare_exchange_weak : fn[T : Atomic, order, failure_order](
     target : ptr[mut T],
     exchange : T,
     expected : T,
-    order : MemoryOrder = .SEQUENTIALLY_CONSISTENT
+    order : MemoryOrder = .SEQUENTIALLY_CONSISTENT,
+    failure_order : LoadOrder = failure_order_of(order)
 ) -> (old : T, success : bool) : ---
+
+/**
+ * Give how a compare-exchange ordered by order is ordered when it fails, unless it's given another: as order's read,
+ * since a failure stores nothing to release.
+ *
+ * @param order How the compare-exchange is ordered when it stores.
+ * @return ACQUIRE for ACQUIRE and ACQUIRE_RELEASE, NO_FENCE for RELEASE and NO_FENCE, and SEQUENTIALLY_CONSISTENT for
+ *     SEQUENTIALLY_CONSISTENT.
+ */
+failure_order_of :: fn(order : MemoryOrder) -> LoadOrder {
+    match order {
+        case .SEQUENTIALLY_CONSISTENT => return .SEQUENTIALLY_CONSISTENT
+        case .ACQUIRE, .ACQUIRE_RELEASE => return .ACQUIRE
+        case .RELEASE, .NO_FENCE => return .NO_FENCE
+    }
+}
 
 /**
  * Keep the compiler from moving later loads and stores before earlier loads, without ordering what the CPU does.

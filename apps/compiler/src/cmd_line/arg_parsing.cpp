@@ -100,12 +100,6 @@ namespace hemera::arg_parse {
 			}
 
 			if (found_equals.found) {
-				if (started_input) {
-					LOG_WARNING("Flags with values after input, something is probably wrong");
-					all_fine = false;
-					continue;
-				}
-
 				size_t option_size = found_equals.location;
 
 				char* just_option = static_cast<char*>(alloc.allocate_bytes(option_size + 1));
@@ -140,14 +134,14 @@ namespace hemera::arg_parse {
 						all_fine = false;
 						continue;
 					}
+					// Flags can come before or after the package path, but there's only one path
+					if (started_input) {
+						LOG_WARNING(std::format("Two package paths, {} and {}: give one", output.input.c_str(), raw_arg));
+						all_fine = false;
+						continue;
+					}
 					started_input = true;
 					output.input = raw_arg;
-					continue;
-				}
-
-				if (started_input) {
-					LOG_WARNING("Flags after input, something is probably wrong");
-					all_fine = false;
 					continue;
 				}
 

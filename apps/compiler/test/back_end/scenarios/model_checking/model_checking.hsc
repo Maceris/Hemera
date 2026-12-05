@@ -156,6 +156,29 @@ read_acquired : runtime.ThreadFunction : fn(data #escaping : any) {
     }
 }
 
+/*
+ * The flag read by a compare-exchange that never stores, as it expects 5: ordered only by its failure ordering, which
+ * acquires here, though RELEASE's own would be NO_FENCE
+ */
+read_by_failing_acquire : runtime.ThreadFunction : fn(data #escaping : any) {
+    message :: message_of(data)
+    found, _ :: intrinsics.interlocked_compare_exchange(&message.flag, 2, 5, .RELEASE, .ACQUIRE)
+    if found == 1 {
+        t :: message.t or_return void
+        testing.expect_eq(t, intrinsics.atomic_load(&message.data, .NO_FENCE), 1, "the data is there once the flag is")
+    }
+}
+
+// The same, failing with NO_FENCE, though ACQUIRE's own would acquire
+read_by_failing_relaxed : runtime.ThreadFunction : fn(data #escaping : any) {
+    message :: message_of(data)
+    found, _ :: intrinsics.interlocked_compare_exchange(&message.flag, 2, 5, .ACQUIRE, .NO_FENCE)
+    if found == 1 {
+        t :: message.t or_return void
+        testing.expect_eq(t, intrinsics.atomic_load(&message.data, .NO_FENCE), 1, "the data is there once the flag is")
+    }
+}
+
 pass_message :: fn(data #escaping : any, writer: runtime.ThreadFunction, reader: runtime.ThreadFunction) {
     message :: message_of(data)
     message.data = 0
@@ -172,6 +195,38 @@ relaxed_body : runtime.ThreadFunction : fn(data #escaping : any) {
 
 released_body : runtime.ThreadFunction : fn(data #escaping : any) {
     pass_message(data, write_released, read_acquired)
+}
+
+failing_acquire_body : runtime.ThreadFunction : fn(data #escaping : any) {
+    pass_message(data, write_released, read_by_failing_acquire)
+}
+
+failing_relaxed_body : runtime.ThreadFunction : fn(data #escaping : any) {
+    pass_message(data, write_released, read_by_failing_relaxed)
+}
+
+// A compare-exchange that fails is ordered by its failure ordering alone: acquiring, the data is always there
+failing_compare_exchange_acquires #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
+    message :: runtime.new(Message)
+    defer runtime.free(message)
+    attempt :: runtime.new(testing.T)
+    defer runtime.free(attempt)
+    message.t = attempt
+    outcome :: testing.check_model(attempt, failing_acquire_body, message)
+    testing.expect(t, outcome is_ok, "every schedule's reader sees the data with the flag")
+    return .Ok
+}
+
+// Relaxed, though the compare-exchange would acquire had it stored, the flag can be seen before the data
+failing_compare_exchange_relaxed #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
+    message :: runtime.new(Message)
+    defer runtime.free(message)
+    attempt :: runtime.new(testing.T)
+    defer runtime.free(attempt)
+    message.t = attempt
+    outcome :: testing.check_model(attempt, failing_relaxed_body, message)
+    testing.expect(t, outcome is_error, "a reader that sees the flag but not the data is found")
+    return .Ok
 }
 
 // Weak memory: a relaxed flag can be seen before the data it follows, as a weakly ordered CPU can show it

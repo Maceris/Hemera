@@ -76,7 +76,7 @@ ModelFiber :: struct {
 ModelPending :: enum {
     /** Nothing: a spin hint, a join, or a thread not stopped. */
     None,
-    /** An atomic operation: operation, order, width, address, value and expected. */
+    /** An atomic operation: operation, order, width, address, value, expected and failure_order. */
     Atomic,
     /** A fence: order. */
     Fence,
@@ -84,12 +84,13 @@ ModelPending :: enum {
 
 /** An atomic operation or fence a thread stopped to do. */
 ModelRequest :: struct {
-    operation : runtime.ModelOperation,
-    order     : runtime.ModelOrder,
-    width     : u32,
-    address   : u64,
-    value     : u64,
-    expected  : u64,
+    operation     : runtime.ModelOperation,
+    order         : runtime.ModelOrder,
+    width         : u32,
+    address       : u64,
+    value         : u64,
+    expected      : u64,
+    failure_order : runtime.ModelOrder,
 }
 
 /** A scheduling choice an execution made. */
@@ -551,6 +552,7 @@ wait_turn #no_context :: fn(model : ptr[mut Model], spinning : bool) {
  * @param address The location.
  * @param value The value.
  * @param expected A compare-exchange's expected value.
+ * @param failure_order A compare-exchange's order when it doesn't store.
  * @return old What the location held before.
  * @return success Whether a compare-exchange stored; true for the others.
  */
@@ -561,7 +563,8 @@ model_atomic #no_context :: fn(
     width : u32,
     address : rawptr,
     value : u64,
-    expected : u64
+    expected : u64,
+    failure_order : runtime.ModelOrder
 ) -> (old : u64, success : bool) {
     model :: cast[ptr[mut Model]](data)
     thread :: model.current
@@ -575,6 +578,7 @@ model_atomic #no_context :: fn(
         address = cast[u64](cast[uintptr](address)),
         value = value,
         expected = expected,
+        failure_order = failure_order,
     }
     model.threads[thread].pending = .Atomic
     wait_turn(model, false)
@@ -603,7 +607,8 @@ do_pending :: fn(model : ptr[mut Model], thread : usize) {
                 request.width,
                 cast[rawptr](cast[uintptr](request.address)),
                 request.value,
-                request.expected
+                request.expected,
+                request.failure_order
             )
             waiting.old = old
             waiting.success = success

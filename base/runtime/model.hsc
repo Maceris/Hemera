@@ -68,6 +68,8 @@ ModelChecker :: struct {
      * @param address The location.
      * @param value The value stored, added and so on, zero-extended; a compare-exchange's exchange.
      * @param expected A compare-exchange's expected value, zero-extended; 0 for the others.
+     * @param failure_order How a compare-exchange is ordered when it doesn't store, which only reads: Relaxed, Acquire
+     *     or SequentiallyConsistent; the others' order again.
      * @return old What the location held before, zero-extended to 64 bits, as the operation reads it.
      * @return success For a compare-exchange, whether it stored; true for the others.
      */
@@ -78,7 +80,8 @@ ModelChecker :: struct {
         width : u32,
         address : rawptr,
         value : u64,
-        expected : u64
+        expected : u64,
+        failure_order : ModelOrder
     ) -> (old : u64, success : bool) #no_context,
     /**
      * Do a fence.
@@ -105,6 +108,8 @@ ModelChecker :: struct {
  * @param address The location, which has to be aligned to its width.
  * @param value The value, zero-extended.
  * @param expected A compare-exchange's expected value, zero-extended.
+ * @param failure_order How a compare-exchange is ordered when it doesn't store, a ModelOrder's number; the others'
+ *     order again.
  * @return old What the location held before, zero-extended.
  * @return success Whether a compare-exchange stored; true for the other operations.
  */
@@ -114,7 +119,8 @@ model_atomic #no_context :: fn(
     width : u32,
     address : rawptr,
     value : u64,
-    expected : u64
+    expected : u64,
+    failure_order : u32
 ) -> (old : u64, success : bool) {
     carrier :: intrinsics.carrier()
     match carrier.model {
@@ -127,7 +133,8 @@ model_atomic #no_context :: fn(
                 width,
                 address,
                 value,
-                expected
+                expected,
+                cast[ModelOrder](failure_order)
             )
             carrier.model = checker
             return old, success

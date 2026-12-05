@@ -7502,6 +7502,7 @@ namespace hemera {
 	static Progress check_parameter_defaults(Checker& checker, ast::Node* function_node, TypeInfoFunction const* type) {
 		const bool had_context = checker.has_context;
 		checker.has_context = true;
+		const std::vector<std::string> generics = generic_names(function_node);
 		size_t index = 0;
 		for (ast::Node* list : function_node->children) {
 			if (ast::NodeType::LIST != list->node_type) {
@@ -7526,6 +7527,15 @@ namespace hemera {
 				}
 				if (has_default && index < type->input.size()) {
 					ast::Node* value_node = parameter->children[1];
+					/*
+					 * A compile-time parameter's default, in an instance, can name the others the call bound, like
+					 * failure_order : LoadOrder = failure_of(order): checked with their values written in, since only its
+					 * value is used, never generated (docs/types.md, Compile-Time Parameters)
+					 */
+					const FunctionInput& input = type->input[index];
+					if (input.name != nullptr && std::find(generics.begin(), generics.end(), text_of(input.name)) != generics.end()) {
+						value_node = with_generic_values(checker.walk, value_node);
+					}
 					Value value;
 					checker.parameter_default = value_node;
 					Progress progress = check_expression(checker, value_node, type->input[index].type, value);

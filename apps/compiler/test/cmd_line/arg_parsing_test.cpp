@@ -147,36 +147,50 @@ TEST(ArgParsingTest, ErrorExtraArg)
 	EXPECT_FALSE(result);
 }
 
-TEST(ArgParsingTest, ErrorFlagAfterInput)
+// Flags can follow the package path, as they can come before it, in either form
+TEST(ArgParsingTest, FlagsAfterInput)
 {
 	Allocator<> alloc;
 
 	char application[] = "hemera.exe";
-	char input[] = "foo.hsc";
-	char flag[] = "-d";
+	char before[] = "-d";
+	char input[] = "program";
+	char equals[] = "-o=test.exe";
+	char flag[] = "--check";
+	char separate[] = "--setting";
+	char value[] = "targets=kernel";
 
-	char* arguments[] = { application, input, flag };
+	char* arguments[] = { application, before, input, equals, flag, separate, value };
 	UnprocessedOptions output{ alloc };
 
-	bool result = hemera::arg_parse::parse_arguments(3, arguments, output, alloc);
+	bool result = hemera::arg_parse::parse_arguments(7, arguments, output, alloc);
 
-	EXPECT_FALSE(result);
+	EXPECT_TRUE(result);
+	EXPECT_EQ(strcmp(output.input.c_str(), "program"), 0);
+	EXPECT_EQ(output.options.size(), 2);
+	ASSERT_EQ(output.options_with_values.size(), 2);
+	EXPECT_EQ(output.options_with_values[0].option, Option::OUTPUT);
+	EXPECT_EQ(strcmp(output.options_with_values[0].values[0].c_str(), "test.exe"), 0);
+	EXPECT_EQ(strcmp(output.options_with_values[1].values[0].c_str(), "targets=kernel"), 0);
 }
 
-TEST(ArgParsingTest, ErrorFlagWithArgsAfterInput)
+// One package path: a second is refused, not taken in place of the first
+TEST(ArgParsingTest, ErrorTwoInputs)
 {
 	Allocator<> alloc;
 
 	char application[] = "hemera.exe";
-	char input[] = "foo.hsc";
-	char flag[] = "-o=test.exe";
+	char first[] = "program";
+	char flag[] = "-d";
+	char second[] = "other";
 
-	char* arguments[] = { application, input, flag };
+	char* arguments[] = { application, first, flag, second };
 	UnprocessedOptions output{ alloc };
 
-	bool result = hemera::arg_parse::parse_arguments(3, arguments, output, alloc);
+	bool result = hemera::arg_parse::parse_arguments(4, arguments, output, alloc);
 
 	EXPECT_FALSE(result);
+	EXPECT_EQ(strcmp(output.input.c_str(), "program"), 0);
 }
 
 TEST(ArgParsingTest, ErrorUnknownFlag)

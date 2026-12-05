@@ -512,7 +512,7 @@ TEST(Hosted, RunsPropertyTestsAndTags)
 
 // A model-checked build (docs/testing.md, Model Checking): a lost update found with its schedule, atomic increments and a
 // SpinLock that count right under every schedule, weak memory's relaxed message passing found, its released one not (both
-// through the generic atomics, so those are modelled too), and
+// through the generic atomics, so those are modelled too), a compare-exchange that fails ordered by its failure ordering alone, and
 // std's own: SharedPtr's counts and the fiber pool's carrier queues. Fibers grow their stacks in segments, as the checker's threads
 // are fibers.
 TEST(Hosted, ModelChecksAtomics)
@@ -520,7 +520,7 @@ TEST(Hosted, ModelChecksAtomics)
 	const HostedOutput checked = run_hosted("model_checking", hemera::TargetStackCheck::Morestack, 42, "", false, false, false, {}, false, "",
 		"", true);
 	EXPECT_NE(checked.output.find("found in execution"), std::string::npos) << checked.output;
-	EXPECT_NE(checked.output.find("8 tests: 8 passed, 0 failed"), std::string::npos) << checked.output;
+	EXPECT_NE(checked.output.find("10 tests: 10 passed, 0 failed"), std::string::npos) << checked.output;
 }
 
 /*

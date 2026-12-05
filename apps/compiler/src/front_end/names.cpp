@@ -2035,6 +2035,73 @@ namespace hemera {
 		return false;
 	}
 
+	/*
+	 * An expression with each compile-time value parameter it names, in a generic's instance, written as its value: .ACQUIRE,
+	 * 4, true. Compile-time code is checked apart from the instance, which declares those parameters only for its body, so
+	 * a call like failure_of(order) in a default would find no order otherwise. A shorthand takes its enum from where it's
+	 * used, as the value would. The parts that name none are shared, not copied; a negative integer is left as its name.
+	 */
+	ast::Node* with_generic_values(Walk& walk, ast::Node* node) {
+		if (walk.generic_values.empty() || node == nullptr) {
+			return node;
+		}
+		ast::NodeStore& made = walk.executor.program_info->made_nodes;
+		if (ast::NodeType::IDENTIFIER == node->node_type && node->children.empty() && node->value.value != nullptr) {
+			auto found = walk.generic_values.find(std::string(std::string_view(*node->value.value)));
+			if (found != walk.generic_values.end()) {
+				const ConstantValue& value = found->second;
+				Token token = node->value;
+				ast::NodeType type = ast::NodeType::LITERAL;
+				TypeInfo* literal_type = nullptr;
+				if (ConstantValue::Kind::ENUM_MEMBER == value.kind) {
+					type = ast::NodeType::ENUM_SHORTHAND;
+					token.value = intern(value.member);
+				}
+				else if (ConstantValue::Kind::INTEGER == value.kind && value.integer >= 0) {
+					token.type = TokenType::LITERAL_INTEGER;
+					token.value = intern(std::to_string(value.integer));
+					literal_type = BUILTIN_int;
+				}
+				else if (ConstantValue::Kind::BOOLEAN == value.kind) {
+					token.type = value.boolean ? TokenType::KEYWORD_TRUE : TokenType::KEYWORD_FALSE;
+					token.value = intern(std::string(value.boolean ? "true" : "false"));
+					literal_type = BUILTIN_bool;
+				}
+				else {
+					return node;
+				}
+				std::unique_lock<std::mutex> making = made.hold();
+				ast::Node* written = made.make(type, token);
+				written->parent = node->parent;
+				written->type = literal_type;
+				if (std::shared_ptr<const ast::Origin> origin = made.origin(node)) {
+					made.set_origin(written, origin);
+				}
+				return written;
+			}
+		}
+		std::vector<ast::Node*> children;
+		bool changed = false;
+		for (ast::Node* child : node->children) {
+			children.push_back(with_generic_values(walk, child));
+			changed = changed || children.back() != child;
+		}
+		if (!changed) {
+			return node;
+		}
+		std::unique_lock<std::mutex> making = made.hold();
+		ast::Node* copy = made.make(node->node_type, node->value);
+		copy->parent = node->parent;
+		copy->type = node->type;
+		if (std::shared_ptr<const ast::Origin> origin = made.origin(node)) {
+			made.set_origin(copy, origin);
+		}
+		for (ast::Node* child : children) {
+			copy->children.push_back(child);
+		}
+		return copy;
+	}
+
 	// Compile-time code written in place, like #assert table_size() == 16: checked here, then run.
 	static Progress evaluate_expression_by_running(Walk& walk, ast::Node* node, ConstantValue& result) {
 		ast::Node* expression = ast::NodeType::DIRECTIVE == node->node_type ? node->children[0] : node;
@@ -2057,7 +2124,7 @@ namespace hemera {
 				: names.derived_evaluations[std::format("{}{}", static_cast<const void*>(expression), instance)];
 			if (slot == nullptr) {
 				slot = std::make_unique<Evaluation>();
-				slot->node = expression;
+				slot->node = with_generic_values(walk, expression);
 				slot->file_path = walk.file_path;
 			}
 			evaluation = slot.get();
@@ -2065,7 +2132,7 @@ namespace hemera {
 		if (evaluation->checked == nullptr) {
 			auto checked = std::make_shared<CheckedBody>();
 			TypeInfo* type = nullptr;
-			Progress progress = check_compile_time_expression(walk, expression, checked.get(), type);
+			Progress progress = check_compile_time_expression(walk, evaluation->node, checked.get(), type);
 			if (progress != Progress::DONE) {
 				return progress;
 			}

@@ -780,8 +780,10 @@ bytes :: buffer(16) // u8[16]
   package's constants, and the generic parameters the call has bound: with
   `chunk :: fn[count](count: usize = CHUNK) -> u8[count]`, `chunk()` is a `u8[CHUNK]`, and with
   `bytes_of :: fn[T, count](value: T, count: usize = size_of(T)) -> u8[count]`, `bytes_of(word)` is a `u8[4]` for a
-  `u32`. That
-  is how base's generic atomics are sequentially consistent unless given an ordering: `atomic_load(&count)`.
+  `u32`. The default can also call a function with the compile-time values the call has bound, run at compile time
+  for each instance. That is how base's generic atomics are sequentially consistent unless given an ordering,
+  `atomic_load(&count)`, and how a compare-exchange's `failure_order : LoadOrder = failure_order_of(order)` follows
+  the `order` it's given.
 
 ### Values in Generic Lists
 

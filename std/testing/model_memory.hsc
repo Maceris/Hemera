@@ -194,6 +194,7 @@ happened #no_context :: fn(store : ptr[ModelStore], view : ptr[ModelView]) -> bo
  * @param address The location.
  * @param value The value.
  * @param expected A compare-exchange's expected value.
+ * @param failure_order How a compare-exchange is ordered when it finds something else, and only reads it.
  * @return old What it read.
  * @return success Whether a compare-exchange stored; true for the others.
  */
@@ -204,7 +205,8 @@ memory_atomic #no_context :: fn(
     width : u32,
     address : rawptr,
     value : u64,
-    expected : u64
+    expected : u64,
+    failure_order : runtime.ModelOrder
 ) -> (old : u64, success : bool) {
     thread :: model.current
     found :: location_of(model, address, width)
@@ -220,11 +222,11 @@ memory_atomic #no_context :: fn(
     view :: &model.views[thread]
     acquires :: order == .Acquire || order == .AcquireRelease || order == .SequentiallyConsistent
     releases :: order == .Release || order == .AcquireRelease || order == .SequentiallyConsistent
-    if order == .SequentiallyConsistent {
-        join_clock(&view.clock, &model.sequential)
-    }
     mask :: if width >= 8 { ~cast[u64](0) } else { (cast[u64](1) << (cast[u64](width) * 8)) - 1 }
     if operation == .Load {
+        if order == .SequentiallyConsistent {
+            join_clock(&view.clock, &model.sequential)
+        }
         read :: read_store(model, location, thread, order == .SequentiallyConsistent)
         if read < location.stores.count {
             take_release(view, &location.stores[read].released, acquires)
@@ -243,6 +245,20 @@ memory_atomic #no_context :: fn(
         old = location.stores[newest].value
         carried = location.stores[newest].released
     }
+    // A compare-exchange that finds something else only reads it, a load ordered by failure_order
+    if (operation == .CompareExchange || operation == .CompareExchangeWeak) && old != (expected & mask) {
+        if failure_order == .SequentiallyConsistent {
+            join_clock(&view.clock, &model.sequential)
+        }
+        take_release(view, &carried, failure_order == .Acquire || failure_order == .SequentiallyConsistent)
+        if failure_order == .SequentiallyConsistent {
+            join_clock(&model.sequential, &view.clock)
+        }
+        return old, false
+    }
+    if order == .SequentiallyConsistent {
+        join_clock(&view.clock, &model.sequential)
+    }
     stored := value & mask
     match operation {
         case .Store => {}
@@ -252,13 +268,7 @@ memory_atomic #no_context :: fn(
         case .And => stored = old & value & mask
         case .Or => stored = (old | value) & mask
         case .Xor => stored = (old ~ value) & mask
-        case _ => {
-            // A compare-exchange that finds something else only reads it
-            if old != (expected & mask) {
-                take_release(view, &carried, acquires)
-                return old, false
-            }
-        }
+        case _ => {}
     }
     if operation != .Store {
         take_release(view, &carried, acquires)

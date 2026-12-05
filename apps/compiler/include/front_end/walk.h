@@ -91,6 +91,12 @@ namespace hemera {
 	Progress evaluate_in(Walk& walk, ast::Node* expression, ConstantValue& result);
 
 	/// <summary>
+	/// The expression with each compile-time value parameter of the walk's instance that it names written as its value,
+	/// like .ACQUIRE for order: the same node when it names none, otherwise a copy sharing the parts that don't.
+	/// </summary>
+	ast::Node* with_generic_values(Walk& walk, ast::Node* expression);
+
+	/// <summary>
 	/// The declaration a name, or package.name, refers to in the walk's scope, resolved; null if it isn't one
 	/// of those, or names nothing.
 	/// </summary>

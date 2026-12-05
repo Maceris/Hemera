@@ -6445,9 +6445,12 @@ namespace hemera {
 		return false;
 	}
 
-	// An atomic load, store or read-modify-write, by its name: what it does and how it's ordered.
+	/*
+	 * An atomic load, store or read-modify-write, by its name: what it does and how it's ordered. A compare-exchange is
+	 * ordered as failure when it fails, if given, or as its ordering's read (failure_ordering).
+	 */
 	static bool emit_atomic(Generator& generator, std::string_view name, TypeInfoFunction const* function,
-		const std::vector<mlir::Value>& arguments, Emitted& result) {
+		const std::vector<mlir::Value>& arguments, Emitted& result, std::optional<LLVM::AtomicOrdering> failure = std::nullopt) {
 
 		mlir::OpBuilder& b = generator.builder;
 		const mlir::Location l = generator.loc;
@@ -6473,7 +6476,7 @@ namespace hemera {
 		if (name.starts_with("interlocked_compare_exchange_")) {
 			// (old, success), the same struct as the function's two results
 			auto exchange = LLVM::AtomicCmpXchgOp::create(b, l, arguments[0], arguments[2], arguments[1], ordering,
-				failure_ordering(ordering), "", alignment, weak);
+				failure.value_or(failure_ordering(ordering)), "", alignment, weak);
 			result = value(exchange.getRes(), nullptr);
 			result.kind = ValueKind::RESULTS;
 			result.results = { function->output[0].type, function->output[1].type };
@@ -6504,7 +6507,7 @@ namespace hemera {
 	/*
 	 * A generic atomic's instance, like atomic_load[u32, ACQUIRE], as the name of the named form it does the same as,
 	 * like atomic_load_T_acquire: what emit_atomic and emit_model_atomic go by, which is the operation and the ordering,
-	 * from the ordering the call gave as its last, compile-time, argument. Nothing for any other function.
+	 * from the ordering the call gave, its second compile-time parameter after T. Nothing for any other function.
 	 */
 	static std::optional<std::string> generic_atomic_name(Declaration* called, std::string_view name) {
 		const std::string_view generic = name.substr(0, name.find('['));
@@ -6514,14 +6517,28 @@ namespace hemera {
 			"interlocked_compare_exchange_weak",
 		};
 		if (generic.size() == name.size() || std::find(std::begin(generics), std::end(generics), generic) == std::end(generics)
-			|| called->generic_values.empty() || ConstantValue::Kind::ENUM_MEMBER != called->generic_values.back().kind) {
+			|| called->generic_values.size() < 2 || ConstantValue::Kind::ENUM_MEMBER != called->generic_values[1].kind) {
 			return std::nullopt;
 		}
-		std::string ordering = called->generic_values.back().member;
+		std::string ordering = called->generic_values[1].member;
 		std::transform(ordering.begin(), ordering.end(), ordering.begin(), [](char c) { return static_cast<char>(std::tolower(c)); });
 		const bool weak = generic.ends_with("_weak");
 		const std::string_view operation = weak ? generic.substr(0, generic.size() - 5) : generic;
 		return std::format("{}_T{}_{}", operation, weak ? "_weak" : "", ordering);
+	}
+
+	/*
+	 * How a generic compare-exchange's instance is ordered when it fails: its failure_order, the third compile-time
+	 * parameter, a LoadOrder member. Nothing for an instance without one.
+	 */
+	static std::optional<LLVM::AtomicOrdering> generic_failure_ordering(Declaration* called) {
+		if (called->generic_values.size() < 3 || ConstantValue::Kind::ENUM_MEMBER != called->generic_values[2].kind) {
+			return std::nullopt;
+		}
+		const std::string& member = called->generic_values[2].member;
+		return member == "ACQUIRE" ? LLVM::AtomicOrdering::acquire
+			: member == "NO_FENCE" ? LLVM::AtomicOrdering::monotonic
+			: LLVM::AtomicOrdering::seq_cst;
 	}
 
 	/*
@@ -6563,7 +6580,7 @@ namespace hemera {
 	 * Operations on more than 8 bytes aren't modelled, and are emitted as they are (false).
 	 */
 	static bool emit_model_atomic(Generator& generator, std::string_view name, TypeInfoFunction const* function,
-		const std::vector<mlir::Value>& arguments, Emitted& result) {
+		const std::vector<mlir::Value>& arguments, Emitted& result, std::optional<LLVM::AtomicOrdering> failure = std::nullopt) {
 
 		Declaration* hook = base_declaration_named(generator, "runtime", "model_atomic");
 		if (hook == nullptr) {
@@ -6572,6 +6589,8 @@ namespace hemera {
 		mlir::OpBuilder& b = generator.builder;
 		const mlir::Location l = generator.loc;
 		const int64_t order = model_order(ordering_suffix(name));
+		// How a compare-exchange is ordered when it fails, as emit_atomic orders it; the others' is their own
+		const int64_t failure_order = model_order(failure.value_or(failure_ordering(ordering_suffix(name))));
 		bool weak = false;
 		if (name.ends_with("_weak")) {
 			name.remove_suffix(5);
@@ -6625,7 +6644,8 @@ namespace hemera {
 		mlir::Type small = integer_type(generator, 4);
 		LLVM::LLVMFuncOp called = function_for(generator, hook);
 		auto call = LLVM::CallOp::create(b, l, called, mlir::ValueRange{ constant_int(generator, small, operation), constant_int(generator, small, order),
-			constant_int(generator, small, static_cast<int64_t>(value_type->size)), arguments[0], operand, expected });
+			constant_int(generator, small, static_cast<int64_t>(value_type->size)), arguments[0], operand, expected,
+			constant_int(generator, small, failure_order) });
 		call.setCConv(called.getCConv());
 		mlir::Value answer = call.getResult();
 		mlir::Value old_word = extract(generator, answer, 0);
@@ -7832,13 +7852,22 @@ namespace hemera {
 			LLVM::FenceOp::create(b, l, ordering_suffix(name), compiler_only ? "singlethread" : "");
 			return result;
 		}
-		// A generic atomic is its named form, without the ordering it was given as its last argument
+		/*
+		 * A generic atomic is its named form, without the orderings it was given as its last arguments: order, and a
+		 * compare-exchange's failure_order, which is passed on
+		 */
 		if (std::optional<std::string> named = generic_atomic_name(called, name)) {
-			const bool given_order = !arguments.empty() && arguments.size() == function->input.size() && function->input.back().name != nullptr
-				&& text_of(function->input.back().name) == "order";
-			const std::vector<mlir::Value> operands(arguments.begin(), arguments.end() - (given_order ? 1 : 0));
-			if ((model_checks(generator) && emit_model_atomic(generator, *named, function, operands, result))
-				|| emit_atomic(generator, *named, function, operands, result)) {
+			size_t orderings = 0;
+			for (auto input = function->input.rbegin(); input != function->input.rend() && input->name != nullptr
+				&& (text_of(input->name) == "order" || text_of(input->name) == "failure_order"); ++input) {
+				++orderings;
+			}
+			const size_t kept = arguments.size() == function->input.size() && orderings <= arguments.size()
+				? arguments.size() - orderings : arguments.size();
+			const std::vector<mlir::Value> operands(arguments.begin(), arguments.begin() + static_cast<std::ptrdiff_t>(kept));
+			const std::optional<LLVM::AtomicOrdering> failure = generic_failure_ordering(called);
+			if ((model_checks(generator) && emit_model_atomic(generator, *named, function, operands, result, failure))
+				|| emit_atomic(generator, *named, function, operands, result, failure)) {
 				return result;
 			}
 		}

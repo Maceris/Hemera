@@ -48,6 +48,19 @@ main :: fn() -> int {
     if shared.owner != 11 {
         return 8
     }
+    // Ordered apart when it fails: storing it releases, failing it acquires, stronger than RELEASE's own NO_FENCE
+    old, swapped = intrinsics.interlocked_compare_exchange(&shared.owner, 12, 0, .RELEASE, .ACQUIRE)
+    if old != 11 || swapped || shared.owner != 11 {
+        return 13
+    }
+    old, swapped = intrinsics.interlocked_compare_exchange_weak(&shared.owner, 12, 11, .ACQUIRE_RELEASE, .NO_FENCE)
+    if old != 11 || shared.owner != (if swapped { cast[uintptr](12) } else { cast[uintptr](11) }) {
+        return 14
+    }
+    if intrinsics.failure_order_of(.ACQUIRE_RELEASE) != .ACQUIRE || intrinsics.failure_order_of(.RELEASE) != .NO_FENCE
+        || intrinsics.failure_order_of(.SEQUENTIALLY_CONSISTENT) != .SEQUENTIALLY_CONSISTENT {
+        return 15
+    }
     if intrinsics.interlocked_or(&shared.small, 0x0f) != 0 || intrinsics.interlocked_and(&shared.small, 0x3c, .RELEASE) != 0x0f
         || intrinsics.interlocked_xor(&shared.small, 0xff) != 0x0c || shared.small != 0xf3 {
         return 9
