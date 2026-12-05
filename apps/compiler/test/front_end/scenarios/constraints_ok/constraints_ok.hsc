@@ -33,9 +33,19 @@ scaled :: fn[factor: usize](value: usize) -> usize where compiler.PowerOfTwo(fac
     return value * factor
 }
 
+// A type's size, from the type value a constraint is given
+FitsInWord #constraint :: fn(T: type) {
+    compiler.require(size_of(T) <= 8, "% is more than a word", T)
+}
+
+word_of :: fn[T: FitsInWord](value: T) -> T {
+    return value
+}
+
 main :: fn() -> int {
     buffer : Buffer[int, 8]
     floats : Buffer[f64, 64]
+    _ = word_of(cast[u64](1))
     total :: count_of(Counted.{count = 3}) + scaled[4](2)
     return largest(1, 2) + cast[int](largest(1.0, 2.0)) + cast[int](total)
 }

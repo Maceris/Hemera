@@ -57,3 +57,16 @@ more :: fn() {
     _ = show(Point.{x = 1})
     big : SmallBuffer[int, 128]
 }
+
+// A type's size, from the type value a constraint is given
+FitsInWord #constraint :: fn(T: type) {
+    compiler.require(size_of(T) <= 8, "% is % bytes, more than a word", T, size_of(T))
+}
+
+word_of :: fn[T: FitsInWord](value: T) -> T {
+    return value
+}
+
+wide :: fn() {
+    _ = word_of(cast[u128](1))
+}

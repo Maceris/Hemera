@@ -11,6 +11,12 @@ chunk :: fn[count](count : usize = CHUNK) -> u8[count] {
     return made
 }
 
+/** As many zeroes as a T has bytes, unless count is given: a default worked out from another generic parameter. */
+bytes_of :: fn[T, count](value : T, count : usize = size_of(T)) -> u8[count] {
+    made : u8[count]
+    return made
+}
+
 Mode :: enum {
     QUIET,
     LOUD,
@@ -18,5 +24,10 @@ Mode :: enum {
 
 /** Whether the mode is LOUD, which is QUIET unless given. */
 is_loud :: fn[mode](mode : Mode = .QUIET) -> bool {
-    return mode == .LOUD
+    #if mode == .LOUD {
+        return true
+    }
+    #else {
+        return false
+    }
 }

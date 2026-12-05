@@ -909,7 +909,7 @@ TEST(Hosted, ComparesOptionals)
 	run_hosted("optional_comparisons", hemera::TargetStackCheck::Off, 0, "", false, false, false, {}, true);
 }
 
-// Type values with == and types_are_aliases, at compile time and run time (docs/types.md, Comparing Type Values).
+// Type values with ==, types_are_aliases and size_of, at compile time and run time (docs/types.md, Type Values).
 TEST(Hosted, ComparesTypeValues)
 {
 	run_hosted("type_values", hemera::TargetStackCheck::Off, 0, "", false, false, false, {}, true);
@@ -2038,6 +2038,12 @@ TEST(Hosted, UsesBuiltinHelpers)
 TEST(Hosted, ConvertsCharactersToBytes)
 {
 	run_hosted("character_bytes", hemera::TargetStackCheck::Off, 42);
+}
+
+// #if on a compile-time value in a generic's body, with == too: each instance takes the branch its value picks.
+TEST(Hosted, BranchesOnCompileTimeValues)
+{
+	run_hosted("compile_time_branches", hemera::TargetStackCheck::Off, 42);
 }
 
 // base/intrinsics' generic atomics and volatile accesses do what their named forms do, ordered as given or by default.

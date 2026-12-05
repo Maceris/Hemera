@@ -264,8 +264,13 @@ namespace hemera {
 				result.text = text.size() >= 2 ? text.substr(1, text.size() - 2) : text;
 				return Progress::DONE;
 			}
+			// size_of(T), align_of(T) and offset_of(T, member) are numbers, never types, as type_of(x) is one
+			const bool measured = ast::NodeType::IDENTIFIER == node->node_type && !node->children.empty()
+				&& ast::NodeType::PAREN_GROUP == node->children[0]->node_type
+				&& (text_of(node->value.value) == "size_of" || text_of(node->value.value) == "align_of"
+					|| text_of(node->value.value) == "offset_of");
 			if (ast::NodeType::LITERAL != node->node_type && ast::NodeType::BINARY_OPERATOR != node->node_type
-				&& ast::NodeType::UNARY_OPERATOR != node->node_type && ast::NodeType::ENUM_SHORTHAND != node->node_type) {
+				&& ast::NodeType::UNARY_OPERATOR != node->node_type && ast::NodeType::ENUM_SHORTHAND != node->node_type && !measured) {
 				Progress named = walk_names(inside, node, Need::DECLARED);
 				if (named != Progress::DONE) {
 					return named;

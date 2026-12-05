@@ -144,6 +144,11 @@ values, `TypeInfoStruct` its members with their types and offsets, `TypeInfoUnio
 on. A type gets a description when a program uses it as a value or puts a value of it in an `any`,
 along with every type that description refers to.
 
+`size_of` takes a type value too, and gives the size its description holds: `size_of(value.type)` is how many bytes an
+`any`'s `data` points to, and in a `#constraint`, whose `T` is a type value, `size_of(T)` is the size of the type it's
+checking. `align_of` and `offset_of` take only a type written as one, since only a struct's description holds its
+alignment.
+
 `int`, `uint`, `usize` and `uintptr` are described like the fixed-size integers they're laid out as;
 comparing type values tells them apart.
 
@@ -772,7 +777,10 @@ bytes :: buffer(16) // u8[16]
 * The call looks like any other. Nothing at the call site shows that an argument is compile-time.
 * A compile-time value parameter can have a default, which must be known at compile time too. A call that leaves the
   parameter out binds it to the default, worked out where the function is declared, so the default can name that
-  package's constants: with `chunk :: fn[count](count: usize = CHUNK) -> u8[count]`, `chunk()` is a `u8[CHUNK]`. That
+  package's constants, and the generic parameters the call has bound: with
+  `chunk :: fn[count](count: usize = CHUNK) -> u8[count]`, `chunk()` is a `u8[CHUNK]`, and with
+  `bytes_of :: fn[T, count](value: T, count: usize = size_of(T)) -> u8[count]`, `bytes_of(word)` is a `u8[4]` for a
+  `u32`. That
   is how base's generic atomics are sequentially consistent unless given an ordering: `atomic_load(&count)`.
 
 ### Values in Generic Lists

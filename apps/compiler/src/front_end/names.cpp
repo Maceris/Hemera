@@ -2658,6 +2658,12 @@ namespace hemera {
 				result.type = parameter->second;
 				return Progress::DONE;
 			}
+			// A compile-time value parameter, in an instance, like #if count == 2: its value, never a declaration's
+			auto value = walk.generic_values.find(std::string(std::string_view(*node->value.value)));
+			if (value != walk.generic_values.end()) {
+				result = value->second;
+				return Progress::DONE;
+			}
 			if (TypeInfo* builtin = builtin_type(std::string_view(*node->value.value))) {
 				result.kind = ConstantValue::Kind::TYPE;
 				result.type = builtin;

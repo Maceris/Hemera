@@ -2680,8 +2680,12 @@ namespace hemera {
 				{},
 				{},
 			};
+			// The generic parameters bound so far, which the default can name, like count : usize = size_of(T)
 			inside.generic_types = bound;
 			inside.generic_values = bound_values;
+			for (const std::string& generic_name : generics) {
+				inside.locals.push_back(intern(generic_name));
+			}
 			ConstantValue constant;
 			Progress progress = evaluate_in(inside, parameter.default_value, constant);
 			if (progress == Progress::FAILED) {
@@ -2863,9 +2867,9 @@ namespace hemera {
 			callee = typed(values[0].type);
 			return Progress::DONE;
 		}
-		// type_info_of and types_are_aliases also take type values, like an any's type
+		// type_info_of, types_are_aliases and size_of also take type values, like an any's type or a #constraint's T
 		const bool takes_type = name != "type_of";
-		const bool takes_type_values = name == "type_info_of" || name == "types_are_aliases";
+		const bool takes_type_values = name == "type_info_of" || name == "types_are_aliases" || name == "size_of";
 		const size_t typed_count = name == "types_are_aliases" ? 2 : 1;
 		for (size_t i = 0; i < typed_count; ++i) {
 			const bool type_value_given = takes_type_values && ValueKind::VALUE == values[i].kind

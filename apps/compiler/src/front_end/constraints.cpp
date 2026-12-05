@@ -121,8 +121,12 @@ namespace hemera {
 					return Progress::DONE;
 				}
 			}
+			// size_of(T), align_of(T) and offset_of(T, member), as in AtLeastOne(size_of(T)), are numbers, never types
+			const bool measured = ast::NodeType::IDENTIFIER == node->node_type && !node->children.empty()
+				&& ast::NodeType::PAREN_GROUP == node->children[0]->node_type
+				&& (is_text(node->value.value, "size_of") || is_text(node->value.value, "align_of") || is_text(node->value.value, "offset_of"));
 			if (ast::NodeType::LITERAL != node->node_type && ast::NodeType::BINARY_OPERATOR != node->node_type
-				&& ast::NodeType::UNARY_OPERATOR != node->node_type && ast::NodeType::ENUM_SHORTHAND != node->node_type) {
+				&& ast::NodeType::UNARY_OPERATOR != node->node_type && ast::NodeType::ENUM_SHORTHAND != node->node_type && !measured) {
 				// Its names looked up first, so type_of can follow them, like Point in Equatable(Point)
 				Progress named = walk_names(check.inside, node, Need::DECLARED);
 				if (named != Progress::DONE) {

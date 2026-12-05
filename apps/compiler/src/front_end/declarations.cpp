@@ -1195,20 +1195,32 @@ namespace hemera {
 		});
 	}
 
-	// The same function type, its defaults marked as checked with the function's body.
-	static TypeInfo* with_defaults_in_body(Walk& walk, TypeInfoFunction* function) {
+	/*
+	 * The same function type, its defaults marked as checked with the function's body: all of them, or only those of the
+	 * parameters named in only, a bodiless generic's compile-time parameters, whose defaults a call binds them to.
+	 */
+	static TypeInfo* with_defaults_in_body(Walk& walk, TypeInfoFunction* function, const std::set<std::string>* only = nullptr) {
+		const auto marked = [&](const FunctionInput& input) {
+			return input.default_value != nullptr && (only == nullptr || (input.name != nullptr && only->contains(name_text(input.name))));
+		};
 		bool any = false;
 		for (const FunctionInput& input : function->input) {
-			any = any || input.default_value != nullptr;
+			any = any || marked(input);
 		}
 		if (!any) {
 			return function;
 		}
-		return derived_type(walk, std::format("defaults in body {}", static_cast<const void*>(function)), [&] {
+		std::string key = std::format("defaults in body {}", static_cast<const void*>(function));
+		if (only != nullptr) {
+			for (const std::string& name : *only) {
+				key += " " + name;
+			}
+		}
+		return derived_type(walk, key, [&] {
 			auto result = new TypeInfoFunction();
 			result->input = function->input;
 			for (FunctionInput& input : result->input) {
-				input.default_in_body = input.default_value != nullptr;
+				input.default_in_body = input.default_in_body || marked(input);
 			}
 			result->output = function->output;
 			result->never_returns = function->never_returns;
@@ -2653,6 +2665,20 @@ namespace hemera {
 			if (progress == Progress::DONE) {
 				// What's after the generic's name is each instance's too, like #no_context
 				Declaration* written = instance->generic != nullptr ? instance->generic : instance;
+				/*
+				 * Its defaults are checked with its body, as a function's are; a compile-time parameter's, which can name
+				 * the other generic parameters, is worked out where a call binds it, body or not
+				 */
+				std::set<std::string> compile_time;
+				for (ast::Node* child : value->children) {
+					if (ast::NodeType::GENERIC_TAG == child->node_type) {
+						for (ast::Node* parameter : child->children) {
+							compile_time.insert(name_text(generic_parameter_name(parameter)));
+						}
+					}
+				}
+				instance->value_type = with_defaults_in_body(walk, static_cast<TypeInfoFunction*>(instance->value_type),
+					has_body(written->node) ? nullptr : &compile_time);
 				instance->value_type = with_name_directives(walk, written->node, instance->value_type);
 			}
 			return progress;

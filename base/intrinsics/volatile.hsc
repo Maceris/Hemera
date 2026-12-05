@@ -23,11 +23,9 @@ import compiler from "base:compiler"
  * @param T The type to check.
  */
 Volatile #constraint :: fn(T : type) {
-    //HEMERA(gap): size_of(T) isn't worked out in a constraint, where T is a type value, so the types are listed
+    compiler.require_integer(T)
     compiler.require(
-        T == u8 || T == i8 || T == u16 || T == i16 || T == u32 || T == i32 || T == u64 || T == i64 || T == int || T == uint
-            || T == uintptr || T == u16le || T == i16le || T == u32le || T == i32le || T == u64le || T == i64le || T == u16be
-            || T == i16be || T == u32be || T == i32be || T == u64be || T == i64be,
+        size_of(T) == 1 || size_of(T) == 2 || size_of(T) == 4 || size_of(T) == 8,
         "% has no volatile accesses: they're on integers of 1, 2, 4 or 8 bytes",
         T
     )

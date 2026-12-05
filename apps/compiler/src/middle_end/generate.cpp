@@ -5285,8 +5285,55 @@ namespace hemera {
 	 * it inherits from a type it states, or, for a call through a value, the value's type's (docs/functions.md,
 	 * Defaults in Function Types).
 	 */
+	/*
+	 * A compile-time parameter's value in the instance called, like count's in chunk[8]: what a call that leaves it out
+	 * bound it to, its default worked out where the function is, with the instance's other generic parameters
+	 * (docs/types.md, Compile-Time Parameters). Nothing for any other parameter.
+	 */
+	static std::optional<mlir::Value> compile_time_argument(Generator& generator, Declaration* callee, const FunctionInput& input,
+		TypeInfo* type) {
+
+		if (callee == nullptr || callee->generic == nullptr || input.name == nullptr || callee->generic->node == nullptr) {
+			return std::nullopt;
+		}
+		size_t index = 0;
+		for (ast::Node* child : callee->generic->node->children) {
+			if (ast::NodeType::FUNCTION != child->node_type) {
+				continue;
+			}
+			for (ast::Node* tag : child->children) {
+				if (ast::NodeType::GENERIC_TAG != tag->node_type) {
+					continue;
+				}
+				for (ast::Node* parameter : tag->children) {
+					const bool listed_value = ast::NodeType::COLON == parameter->node_type && !parameter->children.empty();
+					ast::Node* name = listed_value ? parameter->children[0] : parameter;
+					if (name->value.value != nullptr && *name->value.value == *input.name && index < callee->generic_values.size()) {
+						const ConstantValue& constant = callee->generic_values[index];
+						if (ConstantValue::Kind::FUNCTION == constant.kind && constant.function != nullptr) {
+							return LLVM::AddressOfOp::create(generator.builder, generator.loc, function_for(generator, constant.function));
+						}
+						if (ConstantValue::Kind::INTEGER != constant.kind && ConstantValue::Kind::BOOLEAN != constant.kind
+							&& ConstantValue::Kind::ENUM_MEMBER != constant.kind) {
+							return std::nullopt;
+						}
+						const int64_t number = ConstantValue::Kind::BOOLEAN == constant.kind ? (constant.boolean ? 1 : 0)
+							: ConstantValue::Kind::ENUM_MEMBER == constant.kind ? enum_value(type, intern(constant.member))
+							: constant.integer;
+						return constant_int(generator, llvm_type(generator, type), number);
+					}
+					++index;
+				}
+			}
+		}
+		return std::nullopt;
+	}
+
 	static mlir::Value emit_default(Generator& generator, Declaration* callee, const FunctionInput& input, size_t index, TypeInfo* type,
 		ast::Node* call) {
+		if (std::optional<mlir::Value> bound = compile_time_argument(generator, callee, input, type)) {
+			return *bound;
+		}
 		ast::Node* node = input.default_value;
 		InternedString package = input.default_package;
 		if (node == nullptr) {
@@ -5634,7 +5681,21 @@ namespace hemera {
 			return value(elements, result_type);
 		}
 		if ((name == "size_of" || name == "align_of" || name == "offset_of") && !arguments.empty()) {
-			TypeInfo const* of = emit_expression(generator, arguments[0], nullptr).type;
+			const Emitted given = emit_expression(generator, arguments[0], nullptr);
+			// size_of a type value, like a #constraint's T: the size its description holds (base/compiler's TypeInfo)
+			if (name == "size_of" && ValueKind::TYPE != given.kind && is_variant(given.type, TypeInfoVariant::TYPE)) {
+				Declaration* info = base_declaration_named(generator, "compiler", "TypeInfo");
+				size_t offset = 0;
+				TypeInfo* member_type = nullptr;
+				std::vector<int64_t> path;
+				if (info == nullptr || !is_variant(info->type_value, TypeInfoVariant::STRUCT)
+					|| !find_member(generator, static_cast<TypeInfoStruct const*>(base(info->type_value)), intern(std::string("size")), offset, member_type, path)) {
+					unsupported(generator, paren, "base/compiler's TypeInfo isn't what the compiler expects");
+					return value(zero_of(generator, usize_type(generator)), BUILTIN_usize);
+				}
+				return value(load(generator, BUILTIN_usize, offset_address(generator, value_of(generator, given), offset)), BUILTIN_usize);
+			}
+			TypeInfo const* of = given.type;
 			int64_t number = 0;
 			if (of != nullptr && name == "size_of") {
 				number = static_cast<int64_t>(of->size);

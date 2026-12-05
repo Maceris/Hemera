@@ -1158,7 +1158,7 @@ TEST(FrontEnd, AllowsSatisfiedConstraints)
 /*
  * Each use of a generic its constraints don't allow, reported where it's used, with why: what each
  * requirement found, the alternatives of an || or require_any, only the first part of an && that failed,
- * and a generic alias's own where clause.
+ * a generic alias's own where clause, and a type's size, from size_of of the type value a constraint is given.
  */
 TEST(FrontEnd, ReportsUnsatisfiedConstraints)
 {
@@ -1167,7 +1167,7 @@ TEST(FrontEnd, ReportsUnsatisfiedConstraints)
 	FrontEndFixture fixture;
 
 	std::vector<hemera::ErrorCode> errors = process_package(fixture, scenario("constraints_unsatisfied"));
-	ASSERT_EQ(errors.size(), 7) << codes(errors);
+	ASSERT_EQ(errors.size(), 8) << codes(errors);
 	for (hemera::ErrorCode error : errors) {
 		EXPECT_EQ(error, hemera::ErrorCode::E4032);
 	}
@@ -1187,6 +1187,7 @@ TEST(FrontEnd, ReportsUnsatisfiedConstraints)
 		"show[Point] can't be made\n    T = Point isn't Formattable\n        Formattable: none of these holds: Point is a struct, not an integer, "
 			"or Point is a struct, not a float, or Point isn't a character",
 		"SmallBuffer[int, 128] can't be made\n    where Small(capacity) isn't satisfied\n        Small: 128 is more than a SmallBuffer holds",
+		"word_of[u128] can't be made\n    T = u128 isn't FitsInWord\n        FitsInWord: u128 is 16 bytes, more than a word",
 	}) {
 		EXPECT_NE(all.find(expected), std::string::npos) << expected << "\n\nin:\n" << all;
 	}

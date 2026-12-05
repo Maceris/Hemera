@@ -40,3 +40,23 @@ compares_types_known_only_at_run_time #test :: fn(t: ptr[mut testing.T]) -> test
     testing.expect(t, counted != int, "one holding a distinct alias isn't")
     return .Ok
 }
+
+Sized :: struct {
+    wide : u64,
+    narrow : u16,
+}
+
+// How many bytes a value held in an any has, from its type value alone
+held_size :: fn(held: any) -> usize {
+    return size_of(held.type)
+}
+
+sizes_type_values_known_only_at_run_time #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
+    sized : Sized
+    small : u16 = 1
+    testing.expect_eq(t, held_size(sized), size_of(Sized), "an any's type value has its type's size, padding included")
+    testing.expect_eq(t, held_size(small), 2, "a u16's is 2")
+    kept : type = u32le
+    testing.expect_eq(t, size_of(kept), 4, "a type variable's is the size of the type it holds")
+    return .Ok
+}
