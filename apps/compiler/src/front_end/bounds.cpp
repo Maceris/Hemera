@@ -860,7 +860,7 @@ namespace hemera {
 			return nullptr;
 		}
 
-		// An integer constant's value, from literals, arithmetic and named constants.
+		// An integer constant's value, from literals, casts, arithmetic and named constants, another package's too.
 		std::optional<int64_t> constant_value(const CheckedBody* checked, const ast::Node* node, int depth) {
 			if (node == nullptr || depth > 32) {
 				return std::nullopt;
@@ -925,6 +925,18 @@ namespace hemera {
 			if (ast::NodeType::IDENTIFIER == type && node->children.empty() && checked != nullptr) {
 				auto iter = checked->nodes.find(node);
 				if (iter == checked->nodes.end() || iter->second.declaration == nullptr) {
+					return std::nullopt;
+				}
+				Declaration* declaration = iter->second.declaration;
+				if (DeclarationKind::VALUE != declaration->kind || declaration->externally_initialized || declaration->node == nullptr) {
+					return std::nullopt;
+				}
+				return constant_value(declaration->checked.get(), definition_value(declaration->node), depth + 1);
+			}
+			// Another package's, like slop_os.REGISTER_PC: package.Name, with no steps after it
+			if (ast::NodeType::IDENTIFIER == type && !node->children.empty() && checked != nullptr) {
+				auto iter = checked->heads.find(node);
+				if (iter == checked->heads.end() || iter->second.declaration == nullptr || iter->second.next != node->children.size()) {
 					return std::nullopt;
 				}
 				Declaration* declaration = iter->second.declaration;

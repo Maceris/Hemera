@@ -5,6 +5,7 @@ package bounds_ok
  */
 
 import runtime from "base:runtime"
+import bounds_constants from "../bounds_constants"
 
 Event :: enum { Nmi, DoubleFault, MachineCheck }
 
@@ -471,4 +472,12 @@ chosen :: fn(buffer: u8[8], values: int[], n: usize, i: int, chosen: ptr[mut Cho
         total += values[max(n, 1) - 1]
     }
     return total
+}
+
+// A constant defined from another package's, cast or not, proves an index as a literal does
+PC_REGISTER : usize : cast[usize](bounds_constants.REGISTER_PC)
+REGISTERS :: bounds_constants.REGISTER_COUNT
+
+registers :: fn(saved : u64[17], more : u64[REGISTERS]) -> u64 {
+    return saved[PC_REGISTER] + more[PC_REGISTER] + saved[bounds_constants.REGISTER_PC]
 }
