@@ -1745,6 +1745,24 @@ TEST(FrontEnd, WarnsOfNamesThatMislead)
 }
 
 /*
+ * A generic argument the call's other arguments bind again is warned of (W4000): a typed value and a function's type do,
+ * but an untyped literal doesn't, as it would bind only its default type, int for 0, where the call names u8.
+ */
+TEST(FrontEnd, WarnsOfRedundantGenericArguments)
+{
+	hemera::disable_reporting_printing();
+	StringCacheGuard string_cache;
+	FrontEndFixture fixture;
+
+	std::vector<hemera::ErrorCode> errors = process_package(fixture, scenario("redundant_generics"));
+
+	EXPECT_TRUE(errors.empty()) << codes(errors);
+	const std::vector<hemera::WarningCode>& warnings = *hemera::warning_list();
+	EXPECT_EQ(std::count(warnings.begin(), warnings.end(), hemera::WarningCode::W4000), 2);
+	EXPECT_EQ(warnings.size(), 2u);
+}
+
+/*
  * An assignment whose right side calls something given &out, as a call on its left is, is warned of once (W4003): the
  * right side runs first. Written in order, given another variable, or with no call on the left, it isn't.
  */

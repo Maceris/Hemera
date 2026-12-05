@@ -2631,11 +2631,16 @@ namespace hemera {
 				&& static_cast<TypeInfoPointer const*>(pointer)->is_mutable) {
 				inferred["T"] = mutable_argument(checker.walk, inferred["T"]);
 			}
+			/*
+			 * An untyped constant, like 0, only binds its default type, int for 0, where nothing else does; so
+			 * store[u8](0) isn't given twice, as store(0) would bind T to int
+			 */
+			const bool untyped = ValueKind::VALUE != value.kind;
 			for (const auto& [generic_name, generic_type] : inferred) {
 				if (derived_names.contains(generic_name)) {
 					continue;
 				}
-				if (explicit_names.contains(generic_name)) {
+				if (explicit_names.contains(generic_name) && !untyped) {
 					report_warning(WarningCode::W4000, checker.walk.file_path, argument->value.line_number,
 						argument->value.column_number, std::format("{} is given twice", generic_name));
 				}
