@@ -187,6 +187,76 @@ copy_mapped :: fn(
     return .Ok(string_of_bytes(bytes))
 }
 
+/*
+ * Strings made in the caller's bytes instead, allocating nothing: each gives a view of them, good while they are and
+ * aren't written again. What doesn't fit is cut off, never inside a UTF-8 character.
+ */
+
+/**
+ * Join strings into bytes the caller gives, with a separator between each and the next, as much as fits.
+ *
+ * @param into Where the joined text is written, from its start; its bytes past the text are left as they were.
+ * @param pieces The strings, in order, only read; none gives "".
+ * @param separator What goes between each piece and the next. It's written whole or not at all, and only with at least
+ *     the first character of the next piece after it: otherwise the text ends before it.
+ * @return A view of into's first bytes holding the pieces joined, as join gives them, when they fit. When they don't,
+ *     the text is cut where into ends, back to the start of the UTF-8 character there if it would be split, so it may
+ *     be a few bytes shorter than into. Its count is the whole joined count exactly when nothing was cut.
+ */
+join_into :: fn(into : mut u8[], pieces : string[], separator : string) -> string {
+    at : usize = 0
+    for piece, index in pieces {
+        before :: at
+        if index > 0 {
+            if separator.count > into.count - min(at, into.count) {
+                break
+            }
+            at = put(into, at, separator)
+        }
+        end :: put_whole_characters(into, at, piece)
+        if end - at < piece.count {
+            // A separator with nothing of the piece after it is taken back
+            at = if end == at { before } else { end }
+            break
+        }
+        at = end
+    }
+    return string_of_bytes(into[0..<min(at, into.count)])
+}
+
+/**
+ * Put strings together into bytes the caller gives, as much as fits.
+ *
+ * @param into Where the text is written, from its start, as join_into writes it.
+ * @param pieces The strings, in order, only read; none gives "".
+ * @return A view of into's first bytes holding the pieces one after another, cut as join_into cuts them.
+ */
+concat_into :: fn(into : mut u8[], pieces : string[]) -> string {
+    return join_into(into, pieces, "")
+}
+
+/**
+ * Copy text into bytes at an offset, as much of it as fits without splitting a UTF-8 character; give where the copy
+ * ends. Text that isn't UTF-8 is cut before a byte that isn't a continuation byte (10xxxxxx), or where it ends.
+ */
+put_whole_characters :: fn(into : mut u8[], at : usize, text : string) -> usize {
+    if at >= into.count {
+        return at
+    }
+    count := text.count
+    if count > into.count - at {
+        count = into.count - at
+        // Back to the start of a character: a byte that isn't 10xxxxxx
+        loop {
+            if count == 0 || count >= text.count || cast[u8](text[count]) & 0xc0 != 0x80 {
+                break
+            }
+            count -= 1
+        }
+    }
+    return put(into, at, slice(text, 0, count))
+}
+
 /** Copy text into bytes at an offset, as much of it as fits; give where the copy ends. */
 put :: fn(into : mut u8[], at : usize, text : string) -> usize {
     for character, index in text {

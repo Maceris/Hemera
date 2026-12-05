@@ -1,6 +1,6 @@
 /*
- * std/strings: finding from the end, cutting and trimming, comparing, lines and fields, and the new strings join,
- * concat, replace, repeat, lowercase and uppercase make.
+ * std/strings: finding from the end, cutting and trimming, comparing, lines and fields, the new strings join,
+ * concat, replace, repeat, lowercase and uppercase make, and joins into fixed bytes.
  */
 package strings_test
 
@@ -83,6 +83,26 @@ goes_through_fields #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
     one := strings.fields("word")
     testing.expect_eq(t, strings.next_field(&one), "word", "a word alone")
     testing.expect_none(t, strings.next_field(&one), "then none")
+    return .Ok
+}
+
+joins_into_fixed_bytes #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
+    storage : u8[8]
+    testing.expect_eq(t, strings.join_into(storage, string.["a", "b", "c"], ", "), "a, b, c", "all of it fits")
+    testing.expect_eq(t, strings.join_into(storage, string.[], ", "), "", "nothing joined")
+    testing.expect_eq(t, strings.concat_into(storage, string.["ab", "", "cd"]), "abcd", "concatenated")
+    testing.expect_eq(t, strings.concat_into(storage, string.["abcdef", "ghij"]), "abcdefgh", "cut where it ends")
+    // A separator goes in whole or not at all
+    testing.expect_eq(t, strings.join_into(storage, string.["abcdefg", "h"], ", "), "abcdefg", "no part of a separator")
+    testing.expect_eq(t, strings.join_into(storage, string.["abcdef", "g"], ", "), "abcdef", "no separator without g")
+    testing.expect_eq(t, strings.join_into(storage, string.["abcde", "fgh"], ", "), "abcde, f", "and what fits")
+    // Never inside a character: é is two bytes, € three
+    testing.expect_eq(t, strings.concat_into(storage, string.["abcdefg", "é"]), "abcdefg", "é doesn't fit in one byte")
+    testing.expect_eq(t, strings.concat_into(storage, string.["abcde", "€"]), "abcde€", "€ fits in three")
+    testing.expect_eq(t, strings.concat_into(storage, string.["abcdef", "€"]), "abcdef", "but not in two")
+    testing.expect_eq(t, strings.concat_into(storage, string.["ab", "éé€"]), "abéé", "cut after the last whole one")
+    empty : mut u8[]
+    testing.expect_eq(t, strings.join_into(empty, string.["a", "b"], ","), "", "nothing fits in nothing")
     return .Ok
 }
 
