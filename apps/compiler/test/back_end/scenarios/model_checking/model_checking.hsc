@@ -130,29 +130,29 @@ message_of :: fn(data: any) -> ptr[mut Message] {
 
 write_relaxed : runtime.ThreadFunction : fn(data #escaping : any) {
     message :: message_of(data)
-    intrinsics.atomic_store_u32_no_fence(&message.data, 1)
-    intrinsics.atomic_store_u32_no_fence(&message.flag, 1)
+    intrinsics.atomic_store(&message.data, 1, .NO_FENCE)
+    intrinsics.atomic_store(&message.flag, 1, .NO_FENCE)
 }
 
 read_relaxed : runtime.ThreadFunction : fn(data #escaping : any) {
     message :: message_of(data)
-    if intrinsics.atomic_load_u32_no_fence(&message.flag) == 1 {
+    if intrinsics.atomic_load(&message.flag, .NO_FENCE) == 1 {
         t :: message.t or_return void
-        testing.expect_eq(t, intrinsics.atomic_load_u32_no_fence(&message.data), 1, "the data is there once the flag is")
+        testing.expect_eq(t, intrinsics.atomic_load(&message.data, .NO_FENCE), 1, "the data is there once the flag is")
     }
 }
 
 write_released : runtime.ThreadFunction : fn(data #escaping : any) {
     message :: message_of(data)
-    intrinsics.atomic_store_u32_no_fence(&message.data, 1)
-    intrinsics.atomic_store_u32_release(&message.flag, 1)
+    intrinsics.atomic_store(&message.data, 1, .NO_FENCE)
+    intrinsics.atomic_store(&message.flag, 1, .RELEASE)
 }
 
 read_acquired : runtime.ThreadFunction : fn(data #escaping : any) {
     message :: message_of(data)
-    if intrinsics.atomic_load_u32_acquire(&message.flag) == 1 {
+    if intrinsics.atomic_load(&message.flag, .ACQUIRE) == 1 {
         t :: message.t or_return void
-        testing.expect_eq(t, intrinsics.atomic_load_u32_no_fence(&message.data), 1, "the data is there once the flag is")
+        testing.expect_eq(t, intrinsics.atomic_load(&message.data, .NO_FENCE), 1, "the data is there once the flag is")
     }
 }
 

@@ -770,6 +770,10 @@ bytes :: buffer(16) // u8[16]
 * A declaration without a body (`---`), like an intrinsic, receives the value at compile time. For example,
   `x86_64.entry_points(handler)` generates code that jumps to `handler`.
 * The call looks like any other. Nothing at the call site shows that an argument is compile-time.
+* A compile-time value parameter can have a default, which must be known at compile time too. A call that leaves the
+  parameter out binds it to the default, worked out where the function is declared, so the default can name that
+  package's constants: with `chunk :: fn[count](count: usize = CHUNK) -> u8[count]`, `chunk()` is a `u8[CHUNK]`. That
+  is how base's generic atomics are sequentially consistent unless given an ordering: `atomic_load(&count)`.
 
 ### Values in Generic Lists
 

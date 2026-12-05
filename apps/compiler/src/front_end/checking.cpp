@@ -2657,6 +2657,42 @@ namespace hemera {
 				return progress;
 			}
 		}
+		/*
+		 * A compile-time value parameter the call leaves out takes its default, worked out where the function is, like
+		 * order : LoadOrder = .SEQUENTIALLY_CONSISTENT (docs/types.md, Compile-Time Parameters)
+		 */
+		for (const SignatureParameter& parameter : parameters) {
+			const std::string name = parameter.name != nullptr ? text_of(parameter.name) : std::string();
+			const bool takes_type = parameter.type != nullptr && is_text(parameter.type->value.value, "type") && parameter.type->children.empty();
+			if (!parameter.has_default || parameter.default_value == nullptr || takes_type || binding_failed
+				|| std::find(generics.begin(), generics.end(), name) == generics.end() || bound.contains(name) || bound_values.contains(name)) {
+				continue;
+			}
+			Walk inside{
+				checker.walk.executor,
+				generic->package_path,
+				generic->file_name,
+				generic->file,
+				nullptr,
+				nullptr,
+				file_path_of(generic->package_path, generic->file_name),
+				{},
+				{},
+				{},
+			};
+			inside.generic_types = bound;
+			inside.generic_values = bound_values;
+			ConstantValue constant;
+			Progress progress = evaluate_in(inside, parameter.default_value, constant);
+			if (progress == Progress::FAILED) {
+				binding_failed = true;
+				continue;
+			}
+			if (progress != Progress::DONE) {
+				return progress;
+			}
+			bound_values[name] = constant;
+		}
 		if (binding_failed) {
 			callee = poisoned();
 			return Progress::DONE;

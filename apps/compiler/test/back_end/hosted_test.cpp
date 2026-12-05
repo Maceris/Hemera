@@ -511,7 +511,8 @@ TEST(Hosted, RunsPropertyTestsAndTags)
 }
 
 // A model-checked build (docs/testing.md, Model Checking): a lost update found with its schedule, atomic increments and a
-// SpinLock that count right under every schedule, weak memory's relaxed message passing found, its released one not, and
+// SpinLock that count right under every schedule, weak memory's relaxed message passing found, its released one not (both
+// through the generic atomics, so those are modelled too), and
 // std's own: SharedPtr's counts and the fiber pool's carrier queues. Fibers grow their stacks in segments, as the checker's threads
 // are fibers.
 TEST(Hosted, ModelChecksAtomics)
@@ -2037,6 +2038,12 @@ TEST(Hosted, UsesBuiltinHelpers)
 TEST(Hosted, ConvertsCharactersToBytes)
 {
 	run_hosted("character_bytes", hemera::TargetStackCheck::Off, 42);
+}
+
+// base/intrinsics' generic atomics and volatile accesses do what their named forms do, ordered as given or by default.
+TEST(Hosted, UsesGenericAtomics)
+{
+	run_hosted("generic_atomics", hemera::TargetStackCheck::Off, 42);
 }
 
 /*

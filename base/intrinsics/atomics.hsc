@@ -40,9 +40,185 @@ import compiler from "base:compiler"
  *   _, claimed :: interlocked_compare_exchange_u32(&slot.owner, me, 0)
  *
  * To see them all, as Hemera, compile with --show-inserted=atomics.hsc:<the #insert's line>.
+ *
+ * Each also has a generic form, without the type or the ordering in its name, which takes the
+ * ordering as its last argument, a compile-time enum member, and does exactly what the named one does:
+ *
+ *   count := atomic_load(&shared.count, .ACQUIRE)
+ *   atomic_store(&shared.ready, 1, .RELEASE)
+ *   old :: interlocked_decrement(&object.references)
+ *   _, claimed :: interlocked_compare_exchange_weak(&slot.owner, me, 0, .ACQUIRE)
  */
 
 #insert atomic_operations()
+
+/** How an atomic load is ordered with the loads and stores around it. */
+LoadOrder :: enum {
+    /** In one order every thread agrees on with every other sequentially consistent operation, and acquiring. */
+    SEQUENTIALLY_CONSISTENT,
+    /** Later loads and stores stay after it, and see what was done before the release store it reads from. */
+    ACQUIRE,
+    /** Atomic, but orders nothing else. */
+    NO_FENCE,
+}
+
+/** How an atomic store is ordered with the loads and stores around it. */
+StoreOrder :: enum {
+    /** In one order every thread agrees on with every other sequentially consistent operation, and releasing. */
+    SEQUENTIALLY_CONSISTENT,
+    /** Earlier loads and stores stay before it, and are seen by an acquire load that reads what it stored. */
+    RELEASE,
+    /** Atomic, but orders nothing else. */
+    NO_FENCE,
+}
+
+/** How an atomic read-modify-write, like an interlocked operation, is ordered with the loads and stores around it. */
+MemoryOrder :: enum {
+    /** In one order every thread agrees on with every other sequentially consistent operation, and both of the others. */
+    SEQUENTIALLY_CONSISTENT,
+    /** Its read acquires, as an ACQUIRE load does. */
+    ACQUIRE,
+    /** Its write releases, as a RELEASE store does. */
+    RELEASE,
+    /** Both. */
+    ACQUIRE_RELEASE,
+    /** Atomic, but orders nothing else. */
+    NO_FENCE,
+}
+
+/**
+ * Require that T has atomic operations: an integer of 1, 2, 4, 8 or 16 bytes, or a rawptr.
+ *
+ * @param T The type to check.
+ */
+Atomic #constraint :: fn(T : type) {
+    compiler.require(
+        T == rawptr || T == i8 || T == u8 || T == i16 || T == u16 || T == i32 || T == u32 || T == i64 || T == u64 || T == i128
+            || T == u128 || T == int || T == uint || T == uintptr,
+        "% has no atomic operations: they're on integers and rawptr",
+        T
+    )
+}
+
+/**
+ * Read a value atomically, as atomic_load_T with order's suffix does.
+ *
+ * @param target The value, naturally aligned.
+ * @param order How it's ordered: sequentially consistent unless given.
+ * @return What target held.
+ */
+atomic_load : fn[T : Atomic, order](target : ptr[T], order : LoadOrder = .SEQUENTIALLY_CONSISTENT) -> T : ---
+/**
+ * Write a value atomically, as atomic_store_T with order's suffix does.
+ *
+ * @param target Where it goes, naturally aligned.
+ * @param value What to write.
+ * @param order How it's ordered: sequentially consistent unless given.
+ */
+atomic_store : fn[T : Atomic, order](target : ptr[mut T], value : T, order : StoreOrder = .SEQUENTIALLY_CONSISTENT) : ---
+/**
+ * Bitwise-and a value into target atomically.
+ *
+ * @param target The value to change, naturally aligned.
+ * @param value What to and it with.
+ * @param order How it's ordered: sequentially consistent unless given.
+ * @return What target held before.
+ */
+interlocked_and : fn[T : Atomic, order](target : ptr[mut T], value : T, order : MemoryOrder = .SEQUENTIALLY_CONSISTENT) -> T : ---
+/**
+ * Bitwise-or a value into target atomically.
+ *
+ * @param target The value to change, naturally aligned.
+ * @param value What to or it with.
+ * @param order How it's ordered: sequentially consistent unless given.
+ * @return What target held before.
+ */
+interlocked_or : fn[T : Atomic, order](target : ptr[mut T], value : T, order : MemoryOrder = .SEQUENTIALLY_CONSISTENT) -> T : ---
+/**
+ * Bitwise-exclusive-or a value into target atomically.
+ *
+ * @param target The value to change, naturally aligned.
+ * @param value What to exclusive-or it with.
+ * @param order How it's ordered: sequentially consistent unless given.
+ * @return What target held before.
+ */
+interlocked_xor : fn[T : Atomic, order](target : ptr[mut T], value : T, order : MemoryOrder = .SEQUENTIALLY_CONSISTENT) -> T : ---
+/**
+ * Replace a value atomically.
+ *
+ * @param target The value to replace, naturally aligned.
+ * @param value What to put there.
+ * @param order How it's ordered: sequentially consistent unless given.
+ * @return What target held before.
+ */
+interlocked_exchange : fn[T : Atomic, order](
+    target : ptr[mut T],
+    value : T,
+    order : MemoryOrder = .SEQUENTIALLY_CONSISTENT
+) -> T : ---
+/**
+ * Add to a value atomically, wrapping as + does.
+ *
+ * @param target The value to add to, naturally aligned.
+ * @param value What to add.
+ * @param order How it's ordered: sequentially consistent unless given.
+ * @return What target held before.
+ */
+interlocked_exchange_add : fn[T : Atomic, order](
+    target : ptr[mut T],
+    value : T,
+    order : MemoryOrder = .SEQUENTIALLY_CONSISTENT
+) -> T : ---
+/**
+ * Add one to a value atomically, wrapping as + does.
+ *
+ * @param target The value to add to, naturally aligned.
+ * @param order How it's ordered: sequentially consistent unless given.
+ * @return What target held before.
+ */
+interlocked_increment : fn[T : Atomic, order](target : ptr[mut T], order : MemoryOrder = .SEQUENTIALLY_CONSISTENT) -> (old : T) : ---
+/**
+ * Take one from a value atomically, wrapping as - does.
+ *
+ * @param target The value to take from, naturally aligned.
+ * @param order How it's ordered: sequentially consistent unless given.
+ * @return What target held before: 1 when this made it 0.
+ */
+interlocked_decrement : fn[T : Atomic, order](target : ptr[mut T], order : MemoryOrder = .SEQUENTIALLY_CONSISTENT) -> (old : T) : ---
+/**
+ * Store exchange in target atomically, if target holds expected.
+ *
+ * @param target The value to compare and replace, naturally aligned.
+ * @param exchange What to store when target holds expected.
+ * @param expected What target has to hold.
+ * @param order How it's ordered when it stores: sequentially consistent unless given. When it doesn't store, it's
+ *     ordered as order's load would be, without any release.
+ * @return What target held before, and whether exchange was stored.
+ */
+interlocked_compare_exchange : fn[T : Atomic, order](
+    target : ptr[mut T],
+    exchange : T,
+    expected : T,
+    order : MemoryOrder = .SEQUENTIALLY_CONSISTENT
+) -> (old : T, success : bool) : ---
+/**
+ * Store exchange in target atomically, if target holds expected, but maybe not even then: success can be false when
+ * the value matched. It's cheaper where there's no single compare-exchange instruction (ARM, RISC-V), so it's for retry
+ * loops.
+ *
+ * @param target The value to compare and replace, naturally aligned.
+ * @param exchange What to store when target holds expected.
+ * @param expected What target has to hold.
+ * @param order How it's ordered when it stores: sequentially consistent unless given. When it doesn't store, it's
+ *     ordered as order's load would be, without any release.
+ * @return What target held before, and whether exchange was stored.
+ */
+interlocked_compare_exchange_weak : fn[T : Atomic, order](
+    target : ptr[mut T],
+    exchange : T,
+    expected : T,
+    order : MemoryOrder = .SEQUENTIALLY_CONSISTENT
+) -> (old : T, success : bool) : ---
 
 /**
  * Keep the compiler from moving later loads and stores before earlier loads, without ordering what the CPU does.

@@ -6441,6 +6441,29 @@ namespace hemera {
 	}
 
 	/*
+	 * A generic atomic's instance, like atomic_load[u32, ACQUIRE], as the name of the named form it does the same as,
+	 * like atomic_load_T_acquire: what emit_atomic and emit_model_atomic go by, which is the operation and the ordering,
+	 * from the ordering the call gave as its last, compile-time, argument. Nothing for any other function.
+	 */
+	static std::optional<std::string> generic_atomic_name(Declaration* called, std::string_view name) {
+		const std::string_view generic = name.substr(0, name.find('['));
+		static constexpr std::string_view generics[] = {
+			"atomic_load", "atomic_store", "interlocked_and", "interlocked_or", "interlocked_xor", "interlocked_exchange",
+			"interlocked_exchange_add", "interlocked_increment", "interlocked_decrement", "interlocked_compare_exchange",
+			"interlocked_compare_exchange_weak",
+		};
+		if (generic.size() == name.size() || std::find(std::begin(generics), std::end(generics), generic) == std::end(generics)
+			|| called->generic_values.empty() || ConstantValue::Kind::ENUM_MEMBER != called->generic_values.back().kind) {
+			return std::nullopt;
+		}
+		std::string ordering = called->generic_values.back().member;
+		std::transform(ordering.begin(), ordering.end(), ordering.begin(), [](char c) { return static_cast<char>(std::tolower(c)); });
+		const bool weak = generic.ends_with("_weak");
+		const std::string_view operation = weak ? generic.substr(0, generic.size() - 5) : generic;
+		return std::format("{}_T{}_{}", operation, weak ? "_weak" : "", ordering);
+	}
+
+	/*
 	 * Whether the function being generated has its atomics, fences and spin hints call the model checker's hooks
 	 * (TargetOptions.model_checked, docs/testing.md's Model Checking): with the option, every function's but base's,
 	 * whose atomics are the runtime's own machinery (its allocator, morestack, and the hooks themselves), which a hook
@@ -7730,11 +7753,12 @@ namespace hemera {
 			assembly(generator, mlir::Type(), arguments, operand_to_carrier(generator), "r,~{memory}");
 			return result;
 		}
-		if (name.starts_with("volatile_load_")) {
+		// The named ones, volatile_load_u32, and the generic ones' instances, volatile_load[u32le]
+		if (name.starts_with("volatile_load_") || name.starts_with("volatile_load[")) {
 			return value(LLVM::LoadOp::create(b, l, llvm_type(generator, result_type), arguments[0],
 				static_cast<unsigned>(result_type->size), true), result_type);
 		}
-		if (name.starts_with("volatile_store_")) {
+		if (name.starts_with("volatile_store_") || name.starts_with("volatile_store[")) {
 			LLVM::StoreOp::create(b, l, arguments[1], arguments[0], static_cast<unsigned>(function->input[1].type->size), true);
 			return result;
 		}
@@ -7746,6 +7770,16 @@ namespace hemera {
 			const bool compiler_only = name.starts_with("compiler_");
 			LLVM::FenceOp::create(b, l, ordering_suffix(name), compiler_only ? "singlethread" : "");
 			return result;
+		}
+		// A generic atomic is its named form, without the ordering it was given as its last argument
+		if (std::optional<std::string> named = generic_atomic_name(called, name)) {
+			const bool given_order = !arguments.empty() && arguments.size() == function->input.size() && function->input.back().name != nullptr
+				&& text_of(function->input.back().name) == "order";
+			const std::vector<mlir::Value> operands(arguments.begin(), arguments.end() - (given_order ? 1 : 0));
+			if ((model_checks(generator) && emit_model_atomic(generator, *named, function, operands, result))
+				|| emit_atomic(generator, *named, function, operands, result)) {
+				return result;
+			}
 		}
 		if ((name.starts_with("atomic_") || name.starts_with("interlocked_")) && model_checks(generator)
 			&& emit_model_atomic(generator, name, function, arguments, result)) {

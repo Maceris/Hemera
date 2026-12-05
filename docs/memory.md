@@ -365,11 +365,12 @@ even when a fiber moves to another OS thread.
 Plain loads and stores that race with each other (on different threads, with at least one store, and nothing
 ordering them) are defined, not undefined behavior:
 
-* A naturally aligned value no larger than a pointer is read or written in one piece, like a `_no_fence` atomic.
+* A naturally aligned value no larger than a pointer is read or written in one piece, like a `.NO_FENCE` atomic.
   A racing load sees some value that was stored, possibly an old one, but never a mix of two.
 * Larger values may be torn: a racing load can see parts of different stores.
 * Nothing orders racing accesses against each other or anything else. That takes atomics and fences
-  (`base/intrinsics/atomics.hsc`).
+  (`base/intrinsics/atomics.hsc`), like `atomic_load(&ready, .ACQUIRE)` and `atomic_store(&ready, 1, .RELEASE)`, or
+  `atomic_load_u32_acquire`, which names the type and ordering.
 
 The compiler can't invent loads or stores of shared memory, or assume a value it loaded can't change underneath
 it, so races give stale or torn values, but never break unrelated code.

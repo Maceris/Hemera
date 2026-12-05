@@ -1,5 +1,7 @@
 package intrinsics
 
+import compiler from "base:compiler"
+
 /*
  * Volatile loads and stores, for memory-mapped device registers.
  *
@@ -9,7 +11,42 @@ package intrinsics
  * for that.
  *
  * Not for sharing memory between threads, which needs atomics.
+ *
+ * Each width has its own, named for it, and volatile_load and volatile_store are them for any
+ * integer of 1, 2, 4 or 8 bytes, byte-ordered ones like u32le included, as the named ones of its
+ * size are: volatile_load(&registers.status) where status is a u32le.
  */
+
+/**
+ * Require that T has volatile accesses: an integer of 1, 2, 4 or 8 bytes, byte-ordered ones included.
+ *
+ * @param T The type to check.
+ */
+Volatile #constraint :: fn(T : type) {
+    //HEMERA(gap): size_of(T) isn't worked out in a constraint, where T is a type value, so the types are listed
+    compiler.require(
+        T == u8 || T == i8 || T == u16 || T == i16 || T == u32 || T == i32 || T == u64 || T == i64 || T == int || T == uint
+            || T == uintptr || T == u16le || T == i16le || T == u32le || T == i32le || T == u64le || T == i64le || T == u16be
+            || T == i16be || T == u32be || T == i32be || T == u64be || T == i64be,
+        "% has no volatile accesses: they're on integers of 1, 2, 4 or 8 bytes",
+        T
+    )
+}
+
+/**
+ * Read a value with one volatile access, as volatile_load_u8 to volatile_load_u64 do.
+ *
+ * @param source Where it is, naturally aligned, like a device register; it's read exactly once.
+ * @return What was there, in the byte order T says: the target's for a plain integer.
+ */
+volatile_load : fn[T : Volatile](source : ptr[T]) -> T : ---
+/**
+ * Write a value with one volatile access, as volatile_store_u8 to volatile_store_u64 do.
+ *
+ * @param target Where it goes, naturally aligned, like a device register; it's written exactly once.
+ * @param value What to write, in the byte order T says: the target's for a plain integer.
+ */
+volatile_store : fn[T : Volatile](target : ptr[mut T], value : T) : ---
 
 /**
  * Read a byte with one volatile access.

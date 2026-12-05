@@ -1015,6 +1015,11 @@ TEST(FrontEnd, ReportsBodyErrors)
 		{ "generic_value_variable", hemera::ErrorCode::E4010 },
 		{ "generic_value_given_type", hemera::ErrorCode::E4010 },
 		{ "generic_value_kind", hemera::ErrorCode::E4014 },
+		// A default binds a compile-time parameter, so the chunk it makes has the default's size
+		{ "generic_value_default_unfit", hemera::ErrorCode::E4015 },
+		// base/intrinsics' generic atomics: only on integers and rawptr, and a store has no acquire
+		{ "atomic_not_atomic", hemera::ErrorCode::E4032 },
+		{ "atomic_store_acquire", hemera::ErrorCode::E4017 },
 		// docs/compilation.md, Code Values
 		{ "quote_unspliceable", hemera::ErrorCode::E4014 },
 		{ "insert_not_code", hemera::ErrorCode::E4015 },
@@ -1119,6 +1124,21 @@ TEST(FrontEnd, AllowsStructsHeldOnTheHeapBeforeTheyreMade)
 	FrontEndFixture fixture;
 
 	std::vector<hemera::ErrorCode> errors = process_package(fixture, scenario("held_on_heap_ok"));
+
+	EXPECT_TRUE(errors.empty()) << codes(errors);
+}
+
+/*
+ * docs/types.md, Compile-Time Parameters: one a call leaves out takes its default, worked out in the function's own
+ * package, as base/intrinsics' generic atomics take sequentially consistent
+ */
+TEST(FrontEnd, BindsCompileTimeDefaults)
+{
+	hemera::disable_reporting_printing();
+	StringCacheGuard string_cache;
+	FrontEndFixture fixture;
+
+	std::vector<hemera::ErrorCode> errors = process_package(fixture, scenario("compile_time_defaults"));
 
 	EXPECT_TRUE(errors.empty()) << codes(errors);
 }
