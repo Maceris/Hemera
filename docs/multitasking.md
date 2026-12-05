@@ -236,6 +236,13 @@ Re-entering with a real `call` means every `ret` goes to an address that a match
 shadow stacks check, and return addresses never need to be rewritten. This works with only the carrier thread's own
 shadow stack, so fibers don't need a shadow stack each.
 
+The cost is that a suspended fiber's return addresses wait in ordinary memory, on its own stack, and are trusted when
+it resumes: code that can overwrite them there decides where the fiber goes. The landing pads bound that, since the
+loop re-enters each frame with an indirect branch, which can only land just after a call (`endbr64`, `bti j`,
+`lpad`), and on AArch64 each return address is also signed (see
+[compilation.md](compilation.md#control-flow-integrity)). A mode with a shadow stack for each fiber would close the gap,
+at the cost of that stack's memory per fiber; it isn't planned until something needs it.
+
 Yielding costs O(1). Resuming costs O(1), plus one pass through the loop for each suspended frame that returns.
 The protocol is described in [calling_convention.md](calling_convention.md#suspending-and-resuming-a-fiber).
 
@@ -380,9 +387,3 @@ Not included are the scheduler's queues, and whatever the program allocates per 
 
 At compile time the compiler may run fibers however it likes (fake threads, running them to completion one at a
 time), and `fiber_yield()` may do nothing. Functions see the same interface either way.
-
-## Open Questions
-
-* **Return addresses of suspended fibers.** While a fiber is suspended, its return addresses are in ordinary memory and
-  are trusted when it resumes. IBT and BTI limit where they can lead, and the runtime could also check them against a
-  table of call sites. A hardened mode with a shadow stack per fiber is possible, at a much higher memory cost.
