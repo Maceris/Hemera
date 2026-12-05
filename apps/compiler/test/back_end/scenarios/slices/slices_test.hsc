@@ -122,6 +122,43 @@ keeps_equal_keys_in_order #test :: fn(t: ptr[mut testing.T], source: ptr[mut tes
     return .Ok
 }
 
+/** How sort_with's test orders Keyed values, chosen at run time: by key or by origin, either way round. */
+Ordering :: struct {
+    /** Whether by origin rather than key. */
+    by_origin : bool,
+    /** Whether the largest go first. */
+    descending : bool,
+}
+
+/** Whether a goes before b in the ordering. */
+ordered_before :: fn(ordering : Ordering, a : Keyed, b : Keyed) -> bool {
+    left : u32 = if ordering.by_origin { a.origin } else { cast[u32](a.key) }
+    right : u32 = if ordering.by_origin { b.origin } else { cast[u32](b.key) }
+    return if ordering.descending { left > right } else { left < right }
+}
+
+sorts_with_a_context #test :: fn(t: ptr[mut testing.T], source: ptr[mut testing.Source]) -> testing.Outcome {
+    items : Keyed[150]
+    for &item, index in items {
+        item^ = Keyed.{key = cast[u8](testing.draw_below(source, 5)), origin = cast[u32](index)}
+    }
+    // Stably by key, largest first: equal keys keep their order
+    descending_keys :: Ordering.{descending = true}
+    slices.sort_stable_with(items, descending_keys, ordered_before)
+    for i in 1..<items.count {
+        testing.require(t, items[i - 1].key >= items[i].key, "sorted by key, largest first")?
+        if items[i - 1].key == items[i].key {
+            testing.require(t, items[i - 1].origin < items[i].origin, "equal keys keep their order")?
+        }
+    }
+    // Back into where they were, by the other field, not stably: origins are all different
+    slices.sort_with(items, Ordering.{by_origin = true}, ordered_before)
+    for item, index in items {
+        testing.require(t, item.origin == cast[u32](index), "back where each started")?
+    }
+    return .Ok
+}
+
 searches_sorted_values #test :: fn(t: ptr[mut testing.T], source: ptr[mut testing.Source]) -> testing.Outcome {
     values : i32[40]
     for &value in values {

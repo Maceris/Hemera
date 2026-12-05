@@ -9,7 +9,8 @@ import compiler from "base:compiler"
  * Kutzner, 2004) as Go's sort.Stable does: O(n log² n) comparisons and swaps, and no memory.
  *
  * Both take what they compare through a context and a function of it, so sort, sort_by and
- * sort_by_key share one algorithm without closures.
+ * sort_by_key share one algorithm without closures. sort_with and sort_stable_with offer that to
+ * callers whose comparison needs more than the two values.
  */
 
 /** At or below this many, the introsort sorts by insertion. */
@@ -84,6 +85,78 @@ sort_stable_by :: fn[T](items : mut T[], less : (fn(a : T, b : T) -> bool)) {
  */
 sort_stable_by_key :: fn[T, K : compiler.Ordered](items : mut T[], key : (fn(item : T) -> K)) {
     sort_stable_with(items, key, key_less[T, K])
+}
+
+/**
+ * Sort values into the order a comparison gives that needs more than the two values, equal ones in no particular
+ * order. A comparison worked out at run time, like by a field named by the user, or one way or the other, goes in the
+ * context, as Hemera has no closures.
+ *
+ * @tparam T The values' type, bound by the arguments.
+ * @tparam C The context's type, bound by the arguments: often a struct of what the comparison needs.
+ * @param items The values, sorted where they are.
+ * @param context What less is given with each two values, the same every time; it's copied, so less can't change it,
+ *     though what it points to may change.
+ * @param less Whether a goes before b given the context, as sort_by takes it: a strict weak order, false for equal
+ *     values. One that isn't still ends, in some order.
+ */
+sort_with :: fn[T, C](items : mut T[], context : C, less : (fn(context : C, a : T, b : T) -> bool)) {
+    // 2 × log2(count), past which the rest is heapsorted
+    depth : usize = 0
+    remaining := items.count
+    loop {
+        remaining >>= 1
+        depth += 2
+    }
+    while remaining > 1
+    introsort(items, context, less, depth)
+}
+
+/**
+ * Sort values into the order a comparison gives that needs more than the two values, equal ones staying in the order
+ * they were. The stable sort_with: insertion sort on blocks, merged in place, doubling the blocks each round.
+ *
+ * @tparam T The values' type, bound by the arguments.
+ * @tparam C The context's type, bound by the arguments.
+ * @param items The values, sorted where they are.
+ * @param context What less is given with each two values, as sort_with takes it.
+ * @param less Whether a goes before b given the context: a strict weak order, false for equal values, or equal ones
+ *     aren't kept in order.
+ */
+sort_stable_with :: fn[T, C](items : mut T[], context : C, less : (fn(context : C, a : T, b : T) -> bool)) {
+    count := items.count
+    start : usize = 0
+    loop {
+        stop := start + STABLE_BLOCK
+        if stop > count {
+            stop = count
+        }
+        if start < stop {
+            insertion_sort(items[start..<stop], context, less)
+        }
+        start = stop
+    }
+    while start < count
+    block : usize = STABLE_BLOCK
+    loop {
+        if block >= count {
+            break
+        }
+        first : usize = 0
+        loop {
+            middle := first + block
+            if middle >= count {
+                break
+            }
+            stop := middle + block
+            if stop > count {
+                stop = count
+            }
+            merge(items, context, less, first, middle, stop)
+            first = stop
+        }
+        block *= 2
+    }
 }
 
 /**
@@ -165,19 +238,6 @@ exchange :: fn[T](items : mut T[], a : usize, b : usize) {
     held := items[a]
     items[a] = items[b]
     items[b] = held
-}
-
-/** Sort, not stably: the introsort. */
-sort_with :: fn[T, C](items : mut T[], context : C, less : (fn(context : C, a : T, b : T) -> bool)) {
-    // 2 × log2(count), past which the rest is heapsorted
-    depth : usize = 0
-    remaining := items.count
-    loop {
-        remaining >>= 1
-        depth += 2
-    }
-    while remaining > 1
-    introsort(items, context, less, depth)
 }
 
 introsort :: fn[T, C](items : mut T[], context : C, less : (fn(context : C, a : T, b : T) -> bool), depth : usize) {
@@ -299,43 +359,6 @@ sift_down :: fn[T, C](items : mut T[], context : C, less : (fn(context : C, a : 
         }
         exchange(items, node, child)
         node = child
-    }
-}
-
-/** Sort stably: insertion sort on blocks, merged in place, doubling the blocks each round. */
-sort_stable_with :: fn[T, C](items : mut T[], context : C, less : (fn(context : C, a : T, b : T) -> bool)) {
-    count := items.count
-    start : usize = 0
-    loop {
-        stop := start + STABLE_BLOCK
-        if stop > count {
-            stop = count
-        }
-        if start < stop {
-            insertion_sort(items[start..<stop], context, less)
-        }
-        start = stop
-    }
-    while start < count
-    block : usize = STABLE_BLOCK
-    loop {
-        if block >= count {
-            break
-        }
-        first : usize = 0
-        loop {
-            middle := first + block
-            if middle >= count {
-                break
-            }
-            stop := middle + block
-            if stop > count {
-                stop = count
-            }
-            merge(items, context, less, first, middle, stop)
-            first = stop
-        }
-        block *= 2
     }
 }
 
