@@ -27,12 +27,14 @@ LINUX_ONLY = {"ctgrind", "ctgrind_leak", "libc"}
 # Tests left out, named in HEMERA_MAC_SKIP, separated by commas
 NOT_YET = set(filter(None, os.environ.get("HEMERA_MAC_SKIP", "").split(",")))
 
-# What reports say differently on a Mac: address 0 is in __PAGEZERO, mapped with no access, which SEGV_ACCERR reports;
-# and AArch64's trap instruction, brk, raises SIGTRAP rather than SIGILL
-NULL_READ = ("fault: access not allowed at address 0x0\n    0x", "  fault_report.main+0x")
+# What reports say differently on a Mac: on Apple silicon, address 0 is in __PAGEZERO, mapped with no access, which
+# SEGV_ACCERR reports, and the trap instruction, brk, raises SIGTRAP rather than SIGILL. x86-64 programs, run by
+# Rosetta, report address 0 as unmapped, as on Linux
 MAC_REPORTS = {
-    "aarch64": {"fault_read": NULL_READ, "fault_trap": ("fault: trap instruction\n    0x", "")},
-    "x86_64": {"fault_read": NULL_READ},
+    "aarch64": {
+        "fault_read": ("fault: access not allowed at address 0x0\n    0x", "  fault_report.main+0x"),
+        "fault_trap": ("fault: trap instruction\n    0x", ""),
+    },
 }
 
 

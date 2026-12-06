@@ -629,7 +629,8 @@ of its own, so its addresses are its caller's:
   suspended gives an empty trace.
 * The walk stops at `fiber_entry` for fibers (whose address is the last one, as the fiber function's caller's), and at the thread's entry function for threads. A program's entry
   function (the startup code's, or the freestanding entry) clears the frame pointer it saved, since whatever called it
-  isn't Hemera code: the walk ends there, without its caller's return address.
+  isn't Hemera code: the walk ends there, without its caller's return address. An entry that returns, as macOS's and
+  one linking C on Linux do, puts that frame pointer back first, since its caller's epilogue restores it.
 * An interrupt function's frame chains to the interrupted code's, so a trace from a fault handler continues through the
   code that faulted.
 * On AArch64 with pointer authentication, return addresses are stripped (`XPACI`) before being recorded.

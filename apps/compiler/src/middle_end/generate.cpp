@@ -15620,7 +15620,8 @@ namespace hemera {
 	/*
 	 * Make the program's entry function the end of the frame pointer chain, by clearing the frame
 	 * pointer it saved: whatever called it (a bootloader, the OS) isn't Hemera code, and its frames
-	 * may not follow the convention. Entry functions don't return, so nothing restores it.
+	 * may not follow the convention. An entry that returns, to dyld or to libc's __libc_start_main, puts
+	 * the saved frame pointer back first, since its caller's epilogue restores it and may use it.
 	 */
 	static void end_stack_at_entry(llvm::Module& module, const Options& options) {
 		llvm::Function* entry = module.getFunction(options.startup_code ? std::string(HOSTED_ENTRY_SYMBOL) : options.entry);
@@ -15630,8 +15631,19 @@ namespace hemera {
 		llvm::IRBuilder<> builder(&*entry->getEntryBlock().getFirstInsertionPt());
 		llvm::Type* pointer = llvm::PointerType::get(module.getContext(), 0);
 		llvm::Value* frame = builder.CreateIntrinsic(llvm::Intrinsic::frameaddress, { pointer }, { builder.getInt32(0) });
-		builder.CreateStore(llvm::ConstantPointerNull::get(llvm::PointerType::get(module.getContext(), 0)),
-			record_field(builder, frame, frame_record_offset(options)));
+		llvm::Value* saved = record_field(builder, frame, frame_record_offset(options));
+		llvm::Value* callers = builder.CreateLoad(pointer, saved);
+		builder.CreateStore(llvm::ConstantPointerNull::get(llvm::PointerType::get(module.getContext(), 0)), saved);
+		std::vector<llvm::ReturnInst*> returns;
+		for (llvm::BasicBlock& block : *entry) {
+			if (auto* returning = llvm::dyn_cast<llvm::ReturnInst>(block.getTerminator())) {
+				returns.push_back(returning);
+			}
+		}
+		for (llvm::ReturnInst* returning : returns) {
+			builder.SetInsertPoint(returning);
+			builder.CreateStore(callers, saved);
+		}
 	}
 
 	/*
