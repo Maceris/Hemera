@@ -158,6 +158,8 @@ TESTS = [
     ("fuzz_magic", ["--fuzz=finds_the_magic", "--fuzz-seed=1", "--fuzz-runs=2000000", "--fuzz-folder=fuzz_magic_inputs"], 1),
     # Links C, against HEMERA_LINUX_SYSROOT
     ("libc", ["--test", "--stack-check=morestack", "SYSROOT"], 0),
+    # C's variadic arguments, to snprintf, in registers and on the stack; links C too
+    ("foreign_variadic", ["--test", "SYSROOT"], 0),
 ]
 
 # How a test is run, in its folder on the Linux machine, where it isn't just the program: its

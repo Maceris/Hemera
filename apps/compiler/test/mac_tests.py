@@ -95,6 +95,8 @@ def main() -> int:
         for name, arguments, exit_code in tests:
             output = Path(temporary) / name
             scenario = SCENARIOS / SCENARIO_OF.get(name, name)
+            # SYSROOT, a Linux test's for linking C, is target's --sysroot here
+            arguments = [argument for argument in arguments if argument != "SYSROOT"]
             built = run([compiler, *target, f"--output={output}", *arguments, str(scenario)])
             if built.returncode != 0 or not output.exists():
                 print(f"FAILED: {name} doesn't build\n{built.stdout}{built.stderr}")

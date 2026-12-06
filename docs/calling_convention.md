@@ -383,7 +383,8 @@ A call to a foreign function goes through a shim that:
 The compiler makes one shim per foreign function (see `#foreign` in [directives.md](directives.md#foreign-library-and-link_name)),
 which Hemera code calls with the platform's convention, so the arguments are already where the function expects them.
 On x86-64 the shim builds a frame like any other, so the frame chain continues through it, saves `rbx` and `r12`, and
-only uses `rax` until the call. On a fiber (the carrier's `current_fiber` isn't null), it moves to the scheduler's
+only uses `r11` until the call, leaving `al` the count of vector registers a call to a variadic function passes on
+System V. On a fiber (the carrier's `current_fiber` isn't null), it moves to the scheduler's
 stack pointer, aligned down to 16 bytes, and sets `stack_limit` to the carrier's `native_stack_limit`; elsewhere it
 stays where it is. Either way it copies the stack arguments: on Windows x64 and x86-64 UEFI, whose C convention is
 Microsoft's, the ones after the first four, above
@@ -395,6 +396,14 @@ Windows' exception dispatch, see the stack they expect.
 On RISC-V the shim builds a frame record as functions do and saves `s1` and `s2`, and copies the stack arguments of
 the LP64D convention: the integers after the first eight, and the floating-point values after the first eight, which
 go in integer registers while any are left and on the stack after.
+
+A function marked `#variadic_after(n)` ([directives.md](directives.md#variadic_after)) is called as C calls a variadic
+function, with its parameters from the `n`th on as the variadic arguments, so Hemera code puts them where the
+platform's convention does: on Apple's AArch64 systems each on the stack, in an 8-byte slot, while registers are left;
+on RISC-V a floating-point one where an integer would go; on System V x86-64 with `al` counting the vector registers
+used; on Windows x64 with a floating-point one in the integer register too. Its shim copies the stack arguments where
+the convention puts them, and is the declaration's own, `hemera.foreign_variadic.<package>.<name>`, since another
+declaration of the same function may pass other variadic arguments.
 
 A thread on a segment moves below `native_sp` instead, where `morestack` took it off its native stack. Only the
 outermost foreign call moves: one made while `foreign_depth` is already above zero (from foreign code, or from

@@ -5,96 +5,71 @@ import runtime from "base:runtime"
 /*
  * macOS's side of std/os, through libSystem, whose functions are the system's interface there: its system calls
  * aren't stable. Paths are copied with a terminator into a buffer on the stack, PATH_BUFFER_SIZE bytes, so a longer
- * path is InvalidPath. On Apple silicon and Intel Macs.
- *
- * openat and fcntl are variadic in C. Hemera has no variadic foreign functions, and on AArch64 Apple passes a variadic
- * argument on the stack, in the first 8-byte slot, so they're declared there with unused integer parameters filling
- * the eight registers, which puts the variadic argument where the callee reads it. On x86-64 a variadic argument is
- * passed as any other.
+ * path is InvalidPath. On Apple silicon and Intel Macs. openat and fcntl are variadic in C, so they're declared with
+ * #variadic_after, which passes their last argument where C's convention puts a variadic one: on Apple silicon, on the
+ * stack.
  */
 #if OS == .Mac && (TARGET_ARCH == .x86_64 || TARGET_ARCH == .arm64) {
     /** libSystem, which every macOS program links: the C library and the system's calls. */
     LIBSYSTEM :: #library("System")
 
+    /**
+     * Open a file relative to a directory, openat(2).
+     *
+     * @param at The directory's descriptor, or AT_FDCWD.
+     * @param path The path, with a 0 after it.
+     * @param flags O_ flags.
+     * @param mode The permissions of a file O_CREAT makes, less the umask: C's variadic argument.
+     * @return The new descriptor, or -1 with errno set.
+     */
+    c_openat #foreign(LIBSYSTEM) #link_name("openat") #variadic_after(3) : fn(
+        at : i32,
+        path : rawptr,
+        flags : i32,
+        mode : u32
+    ) -> i32 : ---
+
+    /**
+     * Change a descriptor, fcntl(2).
+     *
+     * @param descriptor The descriptor.
+     * @param command What's done, like F_SETFD.
+     * @param argument command's argument, like FD_CLOEXEC: C's variadic argument, an int or a pointer as command
+     *     takes, which an int is read from the low half of.
+     * @return What command gives, or -1 with errno set.
+     */
+    c_fcntl #foreign(LIBSYSTEM) #link_name("fcntl") #variadic_after(2) : fn(
+        descriptor : i32,
+        command : i32,
+        argument : u64
+    ) -> i32 : ---
+
+    /**
+     * Open a file relative to a directory, with openat.
+     *
+     * @param at The directory's descriptor, or AT_FDCWD.
+     * @param path The path, with a 0 after it.
+     * @param flags O_ flags.
+     * @param mode The permissions of a file O_CREAT makes, less the umask.
+     * @return The new descriptor, or -1 with errno set.
+     */
+    open_call :: fn(at : u64, path : rawptr, flags : u64, mode : u64) -> i32 {
+        return c_openat(cast[i32](at), path, cast[i32](flags), cast[u32](mode))
+    }
+
+    /**
+     * Change a descriptor, with fcntl.
+     *
+     * @param descriptor The descriptor.
+     * @param command What's done, like F_SETFD.
+     * @param argument command's argument.
+     * @return What command gives, or -1 with errno set.
+     */
+    fcntl_call :: fn(descriptor : i32, command : i32, argument : u64) -> i32 {
+        return c_fcntl(descriptor, command, argument)
+    }
+
     #if TARGET_ARCH == .arm64 {
-        /**
-         * Open a file relative to a directory, openat(2), with mode where Apple's AArch64 convention puts a variadic
-         * argument.
-         *
-         * @param at The directory's descriptor, or AT_FDCWD.
-         * @param path The path, with a 0 after it.
-         * @param flags O_ flags.
-         * @param unused3 Unused: fills a register.
-         * @param unused4 Unused: fills a register.
-         * @param unused5 Unused: fills a register.
-         * @param unused6 Unused: fills a register.
-         * @param unused7 Unused: fills a register.
-         * @param mode The permissions of a file O_CREAT makes, less the umask.
-         * @return The new descriptor, or -1 with errno set.
-         */
-        c_openat #foreign(LIBSYSTEM) #link_name("openat") : fn(
-            at : i32,
-            path : rawptr,
-            flags : i32,
-            unused3 : u64,
-            unused4 : u64,
-            unused5 : u64,
-            unused6 : u64,
-            unused7 : u64,
-            mode : u64
-        ) -> i32 : ---
-
-        /**
-         * Change a descriptor, fcntl(2), with argument where Apple's AArch64 convention puts a variadic argument.
-         *
-         * @param descriptor The descriptor.
-         * @param command What's done, like F_SETFD.
-         * @param unused2 Unused: fills a register.
-         * @param unused3 Unused: fills a register.
-         * @param unused4 Unused: fills a register.
-         * @param unused5 Unused: fills a register.
-         * @param unused6 Unused: fills a register.
-         * @param unused7 Unused: fills a register.
-         * @param argument command's argument, like FD_CLOEXEC.
-         * @return What command gives, or -1 with errno set.
-         */
-        c_fcntl #foreign(LIBSYSTEM) #link_name("fcntl") : fn(
-            descriptor : i32,
-            command : i32,
-            unused2 : u64,
-            unused3 : u64,
-            unused4 : u64,
-            unused5 : u64,
-            unused6 : u64,
-            unused7 : u64,
-            argument : u64
-        ) -> i32 : ---
-
-        /**
-         * Open a file relative to a directory, with openat.
-         *
-         * @param at The directory's descriptor, or AT_FDCWD.
-         * @param path The path, with a 0 after it.
-         * @param flags O_ flags.
-         * @param mode The permissions of a file O_CREAT makes, less the umask.
-         * @return The new descriptor, or -1 with errno set.
-         */
-        open_call :: fn(at : u64, path : rawptr, flags : u64, mode : u64) -> i32 {
-            return c_openat(cast[i32](at), path, cast[i32](flags), 0, 0, 0, 0, 0, mode)
-        }
-
-        /**
-         * Change a descriptor, with fcntl.
-         *
-         * @param descriptor The descriptor.
-         * @param command What's done, like F_SETFD.
-         * @param argument command's argument.
-         * @return What command gives, or -1 with errno set.
-         */
-        fcntl_call :: fn(descriptor : i32, command : i32, argument : u64) -> i32 {
-            return c_fcntl(descriptor, command, 0, 0, 0, 0, 0, 0, argument)
-        }
-
         /**
          * Find what's at a path relative to a directory, fstatat(2).
          *
@@ -134,61 +109,6 @@ import runtime from "base:runtime"
         c_readdir #foreign(LIBSYSTEM) #link_name("readdir") : fn(stream : rawptr) -> rawptr : ---
     }
     #else {
-        /**
-         * Open a file relative to a directory, openat(2).
-         *
-         * @param at The directory's descriptor, or AT_FDCWD.
-         * @param path The path, with a 0 after it.
-         * @param flags O_ flags.
-         * @param mode The permissions of a file O_CREAT makes, less the umask.
-         * @return The new descriptor, or -1 with errno set.
-         */
-        c_openat #foreign(LIBSYSTEM) #link_name("openat") : fn(
-            at : i32,
-            path : rawptr,
-            flags : i32,
-            mode : u32
-        ) -> i32 : ---
-
-        /**
-         * Change a descriptor, fcntl(2).
-         *
-         * @param descriptor The descriptor.
-         * @param command What's done, like F_SETFD.
-         * @param argument command's argument, like FD_CLOEXEC.
-         * @return What command gives, or -1 with errno set.
-         */
-        c_fcntl #foreign(LIBSYSTEM) #link_name("fcntl") : fn(
-            descriptor : i32,
-            command : i32,
-            argument : u64
-        ) -> i32 : ---
-
-        /**
-         * Open a file relative to a directory, with openat.
-         *
-         * @param at The directory's descriptor, or AT_FDCWD.
-         * @param path The path, with a 0 after it.
-         * @param flags O_ flags.
-         * @param mode The permissions of a file O_CREAT makes, less the umask.
-         * @return The new descriptor, or -1 with errno set.
-         */
-        open_call :: fn(at : u64, path : rawptr, flags : u64, mode : u64) -> i32 {
-            return c_openat(cast[i32](at), path, cast[i32](flags), cast[u32](mode))
-        }
-
-        /**
-         * Change a descriptor, with fcntl.
-         *
-         * @param descriptor The descriptor.
-         * @param command What's done, like F_SETFD.
-         * @param argument command's argument.
-         * @return What command gives, or -1 with errno set.
-         */
-        fcntl_call :: fn(descriptor : i32, command : i32, argument : u64) -> i32 {
-            return c_fcntl(descriptor, command, argument)
-        }
-
         // Intel Macs' functions with the 64-bit inode struct stat and struct dirent, which Apple silicon's have alone
         /**
          * Find what's at a path relative to a directory, fstatat(2).

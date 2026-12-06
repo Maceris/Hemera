@@ -248,6 +248,11 @@ namespace hemera {
 		/// </summary>
 		InternedString link_name = nullptr;
 		/// <summary>
+		/// For a #foreign function marked #variadic_after(n) (docs/directives.md): n, how many of its parameters are C's
+		/// fixed ones, those after them being passed as C passes a variadic function's. -1 for every other declaration.
+		/// </summary>
+		int32_t variadic_after = -1;
+		/// <summary>
 		/// From #target_features("aes,pclmul"): CPU features the function's code may use beyond the
 		/// target's, as LLVM takes them ("+aes,+pclmul"), or null.
 		/// </summary>

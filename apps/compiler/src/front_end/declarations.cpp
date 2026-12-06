@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <charconv>
 #include <format>
 #include <memory>
 #include <tuple>
@@ -2264,6 +2265,66 @@ namespace hemera {
 	}
 
 	/*
+	 * #variadic_after(n) on a #foreign function (docs/directives.md, #variadic_after): n, an integer literal, how many
+	 * of its parameters are C's fixed ones, the rest being passed as C passes a variadic function's. Each of those has
+	 * to be a type C's default argument promotions leave as it is, since the function reads it as one.
+	 */
+	static Progress foreign_variadics(Walk& walk, ast::Node* definition, Declaration* declaration, TypeInfoFunction const* function) {
+		ast::Node* marker = nullptr;
+		for (ast::Node* directive : definition->children[0]->children) {
+			if (is_text(directive->value.value, "#variadic_after")) {
+				marker = directive;
+			}
+		}
+		if (marker == nullptr) {
+			return Progress::DONE;
+		}
+		if (declaration->foreign_library == nullptr) {
+			return type_error(walk, ErrorCode::E4014, marker, "#variadic_after is only for #foreign functions");
+		}
+		ast::Node* count = directive_argument(marker);
+		const std::string_view digits = count != nullptr && ast::NodeType::LITERAL == count->node_type
+			&& TokenType::LITERAL_INTEGER == count->value.type ? std::string_view(*count->value.value) : std::string_view();
+		size_t fixed = 0;
+		const auto [end, error] = std::from_chars(digits.data(), digits.data() + digits.size(), fixed);
+		if (digits.empty() || error != std::errc() || end != digits.data() + digits.size() || fixed > function->input.size()) {
+			return type_error(walk, ErrorCode::E4014, marker, std::format(
+				"#variadic_after needs how many of the parameters are C's fixed ones, as a number from 0 to {}, like #variadic_after(1)",
+				function->input.size()));
+		}
+		for (size_t i = fixed; i < function->input.size(); ++i) {
+			const FunctionInput& input = function->input[i];
+			Progress progress = require_complete(walk, definition, input.type);
+			if (progress != Progress::DONE) {
+				return progress;
+			}
+			TypeInfo const* held = input.type != nullptr ? get_base_type(input.type) : nullptr;
+			// An optional pointer is one, null for None
+			if (held != nullptr && TypeInfoVariant::UNION == held->variant) {
+				auto optional = static_cast<TypeInfoUnion const*>(held);
+				held = optional->null_is_none && optional->variants.size() == 2 && optional->variants[optional->value_index()].types.size() == 1
+					? get_base_type(optional->variants[optional->value_index()].types[0]) : nullptr;
+			}
+			const bool promoted = held != nullptr && (TypeInfoVariant::POINTER == held->variant || TypeInfoVariant::FUNCTION == held->variant
+				|| (TypeInfoVariant::STRING == held->variant && static_cast<TypeInfoString const*>(held)->is_raw)
+				|| ((TypeInfoVariant::INTEGER == held->variant || TypeInfoVariant::ENUM == held->variant) && held->size >= 4 && held->size <= 8)
+				|| (TypeInfoVariant::FLOAT == held->variant && held->size == 8));
+			if (!promoted) {
+				const bool narrow = held != nullptr && (TypeInfoVariant::INTEGER == held->variant || TypeInfoVariant::ENUM == held->variant
+					|| TypeInfoVariant::BOOLEAN == held->variant) && held->size < 4;
+				const bool single = held != nullptr && TypeInfoVariant::FLOAT == held->variant && held->size == 4;
+				return type_error(walk, ErrorCode::E4014, definition, std::format(
+					"{} is a C variadic argument, which C promotes to at least an int or a double, so it can't be {}{}",
+					name_text(input.name), to_string(input.type),
+					narrow ? ": make it an i32 or a u32" : single ? ": make it an f64"
+					: ": it has to be an integer or enum of 32 or 64 bits, an f64, or a pointer"));
+			}
+		}
+		declaration->variadic_after = static_cast<int32_t>(fixed);
+		return Progress::DONE;
+	}
+
+	/*
 	 * #target_features("aes,pclmul") on a function with a body (docs/directives.md, Functions): CPU
 	 * features its code may use beyond the target's, so it's only called once the CPU is known to have
 	 * them. Names are LLVM's, comma separated; each is added, as +name.
@@ -2317,6 +2378,7 @@ namespace hemera {
 		}
 		ast::Node* section = nullptr;
 		ast::Node* link_name = nullptr;
+		ast::Node* variadic = nullptr;
 		bool exported = false;
 		bool foreign = false;
 		for (ast::Node* directive : name_node->children) {
@@ -2328,6 +2390,9 @@ namespace hemera {
 			}
 			else if (is_text(directive->value.value, "#foreign")) {
 				foreign = true;
+			}
+			else if (is_text(directive->value.value, "#variadic_after")) {
+				variadic = directive;
 			}
 			else if (is_text(directive->value.value, "#externally_initialized")) {
 				declaration->externally_initialized = true;
@@ -2353,6 +2418,10 @@ namespace hemera {
 				"#externally_initialized is only for constants");
 		}
 		// #link_name("symbol") on an #export: the symbol it's exported as (a #foreign function's is foreign_directives')
+		// #variadic_after(n) on a #foreign function is foreign_variadics'
+		if (variadic != nullptr && !foreign) {
+			return type_error(walk, ErrorCode::E4014, variadic, "#variadic_after is only for #foreign functions");
+		}
 		if (link_name != nullptr && !exported && !foreign) {
 			return type_error(walk, ErrorCode::E4014, link_name, "#link_name is only for #foreign and #export declarations");
 		}
@@ -2473,6 +2542,12 @@ namespace hemera {
 				if (progress != Progress::DONE) {
 					return progress;
 				}
+			}
+			progress = foreign_variadics(walk, definition, declarations[0], static_cast<TypeInfoFunction*>(function));
+			if (progress != Progress::DONE) {
+				return progress;
+			}
+			if (declarations[0]->foreign_library != nullptr) {
 				function = with_convention(walk, static_cast<TypeInfoFunction*>(without_context(walk, static_cast<TypeInfoFunction*>(function))),
 					intern(std::string("c")));
 			}

@@ -2403,7 +2403,8 @@ namespace hemera {
 	 * foreign call in the carrier block, moves to the thread's native stack if it's on a fiber (just
 	 * below where the scheduler's stack pointer stopped, with the native stack's limit), copies the
 	 * stack arguments there, and calls the function. Then it puts everything back. Its frame chains
-	 * like any other, and until the call it only uses rax, besides rbx and r12, which it saves; after,
+	 * like any other, and until the call it only uses r11, besides rbx and r12, which it saves, leaving
+	 * al the count of vector registers a call to a variadic function passes for System V; after,
 	 * nothing a result is in.
 	 */
 	static std::string foreign_shim_assembly(const std::string& shim, const std::string& symbol, const ForeignOffsets& o,
@@ -2422,13 +2423,13 @@ namespace hemera {
 		text += std::format("\tcmpq $0, {}(%r14)\n\tje 2f\n\tmovq {}(%r14), %rsp\n\tjmp 3f\n", o.current_fiber, o.scheduler_sp);
 		text += std::format("2:\n\tcmpq $0, {}(%r14)\n\tje 1f\n\tmovq {}(%r14), %rsp\n", o.stack_segment, o.native_sp);
 		text += "3:\n\tandq $-16, %rsp\n";
-		text += std::format("\tmovq {}(%r14), %rax\n\tmovq %rax, {}(%r14)\n", o.native_stack_limit, o.stack_limit);
+		text += std::format("\tmovq {}(%r14), %r11\n\tmovq %r11, {}(%r14)\n", o.native_stack_limit, o.stack_limit);
 		text += "1:\n";
 		if (area > 0) {
 			text += std::format("\tsubq ${}, %rsp\n", area);
 		}
 		for (const auto& [from, to] : stack_arguments) {
-			text += std::format("\tmovq {}(%rbp), %rax\n\tmovq %rax, {}(%rsp)\n", from, to);
+			text += std::format("\tmovq {}(%rbp), %r11\n\tmovq %r11, {}(%rsp)\n", from, to);
 		}
 		// A function's symbol, or for a shim for function values (an empty symbol), the function left in the carrier block
 		text += symbol.empty() ? std::format("\tcallq *{}(%r14)\n", o.foreign_target) : std::format("\tcallq {}\n", assembly_name(symbol));
@@ -2439,14 +2440,19 @@ namespace hemera {
 
 	/*
 	 * The same for AAPCS64: the integers after the first eight and the floating-point values after the
-	 * first eight, each in an 8-byte slot, found above the shim's 32-byte frame.
+	 * first eight, each in an 8-byte slot, found above the shim's 32-byte frame. On Apple's systems, the
+	 * variadic arguments too, those from variadic_after on (-1 for none), however many registers are left.
 	 */
-	static std::vector<std::pair<int64_t, int64_t>> foreign_stack_arguments_aarch64(TypeInfoFunction const* type) {
+	static std::vector<std::pair<int64_t, int64_t>> foreign_stack_arguments_aarch64(TypeInfoFunction const* type, int32_t variadic_after,
+		bool apple) {
+
 		std::vector<std::pair<int64_t, int64_t>> result;
 		size_t integers = 0;
 		size_t floats = 0;
-		for (const FunctionInput& input : type->input) {
-			const bool in_register = is_float(input.type) ? floats++ < 8 : integers++ < 8;
+		for (size_t i = 0; i < type->input.size(); ++i) {
+			const FunctionInput& input = type->input[i];
+			const bool variadic = apple && variadic_after >= 0 && i >= static_cast<size_t>(variadic_after);
+			const bool in_register = !variadic && (is_float(input.type) ? floats++ < 8 : integers++ < 8);
 			if (!in_register) {
 				const int64_t slot = static_cast<int64_t>(result.size()) * 8;
 				result.emplace_back(32 + slot, slot);
@@ -2490,15 +2496,18 @@ namespace hemera {
 	/*
 	 * The same for RISC-V's LP64D: the integers in a0 to a7, the floating-point values in fa0 to fa7 and, once those
 	 * are used, in what's left of a0 to a7, as C does; the rest each in an 8-byte slot, found at the shim's frame
-	 * pointer, the stack pointer at its entry.
+	 * pointer, the stack pointer at its entry. A variadic argument, from variadic_after on (-1 for none), is passed as an
+	 * integer would be, a floating-point one included.
 	 */
-	static std::vector<std::pair<int64_t, int64_t>> foreign_stack_arguments_riscv64(TypeInfoFunction const* type) {
+	static std::vector<std::pair<int64_t, int64_t>> foreign_stack_arguments_riscv64(TypeInfoFunction const* type, int32_t variadic_after) {
 		std::vector<std::pair<int64_t, int64_t>> result;
 		size_t integers = 0;
 		size_t floats = 0;
-		for (const FunctionInput& input : type->input) {
+		for (size_t i = 0; i < type->input.size(); ++i) {
+			const FunctionInput& input = type->input[i];
+			const bool variadic = variadic_after >= 0 && i >= static_cast<size_t>(variadic_after);
 			bool in_register = false;
-			if (is_float(input.type) && floats < 8) {
+			if (!variadic && is_float(input.type) && floats < 8) {
 				++floats;
 				in_register = true;
 			}
@@ -2581,16 +2590,20 @@ namespace hemera {
 			&& runtime_offset(generator, "CarrierBlock", "foreign_target", offsets.foreign_target);
 	}
 
-	// A shim's assembly, for the target's architecture: for symbol, or for function values when it's empty.
+	/*
+	 * A shim's assembly, for the target's architecture: for symbol, or for function values when it's empty. Its
+	 * parameters from variadic_after on, -1 for none, are a C variadic function's (docs/directives.md, #variadic_after).
+	 */
 	static std::string foreign_shim_for(Generator& generator, const std::string& shim, const std::string& symbol,
-		const ForeignOffsets& offsets, TypeInfoFunction const* type) {
+		const ForeignOffsets& offsets, TypeInfoFunction const* type, int32_t variadic_after = -1) {
 
 		if (ArchType::aarch64 == generator.options->architecture) {
-			return foreign_shim_assembly_aarch64(shim, symbol, offsets, foreign_stack_arguments_aarch64(type),
+			return foreign_shim_assembly_aarch64(shim, symbol, offsets,
+				foreign_stack_arguments_aarch64(type, variadic_after, OSType::MacOSX == generator.options->os),
 				control_flow_integrity(*generator.options));
 		}
 		if (ArchType::riscv64 == generator.options->architecture) {
-			return foreign_shim_assembly_riscv64(shim, symbol, offsets, foreign_stack_arguments_riscv64(type),
+			return foreign_shim_assembly_riscv64(shim, symbol, offsets, foreign_stack_arguments_riscv64(type, variadic_after),
 				control_flow_integrity(*generator.options));
 		}
 		// C's convention on Windows and UEFI is Microsoft's x64 one, with shadow space; elsewhere System V's
@@ -2616,8 +2629,8 @@ namespace hemera {
 			unsupported(generator, where, "base/runtime's carrier block isn't what the compiler expects");
 			return mlir::Value();
 		}
-		const size_t stack = ArchType::aarch64 == generator.options->architecture ? foreign_stack_arguments_aarch64(type).size()
-			: ArchType::riscv64 == generator.options->architecture ? foreign_stack_arguments_riscv64(type).size()
+		const size_t stack = ArchType::aarch64 == generator.options->architecture ? foreign_stack_arguments_aarch64(type, -1, false).size()
+			: ArchType::riscv64 == generator.options->architecture ? foreign_stack_arguments_riscv64(type, -1).size()
 			: foreign_stack_arguments(type, OSType::Win32 == generator.options->os || OSType::UEFI == generator.options->os).size();
 		const std::string shim = std::format("hemera.foreign_indirect.{}", stack);
 		if (!generator.module.lookupSymbol<LLVM::LLVMFuncOp>(shim)) {
@@ -2634,7 +2647,18 @@ namespace hemera {
 	 */
 	static LLVM::LLVMFuncOp foreign_function_for(Generator& generator, Declaration* declaration, TypeInfoFunction const* type) {
 		const std::string symbol = text_of(declaration->link_name);
-		const std::string shim = std::format("hemera.foreign.{}", symbol);
+		/*
+		 * A variadic one's shim is the declaration's own, since another declaration of the same function may pass other
+		 * variadic arguments, and its LLVM type is a varargs function's, so calls pass them as C does
+		 */
+		const int32_t variadic_after = declaration->variadic_after;
+		const std::string shim = variadic_after >= 0 ? std::format("hemera.foreign_variadic.{}", symbol_for(generator, declaration))
+			: std::format("hemera.foreign.{}", symbol);
+		LLVM::LLVMFunctionType llvm_type = function_type(generator, type, false);
+		if (variadic_after >= 0) {
+			llvm::ArrayRef<mlir::Type> parameters = llvm_type.getParams();
+			llvm_type = LLVM::LLVMFunctionType::get(llvm_type.getReturnType(), parameters.take_front(static_cast<size_t>(variadic_after)), true);
+		}
 		/*
 		 * base's C library functions on Linux, like pthread_create, are only called when the program
 		 * links C (intrinsics.uses_c_library); otherwise the shim is never run, and stops if it is. So
@@ -2650,7 +2674,7 @@ namespace hemera {
 				const char* stop = ArchType::aarch64 == architecture ? "brk #1" : ArchType::riscv64 == architecture ? "ebreak" : "ud2";
 				generator.module_assembly.push_back(std::format("\t.text\n\t.p2align 4\n{}:\n\t{}\n", assembly_name(shim), stop));
 			}
-			LLVM::LLVMFuncOp unused = assembly_function(generator, shim, function_type(generator, type, false));
+			LLVM::LLVMFuncOp unused = assembly_function(generator, shim, llvm_type);
 			unused.setCConv(LLVM::cconv::CConv::C);
 			generator.functions[declaration] = unused;
 			return unused;
@@ -2669,10 +2693,10 @@ namespace hemera {
 				unsupported(generator, where, "base/runtime's carrier block isn't what the compiler expects");
 			}
 			else if (fits) {
-				generator.module_assembly.push_back(foreign_shim_for(generator, shim, symbol, offsets, type));
+				generator.module_assembly.push_back(foreign_shim_for(generator, shim, symbol, offsets, type, variadic_after));
 			}
 		}
-		LLVM::LLVMFuncOp function = assembly_function(generator, shim, function_type(generator, type, false));
+		LLVM::LLVMFuncOp function = assembly_function(generator, shim, llvm_type);
 		function.setCConv(LLVM::cconv::CConv::C);
 		generator.functions[declaration] = function;
 		return function;

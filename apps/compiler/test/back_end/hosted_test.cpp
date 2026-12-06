@@ -393,6 +393,15 @@ TEST(Hosted, PassesPointersToForeignFunctions)
 	run_hosted("foreign_pointers", hemera::TargetStackCheck::Off, 0, "", false, false, false, {}, true);
 }
 
+/*
+ * #foreign functions marked #variadic_after, called with C's variadic arguments in registers and on the stack
+ * (docs/directives.md, #variadic_after).
+ */
+TEST(Hosted, PassesVariadicArgumentsToForeignFunctions)
+{
+	run_hosted("foreign_variadic", hemera::TargetStackCheck::Off, 0, "", false, false, false, {}, true);
+}
+
 // The hosted context's allocator, from several threads at once.
 TEST(Hosted, AllocatesFromThreads)
 {

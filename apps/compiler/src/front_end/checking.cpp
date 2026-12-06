@@ -3453,11 +3453,25 @@ namespace hemera {
 		return apply_postfix(checker, node, next, value);
 	}
 
+	/*
+	 * A #foreign function marked #variadic_after itself, rather than what a call to it gives: it can only be called, since
+	 * a function value's type has no place for how C passes its variadic arguments (docs/directives.md, #variadic_after).
+	 */
+	static bool is_variadic_foreign(const Value& value) {
+		return ValueKind::VALUE == value.kind && value.declaration != nullptr && value.declaration->variadic_after >= 0
+			&& value.type == value.declaration->value_type;
+	}
+
 	// What follows a value, flat: .member, (arguments), [index] or [type arguments], and ^.
 	static Progress apply_postfix(Checker& checker, ast::Node* node, size_t start, Value& value) {
 		Progress progress = Progress::DONE;
 		for (size_t i = start; i < node->children.size(); ++i) {
 			ast::Node* child = node->children[i];
+			if (is_variadic_foreign(value) && ast::NodeType::PAREN_GROUP != child->node_type) {
+				value = error_at(checker, ErrorCode::E4014, child, std::format(
+					"{} is a C variadic function, #variadic_after, which can only be called", text_of(value.declaration->name)));
+				return Progress::DONE;
+			}
 			std::vector<ast::Node*> arguments;
 			while (i + 1 < node->children.size() && !is_postfix_marker(node->children[i + 1])) {
 				arguments.push_back(node->children[++i]);
@@ -3592,6 +3606,10 @@ namespace hemera {
 			}
 			// The value so far, at the node after it: a member's name, or the marker
 			record(checker, ast::NodeType::DOT_ACCESS == type && !arguments.empty() ? arguments[0] : child, value);
+		}
+		if (is_variadic_foreign(value)) {
+			value = error_at(checker, ErrorCode::E4014, node, std::format(
+				"{} is a C variadic function, #variadic_after, which can only be called", text_of(value.declaration->name)));
 		}
 		return Progress::DONE;
 	}

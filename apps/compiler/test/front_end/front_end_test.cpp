@@ -913,6 +913,10 @@ TEST(FrontEnd, ReportsBodyErrors)
 		{ "secret_field_in_any", hemera::ErrorCode::E4037 },
 		{ "link_name_alone", hemera::ErrorCode::E4014 },
 		{ "link_name_empty", hemera::ErrorCode::E4014 },
+		{ "variadic_after_not_foreign", hemera::ErrorCode::E4014 },
+		{ "variadic_after_past_parameters", hemera::ErrorCode::E4014 },
+		{ "variadic_after_narrow", hemera::ErrorCode::E4014 },
+		{ "variadic_after_as_value", hemera::ErrorCode::E4014 },
 		{ "stack_return_local", hemera::ErrorCode::E4030 },
 		// A body with errors isn't taken to give back what it's given, so its callers aren't reported too
 		{ "stack_after_undeclared", hemera::ErrorCode::E4008 },

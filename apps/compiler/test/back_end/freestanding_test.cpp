@@ -227,8 +227,8 @@ TEST(Freestanding, CallsUEFIFunctionValuesWithMicrosoftsConvention)
 	const std::string body = assembly.substr(shim, assembly.find("retq", shim) - shim);
 	// 32 bytes of shadow space and the stack argument, and the argument copied above the shadow space
 	EXPECT_NE(body.find("subq $48, %rsp"), std::string::npos) << body;
-	EXPECT_NE(body.find("movq 48(%rbp), %rax"), std::string::npos) << body;
-	EXPECT_NE(body.find("movq %rax, 32(%rsp)"), std::string::npos) << body;
+	EXPECT_NE(body.find("movq 48(%rbp), %r11"), std::string::npos) << body;
+	EXPECT_NE(body.find("movq %r11, 32(%rsp)"), std::string::npos) << body;
 	module.erase();
 }
 

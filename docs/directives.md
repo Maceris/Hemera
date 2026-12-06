@@ -317,8 +317,36 @@ multi_byte_to_wide_char #foreign(KERNEL32) #link_name("MultiByteToWideChar") : f
   [calling_convention.md](calling_convention.md#calls-to-foreign-code). So do calls through a `.c` function value
   without a context, like one a library hands out by name. For now each parameter and the result have
   to fit a register (integers, floating-point values, booleans, enums, and pointers: `cstring`s, function values and
-  optional pointers included, null for None), there are no variadic foreign functions, and only x86-64, AArch64 and
-  RISC-V are supported.
+  optional pointers included, null for None), and only x86-64, AArch64 and RISC-V are supported.
+* A variadic C function is declared with `#variadic_after`, below.
+
+### `#variadic_after`
+
+A C function that takes a variable number of arguments, like `printf`, `openat` or `fcntl`, is declared `#foreign` with
+the arguments a call passes, and marked `#variadic_after(n)`, where `n` is how many of its parameters are C's fixed
+ones. The ones after them are passed as C passes the arguments of `...`, which on some platforms isn't where a fixed
+argument of the same type goes (see [calling_convention.md](calling_convention.md#calls-to-foreign-code)):
+
+```
+LIBC :: #library("c")
+
+open_at #foreign(LIBC) #link_name("openat") #variadic_after(3) : fn(at: i32, path: cstring, flags: i32, mode: u32) -> i32 : ---
+print_two #foreign(LIBC) #link_name("printf") #variadic_after(1) : fn(format: cstring, a: i32, b: f64) -> i32 : ---
+print_text #foreign(LIBC) #link_name("printf") #variadic_after(1) : fn(format: cstring, text: cstring) -> i32 : ---
+```
+
+* `n` is an integer literal, from 0, every parameter variadic, as C23's `f(...)`, to how many parameters there are.
+  When it's all of them, a call passes no variadic arguments, but is still made as a call to a variadic function.
+  It has to be how many fixed parameters C's prototype has: where a platform passes variadic arguments elsewhere, as
+  on Apple's AArch64, a fixed parameter declared variadic goes where the function doesn't look for it.
+* Each call passes the arguments the declaration lists, typed as any call's. To pass other ones, declare the function
+  again, with the same `#link_name`, for each form a program uses.
+* C's default argument promotions widen what's passed as a variadic argument, and the function reads it as the wider
+  type, so each parameter after the `n`th has to be one they leave as it is: an integer or an enum of 32 or 64 bits,
+  an `f64`, or a pointer (`rawptr`, `ptr[T]`, a `cstring`, a `.c` function value, or an optional pointer, null for
+  None). An `f32`, a `bool`, an integer of 8 or 16 bits or a struct is an error (E4014): widen it to the type C reads.
+* It's only for `#foreign` functions, and such a function can only be called: a function value's type has no place for
+  how C passes the variadic arguments, so naming it anywhere but in a call is an error (E4014).
 
 ### `#test`
 
