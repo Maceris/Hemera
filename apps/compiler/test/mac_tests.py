@@ -21,7 +21,7 @@ from pathlib import Path
 import linux_tests
 from linux_tests import ASSERTION_REPORT, REPORTS, RUN_WITH, SCENARIO_OF, SCENARIOS, TESTS, TIME_LIMITS, run
 
-# Tests of Linux alone: under Valgrind, linking Linux's C library, and against OpenSSH and typed libraries' ELF loader
+# Tests of Linux alone: under Valgrind, and linking Linux's C library
 LINUX_ONLY = {"ctgrind", "ctgrind_leak", "libc"}
 
 # Tests left out, named in HEMERA_MAC_SKIP, separated by commas
@@ -34,6 +34,36 @@ MAC_REPORTS = {
     "aarch64": {"fault_read": NULL_READ, "fault_trap": ("fault: trap instruction\n    0x", "")},
     "x86_64": {"fault_read": NULL_READ},
 }
+
+
+def typed_libraries(compiler: str, target: list[str], temporary: Path, ssh: list[str], key: str, host: str, folder: str) -> str:
+    """
+    docs/compilation.md, Typed Libraries: a library and a program calling it, built by a build package, which loads the
+    dylib with dyld beside it and calls through it; then the library built again with add's type changed, which the
+    program refuses, naming add. What went wrong, or "" if nothing did.
+    """
+    scenario = SCENARIOS / "typed_libraries"
+    library = temporary / "maths"
+    program = temporary / "typed_program"
+    built = run([compiler, *target, f"--setting=library={library.as_posix()},program={program.as_posix()}", str(scenario / "build")])
+    if built.returncode != 0 or not library.exists() or not program.exists():
+        return f"doesn't build\n{built.stdout}{built.stderr}"
+    for file in (library, program):
+        if run(["scp", "-q", "-i", key, "-o", "IdentitiesOnly=yes", str(file), f"{host}:{folder}/{file.name}"]).returncode != 0:
+            return f"couldn't copy {file.name}"
+    launch = "perl -e 'alarm shift; exec @ARGV' 120 ./typed_program"
+    ran = run(ssh + [f"chmod +x ~/{folder}/typed_program && cd ~/{folder} && {launch}"])
+    if ran.returncode != 42:
+        return f"exited with {ran.returncode}\n{ran.stdout}{ran.stderr}"
+    changed = run([compiler, *target, f"--setting=library={library.as_posix()}", str(scenario / "build_changed")])
+    if changed.returncode != 0:
+        return f"the changed library doesn't build\n{changed.stdout}{changed.stderr}"
+    if run(["scp", "-q", "-i", key, "-o", "IdentitiesOnly=yes", str(library), f"{host}:{folder}/maths"]).returncode != 0:
+        return "couldn't copy the changed library"
+    refused = run(ssh + [f"cd ~/{folder} && {launch}"])
+    if refused.returncode != 1 or "can't bind add from the library maths: it exports it with another type" not in refused.stderr:
+        return f"took the changed library: exited with {refused.returncode}\n{refused.stdout}{refused.stderr}"
+    return ""
 
 
 def main() -> int:
@@ -93,7 +123,16 @@ def main() -> int:
             else:
                 print(f"FAILED: {name} {', '.join(problems)}\n{ran.stdout}{ran.stderr}")
                 failures += 1
-    print(f"{len(tests) - failures} of {len(tests)} passed")
+        count = len(tests)
+        if not only or "typed_libraries" in only:
+            count += 1
+            problem = typed_libraries(compiler, target, Path(temporary), ssh, key, host, folder)
+            if not problem:
+                print("passed: typed_libraries")
+            else:
+                print(f"FAILED: typed_libraries {problem}")
+                failures += 1
+    print(f"{count - failures} of {count} passed")
     return 0 if failures == 0 else 1
 
 

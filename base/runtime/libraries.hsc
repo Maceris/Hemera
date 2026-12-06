@@ -223,6 +223,77 @@ refuse_library #no_context :: fn(import : LibraryImport, why : string) #never_re
         return linux_load_library(name)
     }
 }
+#else_if OS == .Mac && (TARGET_ARCH == .x86_64 || TARGET_ARCH == .arm64) {
+    /**
+     * Load a dylib with dyld, dlopen(3).
+     *
+     * @param path Its path, a null-terminated string, which may start with @executable_path.
+     * @param mode RTLD_ flags, like RTLD_NOW_LOCAL.
+     * @return The library's handle, or null when it couldn't be loaded.
+     */
+    dlopen #foreign(LIBSYSTEM) : fn(path : rawptr, mode : i32) -> rawptr : ---
+    /**
+     * Find a loaded library's symbol, dlsym(3), by its C name, without Mach-O's underscore.
+     *
+     * @param handle The library's handle, from dlopen.
+     * @param name The symbol's name, a null-terminated string.
+     * @return The symbol's address, or null when the library has no such symbol.
+     */
+    dlsym #foreign(LIBSYSTEM) : fn(handle : rawptr, name : rawptr) -> rawptr : ---
+
+    /** RTLD_NOW | RTLD_LOCAL: everything bound as it's loaded, and its symbols kept to itself. */
+    RTLD_NOW_LOCAL : i32 : 0x2 | 0x4
+
+    /**
+     * Load a library with dyld, beside the program unless its name has a folder in it, and find its record by name.
+     *
+     * The library stays loaded for the rest of the process.
+     *
+     * @param name The library's file: a bare name is looked for in the program's own folder, through dyld's
+     *     @executable_path. The path made has to be under 1024 bytes, or nothing is loaded.
+     * @return Its interface record, the symbol hemera_interface, in the library's memory; or null when the path is
+     *     too long, dyld couldn't load it, or it has no hemera_interface.
+     */
+    os_load_library :: fn(name : string) -> ptr[LibraryInterface]? {
+        // "@executable_path/" before a bare name
+        prefix :: "@executable_path/"
+        bare := true
+        for byte in view_of(cast[ptr[u8]](name.data), name.count) {
+            bare = bare && byte != cast[u8]('/')
+        }
+        path : u8[1024]
+        at : usize = 0
+        if bare {
+            for byte in view_of(cast[ptr[u8]](prefix.data), prefix.count) {
+                if at < path.count {
+                    path[at] = byte
+                }
+                at += 1
+            }
+        }
+        for byte in view_of(cast[ptr[u8]](name.data), name.count) {
+            if at < path.count {
+                path[at] = byte
+            }
+            at += 1
+        }
+        if at >= path.count {
+            return null
+        }
+        path[at] = 0
+        handle :: dlopen(cast[rawptr](&path[0]), RTLD_NOW_LOCAL)
+        if handle == null {
+            return null
+        }
+        symbol :: u8.[0x68, 0x65, 0x6d, 0x65, 0x72, 0x61, 0x5f, 0x69, 0x6e, 0x74, 0x65, 0x72, 0x66, 0x61, 0x63, 0x65, 0]
+        record :: dlsym(handle, cast[rawptr](&symbol[0]))
+        if record == null {
+            return null
+        }
+        // dyld's memory, though the name it was found by is on the stack
+        return cast[ptr[LibraryInterface]](cast[uintptr](record))
+    }
+}
 #else_if OS != .SlopOS {
     /**
      * Load a library and find its interface record: here nothing loads typed libraries yet; SlopOS's loader is

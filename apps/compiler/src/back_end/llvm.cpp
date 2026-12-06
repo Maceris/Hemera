@@ -893,8 +893,8 @@ namespace hemera {
 
 	/*
 	 * ld64.lld's arguments, for Mach-O: a hosted macOS program, which dyld starts at its LC_MAIN, the entry, after
-	 * libSystem has set itself up, linked against libSystem's stubs in the SDK given as the sysroot. Nothing else is
-	 * linked yet, which link reports.
+	 * libSystem has set itself up, or a typed library, each linked against libSystem's stubs in the SDK given as the
+	 * sysroot. Nothing else is linked yet, which link reports.
 	 */
 	static std::vector<std::string> macho_arguments(const Options& options, const std::vector<std::string>& libraries) {
 		std::vector<std::string> args{ "-arch", ArchType::aarch64 == options.architecture ? "arm64" : "x86_64",
@@ -912,6 +912,17 @@ namespace hemera {
 			if (library != "c" && library != "m" && library != "pthread" && library != "System") {
 				args.push_back(std::format("-l{}", library));
 			}
+		}
+		if (options.typed_library) {
+			/*
+			 * A typed library (docs/compilation.md, Typed Libraries): a dylib, which dyld loads where dlopen is told, so its
+			 * install name only says what it's called; nothing is left undefined, and dlsym finds its interface record.
+			 * Without chained fixups, its pointers are in the file as they were linked, which --check-interface reads
+			 */
+			const std::string file = std::filesystem::path(options.output_name).filename().string();
+			args.insert(args.end(), { "-dylib", "-install_name", std::format("@executable_path/{}", file), "-undefined", "error",
+				"-no_fixup_chains", "-o", options.output_name });
+			return args;
 		}
 		// Mach-O's symbols have a leading underscore
 		args.insert(args.end(), { "-e", std::format("_{}", HOSTED_ENTRY_SYMBOL), "-o", options.output_name });
@@ -1000,7 +1011,7 @@ namespace hemera {
 			linker = "lld-link";
 			args = coff_arguments(options, libraries);
 		}
-		else if (ObjectFormatType::MachO == options.object_format && options.startup_code && !options.typed_library
+		else if (ObjectFormatType::MachO == options.object_format && (options.startup_code || options.typed_library)
 			&& (OSType::MacOSX == options.os || OSType::Darwin == options.os)
 			&& (ArchType::aarch64 == options.architecture || ArchType::x86_64 == options.architecture)) {
 			linker = "ld64.lld";
@@ -1008,7 +1019,7 @@ namespace hemera {
 		}
 		else if (ObjectFormatType::MachO == options.object_format) {
 			report_error(ErrorCode::E7000, object_file, 0, 0,
-				"of Mach-O outputs, only hosted macOS programs for AArch64 and x86-64 can be linked yet");
+				"of Mach-O outputs, only hosted macOS programs and typed libraries for AArch64 and x86-64 can be linked yet");
 			return;
 		}
 		else {

@@ -12,6 +12,7 @@
 #include "llvm/BinaryFormat/ELF.h"
 #include "llvm/Object/COFF.h"
 #include "llvm/Object/ELFObjectFile.h"
+#include "llvm/Object/MachO.h"
 #include "llvm/Object/ObjectFile.h"
 #include "llvm/Support/Error.h"
 
@@ -43,7 +44,8 @@ namespace hemera {
 
 		/*
 		 * A library's file, read by the addresses it was linked at: its sections' bytes, and for ELF, where its
-		 * relative relocations put addresses, which its sections hold only as zeros.
+		 * relative relocations put addresses, which its sections hold only as zeros. A dylib's sections hold its
+		 * pointers as they were linked, since it's linked without chained fixups.
 		 */
 		class Image {
 		public:
@@ -115,10 +117,31 @@ namespace hemera {
 				return word(address);
 			}
 
-			// Where hemera_interface is: an ELF library's entry, or a DLL's export of that name.
+			/*
+			 * Where hemera_interface is: an ELF library's entry, a DLL's export of that name, or a dylib's symbol of it,
+			 * with Mach-O's underscore.
+			 */
 			std::optional<uint64_t> interface_address() const {
 				if (auto* elf = llvm::dyn_cast<llvm::object::ELF64LEObjectFile>(&object)) {
 					return elf->getELFFile().getHeader().e_entry;
+				}
+				if (auto* mach_o = llvm::dyn_cast<llvm::object::MachOObjectFile>(&object)) {
+					for (const llvm::object::SymbolRef& symbol : mach_o->symbols()) {
+						llvm::Expected<llvm::StringRef> name = symbol.getName();
+						if (!name) {
+							llvm::consumeError(name.takeError());
+							continue;
+						}
+						if (*name != "_hemera_interface") {
+							continue;
+						}
+						llvm::Expected<uint64_t> address = symbol.getAddress();
+						if (!address) {
+							llvm::consumeError(address.takeError());
+							return std::nullopt;
+						}
+						return *address;
+					}
 				}
 				if (auto* coff = llvm::dyn_cast<llvm::object::COFFObjectFile>(&object)) {
 					for (const llvm::object::ExportDirectoryEntryRef& entry : coff->export_directories()) {

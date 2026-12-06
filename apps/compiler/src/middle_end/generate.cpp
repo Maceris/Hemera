@@ -14472,9 +14472,17 @@ namespace hemera {
 			result.environment = EnvironmentType::UnknownEnvironment;
 			result.vendor = VendorType::UnknownVendor;
 		}
-		else {
-			return refuse(std::format("it's for {}, which can't be built yet", target.os));
+		else if (target.os == "Mac" && ArchType::riscv64 != result.architecture) {
+			result.os = OSType::MacOSX;
+			result.object_format = ObjectFormatType::MachO;
+			result.environment = EnvironmentType::UnknownEnvironment;
+			result.vendor = VendorType::Apple;
 		}
+		else {
+			return refuse(std::format("it's for {} on {}, which can't be built yet", target.os, target.architecture));
+		}
+		// Where a target's system libraries are linked from, as the command line gives it
+		result.sysroot = build.sysroot;
 		result.cpu = target.cpu.empty() ? "generic" : target.cpu;
 		result.cpu_features = target.cpu_features;
 		result.code_model = target.code_model == "Kernel" ? TargetCodeModel::Kernel : target.code_model == "Small" ? TargetCodeModel::Small

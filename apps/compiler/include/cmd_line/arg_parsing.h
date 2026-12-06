@@ -249,7 +249,7 @@ namespace hemera {
 			{Option::ENTRY, "The function the program starts at, defaults to main", HAS_ARGS},
 			{Option::NO_STARTUP_CODE, "Leave out the startup code, for freestanding programs whose entry sets up a carrier and context itself", NO_ARGS},
 			{Option::LINKER_SCRIPT, "Linker script that places sections, for outputs loaded at fixed addresses", HAS_ARGS},
-			{Option::SYSROOT, "Folder with the target's shared libraries, for a Linux program that links C", HAS_ARGS},
+			{Option::SYSROOT, "Folder with the target's shared libraries, for a Linux program that links C or a macOS program", HAS_ARGS},
 			{Option::LIBRARY_PATH, "Folders the linker looks in for #library's libraries, before its own", HAS_ARGS, MULTIPLE_ARGS},
 			{Option::STACK_CHECK, "What a function does without room on the stack: off, the default, or trap, which needs a carrier block", HAS_ARGS},
 			{Option::INSTALL_PATH, "Folder containing the standard libraries", HAS_ARGS},

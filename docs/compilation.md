@@ -713,16 +713,16 @@ looks where `LIB` says when it is, so a library path is the way to add a folder.
 ### macOS Programs
 
 A program for `OS == .Mac` is a hosted program for macOS 14.4 or later, the first with `os_sync_wait_on_address`, which
-threads wait with, on Apple silicon (`--arch=aarch64`) or an Intel
-Mac (`--arch=x86_64`). Its system calls aren't a stable interface there, so `base`'s runtime calls libSystem, the C
-library every program links, through `#foreign` functions. A program built elsewhere is linked against the macOS SDK
-given with `--sysroot=<folder>`: the SDK itself, or any folder holding a copy of its `usr/lib`, whose `.tbd` files list
-what libSystem has. dyld starts the program at its entry, which it calls as C's `main`, and the program exits with
-`main`'s result. `ld64.lld` signs it ad hoc, which Apple silicon requires of every program it runs.
+threads wait with, on Apple silicon (`--arch=aarch64`) or an Intel Mac (`--arch=x86_64`). Its system calls aren't a
+stable interface there, so `base`'s runtime calls libSystem, the C library every program links, through `#foreign`
+functions. A program built elsewhere is linked against the macOS SDK given with `--sysroot=<folder>`: the SDK itself, or
+any folder holding a copy of its `usr/lib`, whose `.tbd` files list what libSystem has; a build package's targets for
+`.Mac` are linked against the one the command line gives. dyld starts the program at its entry, which it calls as C's
+`main`, and the program exits with `main`'s result. `ld64.lld` signs it ad hoc, which Apple silicon requires of every program it runs.
 
 The runtime has memory, output, the command line, clocks, random numbers, threads (through pthreads, each on a stack
 the runtime maps), callbacks from foreign code, and fault reports there, and `std/os` has files, directories, the
-environment, processes, sleeping and the CPU count. So far only hosted programs are linked, not typed libraries.
+environment, processes, sleeping and the CPU count. Typed libraries are dylibs ([Typed Libraries](#typed-libraries)).
 
 ### UEFI Applications
 
@@ -895,10 +895,12 @@ reaches every program that calls it. Anything else of the package the program us
 
 * A library is position-independent, with no entry and no startup code. It refers to nothing outside itself, so its
   only relocations are relative ones. Its interface record is the global `hemera_interface`: on ELF, the library's
-  entry is its address; a DLL exports it by name.
+  entry is its address; a DLL exports it by name, and a dylib has it as a symbol. A dylib is linked without chained
+  fixups, so its pointers are in its file as they were linked.
 * Before `main`, `runtime.bind_libraries` loads each library the import table names, beside the program unless the name
   has a folder in it, checks every import against the library's record, and fills its slot. On Windows, Windows' own
-  loader loads the DLL; on Linux, where Hemera's programs have no C library, `base`'s runtime maps the library itself.
+  loader loads the DLL, and on macOS dyld loads the dylib, through `dlopen`; on Linux, where Hemera's programs have no C
+  library, `base`'s runtime maps the library itself.
   Nothing is bound later, and nothing by its name alone. A library that can't be loaded, or an import that doesn't
   match, stops the program with exit code 1 and says which.
 * Each process has its own copy of a library's globals, and the library's own copy of whatever of `base` it uses.
@@ -1152,7 +1154,7 @@ package directly, the compiler takes the ones freestanding programs need as flag
 | `--relocation-model=static` | `relocation_model`: `static`, or `pic`, the default |
 | `--cpu-features=...` | `cpu_features` |
 | `--linker-script=path` | `linker_script` |
-| `--sysroot=path` | The target's own libraries, for a Linux program that links C (see [Linking C on Linux](#linking-c-on-linux)) |
+| `--sysroot=path` | The target's own libraries, for a Linux program that links C (see [Linking C on Linux](#linking-c-on-linux)) or a macOS program; a build package's targets link from it too |
 
 A kernel loaded by a bootloader, with SIMD left off since the bootloader may not enable it:
 
