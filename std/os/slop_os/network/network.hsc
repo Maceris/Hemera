@@ -97,7 +97,12 @@ address_of :: fn(resolved : ResolvedAddress) -> net_address.Address {
     family :: if resolved.family == 4 {
         net_address.Family.V4
     }
-    else if resolved.family == 6 { net_address.Family.V6 } else { net_address.Family.None }
+    else if resolved.family == 6 {
+        net_address.Family.V6
+    }
+    else {
+        net_address.Family.None
+    }
     return net_address.Address.{family = family, bytes = resolved.bytes}
 }
 

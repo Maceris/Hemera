@@ -915,7 +915,12 @@ tab :: fn(ui : ptr[mut Ui], backwards : bool) {
     next :: if at == order.count {
         (if backwards { order.count - 1 } else { cast[usize](0) })
     }
-    else if backwards { (at + order.count - 1) % order.count } else { (at + 1) % order.count }
+    else if backwards {
+        (at + order.count - 1) % order.count
+    }
+    else {
+        (at + 1) % order.count
+    }
     if next < order.count {
         set_focus(ui, order[next])
     }

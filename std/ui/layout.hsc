@@ -344,7 +344,12 @@ fit_height :: fn(ui : ptr[mut Ui], faces : ptr[Faces], index : u32, lines : ptr[
     made.fit_h = if axis.kind == .Fixed {
         axis.value
     }
-    else if axis.kind == .Percent { cast[f32](0) } else { clamp_axis(want, axis) }
+    else if axis.kind == .Percent {
+        cast[f32](0)
+    }
+    else {
+        clamp_axis(want, axis)
+    }
     // A scroll area fits no more than it's given; its content scrolls
     if made.scrolls && axis.kind != .Fixed {
         made.fit_h = clamp_axis(0, axis)

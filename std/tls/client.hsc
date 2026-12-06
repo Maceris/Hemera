@@ -287,7 +287,12 @@ take_server_hello :: fn(connection : ptr[mut Connection], message : u8[]) {
     else if suite == 0x1302 {
         Suite.Aes256GcmSha384
     }
-    else if suite == 0x1303 { Suite.Chacha20Poly1305Sha256 } else { Suite.None }
+    else if suite == 0x1303 {
+        Suite.Chacha20Poly1305Sha256
+    }
+    else {
+        Suite.None
+    }
     if chosen == .None || (connection.retried && chosen != connection.suite) {
         fail(connection, ALERT_ILLEGAL_PARAMETER)
         return void

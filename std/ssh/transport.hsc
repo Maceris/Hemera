@@ -44,11 +44,21 @@ send_kexinit :: fn(conn : ptr[mut Connection]) {
     else if conn.only_kex == .Hybrid {
         "mlkem768x25519-sha256,kex-strict-s-v00@openssh.com"
     }
-    else if conn.only_kex == .Curve { "curve25519-sha256,kex-strict-s-v00@openssh.com" } else { KEX_SERVER }
+    else if conn.only_kex == .Curve {
+        "curve25519-sha256,kex-strict-s-v00@openssh.com"
+    }
+    else {
+        KEX_SERVER
+    }
     ciphers :: if conn.only_cipher == .Chacha {
         "chacha20-poly1305@openssh.com"
     }
-    else if conn.only_cipher == .Gcm { "aes256-gcm@openssh.com" } else { CIPHERS }
+    else if conn.only_cipher == .Gcm {
+        "aes256-gcm@openssh.com"
+    }
+    else {
+        CIPHERS
+    }
     put_text(into, &writer, kex)
     put_text(into, &writer, HOST_KEY_ALGORITHMS)
     put_text(into, &writer, ciphers)

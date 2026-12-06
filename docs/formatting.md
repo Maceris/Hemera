@@ -140,7 +140,8 @@ What it does:
 * A literal whose items aren't named, written over several lines with more than one item on some line, like a matrix
   row by row, keeps those lines: each is a line of its own, packing as many of its items to a line as fit.
 * `else`, and `#else` and `#else_if`, start a line of their own after the `}`. An `if` whose value is used, with a
-  single expression in each block, stays on one line where it fits, as does a `case` with one statement.
+  single expression in each block, stays on one line where it fits, as does a `case` with one statement. An `else if`
+  chain is on one line as a whole, or broken throughout.
 * One space each side of `::`, `:=`, `=`, `->`, `=>`, binary operators and the `:` of `name : Type`, parameters
   included; none inside brackets or in ranges.
 * 4 or more similar declarations in a row (constants, struct fields, enum members) line up their `:`, `::` and `=`, as
@@ -151,7 +152,9 @@ What it does:
 * A line comment has one space after its `//`, and a run of them on lines of their own becomes one `/* */` block. A
   block comment of several lines opens and closes on lines of its own, with a `*` starting each line in between. A
   comment is indented with its code, and its lines that end up past 120 characters are broken, a block tag's
-  continuation indented 4 spaces past its `@`; code examples, list items, table rows and URLs aren't. A one-line
+  continuation indented 4 spaces past its `@`; code examples, list items, table rows and URLs aren't. What's left of a
+  broken line joins the next line when that goes on with the same paragraph, so no word is left on a line of its own,
+  and that line is broken in turn if it no longer fits. A one-line
   comment on a line of its own that ends up past 120 becomes a block comment, `/**` if it was one, and is broken the
   same way, unless it holds a `/*` or `*/`; one after code on its line stays as it is. Block tags go in the order
   `@tparam`, `@param`, `@return`, `@error`.

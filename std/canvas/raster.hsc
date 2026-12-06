@@ -70,7 +70,12 @@ limited :: fn(value : f32) -> f32 {
     return if value > COORDINATE_LIMIT {
         COORDINATE_LIMIT
     }
-    else if value < -COORDINATE_LIMIT { -COORDINATE_LIMIT } else { value }
+    else if value < -COORDINATE_LIMIT {
+        -COORDINATE_LIMIT
+    }
+    else {
+        value
+    }
 }
 
 /**

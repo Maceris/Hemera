@@ -472,7 +472,12 @@ mutate :: fn(fuzzer : ptr[mut Fuzzer], parent : u8[], other : u8[], into : ptr[m
                     else if value <= 0xffff {
                         cast[usize](2)
                     }
-                    else if value <= 0xffff_ffff { cast[usize](4) } else { cast[usize](8) }
+                    else if value <= 0xffff_ffff {
+                        cast[usize](4)
+                    }
+                    else {
+                        cast[usize](8)
+                    }
                     at :: below(fuzzer, count + 1)
                     big :: below(fuzzer, 2) == 0
                     over :: below(fuzzer, 2) == 0

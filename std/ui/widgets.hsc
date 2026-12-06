@@ -85,7 +85,12 @@ button :: fn(ui : ptr[mut Ui], label : string, key : u64 = 0) -> bool {
     made.box.background = if pressed {
         theme.button_pressed
     }
-    else if ui.hover == id { theme.button_hover } else { theme.button }
+    else if ui.hover == id {
+        theme.button_hover
+    }
+    else {
+        theme.button
+    }
     made.box.border = if ui.focus == id { theme.accent } else { Colour.{} }
     name_node(ui, index, string_bytes(label))
     _ = label_text(ui, string_bytes(label), TextStyle.{wrap = false})

@@ -2961,7 +2961,8 @@ namespace hemera::ast {
 				return if_chain(node, one_line);
 			}
 
-			Doc if_chain(const Node* node, bool one_line) {
+			// The chain is one group, its else ifs in it, so it's on one line, or broken throughout.
+			Doc if_chain(const Node* node, bool one_line, bool outermost = true) {
 				Parts out = parts();
 				out << "if";
 				for (const Node* child : node->children) {
@@ -2971,7 +2972,7 @@ namespace hemera::ast {
 					else if (child->node_type == NodeType::ELSE) {
 						out << (one_line ? d.line() : nl()) << "else";
 						for (const Node* branch : child->children) {
-							out << " " << (NodeType::IF == branch->node_type ? host(branch, if_chain(branch, one_line))
+							out << " " << (NodeType::IF == branch->node_type ? host(branch, if_chain(branch, one_line, false))
 								: one_line ? short_block(branch) : block(branch));
 						}
 					}
@@ -2979,7 +2980,7 @@ namespace hemera::ast {
 						out << " " << expression(child, ANY);
 					}
 				}
-				return one_line ? d.group(out.doc()) : out.doc();
+				return one_line && outermost ? d.group(out.doc()) : out.doc();
 			}
 
 			// A directive in an expression: alone, with an expression (#run x), or with arguments (#align(16)).
@@ -3146,6 +3147,19 @@ namespace hemera::ast {
 		 * part after the first starting as the line did: the same * and indent, or a block tag's indented 4 past its
 		 * @ (C7). Lines C6 keeps whole, and lines with no space to break at, run over.
 		 */
+		/*
+		 * Whether a block comment's line goes on with the paragraph of a line broken with continuation as the prefix
+		 * of its later parts, so what's left of that line joins it (C5): it starts with the same prefix, then words,
+		 * not a block tag or a line C6 keeps whole.
+		 */
+		bool continues_paragraph(std::string_view next, std::string_view continuation) {
+			if (!next.starts_with(continuation) || next.size() == continuation.size()) {
+				return false;
+			}
+			const std::string_view words = next.substr(continuation.size());
+			return words[0] != ' ' && !words.starts_with("@") && !words.starts_with("*/") && !never_broken(words);
+		}
+
 		std::string wrap_comments(const std::string& text, size_t width, std::string_view newline) {
 			if (width == SIZE_MAX) {
 				return text;
@@ -3153,7 +3167,9 @@ namespace hemera::ast {
 			std::string out;
 			out.reserve(text.size());
 			bool in_comment = false;
-			for (std::string_view line : lines_of(text)) {
+			const std::vector<std::string_view> lines = lines_of(text);
+			for (size_t index = 0; index < lines.size(); ++index) {
+				const std::string_view line = lines[index];
 				const std::string_view words_of_line = trimmed(line);
 				if (!in_comment && (words_of_line == "/*" || words_of_line == "/**")) {
 					in_comment = true;
@@ -3171,7 +3187,22 @@ namespace hemera::ast {
 						continuation += words.starts_with("@") ? std::string(5, ' ') : std::string(words_indent + 1, ' ');
 						std::string rest(line);
 						bool first = true;
-						while (layout::width_of(rest) > width) {
+						for (;;) {
+							/*
+							 * What's left of a broken line joins the paragraph's next line, if it has one, and
+							 * that's broken in turn if it doesn't fit, so no word is left on a line of its own
+							 */
+							if (layout::width_of(rest) <= width) {
+								if (first || index + 1 >= lines.size() || !continues_paragraph(lines[index + 1], continuation)) {
+									break;
+								}
+								rest += ' ';
+								rest += lines[index + 1].substr(continuation.size());
+								++index;
+								if (layout::width_of(rest) <= width) {
+									break;
+								}
+							}
 							const std::string_view prefix = first ? line.substr(0, star + 2 + words_indent) : std::string_view(continuation);
 							// The last space at or before the width, past the prefix
 							size_t cut = std::string::npos;

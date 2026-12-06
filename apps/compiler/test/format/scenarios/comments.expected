@@ -56,6 +56,22 @@ nested :: fn(value : int) {
     }
 }
 
+/**
+ * C5: what's left of a broken line joins the paragraph's next line, which is broken in turn if it doesn't fit, so no
+ * word is left on a line of its own: this line is long enough already that joining what's left of the line above runs
+ * it past the width.
+ * A list item isn't joined, nor is a code example, so what's left of a long line before one of them keeps a line of its
+ * own:
+ * - an item
+ *
+ * @param value A tag's text joins the lines that go on with it too, indented 4 past the tag's @, as this one does here,
+ *     and so its continuation runs on.
+ * @return Another tag isn't joined to the one before it.
+ */
+reflowed :: fn(value : int) -> int {
+    return value
+}
+
 empty :: fn() {
     // A block with only a comment keeps it inside
 }

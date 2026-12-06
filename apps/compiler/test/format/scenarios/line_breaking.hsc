@@ -59,6 +59,9 @@ main :: fn() {
     // An if whose value is used stays on one line where it fits, and is a block's lines where it doesn't
     smaller :: if ready { 1 } else { 2 }
     larger :: if ready { connect_to_the_remote_service("a long host name", 443, 30000, 5, context.allocator) } else { false }
+    // An else if chain is on one line, or broken throughout, though its last else if would fit
+    chain :: if smaller == 0 { THE_SLOWEST_SPEED_THERE_IS } else if smaller == 1 { MIDDLING_SPEED } else { FASTEST_SPEED }
+    short_chain :: if smaller == 0 { 1 } else if smaller == 1 { 2 } else { 3 }
     switch smaller {
         // B7: a case that fits stays on one line
         case 1: use(1)

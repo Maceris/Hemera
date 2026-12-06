@@ -245,7 +245,15 @@ format_integer :: fn(sink : FormatSink, spec : FormatSpec, negative : bool, magn
     base : u64 = if kind == cast[u8]('x') || kind == cast[u8]('X') {
         16
     }
-    else if kind == cast[u8]('b') { 2 } else if kind == cast[u8]('o') { 8 } else { 10 }
+    else if kind == cast[u8]('b') {
+        2
+    }
+    else if kind == cast[u8]('o') {
+        8
+    }
+    else {
+        10
+    }
     upper : usize = if kind == cast[u8]('X') { 16 } else { 0 }
     // Collected lowest first, from the end
     digits : u8[64]

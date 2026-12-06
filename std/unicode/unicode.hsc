@@ -161,7 +161,15 @@ encode :: fn(point : u32, into : mut u8[]) -> usize {
     length :: if point < 0x80 {
         cast[usize](1)
     }
-    else if point < 0x800 { cast[usize](2) } else if point < 0x10000 { cast[usize](3) } else { cast[usize](4) }
+    else if point < 0x800 {
+        cast[usize](2)
+    }
+    else if point < 0x10000 {
+        cast[usize](3)
+    }
+    else {
+        cast[usize](4)
+    }
     if into.count < length {
         return 0
     }

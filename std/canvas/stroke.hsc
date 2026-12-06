@@ -293,7 +293,12 @@ add_circle :: fn(into : ptr[mut Path], centre : Point, radius : f32) {
     sides :: if sides_wanted < 8 {
         cast[usize](8)
     }
-    else if sides_wanted > 256 { cast[usize](256) } else { cast[usize](sides_wanted) }
+    else if sides_wanted > 256 {
+        cast[usize](256)
+    }
+    else {
+        cast[usize](sides_wanted)
+    }
     for i in cast[usize](0)..<sides {
         theta :: cast[f32](math.TAU) * cast[f32](i) / cast[f32](sides)
         s, c :: math.sin_cos(theta)

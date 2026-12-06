@@ -102,6 +102,17 @@ main :: fn() {
     else {
         false
     }
+    // An else if chain is on one line, or broken throughout, though its last else if would fit
+    chain :: if smaller == 0 {
+        THE_SLOWEST_SPEED_THERE_IS
+    }
+    else if smaller == 1 {
+        MIDDLING_SPEED
+    }
+    else {
+        FASTEST_SPEED
+    }
+    short_chain :: if smaller == 0 { 1 } else if smaller == 1 { 2 } else { 3 }
     switch smaller {
         // B7: a case that fits stays on one line
         case 1: use(1)

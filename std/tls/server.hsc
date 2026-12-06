@@ -112,7 +112,12 @@ read_offer :: fn(connection : ptr[mut Connection], message : u8[]) -> Offer? {
             else if suite == 0x1302 {
                 Suite.Aes256GcmSha384
             }
-            else if suite == 0x1303 { Suite.Chacha20Poly1305Sha256 } else { Suite.None }
+            else if suite == 0x1303 {
+                Suite.Chacha20Poly1305Sha256
+            }
+            else {
+                Suite.None
+            }
             if connection.only_suite == .None || known == connection.only_suite {
                 offer.suite = known
             }
@@ -249,7 +254,12 @@ take_client_hello :: fn(connection : ptr[mut Connection], message : u8[]) {
     connection.scheme = if connection.identity.kind == .P256 && offer.ecdsa_p256 {
         SCHEME_ECDSA_P256_SHA256
     }
-    else if connection.identity.kind == .ED25519 && offer.ed25519 { SCHEME_ED25519 } else { cast[u16](0) }
+    else if connection.identity.kind == .ED25519 && offer.ed25519 {
+        SCHEME_ED25519
+    }
+    else {
+        cast[u16](0)
+    }
     if connection.scheme == 0 {
         fail(connection, ALERT_HANDSHAKE_FAILURE)
         return void
@@ -268,7 +278,12 @@ take_client_hello :: fn(connection : ptr[mut Connection], message : u8[]) {
         named :: if offer.x25519_group && takes_x25519 {
             GROUP_X25519
         }
-        else if offer.p256_group && takes_p256 { GROUP_P256 } else { cast[u16](0) }
+        else if offer.p256_group && takes_p256 {
+            GROUP_P256
+        }
+        else {
+            cast[u16](0)
+        }
         if connection.retried || named == 0 {
             fail(connection, if connection.retried { ALERT_ILLEGAL_PARAMETER } else { ALERT_HANDSHAKE_FAILURE })
             return void

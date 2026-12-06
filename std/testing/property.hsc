@@ -482,7 +482,12 @@ draw_into :: fn(source : ptr[mut Source], info : ptr[compiler.TypeInfo], at : ra
             limit :: if ascii {
                 cast[u64](128)
             }
-            else if plain.size == 1 { cast[u64](256) } else { cast[u64](0x10_f800) }
+            else if plain.size == 1 {
+                cast[u64](256)
+            }
+            else {
+                cast[u64](0x10_f800)
+            }
             code := draw_below(source, limit)
             if !ascii && plain.size > 1 && code >= 0xd800 {
                 code += 0x800
