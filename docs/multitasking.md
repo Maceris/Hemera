@@ -17,10 +17,10 @@ then start running in a new thread.
 The new thread starts with a copy of the creating thread's context (see [Contexts](#contexts)).
 
 ```
-thread :: runtime.thread_create(work)    // with an optional ThreadStack; doesn't start it yet
-thread.index = 1                         // what current_thread_index() gives on it
+thread :: runtime.thread_create(work) // with an optional ThreadStack; doesn't start it yet
+thread.index = 1 // what current_thread_index() gives on it
 runtime.thread_start(thread)
-runtime.thread_join(thread)              // waits for it, then frees it
+runtime.thread_join(thread) // waits for it, then frees it
 ```
 
 Each thread has its own carrier block, part of its `Thread`. Its entry, a `#calling_convention(.c) #no_context`
@@ -29,9 +29,10 @@ function the system starts the thread at, loads the carrier register with it fir
 copied context. It ends the thread with the system's exit call rather than returning, since it doesn't keep the carrier
 register for whatever called it. Once it reaches its stack's limit, `morestack` takes it onto segments.
 
-Threads start on Windows x64 (`base/runtime/windows.hsc`) and on Linux x86-64, AArch64 and RISC-V (`base/runtime/linux.hsc`), where a
-hosted program's `main` also starts with an allocator in `runtime.HOSTED_CONTEXT`: the process heap on Windows, and
-on Linux the runtime's own `PageHeap` (`base/runtime/process.hsc`), which keeps a free list for each size class from
+Threads start on Windows x64 (`base/runtime/windows.hsc`), on Linux x86-64, AArch64 and RISC-V
+(`base/runtime/linux.hsc`) and on macOS x86-64 and AArch64 (`base/runtime/mac.hsc`), where a hosted program's `main`
+also starts with an allocator in `runtime.HOSTED_CONTEXT`: the process heap on Windows, and on Linux and macOS the
+runtime's own `PageHeap` (`base/runtime/process.hsc`), which keeps a free list for each size class from
 16 bytes to 32 KiB, doubling, carved from chunks of mapped pages (64 KiB, or four blocks of the biggest classes),
 gives bigger blocks pages of their own, and has one lock. The runtime keeps its state for the whole process, like that heap's, in one global the program has for it
 (`intrinsics.process_state`).
@@ -44,6 +45,10 @@ gives bigger blocks pages of their own, and has one lock. The runtime keeps its 
   (`CLONE_CHILD_CLEARTID`), and `wait_on_value` is a private `futex` wait. A program that links C starts threads
   with `pthread_create` instead, on the same mapped stacks, so C works on them (see
   [compilation.md](compilation.md#linking-c-on-linux)).
+* On macOS, every program goes through libSystem: a thread's stack is mapped pages (1 MiB), the thread starts with
+  `pthread_create` on it, `thread_join` is `pthread_join`, and `wait_on_value` is `os_sync_wait_on_address`. The
+  carrier block also goes in a thread-local variable, which libSystem sets up for every thread, where callbacks from
+  foreign code find it.
 * On a system where a thread starts with only the stack pointer and argument it's given, the runtime maps the
   thread's stack itself (256 KiB, or the `Fixed` size asked for), its entry loads the carrier register before anything
   else, and `thread_join` waits for the system to say the thread ended, then unmaps the stack. Where the system has no
@@ -56,8 +61,8 @@ marked `#thread_bound` says so, and the places that hand a value to another thre
 parameter, won't take one (E4036):
 
 ```
-_ = runtime.thread_create(worker, memory.share(&shared))    // a SharedPtr counts atomically: fine
-_ = runtime.thread_create(worker, memory.share(&local))     // error: LocalPtr[int] is #thread_bound
+_ = runtime.thread_create(worker, memory.share(&shared)) // a SharedPtr counts atomically: fine
+_ = runtime.thread_create(worker, memory.share(&local)) // error: LocalPtr[int] is #thread_bound
 ```
 
 * **A type is thread-bound** when it's marked, or when anything it can reach is: its fields, array elements and union
@@ -122,9 +127,9 @@ and wakes it:
 
 ```
 waiter :: runtime.current_waiter()
-runtime.prepare_wait(waiter)    // WAITING
+runtime.prepare_wait(waiter) // WAITING
 // put waiter on the thing's list, under its lock
-runtime.park(waiter)            // returns once woken
+runtime.park(waiter) // returns once woken
 // elsewhere, any thread: take it off the list, then
 runtime.wake(waiter)
 ```
@@ -158,8 +163,8 @@ fibers into one, and `fiber_yield` on it just returns.
 
 ```
 pool :: fiber.create_fiber_pool()
-fiber.spawn(pool, work, data)    // from any thread
-fiber.close_pool(pool)           // nothing more from outside; fibers can still spawn
+fiber.spawn(pool, work, data) // from any thread
+fiber.close_pool(pool) // nothing more from outside; fibers can still spawn
 // On each of the pool's threads: runs fibers until the pool is closed and they've all finished
 fiber.run_carrier(pool)
 ```
@@ -177,7 +182,7 @@ Fibers move between the pool's carriers, never between pools:
 * A fiber that yields goes to the back of the shared queue, so whichever carrier is free next resumes it. It's queued
   only once it has switched away, so no other carrier can resume it while it's still running.
 * A carrier with nothing to run looks a few more times, then sleeps until the pool's work epoch changes
-  (`runtime.wait_on_value`, `WaitOnAddress` on Windows). Adding work changes the epoch and wakes one sleeping
+  (`runtime.wait_on_value`: `WaitOnAddress` on Windows, a `futex` on Linux, `os_sync_wait_on_address` on macOS). Adding work changes the epoch and wakes one sleeping
   carrier; closing the pool, or its last fiber finishing, wakes them all. A carrier reads the epoch before it looks for
   work, so work added in between makes its wait return at once. Without an operating system to sleep on, the wait is
   a spin, which suits a kernel that gives a pool its own CPUs.
@@ -288,9 +293,9 @@ For state from several libraries at once, the context has a chain of typed exten
 `ContextExtension` node with a key (a `type`), a data pointer and the next node:
 
 ```
-node := runtime.extension_node(&connection_state)   // in front of the current chain
+node := runtime.extension_node(&connection_state) // in front of the current chain
 push_context with_connection (extensions = &node) {
-    handle_request()   // runtime.get_extension(ConnectionState) finds connection_state, here and in callees
+    handle_request() // runtime.get_extension(ConnectionState) finds connection_state, here and in callees
 }
 ```
 

@@ -241,7 +241,8 @@ namespace hemera::parser {
 	 * line, or a bracket, or the file, ending there.
 	 */
 	static bool operand_missing_at_end(ParserState* state) {
-		if (state->current == 0 || state->current >= state->tokens.size()
+		// Only after an operator of this statement's: a statement doesn't start with the one before's missing operand
+		if (state->current == 0 || state->current >= state->tokens.size() || state->current <= state->statement_start
 			|| !takes_operand_after(state->tokens[state->current - 1].type)) {
 			return false;
 		}
@@ -2098,7 +2099,13 @@ namespace hemera::parser {
 				statements_then = block_node.children.size();
 			}
 			const size_t start = state->current;
-			if (!statement(state, block_node)) {
+			// Where the enclosing statement started, as a block can be inside one, like an if's
+			const size_t enclosing_start = state->statement_start;
+			state->statement_start = start;
+			const bool parsed = statement(state, block_node);
+			state->statement_start = enclosing_start;
+			// One that made nothing of what's there would be met again and again: skipping goes on past it
+			if (!parsed || state->current == start) {
 				skip_statement(state, start);
 			}
 		}

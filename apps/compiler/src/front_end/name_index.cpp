@@ -246,8 +246,15 @@ namespace hemera {
 					return std::nullopt;
 				}
 				const IndexPlace at = place->at;
-				if (index.declarations.contains(at)) {
-					return at;
+				/*
+				 * A function declared in a function is a local of the outer body too, and add_locals may have met it first,
+				 * as a plain local: the declaration says more, so it replaces that, and the uses, kept apart, stay
+				 */
+				if (auto found = index.declarations.find(at); found != index.declarations.end()) {
+					if ("local" != found->second.kind || DeclarationKind::FUNCTION != declaration->kind) {
+						return at;
+					}
+					index.declarations.erase(found);
 				}
 				IndexDeclaration made;
 				made.name = at;

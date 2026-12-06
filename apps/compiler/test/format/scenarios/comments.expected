@@ -84,6 +84,18 @@ calls :: fn() {
     call(/* inline */ 3)
 }
 
+// A comment in a top-level #if's braces stays in them, with nothing else there, or before what is
+#if OS == .Linux {
+    // only this
+}
+#else_if OS == .Mac {
+    // before a declaration
+    MAC :: true
+}
+#else {
+    // and in #else
+}
+
 // hemera-format: off
 kept   ::   fn( a:int ) -> int   {   return a }
 // hemera-format: on

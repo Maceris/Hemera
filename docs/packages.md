@@ -102,7 +102,7 @@ Here are a few code snippets that demonstrate import prefixes.
 ```
 package library1
 
-foo :: fn(x: int) -> int {
+foo :: fn(x : int) -> int {
     return x + 1
 }
 ```
@@ -110,11 +110,11 @@ foo :: fn(x: int) -> int {
 ```
 package library2
 
-foo :: fn(x: int) -> int {
+foo :: fn(x : int) -> int {
     return x * 2
 }
 
-bar :: fn(x: int) -> int {
+bar :: fn(x : int) -> int {
     /*
      * Does not break when imported by example,
      * always refers to the library2 foo.
@@ -129,22 +129,22 @@ package example
 import library1 from "user:library1"
 import library2 as lib2 from "user:library2"
 
-foo :: fn(x: int) -> int {
+foo :: fn(x : int) -> int {
     return x
 }
 
 collision :: fn() {
-    foo(5)          // Calls the foo from this package
+    foo(5) // Calls the foo from this package
     /*
      * Since foo is ambiguous, we would have to specify the library
      * even if it was not defined in this package
      */
     library1.foo(5) // Calls library1's foo
-    lib2.foo(5)     // Calls library2's foo
+    lib2.foo(5) // Calls library2's foo
 
     // When there are no conflicts, prefixes are optional
-    lib2.bar(5)     // Calls library2's bar
-    bar(5)          // Still calls library2's bar
+    lib2.bar(5) // Calls library2's bar
+    bar(5) // Still calls library2's bar
 }
 ```
 
@@ -159,10 +159,10 @@ package doesn't, the unqualified name is ambiguous, like any name declared by tw
 package example
 
 Result :: struct {
-    code: int,
+    code : int,
 }
 
-mine :: fn() -> Result {}                      // This package's Result
+mine :: fn() -> Result {} // This package's Result
 builtin :: fn() -> base.Result[int, string] {} // The builtin one
 ```
 
@@ -193,11 +193,11 @@ them, so a package declaring `assert`, or importing one that does, keeps the one
 package example
 
 Point :: struct {
-    x, y: int,
+    x, y : int,
 }
 
 main :: fn() {
-    point := new(Point)     // runtime.new, without importing runtime
+    point := new(Point) // runtime.new, without importing runtime
     defer free(point)
     assert(point.x == 0, "new zeroes")
     log_info("made a point at %", point)
@@ -270,6 +270,7 @@ Every `std` package has one, and other packages are encouraged to do the same.
 /*
  * Atomic operations on integers, built on the interlocked intrinsics in base.
  */
+
 package atomic
 
 import tiers from "std:tiers"

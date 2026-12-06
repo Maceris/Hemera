@@ -138,7 +138,9 @@ the file as it is now, without a check, so it's there once a file's package has 
   gives, like `shapes.moved(p).x`. A name typed since the check is found by name: a local declared before it, an
   import, or the package's own declaration.
 * **A name:** the locals declared before it in the same declaration, those typed since the check included, the
-  package's declarations in every file, the file's imports, the builtin types and the keywords.
+  package's declarations in every file, the file's imports, what every file sees without an import (base/builtin's
+  types, functions and constants, like `u32le`, `min` and `OS`, and runtime's everyday names, like `new` and `assert`;
+  see [packages.md](packages.md#runtimes-everyday-names)), and the keywords.
 * **In an import's string:** the folders the path can go on to: `std:`, `vendor:` and `base:` beside the compiler,
   or folders relative to the file.
 

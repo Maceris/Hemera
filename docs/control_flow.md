@@ -8,7 +8,7 @@ If/else statements can be chained, as in `if ... else if ... else if ... else ..
 
 ```
 foo :: fn() {
-    bool b = is_it_tuesday()
+    b := is_it_tuesday()
 
     if b {
         println("b is true")
@@ -28,8 +28,8 @@ gives, whichever comes first, and when every branch is an untyped constant they'
 would be. A `match`'s arms do the same.
 
 ```
-small :: if b { 0 } else { count() }     // count's type, say u64: 0 is a u64
-either :: if b { 0 } else { 1.5 }         // both untyped: f64
+small :: if b { 0 } else { count() } // count's type, say u64: 0 is a u64
+either :: if b { 0 } else { 1.5 } // both untyped: f64
 ```
 
 ## Defer
@@ -75,7 +75,9 @@ foo :: fn() {
         defer i += 1
         defer matched = false
         defer println()
-        defer if !matched { print(i) }
+        defer if !matched {
+            print(i)
+        }
 
         if i % 3 == 0 {
             print("fizz")
@@ -91,12 +93,14 @@ foo :: fn() {
             break
         }
 
-        // "if !matched { print(i) }" runs here
-        // "println()" runs here
-        // "matched = false" runs here
-        // "i += 1" runs here
+        /*
+         * "if !matched { print(i) }" runs here
+         * "println()" runs here
+         * "matched = false" runs here
+         * "i += 1" runs here
+         */
     }
-    while(i <= 10)
+    while (i <= 10)
 }
 ```
 
@@ -126,17 +130,17 @@ for i in 0..=10 {
 }
 
 // The bounds can be variables, expressions
-for i in x..<random_integer() {
+for i in x..<random_integer() {}
 
+some_array : int[3] :  {
+    1, 3, 19
 }
-
-some_array : int[3] : {1, 3, 19}
 
 for value in some_array {
     println(value)
 }
 
-// You can add an optional second parameter for the index number 
+// You can add an optional second parameter for the index number
 for value, index in some_array {
     println(value)
 }
@@ -165,11 +169,11 @@ first value, so an unsigned range down to 0 doesn't wrap.
 
 ```
 for i in 0..=10 #reverse {
-    println(i)          // 10, 9, ..., 0
+    println(i) // 10, 9, ..., 0
 }
 
 for value, index in values #reverse {
-    println(value)      // the last element first, with index values.count - 1
+    println(value) // the last element first, with index values.count - 1
 }
 ```
 
@@ -232,9 +236,9 @@ total :: compute[u64] {
 }
 
 key :: lookup(name) or_else compute[Key] {
-    log_line.write(to, "no key for %", name)
-    return .Error(.NotFound)
-}
+        log_line.write(to, "no key for %", name)
+        return .Error(.NotFound)
+    }
 ```
 
 * `give` leaves the innermost compute block it's in, from inside loops, `if`s and other blocks in it, and what's
@@ -365,7 +369,9 @@ push_context cpu_context from cpu.context^ {
 
 ```
 push_context cpu_context from cpu.context^ {
-    push_context quiet (log_level = .ERROR) {/* ... */}
+    push_context quiet (log_level = .ERROR) {
+        /* ... */
+    }
 }
 ```
 
@@ -373,9 +379,9 @@ push_context cpu_context from cpu.context^ {
 allocations fail, log messages are dropped, the clock has no time, and asking for random bytes or failing an assertion
 traps.
 
-A hosted program's `main` starts with `runtime.HOSTED_CONTEXT` instead, on Windows and Linux:
+A hosted program's `main` starts with `runtime.HOSTED_CONTEXT` instead, on Windows, Linux and macOS:
 
-* The allocator is the system's: the process heap on Windows, and the runtime's own heap on Linux (see
+* The allocator is the system's: the process heap on Windows, and the runtime's own heap on Linux and macOS (see
   [multitasking.md](multitasking.md#threads)).
 * The logger is `runtime.STANDARD_LOGGER`, which writes each message on a line of its own to standard error, after
   its level, like `[info] loaded 3 files`, and `log_level` is `.INFO`, so trace and debug messages are dropped until a
@@ -384,15 +390,16 @@ A hosted program's `main` starts with `runtime.HOSTED_CONTEXT` instead, on Windo
 * The assertion handler is `runtime.printing_assertion_handler`, which writes the failure to standard error, then ends
   the process with `runtime.ASSERTION_EXIT_CODE` (134) (see [directives.md](directives.md)).
 * The clock is the system's (`runtime.SYSTEM_CLOCK`): `time.now()` is the wall-clock time, from
-  `GetSystemTimePreciseAsFileTime` on Windows and `clock_gettime(CLOCK_REALTIME)` on Linux, and `time.monotonic()` a
-  time that only goes forward, from the performance counter or `CLOCK_MONOTONIC`, for measuring with `time.since`.
+  `GetSystemTimePreciseAsFileTime` on Windows and `clock_gettime(CLOCK_REALTIME)` on Linux and macOS, and
+  `time.monotonic()` a time that only goes forward, from the performance counter, `CLOCK_MONOTONIC` on Linux or
+  `CLOCK_UPTIME_RAW` on macOS, for measuring with `time.since`.
 * Random numbers are the system's (`runtime.SYSTEM_RANDOM`), suitable for keys: `BCryptGenRandom` on Windows and
-  `getrandom` on Linux. `std/random` has `fill`, `next_u64`, and `below` and `between`, which give each number in a
-  range the same chance.
+  `getrandom` on Linux and `arc4random_buf` on macOS. `std/random` has `fill`, `next_u64`, and `below` and `between`,
+  which give each number in a range the same chance.
 
 ```
 main :: fn() -> int {
-    runtime.log_info("starting with % files", count)    // [info] starting with 3 files
+    runtime.log_info("starting with % files", count) // [info] starting with 3 files
     push_context verbose (log_level = .DEBUG) {
         runtime.log_debug("shown here")
     }
@@ -406,8 +413,8 @@ and `eprint`, `eprintln` and `eprintf` to standard error, with `printf` formatti
 into a buffer on the stack, so none of them allocate. Each call is one write, so lines from several threads don't mix. Format strings,
 with options like `%{08x}`, are in [format_strings.md](format_strings.md).
 
-`std/os` has the rest of what a hosted program needs from its system, on Windows and Linux, with UTF-8 paths and names
-throughout:
+`std/os` has the rest of what a hosted program needs from its system, on Windows, Linux and macOS, with UTF-8 paths
+and names throughout:
 
 * `os.arguments()`, the command line, worked out once and kept for the whole process (on Windows, split the way the C
   runtime splits it), and `os.get_environment(name)`.
@@ -420,8 +427,9 @@ throughout:
   `open_in`, `read_entire_file_in`, `write_entire_file_in`, `delete_file_in`, `rename_in`, `path_kind_in`,
   `make_directory_in`, `remove_directory_in`, `open_directory_in` and `list_directory_in`, where `""` is the directory
   itself. A path that isn't beneath it, absolute or climbing out with `..`, fails with `.InvalidPath` (`os.is_beneath`
-  says which are, by the path's text, not where a link in it leads), and a Directory keeps naming the same directory when it's renamed or moved. On Linux these are
-  `openat` and the other `*at` calls; on Windows, opens relative to the directory's handle.
+  says which are, by the path's text, not where a link in it leads), and a Directory keeps naming the same directory
+  when it's renamed or moved. On Linux and macOS these are `openat` and the other `*at` calls; on Windows, opens
+  relative to the directory's handle.
 
 What gives something back gives a `Result[T, os.OsError]`, `#unrestricted` when it's memory from the allocator, and
 what doesn't gives an `os.OsError?`:
@@ -453,11 +461,11 @@ Calls inside the `push_context ... from` block get the pushed context as usual.
 The compiler rejects anything that would change the current context, rather than replace it for a scope:
 
 ```
-context.allocator = memory.ArenaAllocator   // Error: the context can't be assigned to
-context.allocator.data = some_data          // Error: neither can any of its fields, at any depth
-context = other_context                     // Error
+context.allocator = memory.ArenaAllocator // Error: the context can't be assigned to
+context.allocator.data = some_data // Error: neither can any of its fields, at any depth
+context = other_context // Error
 x : ptr[mut Allocator] = &context.allocator // Error: no mutable pointers into the context
-modify_allocator(&context.allocator)        // Error, if the parameter is ptr[mut Allocator]
+modify_allocator(&context.allocator) // Error, if the parameter is ptr[mut Allocator]
 ```
 
 Fields that are pointers, like `logger : ptr[Logger]`, follow the usual rules for what they point to:

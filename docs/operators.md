@@ -108,7 +108,8 @@ integers, like after `if d > 0`, after `if d != 0` for an unsigned `d`, or in `f
 left out too when they also prove the divisor is at most what its type holds. For a type narrower than 64 bits, being
 at least 1 isn't enough on its own, since a larger value converted to it could become 0. LLVM's optimizer leaves out
 more checks where it can see the divisor isn't 0. A function with `#no_context` has no handler to call, so there it
-traps. On arrays and vectors, a 0 in any lane ends the program.
+traps. On arrays (see [Arrays as Vectors](types.md#arrays-as-vectors)), a 0 in any element ends the program; integer
+division isn't on `vector` types yet (see [Vectors](types.md#vectors)).
 
 ## Assignment operators
 
@@ -141,8 +142,10 @@ x : int = 2
 y : int = 3
 
 x, y += y, x
-// both values are 5 here.
-// It does NOT do x += y and then y += x, which would give x = 5 and y = 8
+/*
+ * both values are 5 here.
+ * It does NOT do x += y and then y += x, which would give x = 5 and y = 8
+ */
 ```
 
 If there are multiple values being assigned, the number of values on the right must either be equal to the number on the left, or 1. For example,
@@ -161,16 +164,22 @@ y : int = 2
 z : int = 1
 
 x, y = y, x = z, y
-// Assigns y to z(which is 1), and x to y(which is 2)
-// Then swaps x and y, so here x = 1 and y = 2
+/*
+ * Assigns y to z(which is 1), and x to y(which is 2)
+ * Then swaps x and y, so here x = 1 and y = 2
+ */
 
 x, y <<= y, x += 3 * 1 - 1
-// Adds 2 to both x and y, so x = 3 and y = 4
-// Then shifts x(3) left by y(4), and y(4) left by x(3)
-// So here x = 48 and y = 32.
+/*
+ * Adds 2 to both x and y, so x = 3 and y = 4
+ * Then shifts x(3) left by y(4), and y(4) left by x(3)
+ * So here x = 48 and y = 32.
+ */
 
-// I'm begging you to not write code like this
-// The compiler will satisfy your dark desires but I am not happy about it
+/*
+ * I'm begging you to not write code like this
+ * The compiler will satisfy your dark desires but I am not happy about it
+ */
 ```
 
 An assignment's right side is evaluated before its left, so a call on the left runs after every call on the right.
@@ -179,7 +188,7 @@ warned of (W4003):
 
 ```
 // begin starts a message in out, and append adds data after what out holds: here append runs first
-begin(&out)^ = .Named(append(&out, name))   // W4003
+begin(&out)^ = .Named(append(&out, name)) // W4003
 
 // Call the left side's first, and assign through what it gives
 message :: begin(&out)
@@ -245,14 +254,20 @@ The pipe operator takes output from one function and provides it as input for an
 By default it will provide all output, in order, at the start of the next functions arguments.
 
 ```
-get_string :: fn() -> string {/* ... */}
-uppercase  :: fn(a: string) -> string {/* ... */}
-append     :: fn(a: string, b: string) -> string {/* ... */}
+get_string :: fn() -> string {
+    /* ... */
+}
+uppercase :: fn(a : string) -> string {
+    /* ... */
+}
+append :: fn(a : string, b : string) -> string {
+    /* ... */
+}
 
 example :: fn() {
     get_string()
-    |> uppercase() // Provided the output from get_string()
-    |> append("Second argument")
+        |> uppercase() // Provided the output from get_string()
+        |> append("Second argument")
 }
 ```
 
@@ -263,22 +278,24 @@ If any arguments are explicitly provided, they are considered to come after any 
 Additionally, all arguments from the previous function must be used.
 
 ```
-get_1_string  :: fn() -> string {/* ... */}
-get_2_strings :: fn() -> (string, string) {/* ... */}
-append     :: fn(a: string, b: string) -> string {/* ... */}
+get_1_string :: fn() -> string {
+    /* ... */
+}
+get_2_strings :: fn() -> (string, string) {
+    /* ... */
+}
+append :: fn(a : string, b : string) -> string {
+    /* ... */
+}
 
 example :: fn() {
-    get_1_string()
-    |> append() // Error: needs a second argument
+    get_1_string() |> append() // Error: needs a second argument
 
-    get_1_string()
-    |> append("2nd arg") // Fine
+    get_1_string() |> append("2nd arg") // Fine
 
-    get_2_strings()
-    |> append()          // Fine
+    get_2_strings() |> append() // Fine
 
-    get_2_strings()
-    |> append("Last argument?") // Error: too many arguments (attempting to provide 3)
+    get_2_strings() |> append("Last argument?") // Error: too many arguments (attempting to provide 3)
 }
 ```
 
@@ -287,18 +304,19 @@ These placeholders will be filled out using the results of the previous function
 If there are N placeholders, there must be at least N results from the previous function to use or it is an error.
 
 ```
-foo :: fn() -> (int, bool, string) {/* ... */}
-bar :: fn(a: int, b: string, c: bool) {/* ... */}
+foo :: fn() -> (int, bool, string) {
+    /* ... */
+}
+bar :: fn(a : int, b : string, c : bool) {
+    /* ... */
+}
 
 example :: fn() {
-    foo()
-    |> bar(_, "Example", _)      // Provided only the first 2 outputs
+    foo() |> bar(_, "Example", _) // Provided only the first 2 outputs
 
-    foo()
-    |> bar(_, "Example", false)  // Provided only the first output
+    foo() |> bar(_, "Example", false) // Provided only the first output
 
-    foo()
-    |> bar($1, "Example", false) // Equivalent to the previous example
+    foo() |> bar($1, "Example", false) // Equivalent to the previous example
 }
 ```
 
@@ -306,14 +324,20 @@ Should more granular control over the ordering or usage be required, outputs are
 `$1` would be the first return value from the previous function, `$2` the second, and so on.
 
 ```
-foo :: fn() -> (int, bool) {/* ... */}
-bar :: fn(a: int, b: bool) -> (int, bool, string) {/* ... */}
-baz :: fn(a: bool, b: string, c: int) -> string {/* ... */}
+foo :: fn() -> (int, bool) {
+    /* ... */
+}
+bar :: fn(a : int, b : bool) -> (int, bool, string) {
+    /* ... */
+}
+baz :: fn(a : bool, b : string, c : int) -> string {
+    /* ... */
+}
 
 example :: fn() {
-    result: string = foo()
-    |> bar()                  // Passed two arguments
-    |> baz($2, "Example", $1) // Reorders output, ignores third result
+    result : string = foo()
+        |> bar() // Passed two arguments
+        |> baz($2, "Example", $1) // Reorders output, ignores third result
 }
 ```
 
@@ -415,7 +439,7 @@ MyError :: enum {
 }
 
 f1 :: fn() -> Result[bool, MyError] {
-    //... return a bool or error
+    // ... return a bool or error
 }
 
 f2 :: fn() -> Result[string, MyError] {
@@ -442,7 +466,7 @@ a or_else b      does b if a is an error: a call that returns nothing, or one th
 ```
 
 ```
-map_page :: fn(table: ptr[mut PageTable], page: Page) -> Result[void, MapError] {
+map_page :: fn(table : ptr[mut PageTable], page : Page) -> Result[void, MapError] {
     reserve_tables(table)?
     install(table, page)?
     return .Ok
@@ -489,14 +513,11 @@ Line breaks mean nothing, and there are no semicolons. An expression keeps going
 continue it, so these are each one expression, not two statements:
 
 ```
-total = a + b
-    - offset          // total = a + b - offset
+total = a + b - offset // total = a + b - offset
 
-value :: lookup()
-    & mask            // value :: lookup() & mask
+value :: lookup() & mask // value :: lookup() & mask
 
-reset()
-(callback)()          // reset()(callback)(): calls what reset returns, then what that returns
+reset()(callback)() // reset()(callback)(): calls what reset returns, then what that returns
 ```
 
 A statement that only computes a value and throws it away would be pointless, so the combined reading is almost always
@@ -529,7 +550,8 @@ For floating-point, complex, quaternion, or other floating-point embedded types:
 * `+x` is the same as `x`
 * `-x` is the negation of `x`
 
-Division by zero on floating point operates as defined in IEEE-754, a runtime panic may occur.
+Division by zero on floating point operates as defined in IEEE-754: it gives an infinity or a NaN, never ends the
+program.
 
 Implementations may use fused operations that combine multiple floating-point operations into a single one,
 even if that produces a different result from the value obtained from individually executing and 

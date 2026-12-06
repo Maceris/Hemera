@@ -9,7 +9,7 @@ sink the program gives, down to a kernel's console.
 ```
 import testing from "std:testing"
 
-parses_a_duration #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
+parses_a_duration #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     parsed :: testing.require_ok(t, parse_duration("1h30m"), "a duration with two units")?
     testing.expect_eq(t, parsed.seconds, 5400, "an hour and a half, in seconds")
     testing.expect_any_error(t, parse_duration(""), "nothing isn't a duration")
@@ -38,10 +38,10 @@ case. The function takes the case after `t`:
 ```
 DIGESTS :: Digest.[
     Digest.{name = "empty", input = "", hex = "e3b0c442..."},
-    Digest.{name = "abc", input = "abc", hex = "ba7816bf..."},
+    Digest.{name = "abc", input = "abc", hex = "ba7816bf..."}
 ]
 
-hashes_to_the_published_digest #test(DIGESTS) :: fn(t: ptr[mut testing.T], item: Digest) -> testing.Outcome {
+hashes_to_the_published_digest #test(DIGESTS) :: fn(t : ptr[mut testing.T], item : Digest) -> testing.Outcome {
     testing.expect_eq(t, hex_of(sha256(item.input)), item.hex, "the digest is the one published")
     return .Ok
 }
@@ -58,7 +58,7 @@ A property test checks something that should hold for every input, on inputs it 
 `source: ptr[mut testing.Source]` after `t`, and the runner calls it on case after case, 100 by default.
 
 ```
-reverses_back #test :: fn(t: ptr[mut testing.T], source: ptr[mut testing.Source]) -> testing.Outcome {
+reverses_back #test :: fn(t : ptr[mut testing.T], source : ptr[mut testing.Source]) -> testing.Outcome {
     words :: testing.draw[u32[8]](source)
     testing.expect_eq(t, reverse(reverse(words)), words, "reversing twice gives the words back")
     return .Ok
@@ -167,7 +167,7 @@ location is the caller's (`#caller_location`), so a failure points at the line t
 followed by `?`: a failure ends the test there, for when what follows can't go on without it.
 
 ```
-file :: testing.require_ok(t, os.open(path, .READ), "the fixture is there")?   // stops if it isn't
+file :: testing.require_ok(t, os.open(path, .READ), "the fixture is there")? // stops if it isn't
 ```
 
 What was found is reported under the message, the values written as `%` writes them, so any type that formats can be
@@ -181,7 +181,7 @@ the values under test, in the assertion's order, with any options. A message tha
 itself, so the automatic line is left out:
 
 ```
-testing.expect_lt(t, mask, LIMIT, "%1{08x} is below the limit %2{08x}")   // 0000ff35 is below the limit 0000ff31
+testing.expect_lt(t, mask, LIMIT, "%1{08x} is below the limit %2{08x}") // 0000ff35 is below the limit 0000ff31
 ```
 
 For `expect_eq` they're the actual value then the expected, for `expect_within` the value, then the low and high ends,
@@ -193,7 +193,7 @@ This comes from `#format` on a function's string parameter, which names the para
 program's own can use it too:
 
 ```
-check_less :: fn(actual: int, bound: int, message #format(actual, bound) : string) -> bool
+check_less :: fn(actual : int, bound : int, message #format(actual, bound) : string) -> bool
 ```
 
 ### Notes
@@ -224,7 +224,7 @@ location)`, and gives back whether it held. It takes `location := #caller_locati
 points at its caller's line rather than its own, and its `require_` form is `testing.outcome_of(held)`:
 
 ```
-expect_sorted :: fn(t: ptr[mut testing.T], values: int[], message: string, location := #caller_location) -> bool {
+expect_sorted :: fn(t : ptr[mut testing.T], values : int[], message : string, location := #caller_location) -> bool {
     for value, i in values {
         if i > 0 && i < values.count && values[i - 1] > value {
             testing.record(t, message, "out of order", location)
@@ -364,14 +364,16 @@ choices, fails too. The first schedule that fails is reported, in `t`'s notes, a
 run it again:
 
 ```
-racy_increments #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
-    return testing.check_model(t, two_increments, shared)   // found in execution 5; its schedule ... 0,0,1,0,...
+racy_increments #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    return testing.check_model(t, two_increments, shared) // found in execution 5; its schedule ... 0,0,1,0,...
 }
 ```
 
 What each load reads is chosen too, as weak memory lets it: any store from the newest the thread has read, or that
 happens before it, to the newest of all, as the C11 memory model has it, with acquire and release synchronizing through
-vector clocks, and read-modify-writes reading the newest store (`std/testing/model_memory.hsc`). So a relaxed flag can be
+vector clocks, and read-modify-writes reading the newest store (`std/testing/model_memory.hsc`). A compare-exchange
+that fails only reads, so it's ordered by its failure ordering alone (see
+[memory.md](memory.md#atomics-and-volatile-accesses)). So a relaxed flag can be
 seen before the data stored ahead of it, as a weakly ordered CPU shows it, and a released and acquired one can't. Two
 choices keep it close to what CPUs do rather than all C11 allows: a sequentially consistent load reads the newest store,
 and at a spin hint a thread sees every store made so far, its first load after it reading the newest, since stores

@@ -1382,11 +1382,12 @@ namespace hemera {
 
 	/*
 	 * Whether this build has hardware control-flow integrity (docs/compilation.md, Control-Flow Integrity): its option,
-	 * on an ELF target for x86-64 or AArch64, where the landing pads, signed returns and their notes are.
+	 * on an ELF target for x86-64, AArch64 or RISC-V, where the landing pads, signed returns and their notes are; not
+	 * Windows, UEFI or macOS.
 	 */
 	static bool control_flow_integrity(const Options& options) {
 		return options.control_flow_integrity && OSType::Win32 != options.os && OSType::UEFI != options.os
-			&& (ArchType::x86_64 == options.architecture || ArchType::aarch64 == options.architecture
+			&& OSType::MacOSX != options.os && (ArchType::x86_64 == options.architecture || ArchType::aarch64 == options.architecture
 				|| ArchType::riscv64 == options.architecture);
 	}
 

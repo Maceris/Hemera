@@ -1958,6 +1958,13 @@ TEST(FrontEnd, IndexesWhatNamesReferTo)
 	EXPECT_EQ("a : T, b : T", parameters_at("main.hsc:7:1"));
 	EXPECT_EQ("by : int", parameters_at("extras.hsc:12:1"));
 	EXPECT_EQ("", parameters_at("main.hsc:11:1"));
+	// Functions declared in a function, generic or not, are functions with their parameters, whatever was indexed first
+	EXPECT_EQ("function", local_at("extras.hsc:28:5"));
+	EXPECT_EQ("x : T, y : T", parameters_at("extras.hsc:28:5"));
+	EXPECT_EQ("function", local_at("extras.hsc:34:5"));
+	EXPECT_EQ("x : int", parameters_at("extras.hsc:34:5"));
+	EXPECT_TRUE(uses.contains("extras.hsc:37:20 -> extras.hsc:28:5"));
+	EXPECT_TRUE(uses.contains("extras.hsc:37:12 -> extras.hsc:34:5"));
 
 	// Each import, by the name it's used by: the folder of the package it names
 	std::map<std::string, std::string> imports;

@@ -125,7 +125,7 @@ parameter, as in `size_of(type_of(x))` or `launch(type_of(program.main), ...)`, 
 part of the program for it.
 
 ```
-describe :: fn(value: any) -> string {
+describe :: fn(value : any) -> string {
     if value.type == string {
         return "text"
     }
@@ -162,7 +162,7 @@ run time, so a hash worked out when compiling matches one worked out while runni
 ```
 POINT_SCHEMA :: #run schema.hash(type_info_of(Point))
 
-matches :: fn(value: any) -> bool {
+matches :: fn(value : any) -> bool {
     return schema.hash(type_info_of(value.type)) == POINT_SCHEMA
 }
 ```
@@ -206,8 +206,8 @@ There are a few types of arrays.
 Static arrays have a fixed size. They are accessed using `[]` subscript syntax.
 
 ```
-a : int[5]    // Array of 5 ints
-b : f64[2]    // Array of 2 f64s
+a : int[5] // Array of 5 ints
+b : f64[2] // Array of 2 f64s
 c : i8[10][5] // 2D array of i8s
 ```
 
@@ -220,9 +220,9 @@ An array literal is the element type, followed by `.[]` holding the elements. It
 elements, so it can be used anywhere a static array can, including as an array view.
 
 ```
-d :: int.[1, 2, 3]          // int[3]
+d :: int.[1, 2, 3] // int[3]
 e : f64[2] : f64.[0.5, 1.5]
-f : int[] : int.[4, 5, 6]   // A view over an array on the stack
+f : int[] : int.[4, 5, 6] // A view over an array on the stack
 ```
 
 ### Arrays as Vectors
@@ -235,18 +235,19 @@ vector registers.
 ```
 position : f32[3] = f32.[1, 2, 3]
 velocity := f32.[0.5, 0, -1]
-next := position + velocity * 0.016    // element by element; a number goes with every element
+next := position + velocity * 0.016 // element by element; a number goes with every element
 colour : f32[4] = f32.[1, 0.5, 0, 1]
-rgb := colour.rgb                       // an f32[3]
+rgb := colour.rgb // an f32[3]
 flipped := position.zyx
-position.y = 10                         // one element, as position[1]
-colour.rg = 0.25, 0.75                  // several, as a multiple assignment
+position.y = 10 // one element, as position[1]
+colour.rg = 0.25, 0.75 // several, as a multiple assignment
 ```
 
 * **Operators:** `+ - * /` work element by element on two arrays of the same type, or an array and a number of its
   element type, on either side, which goes with every element; `%` and `%%` too, on integers. Unary `-` negates each
   element. `+=` and the rest do the same in place. The elements are numbers of the target's byte order: integers,
-  floats, complex numbers or quaternions. Integer division by an element of 0 panics, as a single division does.
+  floats, complex numbers or quaternions. Integer division by an element of 0 ends the program, as a single division does (see
+  [Arithmetic operators](operators.md#arithmetic-operators)).
 * **Comparison** stays whole: `==` and `!=` compare every element (see [Equality](#equality)), and `<` and the others
   don't apply; lane-by-lane comparisons are what `vector` is for.
 * **Distinct aliases keep their own arithmetic:** with `Point3 :: distinct alias f32[3]`, `Point3 + Point3` is a
@@ -269,7 +270,7 @@ Dynamic arrays are resizable, allocating more memory as needed. It behaves
 similarly to the C++ `std::vector`, but using the current context's allocator.
 
 ```
-a : int[..]    // Dynamic array of ints
+a : int[..] // Dynamic array of ints
 b : string[..] // Dynamic array of strings
 ```
 
@@ -288,7 +289,7 @@ names : string[..]
 defer runtime.array_free(&names)
 runtime.array_add(&names, "first")
 runtime.array_add(&names, "second")
-last :: runtime.pop(&names)           // "second"
+last :: runtime.pop(&names) // "second"
 ```
 
 | Function | What it does |
@@ -323,14 +324,14 @@ A view only reads its elements. One that can change them is written `mut T[]`, a
 changes the array:
 
 ```
-clear :: fn(values: mut int[]) {
+clear :: fn(values : mut int[]) {
     for &value in values {
         value^ = 0
     }
 }
 
 numbers : int[4]
-clear(numbers)          // numbers can be changed here, so it can be a mut int[]
+clear(numbers) // numbers can be changed here, so it can be a mut int[]
 ```
 
 A `mut T[]` can be given where a `T[]` is wanted, never the other way. An array becomes a `mut T[]` only where it
@@ -359,18 +360,18 @@ The range operators can be used to grab a view from indexes in an array.
 
 ```
 a : int[10]
-b : int[] : a        // Works fine, view over the whole array
+b : int[] : a // Works fine, view over the whole array
 c : int[] : a[2..<5] // View over the indices 2, 3, and 4 (as it excludes 5)
 d : int[] : a[2..=4] // View over the indices 2, 3, and 4 (as it includes 4)
 
-e : int[] : a[5..]   // View over the index 5, and everything after
-e2: int[] : a[5..<a.count] // Equivalent to e
+e : int[] : a[5..] // View over the index 5, and everything after
+e2 : int[] : a[5..<a.count] // Equivalent to e
 
-f : int[] : a[..<5]  // View over everything up to index 5, exclusive
-f2 : int[] : a[0..<5]  // Equivalent to f
+f : int[] : a[..<5] // View over everything up to index 5, exclusive
+f2 : int[] : a[0..<5] // Equivalent to f
 
-g : int[] : a[..=5]  // View over everything up to index 5, inclusive
-g2 : int[] : a[0..=5]  // Equivalent to g
+g : int[] : a[..=5] // View over everything up to index 5, inclusive
+g2 : int[] : a[0..=5] // Equivalent to g
 ```
 
 ### Bounds Checking
@@ -416,13 +417,15 @@ When providing bounds for slices, they must not extend outside the bounds of the
 the start must be at least 0 and at most the end, and the end at most the count.
 
 ```
-foo :: fn(resizable: i8[..], fixed: i8[10]) {
+foo :: fn(resizable : i8[..], fixed : i8[10]) {
     result : i8[]
     a :: 2
     b :: 5
 
-    // invalid
-    // result = resizable[2..<5] // Don't know the size
+    /*
+     * invalid
+     * result = resizable[2..<5] // Don't know the size
+     */
 
     // fine
     result = resizable[0..<resizable.count] // But same as result = resizable
@@ -521,13 +524,13 @@ Name :: struct {
 }
 
 text :: fn(name : ptr[Name]) -> u8[] {
-    return name.bytes[0..<name.count]   // in bounds: count is at most 32
+    return name.bytes[0..<name.count] // in bounds: count is at most 32
 }
 
 add :: fn(name : ptr[mut Name], byte : u8) {
     if name.count < name.bytes.count {
         name.bytes[name.count] = byte
-        name.count += 1                 // proven at most 32
+        name.count += 1 // proven at most 32
     }
 }
 ```
@@ -577,22 +580,21 @@ to its size, up to 64 bytes.
 ```
 Words :: vector[u32, 4]
 
-a := Words.{1, 2, 3, 4}         // every lane, in order
+a := Words.{1, 2, 3, 4} // every lane, in order
 zero := Words.{}
 b := a + Words.{10, 20, 30, 40} // .{11, 22, 33, 44}
-c := a * 2 - 1                  // a literal goes in every lane
+c := a * 2 - 1 // a literal goes in every lane
 scale : u32 = 3
-s := a * scale                  // and so does a value of the lanes' type
-d := a << 4                     // shifted by one amount, or by a vector of them
+s := a * scale // and so does a value of the lanes' type
+d := a << 4 // shifted by one amount, or by a vector of them
 e := b >> Words.{0, 1, 2, 3}
-first := a[0]                   // a lane
+first := a[0] // a lane
 a[2] = 100
 ```
 
 * The arithmetic, bitwise and shift operators work lane by lane on two vectors of the same type, or one and a literal
   or a value of its lanes' type, which goes in every lane; a value of another type doesn't, even one that would
-  convert. Integer division and remainder aren't on vectors yet, since a lane of 0 has nothing like
-  the panic dividing by 0 gives; floats divide.
+  convert. Integer division and remainder aren't on vectors yet; floats divide.
 * Comparisons compare lane by lane, giving a vector of bools: `a < b` is a `vector[bool, 4]`. `&`, `|`, `~` and the
   unary `~` work on those, and `intrinsics.any_true` and `all_true` ask about them; `&&` and `||` don't.
 * A lane is chosen by a constant, `a[2]`, so it's never out of range, and never decided at run time.
@@ -639,14 +641,14 @@ as its elements, with their alignment.
 Transform :: matrix[f32, 4, 4]
 m := Transform.{
     1, 0, 0, tx,
-    0, 1, 0, ty,                     // row by row
+    0, 1, 0, ty, // row by row
     0, 0, 1, tz,
-    0, 0, 0, 1,
+    0, 0, 0, 1
 }
-moved := m * f32.[x, y, z, 1]        // a matrix times a column: an f32[4]
-both := projection * view * m        // the matrix product
-m[0, 3] = 5                          // row, column
-zero := Transform.{}                 // every element 0
+moved := m * f32.[x, y, z, 1] // a matrix times a column: an f32[4]
+both := projection * view * m // the matrix product
+m[0, 3] = 5 // row, column
+zero := Transform.{} // every element 0
 ```
 
 * **Elements** are `m[row, column]`, each index proven in bounds as an array's is ([Bounds Checking](#bounds-checking)).
@@ -699,14 +701,14 @@ LogLevel :: enum {
     TRACE = 0,
     DEBUG = 10,
     INFO = 20,
-    VERBOSE_INFO,   // 21
+    VERBOSE_INFO, // 21
 }
 ```
 
 `cast` gets the backing integer of an enum value, converted to the integer type asked for like any integer cast:
 
 ```
-level : u8 = cast[u8](LogLevel.DEBUG)   // 10
+level : u8 = cast[u8](LogLevel.DEBUG) // 10
 ```
 
 The backing type is part of the enum's type info (`TypeInfoEnum.backing_type`), along with each member's name and value.
@@ -728,7 +730,7 @@ Maybe :: union[T] {
     Just(T),
 }
 
-swap :: fn[A, B](pair: Pair[A, B]) -> Pair[B, A] {
+swap :: fn[A, B](pair : Pair[A, B]) -> Pair[B, A] {
     return Pair[B, A].{pair.second, pair.first}
 }
 ```
@@ -751,7 +753,8 @@ Each call binds every generic parameter of the function, in one of three ways:
   `age_of`'s result.
 * A generic that can't be bound any of these ways is an error.
 * Giving a generic explicitly when it's already bound another way, like `size_of[Foo](Foo)`, is allowed but gives a
-  warning, since it says the same thing twice.
+  warning (W4000), since it says the same thing twice. An untyped constant doesn't count as binding it, so
+  `write[u8](base, LOCK, 0)` gives no warning: the `0` would fit any integer.
 
 ### Compile-Time Parameters
 
@@ -759,7 +762,7 @@ A parameter with the same name as a generic parameter is a compile-time paramete
 `size_of(Foo)` takes a type, and it works the same for values:
 
 ```
-buffer :: fn[count](count: usize) -> u8[count] {
+buffer :: fn[count](count : usize) -> u8[count] {
     result : u8[count]
     return result
 }
@@ -791,7 +794,7 @@ A generic list can also take values, written `name: type`, for values that aren'
 like a container's capacity:
 
 ```
-Ring :: struct[T, capacity: usize] {
+Ring :: struct[T, capacity : usize] {
     items : T[capacity],
     head : usize,
     tail : usize,
@@ -799,7 +802,9 @@ Ring :: struct[T, capacity: usize] {
 
 ring : Ring[u8, 4096]
 
-push :: fn[T, capacity: usize](ring: ptr[mut Ring[T, capacity]], item: T) {/* ... */}
+push :: fn[T, capacity : usize](ring : ptr[mut Ring[T, capacity]], item : T) {
+    /* ... */
+}
 ```
 
 They follow the same rules as compile-time parameters, and are bound explicitly, or inferred from a parameter's type,
@@ -812,11 +817,11 @@ like a type argument, as in `filled[4](byte)`. Two instances with equal values a
 An array's size in a type, and a value in a generic list, can be a constant expression:
 
 ```
-Bits :: struct[size: usize] {
+Bits :: struct[size : usize] {
     words : u64[(size + 63) / 64],
 }
 
-flags : Bits[130]        // three words
+flags : Bits[130] // three words
 ring : Ring[u8, PAGE_SIZE / 2]
 ```
 
@@ -857,7 +862,7 @@ why it doesn't, and checking goes on, so one error gives everything that's missi
 
 ```
 // Something with a count: a struct with a count field, or a view or array
-HasCount #constraint :: fn(T: type) {
+HasCount #constraint :: fn(T : type) {
     compiler.require_field(T, "count", usize)
     compiler.note("give % a count: usize", T)
 }
@@ -907,7 +912,7 @@ each alternative is itself a constraint, and when none holds, the reasons are ea
 
 ```
 // A number formatting can write: an integer, a float, or a character
-Formattable #constraint :: fn(T: type) {
+Formattable #constraint :: fn(T : type) {
     compiler.require_any(compiler.Integer(T), compiler.Float(T), Character(T))
 }
 ```
@@ -919,7 +924,7 @@ decides for its own arguments:
 ```
 #assert compiler.satisfies(compiler.Equatable(Key) && compiler.Ordered(Key))
 
-describe :: fn[T](value: T) -> string {
+describe :: fn[T](value : T) -> string {
     #if compiler.satisfies(compiler.Integer(T)) {
         return "an integer"
     }
@@ -1087,11 +1092,11 @@ aligned field, and its size is rounded up to that, so that arrays of it keep eve
 
 ```
 Mixed :: struct {
-    a : u8,  // offset 0
+    a : u8, // offset 0
     b : u32, // offset 4
     c : u16, // offset 8
     d : u64, // offset 16
-}            // size 24, alignment 8
+} // size 24, alignment 8
 ```
 
 Unions (including optional values and results) start with a tag saying which variant a value is: the smallest
@@ -1100,10 +1105,10 @@ struct's fields, all variants overlapping, and the union is as big as its bigges
 
 ```
 Shape :: union {
-    Circle(f32),          // tag at 0, the f32 at 4
-    Rectangle(u8, u64),   // tag at 0, the u8 at 1, the u64 at 8
-    Empty,                // just the tag
-}                         // size 16, alignment 8; int? is 16 too
+    Circle(f32), // tag at 0, the f32 at 4
+    Rectangle(u8, u64), // tag at 0, the u8 at 1, the u64 at 8
+    Empty, // just the tag
+} // size 16, alignment 8; int? is 16 too
 ```
 
 Enums are the size of their backing type, `uint` unless `#backed_by` gives another.
@@ -1123,7 +1128,7 @@ real part.
 ```
 z : c64 = 1 + 2i
 q : q128 = 1 + 2i + 3j + 4k
-w := 0.5 - 1i           // a c128
+w := 0.5 - 1i // a c128
 ```
 
 There are builtins for the parts and the magnitude floats of the parts' type:
@@ -1163,8 +1168,8 @@ Header :: struct #packed {
     length : u32be,
 }
 
-next_length :: fn(header: ptr[mut Header]) {
-    length : u32 = header.length            // read as a u32, swapped
+next_length :: fn(header : ptr[mut Header]) {
+    length : u32 = header.length // read as a u32, swapped
     header.length = cast[u32be](length + 1) // stored with a cast, so the swap shows
 }
 ```
@@ -1254,7 +1259,7 @@ in C and in other foreign layouts. `rawptr?` keeps its tag, since a `rawptr` can
 
 ```
 Node :: struct {
-    next : ptr[Node]?,    // 8 bytes, null at the end of the list
+    next : ptr[Node]?, // 8 bytes, null at the end of the list
     value : int,
 }
 ```
@@ -1274,9 +1279,9 @@ There is no pointer arithmetic on regular pointers or relative pointers, though 
 integers) do allow it.
 
 A `ptr[T]` is never null, so nothing in a program is ever at address 0 through one. On targets where address 0 is
-memory, like an embedded vector table, code reaches it through a `rawptr` and the volatile intrinsics, and the target
-sets `TargetOptions.address_zero_is_memory`, so those accesses aren't assumed never to happen
-(`--address-zero-is-memory` on the command line).
+memory, like an embedded vector table, code reaches it through a `rawptr` and the volatile intrinsics (see
+[memory.md](memory.md#atomics-and-volatile-accesses)), and the target sets `TargetOptions.address_zero_is_memory`, so
+those accesses aren't assumed never to happen (`--address-zero-is-memory` on the command line).
 
 ### Relative Pointers
 
@@ -1293,13 +1298,13 @@ Node :: struct {
     previous : relptr32[Node]?,
 }
 
-link :: fn(node: ptr[mut Node], after: ptr[Node]) {
-    node.next = after          // the offset from node.next's address to after's
+link :: fn(node : ptr[mut Node], after : ptr[Node]) {
+    node.next = after // the offset from node.next's address to after's
     node.previous = null
 }
 
-following :: fn(node: ptr[Node]) -> ptr[Node] {
-    return node.next           // node.next's address, plus its offset
+following :: fn(node : ptr[Node]) -> ptr[Node] {
+    return node.next // node.next's address, plus its offset
 }
 ```
 
@@ -1334,7 +1339,7 @@ elements only read. A type in parentheses keeps its own `mut`: `ptr[mut (mut u8[
 elements, and `ptr[(mut u8[])]` only its elements, not which elements it views.
 
 ```
-advance :: fn(view: ptr[mut (mut u8[])]) {
+advance :: fn(view : ptr[mut (mut u8[])]) {
     current := view^
     if current.count > 0 {
         current[0] = 0
@@ -1351,8 +1356,8 @@ arrays), shares that. What a pointer field points to is different, its own type 
 
 ```
 Queue :: struct {
-    first : ptr[mut Task]?,     // whoever can read the queue can change its tasks
-    owner : ptr[Scheduler],     // but never the scheduler, even through a mutable queue
+    first : ptr[mut Task]?, // whoever can read the queue can change its tasks
+    owner : ptr[Scheduler], // but never the scheduler, even through a mutable queue
 }
 ```
 
@@ -1373,8 +1378,8 @@ Box :: struct[T] {
     value : ptr[T],
 }
 
-changeable : Box[mut Config]     // value is a ptr[mut Config]
-read_only : Box[Config]          // value is a ptr[Config]
+changeable : Box[mut Config] // value is a ptr[mut Config]
+read_only : Box[Config] // value is a ptr[Config]
 ```
 
 * **Inside the generic,** the parameter is the type wherever it's held by value, and the `mut` applies wherever it's
@@ -1426,7 +1431,7 @@ A `\u{...}` must name a Unicode scalar value, at most U+10FFFF and not a surroga
 For multiline strings, each line starts with a double-backslash (`\\`)
 
 ```
-example : string : 
+example : string :
     \\ this is a multiline string
     \\ each line of the string maintains indentation after
     \\ the backslashes, but ignores any indentation before them
@@ -1450,7 +1455,7 @@ wanted, so a byte compares with one and takes one without a cast:
 ```
 SLASH :: '/'
 
-count_slashes :: fn(bytes: u8[]) -> int {
+count_slashes :: fn(bytes : u8[]) -> int {
     count := 0
     for byte in bytes {
         if byte == SLASH || byte == '\\' {
@@ -1461,10 +1466,10 @@ count_slashes :: fn(bytes: u8[]) -> int {
 }
 
 Header :: struct {
-    mark : u8 = 'H',    // a u8 field's default
+    mark : u8 = 'H', // a u8 field's default
 }
 
-letter := 'q'           // a char
+letter := 'q' // a char
 ```
 
 It converts to no other integer type, and a `char` value still needs a cast to be a `u8` (`cast[u8](c)`).
@@ -1483,22 +1488,24 @@ defaults too.
 
 ```
 Rectangle :: struct {
-	x : int,
-	y : int,
-	width : uint = 10,
-	height : uint = 10,
+    x      : int,
+    y      : int,
+    width  : uint = 10,
+    height : uint = 10,
 }
 ```
 
 Structs can be created on the stack as a literal, or on the heap using `new`. The literal is the struct's type, followed by `.{}`.
 
 ```
-r: Rectangle
+r : Rectangle
 r = Rectangle.{} // Zero/default values
 r = Rectangle.{1, 2, 10, 10} // All values must be provided, in order, if any are provided
-// Subsets of fields can be used, others are left with their default values
-// Order is not important here
-r = Rectangle.{y=2, x=1}
+/*
+ * Subsets of fields can be used, others are left with their default values
+ * Order is not important here
+ */
+r = Rectangle.{y = 2, x = 1}
 
 r2 : ptr[Rectangle] = new(Rectangle) // width and height are 10, as in Rectangle.{}
 r2^ = r
@@ -1544,14 +1551,14 @@ Handle :: struct[T] {
     uses : int,
 }
 
-handle.width = 30           // handle.value.width
-size :: handle.value        // the pointer itself
+handle.width = 30 // handle.value.width
+size :: handle.value // the pointer itself
 
 View :: struct {
     using config : ptr[Config],
 }
 
-view.width = 30             // error: Config is reached through a ptr without mut
+view.width = 30 // error: Config is reached through a ptr without mut
 ```
 
 * **Through a pointer,** what's reached can be changed only if the pointer is `ptr[mut T]`, as when it's written out.
@@ -1567,14 +1574,16 @@ Anonymous structs can be defined in another struct by defining them with the `_`
 ```
 Foo :: struct {
     // x, y, and z are fields of Foo now
-    _ : struct { x, y, z : f32 }
+    _ : struct {
+        x, y, z : f32,
+    },
     w : f32,
 }
 
 // The above is equivalent to this
 
 Bar :: struct {
-    x, y, z : f32
+    x, y, z : f32,
 }
 
 Foo :: struct {
@@ -1589,9 +1598,15 @@ To use structs as C-style unions, the `#union` directive can be used.
 
 ```
 Vector3 :: struct #union {
-    _ : struct { x, y, z: f32 },
-    _ : struct { r, g, b: f32 },
-    _ : struct { s, t, p: f32 },
+    _ : struct {
+        x, y, z : f32,
+    },
+    _ : struct {
+        r, g, b : f32,
+    },
+    _ : struct {
+        s, t, p : f32,
+    },
 }
 
 // Vector3 is now the size of one struct containing 3 f32's, but there are 3 different names for each float.
@@ -1609,13 +1624,15 @@ structs and fixed arrays of them, whose bytes are known before the program is li
 The `using` directive works as well if structs are already defined.
 
 ```
-Floats :: struct #packed { 
-    f1, f2 : f32
+Floats :: struct #packed {
+    f1, f2 : f32,
 }
 
 MoreComplex :: struct #union {
     a : i32,
-    _ : struct #packed { b1, b2 : i16 }
+    _ : struct #packed {
+        b1, b2 : i16,
+    },
     c : Floats,
     using Floats,
     d : u64,
@@ -1648,10 +1665,17 @@ the same name from the package while it's seen. Two functions' types with one na
 
 ```
 measure :: fn() -> int {
-    Point :: struct { x : int, y : int }
-    Line :: struct { from : Point, to : Point }   // made of the one above
+    Point :: struct {
+        x : int,
+        y : int,
+    }
+    Line :: struct {
+        from : Point,
+        to : Point,
+    } // made of the one above
 
-    length :: fn(line: Line) -> int {               // a function declared after them sees them
+    length :: fn(line : Line) -> int {
+        // a function declared after them sees them
         return line.to.x - line.from.x
     }
     return length(Line.{from = Point.{x = 1, y = 0}, to = Point.{x = 4, y = 0}})
@@ -1669,12 +1693,14 @@ Any type can be given an alias using the `alias` keyword.
 Adding the `distinct` keyword tells the compiler to treat this as an entirely different type.
 
 ```
-feet   :: distinct alias f32
+feet :: distinct alias f32
 meters :: distinct alias f32
 
-meters_to_feet :: fn(m: meters) -> feet {
-    // this wouldn't compile, cannot convert implicitly
-    // example : feet : m
+meters_to_feet :: fn(m : meters) -> feet {
+    /*
+     * this wouldn't compile, cannot convert implicitly
+     * example : feet : m
+     */
 
     // But this works fine, compiler knows the backing types
     return auto_cast(m * 3.28084)
@@ -1696,13 +1722,13 @@ or passed without a cast, an alias is the same type as what it aliases, but dist
 
 Let's say we have a few aliases for integer:
 ```
-index   :: alias int
-ind     :: alias index
+index :: alias int
+ind :: alias index
 counter :: distinct alias index
 
 number :: distinct alias int
-num    :: alias number
-age    :: distinct alias number
+num :: alias number
+age :: distinct alias number
 ```
 
 As a diagram, they might look like this:
@@ -1745,12 +1771,15 @@ An alias can have generic parameters of its own, in a list after `alias`, to nam
 some of its arguments fixed:
 
 ```
-Pair :: struct[A, B] { first : A, second : B }
+Pair :: struct[A, B] {
+    first : A,
+    second : B,
+}
 
 Named :: alias[V] Pair[string, V]
 Twin :: distinct alias[T] Pair[T, T]
 
-SmallRing :: alias[T, capacity: usize] RingBuffer[T, capacity] where Small(capacity)
+SmallRing :: alias[T, capacity : usize] RingBuffer[T, capacity] where Small(capacity)
 ```
 
 * `Named[int]` is `Pair[string, int]`, and the same type as it, by the rules above. `Twin[int]` is distinct from
@@ -1782,7 +1811,7 @@ Result :: union[T, E] {
 
 TechnicallyFine :: union {
     IGuess,
-    ThisWorks
+    ThisWorks,
 }
 ```
 

@@ -74,7 +74,7 @@ its name; when they aren't, the first `@return` is the first result's, and so on
  * @return count How many bytes were read: 0 only at the file's end, and fewer than the buffer holds when less is left.
  * @return error Why reading stopped early, or null if it didn't.
  */
-read :: fn(file: File, buffer: mut u8[]) -> (count : usize, error : FileError?)
+read :: fn(file : File, buffer : mut u8[]) -> (count : usize, error : FileError?)
 ```
 
 ## Writing Them

@@ -114,15 +114,52 @@
       ]
     },
     "declarations": {
-      "comment": "name :: fn, name :: struct and the like: the name is what's declared",
+      "comment": "name :: fn, name :: struct and the like: the name is what's declared. Directives go right after the name, with arguments or not, and a declaration without a body, like a #foreign one, is name #directives : fn(...)",
       "patterns": [
         {
-          "match": "\\b([A-Za-z_][A-Za-z0-9_]*)\\s*(::)\\s*(?=(#[A-Za-z_]+\\s*)*fn\\b)",
+          "match": "\\b([A-Za-z_][A-Za-z0-9_]*)((?:\\s*#[A-Za-z_][A-Za-z0-9_]*(?:\\([^)]*\\))?)*)\\s*(::)\\s*(?=(#[A-Za-z_][A-Za-z0-9_]*\\s*)*fn\\b)",
           "captures": {
             "1": {
               "name": "entity.name.function.hemera"
             },
             "2": {
+              "patterns": [
+                {
+                  "include": "#strings"
+                },
+                {
+                  "include": "#directives"
+                },
+                {
+                  "include": "#numbers"
+                }
+              ]
+            },
+            "3": {
+              "name": "keyword.operator.declaration.hemera"
+            }
+          }
+        },
+        {
+          "match": "\\b([A-Za-z_][A-Za-z0-9_]*)((?:\\s*#[A-Za-z_][A-Za-z0-9_]*(?:\\([^)]*\\))?)+)\\s*(:)(?!:)\\s*(?=fn\\b)",
+          "captures": {
+            "1": {
+              "name": "entity.name.function.hemera"
+            },
+            "2": {
+              "patterns": [
+                {
+                  "include": "#strings"
+                },
+                {
+                  "include": "#directives"
+                },
+                {
+                  "include": "#numbers"
+                }
+              ]
+            },
+            "3": {
               "name": "keyword.operator.declaration.hemera"
             }
           }
@@ -203,7 +240,8 @@
     },
     "types": {
       "name": "support.type.builtin.hemera",
-      "match": "\\b(b8|b16|b32|b64|bool|i8|i16|i32|i64|i128|int|u8|u16|u32|u64|u128|uint|uintptr|usize|f16|f32|f64|c32|c64|c128|q64|q128|q256|i16be|i32be|i64be|i128be|u16be|u32be|u64be|u128be|i16le|i32le|i64le|i128le|u16le|u32le|u64le|u128le|f16be|f32be|f64be|f16le|f32le|f64le|string|cstring|ptr|rawptr|relptr8|relptr16|relptr32|relptr64|any|type)\\b"
+      "comment": "Not after a dot: .type is an enum member, not the type",
+      "match": "(?<!\\.)\\b(b8|b16|b32|b64|bool|char|vector|matrix|v128|v256|v512|i8|i16|i32|i64|i128|int|u8|u16|u32|u64|u128|uint|uintptr|usize|f16|f32|f64|c32|c64|c128|q64|q128|q256|i16be|i32be|i64be|i128be|u16be|u32be|u64be|u128be|i16le|i32le|i64le|i128le|u16le|u32le|u64le|u128le|f16be|f32be|f64be|f16le|f32le|f64le|string|cstring|ptr|rawptr|relptr8|relptr16|relptr32|relptr64|any|type)\\b"
     },
     "calls": {
       "match": "\\b([A-Za-z_][A-Za-z0-9_]*)\\s*(?=\\()",

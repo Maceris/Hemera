@@ -253,7 +253,7 @@ namespace hemera {
 			{Option::LIBRARY_PATH, "Folders the linker looks in for #library's libraries, before its own", HAS_ARGS, MULTIPLE_ARGS},
 			{Option::STACK_CHECK, "What a function does without room on the stack: off, the default, or trap, which needs a carrier block", HAS_ARGS},
 			{Option::INSTALL_PATH, "Folder containing the standard libraries", HAS_ARGS},
-			{Option::PACKAGE_PATH, "Paths to builtin pacakge(s), written as \"package:path\"", HAS_ARGS, MULTIPLE_ARGS},
+			{Option::PACKAGE_PATH, "Paths to builtin package(s), written as \"package:path\"", HAS_ARGS, MULTIPLE_ARGS},
 			{Option::SETTING, "Settings compile-time code reads with compiler.target_setting, written as \"name=value\"", HAS_ARGS, MULTIPLE_ARGS},
 			{Option::OVERLAY, "Files read in place of others, like an editor's unsaved buffers, written as \"path=file\"", HAS_ARGS, MULTIPLE_ARGS},
 			{Option::DIAGNOSTICS, "How diagnostics are printed: text, the default, or json, one object a line on standard output with everything else on standard error", HAS_ARGS},

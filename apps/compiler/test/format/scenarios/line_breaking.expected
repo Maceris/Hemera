@@ -72,6 +72,21 @@ main :: fn() {
         0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0x11,
         0x12, 0x13, 0x14
     ]
+    // B9: a literal written several items to a line keeps its rows
+    transform := Transform.{
+        1, 0, 0, x,
+        0, 1, 0, y, // row by row
+        0, 0, 1, z,
+        0, 0, 0, 1
+    }
+    // B9: a blank line between rows stays, as between groups of them
+    opcodes := u8.[
+        0x01, 0x02, 0x03, 0x04,
+        0x05, 0x06,
+
+        0x10, 0x11, 0x12, 0x13,
+        0x14
+    ]
     // L5: else on the line after the }
     if ready {
         use(table)

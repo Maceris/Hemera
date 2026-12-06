@@ -92,6 +92,7 @@ namespace hemera {
 		cout << "       hemera --list=<type(s)>" << endl;
 		cout << "       hemera --symbolize=<program> <offset>...   Files and lines of a stack trace's offsets" << endl;
 		cout << "       hemera --check-interface=<old> <new>       Whether a typed library can stand in for an older one" << endl;
+		cout << "       hemera --serve                             Stay running, checking what's asked over standard input" << endl;
 		cout << "Flags:" << endl;
 
 		static const char* ARG_STRING = "=value";
@@ -275,16 +276,18 @@ namespace hemera {
 			cout << endl;
 		}
 		else if (value == "os") {
+			// As --os takes them (unknown is none's other name)
 			cout << "Operating systems: ";
-			cout << "Unknown ";
-			cout << "Darwin ";
-			cout << "FreeBSD ";
-			cout << "Linux ";
-			cout << "MacOSX ";
-			cout << "NetBSD ";
-			cout << "OpenBSD ";
-			cout << "UEFI ";
-			cout << "Win32 ";
+			cout << "none ";
+			cout << "darwin ";
+			cout << "freebsd ";
+			cout << "linux ";
+			cout << "macosx ";
+			cout << "netbsd ";
+			cout << "openbsd ";
+			cout << "slopos ";
+			cout << "uefi ";
+			cout << "win32 ";
 			cout << endl;
 		}
 		else if (value == "environment") {

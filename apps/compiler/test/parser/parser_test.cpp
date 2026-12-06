@@ -738,6 +738,38 @@ TEST(ParserSmoke, RecoversInsideUnfinishedLines)
 	EXPECT_EQ(kinds_of(tree), (std::vector<std::string>{ "PACKAGE", "ERROR" }));
 }
 
+/*
+ * A statement on the line after one whose operand is missing, at the same indentation, is a statement of its own, not
+ * the operand: parsing it ends, rather than meeting it again and again as the missing operand of the line above.
+ */
+TEST(ParserSmoke, AStatementAfterAMissingOperandIsItsOwn)
+{
+	hemera::disable_reporting_printing();
+	hemera::reset_reporting_storage();
+	StringCacheGuard string_cache;
+	Allocator<> alloc;
+	MyVector<Token> tokens;
+	const hemera::ast::Node* tree = parse_text(
+		"package recovering\n"
+		"\n"
+		"main :: fn() {\n"
+		"    x =\n"
+		"    y\n"
+		"    a := 1 >>>\n"
+		"    2\n"
+		"    g(&x)\n"
+		"}\n", alloc, tokens);
+
+	std::string reported;
+	for (const hemera::Diagnostic& diagnostic : hemera::diagnostics()) {
+		reported += std::format("\n  {}:{}:{} {}", diagnostic.code, diagnostic.line, diagnostic.column, diagnostic.message);
+	}
+	EXPECT_EQ(hemera::diagnostics().size(), 2u) << reported;
+	const hemera::ast::Node* block = first_of(tree, hemera::ast::NodeType::BLOCK);
+	ASSERT_NE(block, nullptr);
+	EXPECT_EQ(block->children.size(), 5u) << "x =, y, a :=, 2 and the call";
+}
+
 TEST(ParserSmoke, ErrorScenarios)
 {
 	hemera::disable_reporting_printing();

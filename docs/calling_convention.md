@@ -78,19 +78,24 @@ and `#foreign` functions only take and give values that fit a register so far
 
 Example stack:
 ```
-main :: fn() { // 0xABCD
+main :: fn() {
+    // 0xABCD
     // calls foo somewhere
 }
 
-foo :: fn(a, b : LargeStruct) { // 0xCAFE
+foo :: fn(a, b : LargeStruct) {
+    // 0xCAFE
     unimportant : u8 = 5
     c : BigStruct : bar(a)
 }
 
-bar :: fn(d: LargeStruct) -> BigStruct { // 0xBABE
+bar :: fn(d : LargeStruct) -> BigStruct {
+    // 0xBABE
     e : BigStruct
-    // Frame shown here
-    // ...
+    /*
+     * Frame shown here
+     * ...
+     */
     return e
 }
 ```
@@ -440,12 +445,13 @@ with `foreign_depth` still counting that call, so nothing in it yields, and fore
 are. Hemera code calling the function by name calls its body directly, with its own context. The thread-local
 storage slot is the program's (`intrinsics.carrier_slot`), allocated by `runtime.register_carrier`, which the program's
 entry calls for the main thread and each thread's entry for itself. On Linux, for a program that links C, the
-slot is an ELF thread-local variable, which libc sets up on every thread, and a thread Hemera didn't start gets a carrier
-block with no stack limit, since its stack's bounds aren't known. On an OS whose runtime has no thread-local storage
+slot is an ELF thread-local variable, which libc sets up on every thread, and on macOS a Mach-O one, which libSystem
+sets up; there, a thread Hemera didn't start gets a carrier block with no stack limit, since its stack's bounds aren't
+known. On an OS whose runtime has no thread-local storage
 slot but a thread pointer of each thread's own (fs base, `TPIDR_EL0`, `tp`), the runtime points it at a word holding the
 thread's carrier block, as ELF's thread-local storage starts with a word, and the shim reads the word through it
-(`%fs:0`, or a load through `TPIDR_EL0` or `tp`). Windows x64, Linux x86-64, AArch64 and RISC-V linking C, and such an
-OS, so far.
+(`%fs:0`, or a load through `TPIDR_EL0` or `tp`). Windows x64, Linux x86-64, AArch64 and RISC-V linking C, macOS
+x86-64 and AArch64, and such an OS, so far.
 
 ### Suspending and Resuming a Fiber
 
@@ -654,8 +660,12 @@ table, not called (x86-64 only, like LLVM's `x86_intrcc`). It takes a pointer to
 the exceptions that push an error code, the code as a second parameter:
 
 ```
-timer_interrupt #calling_convention(.interrupt) :: fn(frame: ptr[x86_64.InterruptFrame]) {/* ... */}
-page_fault #calling_convention(.interrupt) :: fn(frame: ptr[x86_64.InterruptFrame], error_code: u64) {/* ... */}
+timer_interrupt #calling_convention(.interrupt) :: fn(frame : ptr[x86_64.InterruptFrame]) {
+    /* ... */
+}
+page_fault #calling_convention(.interrupt) :: fn(frame : ptr[x86_64.InterruptFrame], error_code : u64) {
+    /* ... */
+}
 ```
 
 * It saves every register it changes, and returns with `iretq`.
@@ -674,7 +684,7 @@ in a `RegisterFrame`, and doesn't have to return to it: a kernel can save the fr
 leave with `x86_64.return_to_user`.
 
 ```
-user_entry #calling_convention(.entry) :: fn(frame: ptr[mut x86_64.RegisterFrame]) #never_returns {
+user_entry #calling_convention(.entry) :: fn(frame : ptr[mut x86_64.RegisterFrame]) #never_returns {
     // No carrier yet: find this CPU's through per-CPU data, then set up a context
     cpu : ptr[ArchCpu] : cast[ptr[ArchCpu]](x86_64.read_gs_base())
     intrinsics.set_carrier(cpu.carrier)
@@ -683,7 +693,9 @@ user_entry #calling_convention(.entry) :: fn(frame: ptr[mut x86_64.RegisterFrame
     }
 }
 
-system_call #calling_convention(.syscall_entry) :: fn(frame: ptr[mut x86_64.RegisterFrame]) #never_returns {/* ... */}
+system_call #calling_convention(.syscall_entry) :: fn(frame : ptr[mut x86_64.RegisterFrame]) #never_returns {
+    /* ... */
+}
 ```
 
 `#calling_convention(.entry)` is entered through the interrupt descriptor table. The generated code before the body:
@@ -844,8 +856,7 @@ cpu_start #calling_convention(.c) #no_context :: fn(info: ptr[MpInfo]) #never_re
 
 A `.c` function without `#no_context` is a callback from foreign code, which gets the entry shim described in
 [Calls to Foreign Code](#calls-to-foreign-code) to find its carrier and context (Windows x64, an OS whose runtime keeps
-it at the thread pointer, and Linux x86-64,
-AArch64 and RISC-V linking C, so far).
+it at the thread pointer, Linux x86-64, AArch64 and RISC-V linking C, and macOS, so far).
 
 ## Other Conventions
 

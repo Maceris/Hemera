@@ -150,6 +150,16 @@ TEST(Completion, NamesInScopeIncludeLocalsDeclaredSinceTheCheck) {
 	EXPECT_FALSE(labels.contains("moved"));
 }
 
+TEST(Completion, NamesInScopeIncludeWhatEveryFileSees) {
+	const std::string text = with_line("    m");
+	const std::set<std::string> labels = labels_at(text, "\n    m");
+	// base/builtin's types, functions and constants, and base/runtime's everyday names
+	for (const std::string expected : { "u32le", "vector", "Result", "min", "clamp", "is_digit", "size_of", "OS", "context", "new",
+			"array_add", "assert", "log_info", "Allocator" }) {
+		EXPECT_TRUE(labels.contains(expected)) << expected;
+	}
+}
+
 TEST(Completion, NothingInAStringOrComment) {
 	const std::string text = with_line("    word := \"st\" // st");
 	EXPECT_TRUE(labels_at(text, "\"st").empty());

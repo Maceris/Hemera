@@ -1,10 +1,13 @@
 #include "completion.h"
 
 #include <algorithm>
+#include <cctype>
 #include <filesystem>
 #include <set>
+#include <span>
 
 #include "features.h"
+#include "front_end/names.h"
 #include "uri.h"
 
 using llvm::json::Array;
@@ -45,8 +48,44 @@ namespace hemera::lsp {
 			"mut", "null", "or_break", "or_continue", "or_else", "or_return", "push_context", "return", "struct", "switch", "true",
 			"union", "using", "void", "while", "with" };
 
-		constexpr std::string_view BUILTIN_TYPES[] = { "any", "bool", "char", "cstring", "f16", "f32", "f64", "i8", "i16", "i32",
-			"i64", "i128", "int", "rawptr", "string", "type", "u8", "u16", "u32", "u64", "u128", "uint", "uintptr", "usize", "void" };
+		/*
+		 * Which of base/builtin's names (hemera::builtin_names) are types; the rest are functions, but for the constants
+		 * and the keywords. A test checks each is a builtin.
+		 */
+		constexpr std::string_view BUILTIN_TYPES[] = { "b8", "b16", "b32", "b64", "bool", "i8", "i16", "i32", "i64", "i128",
+			"int", "u8", "u16", "u32", "u64", "u128", "uint", "uintptr", "usize", "f16", "f32", "f64", "c32", "c64", "c128",
+			"q64", "q128", "q256", "i16be", "i32be", "i64be", "i128be", "u16be", "u32be", "u64be", "u128be", "i16le", "i32le",
+			"i64le", "i128le", "u16le", "u32le", "u64le", "u128le", "f16be", "f32be", "f64be", "f16le", "f32le", "f64le",
+			"char", "string", "cstring", "ptr", "rawptr", "relptr8", "relptr16", "relptr32", "relptr64", "vector", "v128",
+			"v256", "v512", "matrix", "any", "type", "Optional", "Result" };
+
+		// base/builtin's constants, and the names KEYWORDS already offers
+		constexpr std::string_view BUILTIN_CONSTANTS[] = { "OS", "TARGET_ARCH" };
+		constexpr std::string_view BUILTIN_KEYWORDS[] = { "null", "false", "true" };
+
+		/// <summary>
+		/// How a name base/builtin or base/runtime gives every file completes: a type, a constant, a variable (context)
+		/// or a function.
+		/// </summary>
+		/// <param name="name">One of hemera::builtin_names() or hemera::runtime_builtin_names().</param>
+		/// <returns>The completion item kind; KEYWORD for the ones KEYWORDS already offers, which aren't added again.</returns>
+		int64_t builtin_kind(std::string_view name) {
+			if (std::ranges::find(BUILTIN_KEYWORDS, name) != std::end(BUILTIN_KEYWORDS)) {
+				return item_kinds::KEYWORD;
+			}
+			if (std::ranges::find(BUILTIN_CONSTANTS, name) != std::end(BUILTIN_CONSTANTS)) {
+				return item_kinds::CONSTANT;
+			}
+			if (name == "context") {
+				return item_kinds::VARIABLE;
+			}
+			// runtime's types are capitalized, like Allocator; its functions aren't, like new
+			const bool capitalized = !name.empty() && std::isupper(static_cast<unsigned char>(name[0]));
+			if (capitalized || std::ranges::find(BUILTIN_TYPES, name) != std::end(BUILTIN_TYPES)) {
+				return item_kinds::STRUCT;
+			}
+			return item_kinds::FUNCTION;
+		}
 
 		int64_t item_kind(const IndexedDeclaration& declaration) {
 			if (declaration.kind == "function") {
@@ -472,8 +511,13 @@ namespace hemera::lsp {
 			for (const auto& [name, path] : written_imports(request)) {
 				items.add(name, item_kinds::MODULE, "2", path);
 			}
-			for (const std::string_view type : BUILTIN_TYPES) {
-				items.add(std::string(type), item_kinds::STRUCT, "3");
+			// What every file sees without an import: base/builtin's names, then base/runtime's everyday ones
+			for (const std::span<const std::string_view> names : { hemera::builtin_names(), hemera::runtime_builtin_names() }) {
+				for (const std::string_view name : names) {
+					if (const int64_t kind = builtin_kind(name); kind != item_kinds::KEYWORD) {
+						items.add(std::string(name), kind, "3");
+					}
+				}
 			}
 			for (const std::string_view keyword : KEYWORDS) {
 				items.add(std::string(keyword), item_kinds::KEYWORD, "4");

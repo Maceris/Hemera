@@ -156,7 +156,7 @@ fonts_test.hsc(14,9): warning fonts:W0003: Arial has no glyph for U+16A0
 Compile-time code reports one with a code of its own through `compiler.report`:
 
 ```
-check_glyphs :: fn(font: Font, location := #caller_location) {
+check_glyphs :: fn(font : Font, location := #caller_location) {
     for code_point in font.missing {
         compiler.report(.Warning, #package_name, "W0003", location, "% has no glyph for U+%", font.name, code_point)
     }
@@ -286,6 +286,7 @@ prefix, or `*` for every warning.
 
 ```
 // package_info.hsc of a package written in Serbian, which mixes Latin and Cyrillic on purpose
+
 package srpski
 
 ALLOWED_WARNINGS :: string.["hemera:W2001"]
@@ -302,8 +303,9 @@ compile-time code holds by handle. A **quote** makes one from Hemera written in 
 names in it needn't exist where it's written:
 
 ```
-sum :: #code(a + b)          // one expression
-body :: #code {              // statements
+sum :: #code(a + b) // one expression
+body :: #code {
+    // statements
     total += item
 }
 ```
@@ -319,8 +321,8 @@ In a quote, `#insert` puts a value there when the quote is evaluated, worked out
 ```
 sum :: #code(a + b)
 n := 6 * 7
-product :: #code(#insert sum * #insert n)     // (a + b) * 42
-sized :: #code(size_of(#insert u64))          // size_of(u64)
+product :: #code(#insert sum * #insert n) // (a + b) * 42
+sized :: #code(size_of(#insert u64)) // size_of(u64)
 ```
 
 `#insert`'s operand binds like a prefix operator's, so `#insert sum * #insert n` multiplies two insertions; anything
@@ -352,9 +354,9 @@ seven :: fn() -> compiler.Code {
 }
 
 main :: fn() -> int {
-    #insert definitions()            // total is declared from here on
-    total += #insert seven() - 5     // (3 + 4) - 5
-    return total                     // 42
+    #insert definitions() // total is declared from here on
+    total += #insert seven() - 5 // (3 + 4) - 5
+    return total // 42
 }
 ```
 
@@ -400,7 +402,7 @@ Point :: struct {
     z : f32,
 }
 
-#insert declarations()      // what it declares is the package's, like anything written here
+#insert declarations() // what it declares is the package's, like anything written here
 ```
 
 The words are only special right after `#code`, so `#code(Point.{})` and a struct's own `fields` mean what they always
@@ -411,7 +413,7 @@ puts each of the code's items there, so a generator can build a `match` from pat
 
 ```
 #code {
-    classify :: fn(color: Color) -> int {
+    classify :: fn(color : Color) -> int {
         return match color {
             #insert patterns()
             case .Blue => 3
@@ -442,8 +444,8 @@ there's no parsing a string, so what's generated is always Hemera the compiler h
 
 ```
 Calls :: struct {
-    add : fn(a: int, b: int) -> int,
-    negate : fn(value: int) -> int,
+    add : fn(a : int, b : int) -> int,
+    negate : fn(value : int) -> int,
 }
 
 // A function per call, passing its number and arguments on to dispatch
@@ -461,7 +463,7 @@ stubs :: fn() -> compiler.Code {
     return compiler.list(made)
 }
 
-#insert stubs()     // add and negate
+#insert stubs() // add and negate
 ```
 
 Code that takes code can look at it: `compiler.code_kind(code)` says what it is (an expression, statements, a name, a
@@ -485,7 +487,7 @@ A **macro** is a function marked `#macro` that gives a `compiler.Code`, called w
 it's written, unchecked. Other arguments are values, worked out at compile time like any `#insert`'s:
 
 ```
-swap #macro :: fn(a: compiler.Code, b: compiler.Code) -> compiler.Code {
+swap #macro :: fn(a : compiler.Code, b : compiler.Code) -> compiler.Code {
     return #code {
         temporary := #insert a
         #insert a = #insert b
@@ -493,7 +495,7 @@ swap #macro :: fn(a: compiler.Code, b: compiler.Code) -> compiler.Code {
     }
 }
 
-add #macro :: fn(target: compiler.Code, amount: int) -> compiler.Code {
+add #macro :: fn(target : compiler.Code, amount : int) -> compiler.Code {
     return #code {
         #insert target += #insert amount
     }
@@ -502,9 +504,9 @@ add #macro :: fn(target: compiler.Code, amount: int) -> compiler.Code {
 main :: fn() -> int {
     temporary := 1
     total := 41
-    swap!(temporary, total)     // temporary is 41, total is 1: the macro's temporary is its own
+    swap!(temporary, total) // temporary is 41, total is 1: the macro's temporary is its own
     add!(total, 41)
-    return total                // 42
+    return total // 42
 }
 ```
 
@@ -660,7 +662,9 @@ Their entry function is then entered from outside Hemera, so it's declared `#cal
 without needing `#export`. It has to set things up before calling any Hemera code that needs a context:
 
 ```
-kernel_entry #calling_convention(.c) #no_context :: fn() #never_returns {/* ... */}
+kernel_entry #calling_convention(.c) #no_context :: fn() #never_returns {
+    /* ... */
+}
 ```
 
 
@@ -697,7 +701,8 @@ A RISC-V UEFI application is the exception: linked as an ELF, then made into a P
 
 `TargetOptions.linker_script` places sections, for outputs loaded at fixed addresses like kernels.
 
-The libraries `#foreign` functions come from (`name.lib` for PE/COFF, `libname.so` or `libname.a` for ELF) are found in
+The libraries `#foreign` functions come from (`name.lib` for PE/COFF, `libname.so` or `libname.a` for ELF, and
+`libname.tbd`, `libname.dylib` or `libname.a` for Mach-O) are found in
 the folders given with `--library-path=<folder>`, as many as needed, before the ones the linker looks in itself. A
 build package gives a target its own with `TargetOptions.library_paths`, relative to the build package's folder, and
 those given on the command line come after them:
@@ -713,7 +718,8 @@ looks where `LIB` says when it is, so a library path is the way to add a folder.
 ### macOS Programs
 
 A program for `OS == .Mac` is a hosted program for macOS 14.4 or later, the first with `os_sync_wait_on_address`, which
-threads wait with, on Apple silicon (`--arch=aarch64`) or an Intel Mac (`--arch=x86_64`). Its system calls aren't a
+threads wait with, on Apple silicon (`--arch=aarch64`) or an Intel Mac (`--arch=x86_64`), built with `--os=macosx`
+(`--vendor=apple --os=macosx --arch=aarch64 --sysroot=<SDK>` from another system). Its system calls aren't a
 stable interface there, so `base`'s runtime calls libSystem, the C library every program links, through `#foreign`
 functions. A program built elsewhere is linked against the macOS SDK given with `--sysroot=<folder>`: the SDK itself, or
 any folder holding a copy of its `usr/lib`, whose `.tbd` files list what libSystem has; a build package's targets for
@@ -772,7 +778,7 @@ On a system that starts each process with handles it's given by name, rather tha
 entry can take them as its parameters, and its signature says what the program needs to run:
 
 ```
-main :: fn(log: Log?, storage: Channel[Storage]) -> int {
+main :: fn(log : Log?, storage : Channel[Storage]) -> int {
     // ...
 }
 ```
@@ -1097,6 +1103,8 @@ hemera --symbolize=app.exe 0x146a 0x15bd
     hemera_entry
 ```
 
+It reads PE/COFF and 64-bit ELF programs; a macOS program's offsets can't be symbolized this way yet.
+
 An offset is a return address, so it's looked up one byte earlier, in the call. For ELF, offsets are from the lowest
 load segment, where `__ehdr_start` is in an ordinary program; a kernel that gives its frames relative to where its
 image was loaded, like one moved by KASLR, matches that.
@@ -1134,15 +1142,23 @@ The note is the linker's to merge, keeping a feature only where every object has
 RISC-V's, as lld 19 doesn't, leaves it out, and the program then runs without either, as its operating system reads
 the note; the lld built from Hemera's own LLVM (its `lld` target), which is beside the compiler, keeps it.
 
-Only ELF targets: on Windows and UEFI the option does nothing.
+Only ELF targets: on Windows, UEFI and macOS the option does nothing.
 
 ## Target Options on the Command Line
 
 A build package sets `TargetOptions` for each target it adds (see [Build Packages](#build-packages)). Building a
-package directly, the compiler takes the ones freestanding programs need as flags:
+package directly, the compiler takes the target and the options freestanding programs need as flags, before or after
+the package's path (`hemera --help` lists them all; `--list=os`, or `architecture`, `vendor`, `environment` or
+`object-format`, lists what one takes):
 
 | Flag | `TargetOptions` |
 |---|---|
+| `--arch=x86_64` | `architecture`: `x86_64`, `aarch64` or `riscv64` |
+| `--os=linux` | `os`: `win32`, `linux`, `macosx` (see [macOS Programs](#macos-programs)), `uefi`, `slopos` or `none` |
+| `--vendor=apple` | The target triple's vendor: `unknown`, `apple`, `pc`, `amd` or `intel` |
+| `--cpu=x86-64-v3` | `cpu`, `generic` by default |
+| `--obj=elf` | The object format: `coff`, `elf` or `macho`, which follows the OS by default |
+| `-O0` to `-O3` | How much it's optimized: `-O2` by default, `-O0` as little as can be |
 | `--os=none` | `os = .None`, which also makes the output ELF |
 | `--no-startup-code` | `startup_code = false` |
 | `--entry=name` | The entry function, `main` by default |

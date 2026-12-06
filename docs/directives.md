@@ -66,9 +66,9 @@ fault: access violation reading address 0x0
     (hemera --symbolize=app.exe 0x1a2b 0x1c05 for files and lines)
 ```
 
-On Windows only faults in the program's own image are reported, since a DLL may handle its own; on Linux the handler
-runs on an alternate signal stack each thread is given, so it has room after the stack runs out. Only the first fault
-is reported.
+On Windows only faults in the program's own image are reported, since a DLL may handle its own; on Linux and macOS the
+handler runs on an alternate signal stack each thread is given (64 KiB), so it has room after the stack runs out. Only
+the first fault is reported.
 
 Array indexes aren't checked at run time, since they must be proven in bounds at compile time
 (see [types.md](types.md#bounds-checking)). Integer overflow isn't a check either: it wraps (two's complement).
@@ -80,7 +80,7 @@ Also used with `#else_if` and `#else`.
 ```
 foo :: fn() {
     #if OS == .Windows {
-        init_socket() 
+        init_socket()
     }
 }
 ```
@@ -187,7 +187,7 @@ for i in 0..=10 #reverse {
 parameters (see [types.md](types.md#constraints)):
 
 ```
-Equatable #constraint :: fn(T: type) {
+Equatable #constraint :: fn(T : type) {
     require_equality(T)
 }
 ```
@@ -202,7 +202,7 @@ alternatives), calls to other constraints, and what compile-time code can always
 code is put where the call is, hygienically (see [compilation.md](compilation.md#macros)):
 
 ```
-swap #macro :: fn(a: compiler.Code, b: compiler.Code) -> compiler.Code {
+swap #macro :: fn(a : compiler.Code, b : compiler.Code) -> compiler.Code {
     return #code {
         temporary := #insert a
         #insert a = #insert b
@@ -216,7 +216,9 @@ This is placed after the identifier in a declaration. A typed library's `#export
 programs call through it (see [compilation.md](compilation.md#typed-libraries)).
 
 ```
-example #export :: fn() {/* ... */}
+example #export :: fn() {
+    /* ... */
+}
 ```
 
 An `#export` is exported by its own name, or by `#link_name("symbol")` when that has to be different, as for a name a
@@ -224,7 +226,9 @@ Hemera identifier can't have, like C's `_Exit`. Hemera code still calls it by it
 outside the program sees. A typed library's interface lists its exports by their own names.
 
 ```
-exit_now #export #link_name("_Exit") #calling_convention(.c) #no_context :: fn(code: i32) #never_returns {/* ... */}
+exit_now #export #link_name("_Exit") #calling_convention(.c) #no_context :: fn(code : i32) #never_returns {
+    /* ... */
+}
 ```
 
 You could in theory put this on a function inside other functions, as they are effectively hoisted out anyway.
@@ -236,7 +240,9 @@ around by function pointer inside the program, so it's discouraged.
 See [calling_convention.md](calling_convention.md#interrupt-functions).
 
 ```
-timer_interrupt #calling_convention(.interrupt) :: fn(frame: ptr[x86_64.InterruptFrame]) {/* ... */}
+timer_interrupt #calling_convention(.interrupt) :: fn(frame : ptr[x86_64.InterruptFrame]) {
+    /* ... */
+}
 ```
 
 `#calling_convention(.entry)` and `#calling_convention(.syscall_entry)` make a function a kernel entry point, which gets
@@ -250,8 +256,8 @@ that convention, as a call to a declared function with it does:
 
 ```
 TextOutput :: struct {
-    reset : fn(this: rawptr, extended: bool) -> usize #calling_convention(.c) #no_context,
-    output_string : fn(this: rawptr, text: ptr[u16]) -> usize #calling_convention(.c) #no_context,
+    reset : fn(this : rawptr, extended : bool) -> usize #calling_convention(.c) #no_context,
+    output_string : fn(this : rawptr, text : ptr[u16]) -> usize #calling_convention(.c) #no_context,
 }
 ```
 
@@ -261,9 +267,11 @@ TextOutput :: struct {
 It's part of the function's type. On a declaration it's placed after the identifier, and in a function type after the signature.
 
 ```
-exit #never_returns :: fn(code: int) {/* ... */}
+exit #never_returns :: fn(code : int) {
+    /* ... */
+}
 trap #never_returns : fn() : ---
-AssertionHandler :: alias fn(location: SourceCodeLocation, message: string) #never_returns
+AssertionHandler :: alias fn(location : SourceCodeLocation, message : string) #never_returns
 ```
 
 * The function has no results.
@@ -287,7 +295,9 @@ functions entered from outside Hemera, usually with `#calling_convention(.c)` (s
 [calling_convention.md](calling_convention.md#functions-entered-from-outside)).
 
 ```
-kernel_entry #calling_convention(.c) #no_context :: fn() #never_returns {/* ... */}
+kernel_entry #calling_convention(.c) #no_context :: fn() #never_returns {
+    /* ... */
+}
 ```
 
 ### `#foreign`, `#library` and `#link_name`
@@ -300,7 +310,7 @@ once and used by every function from it, in the same package or an imported one:
 KERNEL32 :: #library("kernel32")
 
 GetCurrentThreadId #foreign(KERNEL32) : fn() -> u32 : ---
-ExitProcess #foreign(KERNEL32) : fn(code: u32) #never_returns : ---
+ExitProcess #foreign(KERNEL32) : fn(code : u32) #never_returns : ---
 multi_byte_to_wide_char #foreign(KERNEL32) #link_name("MultiByteToWideChar") : fn(/* ... */) -> i32 : ---
 ```
 
@@ -308,8 +318,9 @@ multi_byte_to_wide_char #foreign(KERNEL32) #link_name("MultiByteToWideChar") : f
 * Its type uses the platform's C convention, without a context, like `#calling_convention(.c) #no_context`, so it can't
   have those directives itself, nor `#export`.
 * The program is linked with every library its foreign functions come from: `name.lib` for PE/COFF outputs, and
-  `-lname` for ELF. On Linux that also links the C library, dynamically (see
-  [compilation.md](compilation.md#linking-c-on-linux)).
+  `-lname` for ELF and Mach-O. On Linux that also links the C library, dynamically (see
+  [compilation.md](compilation.md#linking-c-on-linux)); a macOS program always links libSystem (see
+  [compilation.md](compilation.md#macos-programs)).
 * A parameter that's a function, or an optional one, is a function C calls with its own convention, so its type has
   to be a `.c` function's, like `fn(name: cstring) -> b32 #calling_convention(.c)`: a Hemera function given there
   would be entered as if it were one.
@@ -330,9 +341,14 @@ argument of the same type goes (see [calling_convention.md](calling_convention.m
 ```
 LIBC :: #library("c")
 
-open_at #foreign(LIBC) #link_name("openat") #variadic_after(3) : fn(at: i32, path: cstring, flags: i32, mode: u32) -> i32 : ---
-print_two #foreign(LIBC) #link_name("printf") #variadic_after(1) : fn(format: cstring, a: i32, b: f64) -> i32 : ---
-print_text #foreign(LIBC) #link_name("printf") #variadic_after(1) : fn(format: cstring, text: cstring) -> i32 : ---
+open_at #foreign(LIBC) #link_name("openat") #variadic_after(3) : fn(
+    at : i32,
+    path : cstring,
+    flags : i32,
+    mode : u32
+) -> i32 : ---
+print_two #foreign(LIBC) #link_name("printf") #variadic_after(1) : fn(format : cstring, a : i32, b : f64) -> i32 : ---
+print_text #foreign(LIBC) #link_name("printf") #variadic_after(1) : fn(format : cstring, text : cstring) -> i32 : ---
 ```
 
 * `n` is an integer literal, from 0, every parameter variadic, as C23's `f(...)`, to how many parameters there are.
@@ -400,7 +416,7 @@ parameter's default; anywhere else is an error (E4014). For the location where c
 `#source_location` ([Values](#values)).
 
 ```
-check :: fn(ok: bool, message: string, location := #caller_location) {
+check :: fn(ok : bool, message : string, location := #caller_location) {
     if !ok {
         compiler.report_error(location, message) // Points at the call to check
     }
@@ -414,7 +430,10 @@ sends, so it can't be given anything `#thread_bound`. It's placed after the para
 such a parameter usually is too. See [multitasking.md](multitasking.md#values-that-stay-on-their-thread).
 
 ```
-channel_send :: fn[T, capacity: usize](channel: ptr[mut Channel[T, capacity]], value #escaping #crosses_threads : T) -> T?
+channel_send :: fn[T, capacity : usize](
+    channel : ptr[mut Channel[T, capacity]],
+    value #escaping #crosses_threads : T
+) -> T?
 ```
 
 ### `#escaping`
@@ -426,7 +445,9 @@ Parameters that carry pointers and aren't marked can't be kept. See [memory.md](
 It is placed after the parameter's name, and is part of the function's type.
 
 ```
-register :: fn(registry: ptr[mut Registry], name #escaping : string) {/* ... */}
+register :: fn(registry : ptr[mut Registry], name #escaping : string) {
+    /* ... */
+}
 Callback :: alias fn(data #escaping : any)
 ```
 
@@ -455,7 +476,9 @@ distinct alias's type, like `Word :: distinct alias u32 #secret`. See [memory.md
 as a `defer` written there would. It can't be moved. See [memory.md](memory.md#owners).
 
 ```
-consume :: fn(file #release : File) -> int {/* ... */}
+consume :: fn(file #release : File) -> int {
+    /* ... */
+}
 buffer #release :: make_buffer(4096)
 ```
 

@@ -9,8 +9,14 @@ Memory comes from an `Allocator` (`base/runtime/core.hsc`), usually `context.all
 The one function allocates, frees and resizes:
 
 ```
-AllocatorFn :: alias fn(allocator_data: rawptr, size: usize, alignment: usize, old_memory: rawptr, old_size: usize,
-    location := #caller_location) -> (mut u8[], AllocatorError?)
+AllocatorFn :: alias fn(
+    allocator_data : rawptr,
+    size : usize,
+    alignment : usize,
+    old_memory : rawptr,
+    old_size : usize,
+    location := #caller_location
+) -> (mut u8[], AllocatorError?)
 ```
 
 * With `old_memory` null, it allocates `size` bytes aligned to `alignment`, a power of two.
@@ -53,7 +59,7 @@ heap, and `&` works on them, where structs pointing at locals would need to be `
 frame :: memory.make_arena() or_return 1
 defer memory.free_arena(frame)
 next :: memory.new_value(Features.{}, memory.arena_allocator(frame))
-info := Info.{next = next}            // a local pointing into the arena: &info is fine
+info := Info.{next = next} // a local pointing into the arena: &info is fine
 submit(&info)
 memory.reset_arena(frame)
 ```
@@ -135,27 +141,29 @@ The compiler reports an error when a local value would be:
 * made into an ordinary (not deep) pointer to a location holding a local value, see [Deep Pointers](#deep-pointers)
 
 ```
-sum :: fn(values: int[]) -> int { /* ... */ }
+sum :: fn(values : int[]) -> int {
+    /* ... */
+}
 
 bad_return :: fn() -> ptr[int] {
     x := 5
-    return &x                                   // error: returns a pointer into this frame
+    return &x // error: returns a pointer into this frame
 }
 
 example :: fn() {
     buffer : int[16]
-    total := sum(buffer)                        // OK: sum doesn't keep its parameter
-    log_info("total is %, first is %", total, buffer[0])   // OK: the any... values don't escape
+    total := sum(buffer) // OK: sum doesn't keep its parameter
+    log_info("total is %, first is %", total, buffer[0]) // OK: the any... values don't escape
 
     p : ptr[int]
     {
         y := 1
-        p = &y                                  // error: p outlives y
+        p = &y // error: p outlives y
     }
 
-    holder := Holder.{ values = buffer[..] }
-    use_holder(holder)                          // OK: passed by value
-    use_holder_pointer(&holder)                 // error: holder holds a local value and Holder isn't #scoped
+    holder := Holder.{values = buffer[..]}
+    use_holder(holder) // OK: passed by value
+    use_holder_pointer(&holder) // error: holder holds a local value and Holder isn't #scoped
 }
 ```
 
@@ -177,17 +185,19 @@ A function that does keep a pointer it was given marks that parameter, and calle
 unrestricted values to it:
 
 ```
-Registry :: struct { names : string[..] }
+Registry :: struct {
+    names : string[..],
+}
 
-register :: fn(registry: ptr[mut Registry], name #escaping : string) {
-    array_add(&registry.names, name)        // without #escaping: error, `name` is stored somewhere
-}                                           // that may outlive this call, mark it #escaping
+register :: fn(registry : ptr[mut Registry], name #escaping : string) {
+    array_add(&registry.names, name) // without #escaping: error, `name` is stored somewhere
+} // that may outlive this call, mark it #escaping
 
-example :: fn(registry: ptr[mut Registry]) {
+example :: fn(registry : ptr[mut Registry]) {
     name_bytes : u8[32]
     // ...
-    register(registry, string_from(name_bytes))   // error: stack data passed to #escaping parameter `name`.
-                                                  // Copy it to the heap first.
+    register(registry, string_from(name_bytes)) // error: stack data passed to #escaping parameter `name`.
+    // Copy it to the heap first.
 }
 ```
 
@@ -236,17 +246,19 @@ that result `#unrestricted`, the way a parameter is marked `#escaping`. After th
 and after a named result, just that one:
 
 ```
-clone :: fn(text: string, allocator := context.allocator) -> Result[string, AllocatorError] #unrestricted {
+clone :: fn(text : string, allocator := context.allocator) -> Result[string, AllocatorError] #unrestricted {
     // ... copies text into new memory ...
 }
 
-split_off :: fn(text: string, allocator := context.allocator) -> (copy #unrestricted : string, rest : string) {/* ... */}
+split_off :: fn(text : string, allocator := context.allocator) -> (copy #unrestricted : string, rest : string) {
+    /* ... */
+}
 
-example :: fn(registry: ptr[mut Registry]) {
+example :: fn(registry : ptr[mut Registry]) {
     name_bytes : u8[32]
     // ...
     match clone(string_from(name_bytes)) {
-        case Ok(name) => register(registry, name)   // OK: the copy is unrestricted, though name_bytes is on the stack
+        case Ok(name) => register(registry, name) // OK: the copy is unrestricted, though name_bytes is on the stack
         case Error(_) => {}
     }
 }
@@ -275,16 +287,16 @@ Parser :: struct #scoped {
     line : u32,
 }
 
-advance :: fn(parser: ptr[mut Parser]) {
-    parser.input = parser.input[1..]        // OK: stores a value derived from parser back through parser
+advance :: fn(parser : ptr[mut Parser]) {
+    parser.input = parser.input[1..] // OK: stores a value derived from parser back through parser
     parser.line += 1
 }
 
 parse :: fn() {
     buffer : u8[256]
     // ... fill the buffer ...
-    parser := Parser.{ input = buffer }
-    advance(&parser)                        // OK: Parser is #scoped
+    parser := Parser.{input = buffer}
+    advance(&parser) // OK: Parser is #scoped
 }
 ```
 
@@ -309,8 +321,8 @@ Allocator :: struct #unrestricted {
     data : rawptr,
 }
 
-grow :: fn(list: ptr[mut List], allocator: Allocator, loc := #caller_location) {
-    list.items = new_array(Item, list.count * 2, allocator, loc)   // OK: allocator and loc are unrestricted
+grow :: fn(list : ptr[mut List], allocator : Allocator, loc := #caller_location) {
+    list.items = new_array(Item, list.count * 2, allocator, loc) // OK: allocator and loc are unrestricted
 }
 ```
 
@@ -377,6 +389,45 @@ ordering them) are defined, not undefined behavior:
 The compiler can't invent loads or stores of shared memory, or assume a value it loaded can't change underneath
 it, so races give stale or torn values, but never break unrelated code.
 
+## Atomics and Volatile Accesses
+
+base's `intrinsics` package (`base/intrinsics/atomics.hsc`, `volatile.hsc`) has the operations that share memory
+between threads, and the ones that reach device registers. Each is on one naturally aligned value.
+
+* **Atomics** are on a type that meets the `Atomic` constraint: an integer of 1, 2, 4, 8 or 16 bytes, or a `rawptr`.
+  Any other type is an error. They are `atomic_load`, `atomic_store`, `interlocked_and`, `interlocked_or`,
+  `interlocked_xor`, `interlocked_exchange`, `interlocked_exchange_add`, `interlocked_increment`,
+  `interlocked_decrement`, `interlocked_compare_exchange` and `interlocked_compare_exchange_weak`. Every interlocked
+  operation gives what the value held before it, and a compare-exchange whether it stored too; a `_weak` one may fail
+  even when the value matched, which is cheaper on ARM and RISC-V, so it's for retry loops.
+* **Orderings** are a compile-time argument, last, sequentially consistent when left out. A load takes a `LoadOrder`
+  (`.SEQUENTIALLY_CONSISTENT`, `.ACQUIRE`, `.NO_FENCE`), a store a `StoreOrder` (`.SEQUENTIALLY_CONSISTENT`,
+  `.RELEASE`, `.NO_FENCE`), and a read-modify-write a `MemoryOrder`, which adds `.RELEASE` and `.ACQUIRE_RELEASE`. So
+  an acquiring store or a releasing load is a type error.
+* **A compare-exchange that fails** stores nothing, so it's ordered as a load, by a second `LoadOrder` after the first.
+  Left out, it's `failure_order_of(order)`: `.ACQUIRE` for `.ACQUIRE` and `.ACQUIRE_RELEASE`, `.NO_FENCE` for `.RELEASE`
+  and `.NO_FENCE`, and sequentially consistent for sequentially consistent. It may be stronger than the success
+  ordering's read, like `.ACQUIRE` with `.RELEASE`.
+* **Named forms** spell the type and the ordering out, like `atomic_load_u32_acquire` or
+  `interlocked_compare_exchange_u64_weak_release`, and do exactly what the generic form does; their failure ordering is
+  `failure_order_of` their own.
+* **Fences** order what's around them: `fence_acquire`, `fence_release`, `fence_acquire_release` and
+  `fence_sequentially_consistent` for the compiler and the CPU, and the `compiler_fence_` ones for the compiler alone,
+  for memory only one CPU sees, like what an interrupt handler shares with the code it interrupts.
+* **Volatile accesses**, `volatile_load` and `volatile_store`, are on a type that meets the `Volatile` constraint: an
+  integer of 1, 2, 4 or 8 bytes, byte-ordered ones like `u32le` included, read and written in the order they say. Each
+  is exactly one access of that width, never removed, merged, split, invented or reordered with another volatile
+  access. They aren't atomic and don't order other accesses; they're for device registers, not for sharing memory
+  between threads.
+
+```
+count := atomic_load(&shared.count, .ACQUIRE)
+atomic_store(&shared.ready, 1, .RELEASE)
+old :: interlocked_decrement(&object.references) // the last reference if old == 1
+_, claimed :: interlocked_compare_exchange_weak(&slot.owner, me, 0, .ACQUIRE, .NO_FENCE)
+status :: volatile_load(&registers.status) // a u32le register, read once, in little-endian
+```
+
 # Secrets
 
 Code that works with secrets, like keys and passwords, mustn't take a time that depends on them: an attacker who can
@@ -389,7 +440,7 @@ cast, a literal holding one, or reading a secret's field or element. A local mad
 
 ```
 Key :: struct #secret {
-    bytes: u8[32],
+    bytes : u8[32],
 }
 
 Word :: distinct alias u32 #secret
@@ -435,7 +486,7 @@ and isn't warned about for its instances that have none.
 
 ```
 // Whether two keys are equal, looking at every byte whatever it finds
-keys_equal #constant_time :: fn(a: ptr[Key], b: ptr[Key]) -> bool {
+keys_equal #constant_time :: fn(a : ptr[Key], b : ptr[Key]) -> bool {
     difference := compiler.secret(cast[u8](0))
     for i in 0..<a.bytes.count {
         difference = difference | (a.bytes[i] ~ b.bytes[i])
@@ -443,7 +494,7 @@ keys_equal #constant_time :: fn(a: ptr[Key], b: ptr[Key]) -> bool {
     return compiler.declassify(difference == 0)
 }
 
-larger #constant_time :: fn(a: Word, b: Word) -> Word {
+larger #constant_time :: fn(a : Word, b : Word) -> Word {
     return intrinsics.select(a > b, a, b)
 }
 ```
@@ -502,12 +553,14 @@ File :: struct #owned(close_file) {
     handle : int,
 }
 
-close_file :: fn(file: File) {/* ... */}
+close_file :: fn(file : File) {
+    /* ... */
+}
 
 main :: fn() {
     log :: open_file("log.txt")
-    defer compiler.release(log)         // close_file(log), when main ends
-    write_line(&log, "started")         // &log only borrows it
+    defer compiler.release(log) // close_file(log), when main ends
+    write_line(&log, "started") // &log only borrows it
 }
 ```
 
@@ -535,7 +588,7 @@ would. An owner marked `#release` can't be moved, since whether to release it wo
 ```
 consume :: fn(file #release : File) -> int {
     return file.handle
-}                                       // released here
+} // released here
 
 buffer #release :: make_buffer(4096)
 ```
@@ -575,9 +628,9 @@ It's `#owned`, so each owner is released or moved on like any other, and the com
 
 ```
 buffer #release :: memory.make_shared(Buffer.{size = 4096}, destroy_buffer)
-reader :: memory.share(&buffer)             // a second owner
-spawn_reader(reader)                        // moved to the reader, which releases it
-log_info("% bytes", buffer.size)            // the value's fields, through using
+reader :: memory.share(&buffer) // a second owner
+spawn_reader(reader) // moved to the reader, which releases it
+log_info("% bytes", buffer.size) // the value's fields, through using
 ```
 
 | Function | Does |

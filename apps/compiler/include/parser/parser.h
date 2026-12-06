@@ -20,6 +20,11 @@ namespace hemera::parser {
 		// The errors reported, and the token the last one was at: a second error there isn't reported, as it follows from the first
 		size_t errors = 0;
 		size_t last_error_at = SIZE_MAX;
+		/*
+		 * The token the statement being parsed in a block starts at: an operator before it, ending the line above, is the
+		 * last statement's, whose operand was missing, so it can't make this statement's first token an operand of its own
+		 */
+		size_t statement_start = 0;
 
 		ParserState(std::string_view file_path, MyVector<Token>& tokens,
 			Allocator<ast::Node> node_alloc, ast::QuoteTable* quotes = nullptr);

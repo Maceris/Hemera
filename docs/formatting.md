@@ -133,11 +133,14 @@ What it does:
 
 * A line that doesn't fit breaks at the outermost place it can: an argument, parameter or struct literal list puts an
   item to a line, indented, with the closing bracket on a line of its own; a run of `&&`, `+` and the like breaks before
-  each operator, continuing 4 spaces deeper. Lines broken by hand that fit are joined again.
+  each operator, continuing 4 spaces deeper. Lines broken by hand that fit are joined again, but for a literal's rows
+  (below).
 * A struct literal, struct, enum, union or `push_context` list broken over lines has a comma after its last item.
 * An array of numbers that doesn't fit packs as many to a line as fit.
-* `else` starts a line of its own after the `}`. An `if` whose value is used, with a single expression in each block,
-  stays on one line where it fits, as does a `case` with one statement.
+* A literal whose items aren't named, written over several lines with more than one item on some line, like a matrix
+  row by row, keeps those lines: each is a line of its own, packing as many of its items to a line as fit.
+* `else`, and `#else` and `#else_if`, start a line of their own after the `}`. An `if` whose value is used, with a
+  single expression in each block, stays on one line where it fits, as does a `case` with one statement.
 * One space each side of `::`, `:=`, `=`, `->`, `=>`, binary operators and the `:` of `name : Type`, parameters
   included; none inside brackets or in ranges.
 * 4 or more similar declarations in a row (constants, struct fields, enum members) line up their `:`, `::` and `=`, as

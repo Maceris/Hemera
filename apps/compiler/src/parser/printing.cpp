@@ -504,6 +504,23 @@ namespace hemera::ast {
 				}
 			}
 
+			// Whether node is #if, #else_if or #else among imports and declarations, whose braces hold what it does
+			static bool is_conditional_block(const Node* node) {
+				if (NodeType::DIRECTIVE != node->node_type) {
+					return false;
+				}
+				const std::string_view name = text_of(node);
+				return name == "#if" || name == "#else_if" || name == "#else";
+			}
+
+			// The comment's place in node is in its braces, after its condition: the condition isn't around it
+			bool in_braces_of(const Node* node, uint32_t comment) const {
+				if (!is_conditional_block(node)) {
+					return false;
+				}
+				return text_of(node) == "#else" || node->children.empty() || extent(node->children[0]).end <= start_of(comment);
+			}
+
 			void children_of(const Node* node, std::vector<const Node*>& out) const {
 				out.assign(node->children.begin(), node->children.end());
 				// A #code quote's tree is where its text is, among what it splices
@@ -538,6 +555,10 @@ namespace hemera::ast {
 				}
 				if (first == SIZE_MAX) {
 					return false;
+				}
+				// A top-level #if's braces are its own, even with nothing in them to reach them, as a comment may be
+				if (is_conditional_block(node) && last + 1 < tokens.size() && TokenType::SYM_LBRACE == tokens[last + 1].type) {
+					last += 1;
 				}
 				take_in_brackets(first, last);
 				extents[node] = Extent{ tokens[first].offset, tokens[last].offset + tokens[last].length };
@@ -645,6 +666,10 @@ namespace hemera::ast {
 						// The printed nodes around it: one that isn't printed through host stands aside for its children
 						std::vector<const Node*> around;
 						printed_in(children, around);
+						const bool braced = in_braces_of(node, comment);
+						if (braced && text_of(node) != "#else" && !node->children.empty()) {
+							std::erase(around, node->children[0]);
+						}
 						const Node* before = nullptr;
 						const Node* after = nullptr;
 						for (const Node* child : around) {
@@ -674,8 +699,8 @@ namespace hemera::ast {
 							attached[before].trailing.push_back(comment);
 						}
 						else {
-							// Nothing printed around it in node: in the nearest node that's printed
-							while (!hosted.contains(node) && parents.contains(node)) {
+							// Nothing printed around it in node: in the nearest node that's printed, or the #if whose braces it's in
+							while (!braced && !hosted.contains(node) && parents.contains(node)) {
 								node = parents.at(node);
 							}
 							attached[node].dangling.push_back(comment);
@@ -1257,7 +1282,8 @@ namespace hemera::ast {
 					return host(node, import(node));
 				}
 				if (NodeType::DIRECTIVE == node->node_type) {
-					return host(node, top_level_directive(node));
+					// An #if's comments with nothing else there are printed in its braces, as a block's are
+					return host(node, top_level_directive(node), !Comments::is_conditional_block(node));
 				}
 				return statement(node);
 			}
@@ -1294,7 +1320,9 @@ namespace hemera::ast {
 					for (size_t i = first; i < node->children.size(); ++i) {
 						entries.push_back(entry_for(node->children[i], EMPTY));
 					}
-					out << " {" << item_lines(aligned(entries)) << nl() << "}";
+					// What's in its braces, and its comments with nothing else there
+					const Doc inside = entries.empty() ? EMPTY : item_lines(aligned(entries));
+					out << " {" << inside << dangling_lines(node) << nl() << "}";
 					return out.doc();
 				}
 				return directive(node);
@@ -2777,6 +2805,59 @@ namespace hemera::ast {
 				return d.group(d.concat({ text(open), d.if_break(broken, flat.doc()), text(close) }));
 			}
 
+			/*
+			 * Which items of a literal written over several lines start a line in the source, when one of those lines
+			 * has more than one item, like a matrix written row by row (B9); otherwise none. An item with a comment
+			 * before it starts one too.
+			 */
+			std::vector<bool> rows_as_written(const std::vector<const Node*>& nodes) {
+				if (comments == nullptr || comments->recording || nodes.size() < 2) {
+					return {};
+				}
+				std::vector<bool> starts(nodes.size(), false);
+				starts[0] = true;
+				size_t rows = 1;
+				for (size_t i = 1; i < nodes.size(); ++i) {
+					const uint32_t end = comments->extent(nodes[i - 1]).end;
+					const uint32_t start = comments->extent(nodes[i]).start;
+					if (start == UINT32_MAX || end == 0) {
+						return {};
+					}
+					starts[i] = comments->breaks_between(end, start) > 0 || has_leading_comment(nodes[i]);
+					rows += starts[i] ? 1 : 0;
+				}
+				// One row, or an item to a row, is laid out as any other list
+				return rows > 1 && rows < nodes.size() ? starts : std::vector<bool>{};
+			}
+
+			/*
+			 * open items close with the items in the rows they were written in, each row a line, indented, as
+			 * many of its items to a line as fit, with a blank line before a row that had one (B9).
+			 */
+			Doc rows(std::string_view open, const std::vector<Doc>& items, const std::vector<const Node*>& nodes,
+				const std::vector<bool>& starts, std::string_view close) {
+				Parts body = parts();
+				std::vector<Doc> row;
+				const auto end_row = [&] {
+					body << nl() << d.fill(row);
+					row.clear();
+				};
+				for (size_t i = 0; i < items.size(); ++i) {
+					if (i > 0 && starts[i]) {
+						end_row();
+						if (blank_before(nodes[i])) {
+							body << nl();
+						}
+					}
+					else if (i > 0) {
+						row.push_back(d.line());
+					}
+					row.push_back(i + 1 < items.size() ? d.concat({ items[i], text(",") }) : items[i]);
+				}
+				end_row();
+				return d.concat({ text(open), d.indent(body.doc()), nl(), text(close) });
+			}
+
 			// Type.{...} or Type.[...], or .{...} for the type expected there.
 			Doc typed_literal(const Node* node, std::string_view open, std::string_view close) {
 				Parts out = parts();
@@ -2811,6 +2892,11 @@ namespace hemera::ast {
 					nodes.push_back(item);
 					named = named && is_named_field(item);
 					numbers = numbers && is_number(item);
+				}
+				const std::vector<bool> starts = named ? std::vector<bool>{} : rows_as_written(nodes);
+				if (!starts.empty()) {
+					out << rows(open, values, nodes, starts, close);
+					return out.doc();
 				}
 				if (close == "]" && numbers) {
 					out << packed(open, values, nodes, close);
