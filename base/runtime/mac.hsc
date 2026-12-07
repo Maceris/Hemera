@@ -264,7 +264,10 @@ import intrinsics from "base:intrinsics"
     ThreadSpecificOS :: struct {
         /** The lowest address of its own stack, THREAD_STACK_SIZE bytes from map_pages. */
         stack_memory : rawptr,
-        /** Its alternate signal stack, SIGNAL_STACK_SIZE bytes from map_pages, which faults are reported on; null without one. */
+        /**
+         * Its alternate signal stack, SIGNAL_STACK_SIZE bytes from map_pages, which faults are reported on; null
+         * without one.
+         */
         signal_stack : rawptr,
         /** The thread's pthread_t, which pthread_join takes. */
         pthread : u64,
@@ -332,7 +335,12 @@ import intrinsics from "base:intrinsics"
      * @param flags OS_SYNC_WAIT_ON_ADDRESS_NONE for a value only this process's threads wait on.
      * @return How many threads still wait on the address once woken, or -1 with errno set: EINTR, or EFAULT.
      */
-    os_sync_wait_on_address #foreign(LIBSYSTEM) : fn(address : rawptr, value : u64, size : usize, flags : u32) -> i32 : ---
+    os_sync_wait_on_address #foreign(LIBSYSTEM) : fn(
+        address : rawptr,
+        value : u64,
+        size : usize,
+        flags : u32
+    ) -> i32 : ---
     /**
      * Wake one thread sleeping on an address with os_sync_wait_on_address.
      *

@@ -70,8 +70,8 @@ package net
 
     /**
      * Run NTS Key Establishment with a server: TLS to its port, 4460 unless said, by name, its certificate checked
-     * against the anchors,
-     * offering "ntske/1"; NTPv4 and AES-SIV-CMAC-256 asked for; and the session given the keys and cookies it answers.
+     * against the anchors, offering "ntske/1"; NTPv4 and AES-SIV-CMAC-256 asked for; and the session given the keys and
+     * cookies it answers.
      *
      * @param service A connection to the network service whose policy allows TCP to the server's port 4460.
      * @param host The NTS-KE server's name.

@@ -261,9 +261,9 @@ Connection :: struct {
     ended_reason : u32,
     waiting : Waiting,
 
-    incoming       : u8[INCOMING_BYTES],
+    incoming : u8[INCOMING_BYTES],
     incoming_count #at_most(incoming.count) : usize,
-    outgoing       : u8[OUTGOING_BYTES],
+    outgoing : u8[OUTGOING_BYTES],
     outgoing_count #at_most(outgoing.count) : usize,
     /** A packet's payload as read, declassified, wiped once it's taken. */
     payload : u8[PAYLOAD_BYTES],

@@ -7,7 +7,9 @@ import text_buffer from "std:text_buffer"
 TextError :: enum {
     /** It isn't in the form asked for: a character out of place, a part missing, or text left over. */
     Malformed,
-    /** It's in the form, but a value is out of range: a month 13, a 31st of April, or a duration past i64's nanoseconds. */
+    /**
+     * It's in the form, but a value is out of range: a month 13, a 31st of April, or a duration past i64's nanoseconds.
+     */
     OutOfRange,
 }
 
@@ -98,7 +100,8 @@ total_nanoseconds :: fn(duration : Duration) -> i64? {
         return duration.seconds * runtime.NANOSECONDS_PER_SECOND + cast[i64](duration.nanos)
     }
     if duration.seconds == -9_223_372_037 && duration.nanos >= 145_224_192 {
-        return (duration.seconds + 1) * runtime.NANOSECONDS_PER_SECOND + (cast[i64](duration.nanos) - runtime.NANOSECONDS_PER_SECOND)
+        return (duration.seconds + 1) * runtime.NANOSECONDS_PER_SECOND
+            + (cast[i64](duration.nanos) - runtime.NANOSECONDS_PER_SECOND)
     }
     return null
 }
@@ -193,13 +196,16 @@ append_duration :: fn(text : ptr[mut text_buffer.TextBuffer], duration : Duratio
     if whole == 0 {
         if nanos == 0 {
             text_buffer.append(text, "0s")
-        } else if nanos < 1_000 {
+        }
+        else if nanos < 1_000 {
             text_buffer.append_unsigned(text, nanos)
             text_buffer.append(text, "ns")
-        } else if nanos < 1_000_000 {
+        }
+        else if nanos < 1_000_000 {
             append_with_fraction(text, nanos / 1_000, nanos % 1_000, 3)
             text_buffer.append(text, "us")
-        } else {
+        }
+        else {
             append_with_fraction(text, nanos / 1_000_000, nanos % 1_000_000, 6)
             text_buffer.append(text, "ms")
         }
@@ -258,7 +264,7 @@ DURATION_UNITS :: DurationUnit.[
     DurationUnit.{name = "ms", nanoseconds = 1_000_000},
     DurationUnit.{name = "s", nanoseconds = 1_000_000_000},
     DurationUnit.{name = "m", nanoseconds = 60_000_000_000},
-    DurationUnit.{name = "h", nanoseconds = 3_600_000_000_000},
+    DurationUnit.{name = "h", nanoseconds = 3_600_000_000_000}
 ]
 
 /** The most nanoseconds parse_duration gives, either way: i64's largest. */
@@ -298,7 +304,8 @@ parse_duration :: fn(text : string) -> Result[Duration, TextError] {
             digit :: cast[u64](bytes[at] - cast[u8]('0'))
             if whole > (MOST_PARSED_NANOSECONDS - digit) / 10 {
                 too_big = true
-            } else {
+            }
+            else {
                 whole = whole * 10 + digit
             }
             whole_digits += 1

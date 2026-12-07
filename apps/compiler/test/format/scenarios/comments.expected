@@ -112,6 +112,28 @@ calls :: fn() {
     // and in #else
 }
 
+// A union variant's comment goes after it, a |> stage's after it, and one in empty brackets stays between them
+Shape :: union {
+    Circle(f32), // a radius
+    Square(f32), // a side
+    Empty, // nothing at all
+}
+
+placed :: fn() {
+    g(/* nothing yet */)
+    h(
+        // nothing here either
+    )
+    a := Point.{/* zero */}
+    b := Point.{
+        // all zero
+    }
+    total := values
+        |> filter(is_even) // the even ones
+        |> map(squared) // their squares
+        |> sum()
+}
+
 // hemera-format: off
 kept   ::   fn( a:int ) -> int   {   return a }
 // hemera-format: on

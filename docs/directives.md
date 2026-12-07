@@ -54,10 +54,11 @@ Running out of stack, on a target that doesn't grow its stacks, traps instead (s
 [calling_convention.md](calling_convention.md#prologue-stack-check)).
 
 A hardware fault, like reading memory that isn't there or a trap, doesn't go through the handler, as nothing can
-continue past one, but on x86-64 Windows and Linux, and on macOS, the runtime reports it the same way before the
-process ends (base's `runtime/faults.hsc`): what it was, then the stack from the faulting instruction outward. The
-process still ends as the fault would have ended it, with the same exit code or signal, so a debugger or crash reporter
-sees it unchanged:
+continue past one, but on Windows on x86-64, Linux on x86-64, AArch64 and RISC-V, and macOS, the runtime reports it the
+same way before the process ends (base's `runtime/faults.hsc`): what it was, then the stack from the faulting
+instruction outward. A trap instruction is "illegal instruction" where it raises SIGILL, and "trap instruction" on
+AArch64, where it raises SIGTRAP. The process still ends as the fault would have ended it, with the same exit code or
+signal, so a debugger or crash reporter sees it unchanged:
 
 ```
 fault: access violation reading address 0x0

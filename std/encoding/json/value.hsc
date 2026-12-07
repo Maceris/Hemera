@@ -229,4 +229,3 @@ is_integer_text :: fn(text : string) -> bool {
 number_value :: fn(number : f64) -> Value {
     return Value.{kind = .Number, number = number}
 }
-

@@ -28,8 +28,7 @@ import unicode from "std:unicode"
 
     /**
      * A terminal's client: its connection, the port it waits on, and the events Inputs brought that are still to be
-     * read,
-     * from next.
+     * read, from next.
      *
      * One thread or fiber uses it at a time; nothing in it is locked. Its events and text grow with context.allocator.
      */

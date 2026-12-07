@@ -170,8 +170,7 @@ TargetOptions :: struct {
      * Hardware control-flow integrity (docs/compilation.md, Control-Flow Integrity): a landing pad at every function's
      * entry and after every call (endbr64 on x86-64, bti on AArch64), return addresses signed on AArch64 (pac-ret),
      * and ELF notes saying the code has them and works with shadow stacks and the Guarded Control Stack. Each is a
-     * no-op
-     * on a CPU without it. ELF targets only.
+     * no-op on a CPU without it. ELF targets only.
      */
     control_flow_integrity : bool = false,
     /**

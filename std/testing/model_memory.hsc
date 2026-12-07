@@ -4,25 +4,21 @@ import runtime from "base:runtime"
 
 /*
  * The model checker's memory (docs/testing.md, Model Checking): what its atomics read, as the C11 memory model lets
- * them,
- * which a weakly ordered CPU can show, not only what the latest store left.
+ * them, which a weakly ordered CPU can show, not only what the latest store left.
  *
  * Each atomic location keeps its newest MAX_LOCATION_STORES stores in modification order, each with its thread's vector
  * clock when it stored and the clock it releases. A load may read any store from the newest it has read or that
  * happens-before it to the newest of all; which, another of the schedule's choices, the newest first. An acquire load
  * takes on the release clock of what it read, a relaxed one keeps it for an acquire fence; a release store releases its
  * thread's clock, a relaxed one the clock of its thread's last release fence. A read-modify-write reads the newest
- * store,
- * and carries on what it released, as a release sequence does. Sequentially consistent operations and fences also go
- * through one clock every such operation takes on and adds to, and a sequentially consistent load reads the newest
- * store:
- * stricter than C11, so it may miss what C11 allows there, but never shows what it doesn't.
+ * store, and carries on what it released, as a release sequence does. Sequentially consistent operations and fences
+ * also go through one clock every such operation takes on and adds to, and a sequentially consistent load reads the
+ * newest store: stricter than C11, so it may miss what C11 allows there, but never shows what it doesn't.
  *
  * A location's first store is what memory held when the model first saw it; every store is written to memory too, the
  * newest of them, so plain reads see it. Memory that no longer holds the newest store was written plainly, or reused
- * for
- * something else, and its history starts again from what it holds (resync). A location past MAX_MODEL_LOCATIONS is done
- * sequentially consistently.
+ * for something else, and its history starts again from what it holds (resync). A location past MAX_MODEL_LOCATIONS is
+ * done sequentially consistently.
  */
 
 /** The most atomic locations the model keeps stores for in one execution. */
@@ -303,8 +299,7 @@ memory_atomic #no_context :: fn(
 /**
  * Choose which store a load reads: from the newest its thread has read or made, or that happens before it, whichever is
  * newer, to the newest of all, the newest first; a sequentially consistent load reads the newest. Its thread has seen
- * it
- * after.
+ * it after.
  *
  * @param model The model, whose choices grow by one where there's more than one store to read.
  * @param location The location, whose seen changes.

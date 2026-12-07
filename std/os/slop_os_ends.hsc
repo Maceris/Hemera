@@ -18,9 +18,9 @@ package os
  */
 import compiler from "base:compiler"
 import runtime from "base:runtime"
+import slop_os_abi from "base:slop_os_abi"
 import hashing from "std:hashing"
 import slop_os from "std:os/slop_os"
-import slop_os_abi from "base:slop_os_abi"
 
 /**
  * A channel end that speaks protocol P.
@@ -699,8 +699,8 @@ LaunchEvents :: struct {
         /**
          * The program's process, the owning handle, the caller's: to watch, to kill, or to close, which ends it. Its
          * rights are those the process manager gives a launcher (RIGHT_PROCESS_KILL, RIGHT_PROCESS_INSPECT,
-         * RIGHT_DUPLICATE, RIGHT_TRANSFER) and LaunchOptions.process_rights; never RIGHT_PROCESS_THREADS. NO_HANDLE for a
-         * program that ended before the process manager answered, its end reported on LaunchOptions.watch.
+         * RIGHT_DUPLICATE, RIGHT_TRANSFER) and LaunchOptions.process_rights; never RIGHT_PROCESS_THREADS. NO_HANDLE for
+         * a program that ended before the process manager answered, its end reported on LaunchOptions.watch.
          */
         process : slop_os.Process,
         /** The program's budget, split off the caller's, a handle the caller owns. */
@@ -981,7 +981,10 @@ LaunchEvents :: struct {
         port_rights :: cast[slop_os.Rights](cast[u32](slop_os.RIGHT_PORT_BIND) | cast[u32](slop_os.RIGHT_TRANSFER))
         match options.watch {
             case Some(watching) => {
-                load.watch_port = cast[slop_os.Port](slop_os.handle_duplicate(cast[slop_os.Handle](watching.port), port_rights)
+                load.watch_port = cast[slop_os.Port](slop_os.handle_duplicate(
+                    cast[slop_os.Handle](watching.port),
+                    port_rights
+                )
                     or_return .Error(.NoBudget))
                 load.watch_key = watching.key
                 watch = watching
@@ -1004,9 +1007,11 @@ LaunchEvents :: struct {
                     slop_os.STOP_FAULT | slop_os.STOP_FAULT_LIMITED
                 }
                 every_call = reported.debugging || reported.points != 0
-                load.intercept_port = cast[slop_os.Port](
-                    slop_os.handle_duplicate(cast[slop_os.Handle](reported.port), port_rights) or_return .Error(.NoBudget)
+                load.intercept_port = cast[slop_os.Port](slop_os.handle_duplicate(
+                    cast[slop_os.Handle](reported.port),
+                    port_rights
                 )
+                    or_return .Error(.NoBudget))
                 load.intercept_key = reported.key
                 load.intercept_points = points
                 // What its intercept stops, read: its memory, and its threads' state
@@ -1169,11 +1174,18 @@ LaunchEvents :: struct {
                     }
                 )
             }
-            case NotLoaded(why) => return .Error(
+            case NotLoaded(
+                why
+            ) => return .Error(
                 if why == .NoCpuBudget {
                     LaunchError.NoCpuBudget
                 }
-                else if why == .NoWatch { LaunchError.NoBudget } else { LaunchError.NotLoaded }
+                else if why == .NoWatch {
+                    LaunchError.NoBudget
+                }
+                else {
+                    LaunchError.NotLoaded
+                }
             )
             case _ => return .Error(.NotLoaded)
         }
@@ -1459,7 +1471,12 @@ LaunchEvents :: struct {
             tag :: if tag_size == 1 {
                 cast[u64](cast[ptr[u8]](address)^)
             }
-            else if tag_size == 2 { cast[u64](cast[ptr[u16]](address)^) } else { cast[u64](cast[ptr[u32]](address)^) }
+            else if tag_size == 2 {
+                cast[u64](cast[ptr[u16]](address)^)
+            }
+            else {
+                cast[u64](cast[ptr[u32]](address)^)
+            }
             if tag != cast[u64](some) {
                 return slop_os.NO_HANDLE
             }

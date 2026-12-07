@@ -1,8 +1,8 @@
 package growable
 
-import containers from "std:containers"
 import intrinsics from "base:intrinsics"
 import runtime from "base:runtime"
+import containers from "std:containers"
 
 /**
  * A set of bits by index, growing to hold the highest bit set: every bit past what it holds reads as clear.

@@ -133,9 +133,8 @@ RunOptions :: struct {
     /**
      * Which tags' tests are run, as words separated by commas, like "+slow,-network". "+name" runs the tests with that
      * tag, though it's Excluded by default; "-name" leaves them out; "all" is +name for every tag. A bare name runs
-     * only
-     * the tests with it, or with any bare name given, whatever their tags' defaults, less those "-name" leaves out.
-     * Empty runs each test none of whose tags is Excluded. A test left out by a tag is counted apart, as left out.
+     * only the tests with it, or with any bare name given, whatever their tags' defaults, less those "-name" leaves
+     * out. Empty runs each test none of whose tags is Excluded. A test left out by a tag is counted apart, as left out.
      */
     tags : string,
     /** The seed every property test draws its cases from; null for each test's own, its name's FNV-1a hash. */
@@ -1453,7 +1452,11 @@ run :: fn(tests : Test[], reporter : Reporter, options : RunOptions = RunOptions
             left_out += 1
             continue
         }
-        t := T.{name = test.name, seed = options.seed or_else hashing.fnv1a_64(string_bytes(test.name)), runs = options.runs}
+        t := T.{
+            name = test.name,
+            seed = options.seed or_else hashing.fnv1a_64(string_bytes(test.name)),
+            runs = options.runs,
+        }
         _ = test.run(&t)
         if t.failure_count == 0 && t.skipped {
             skipped_count += 1

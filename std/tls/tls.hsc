@@ -247,8 +247,7 @@ Connection :: struct {
     verify : bool,
     /**
      * The trust anchors, DER certificates one after another, the caller's for the connection's life: their address,
-     * kept
-     * as a number, as the connection outlives the call it's given in.
+     * kept as a number, as the connection outlives the call it's given in.
      */
     anchors : u64,
     anchors_bytes : usize,
@@ -319,16 +318,16 @@ Connection :: struct {
     /** How many times the keys read with have changed, so a message spanning a change is found. */
     read_changes : u64,
     /** The traffic secrets read and written with, for KeyUpdate. */
-    read_secret     : Secret,
-    write_secret    : Secret,
-    incoming        : u8[INCOMING_BYTES],
+    read_secret : Secret,
+    write_secret : Secret,
+    incoming : u8[INCOMING_BYTES],
     incoming_count #at_most(incoming.count) : usize,
-    outgoing        : u8[OUTGOING_BYTES],
+    outgoing : u8[OUTGOING_BYTES],
     outgoing_count #at_most(outgoing.count) : usize,
-    message         : u8[MESSAGE_BYTES],
+    message                               : u8[MESSAGE_BYTES],
     message_count #at_most(message.count) : usize,
-    plaintext       : u8[PLAINTEXT_BYTES],
-    plaintext_start : usize,
+    plaintext                             : u8[PLAINTEXT_BYTES],
+    plaintext_start                       : usize,
     plaintext_count #at_most(plaintext.count) : usize,
     /** Where a record's inner plaintext is built and opened. */
     inner : u8[RECORD_PLAINTEXT + 1],
@@ -974,7 +973,11 @@ take_records :: fn(connection : ptr[mut Connection]) {
             }
         }
         take_record(connection, kind, length)
-        connection.incoming_count = remove_front(&connection.incoming, connection.incoming_count, RECORD_HEADER + length)
+        connection.incoming_count = remove_front(
+            &connection.incoming,
+            connection.incoming_count,
+            RECORD_HEADER + length
+        )
     }
 }
 

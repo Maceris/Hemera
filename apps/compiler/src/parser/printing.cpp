@@ -424,6 +424,15 @@ namespace hemera::ast {
 			std::unordered_map<const Node*, const Node*> parents;
 			std::unordered_map<const Node*, Attached> attached;
 			std::unordered_set<const Node*> hosted;
+			// The opening brackets, by offset, of the empty pairs the printer prints comments between (empty_pair)
+			std::unordered_set<uint32_t> empty_pairs;
+			// The comments between an empty pair's brackets, by the opening bracket's offset
+			std::unordered_map<uint32_t, std::vector<uint32_t>> between;
+			/*
+			 * Where a node's comments are measured from when it's printed with the bracket group after it, as a union's
+			 * variant is with its payload and a |> stage with its arguments: the group's end
+			 */
+			std::unordered_map<const Node*, uint32_t> reaches;
 			// True while printing without comments, to find what host prints
 			bool recording = false;
 
@@ -562,12 +571,46 @@ namespace hemera::ast {
 				}
 				take_in_brackets(first, last);
 				extents[node] = Extent{ tokens[first].offset, tokens[last].offset + tokens[last].length };
+				// A union's variant and a |> stage are printed with the bracket group that follows them
+				if (NodeType::UNION == node->node_type
+					|| (NodeType::BINARY_OPERATOR == node->node_type && TokenType::OPERATOR_PIPE == node->value.type)) {
+					for (size_t i = 0; i + 1 < children.size(); ++i) {
+						if (NodeType::PAREN_GROUP == children[i + 1]->node_type && extents.contains(children[i])
+							&& extents.contains(children[i + 1])) {
+							reaches[children[i]] = extents[children[i + 1]].end;
+						}
+					}
+				}
 				return true;
 			}
 
 			Extent extent(const Node* node) const {
 				auto found = extents.find(node);
 				return found != extents.end() ? found->second : Extent{};
+			}
+
+			// Where node ends for the comments after it: its extent's end, or the bracket group's printed with it.
+			uint32_t reach(const Node* node) const {
+				auto found = reaches.find(node);
+				return found != reaches.end() ? found->second : extent(node).end;
+			}
+
+			/*
+			 * The offset of the opening bracket of an empty pair the comment is between, with nothing else between them
+			 * but comments, which a printer prints comments in; UINT32_MAX if it isn't in one.
+			 */
+			uint32_t empty_pair_around(uint32_t comment) const {
+				const uint32_t start = start_of(comment);
+				auto after = std::lower_bound(tokens.begin(), tokens.end(), start,
+					[](const Token& token, uint32_t value) { return token.offset < value; });
+				if (after == tokens.begin() || after == tokens.end()) {
+					return UINT32_MAX;
+				}
+				const Token& open = *(after - 1);
+				const bool pair = (TokenType::SYM_LPAREN == open.type && TokenType::SYM_RPAREN == after->type)
+					|| (TokenType::SYM_LBRACE == open.type && TokenType::SYM_RBRACE == after->type)
+					|| (TokenType::SYM_LBRACK == open.type && TokenType::SYM_RBRACK == after->type);
+				return pair && empty_pairs.contains(open.offset) ? open.offset : UINT32_MAX;
 			}
 
 			uint32_t start_of(uint32_t comment) const {
@@ -641,6 +684,11 @@ namespace hemera::ast {
 				for (uint32_t comment = 0; comment < comments.size(); ++comment) {
 					const uint32_t start = start_of(comment);
 					const uint32_t end = end_of(comment);
+					// Between an empty pair's brackets, like f( /* none */ ), where the printer puts it back
+					if (const uint32_t open = empty_pair_around(comment); open != UINT32_MAX) {
+						between[open].push_back(comment);
+						continue;
+					}
 					const Node* node = root;
 					while (true) {
 						children_of(node, children);
@@ -670,18 +718,26 @@ namespace hemera::ast {
 						if (braced && text_of(node) != "#else" && !node->children.empty()) {
 							std::erase(around, node->children[0]);
 						}
+						/*
+						 * The one reaching closest before it, the outermost of those that reach as far, so a comment after
+						 * a variant's or a stage's ) goes with it, not with what's in its brackets; and the first after it
+						 */
 						const Node* before = nullptr;
 						const Node* after = nullptr;
 						for (const Node* child : around) {
 							const Extent span = extent(child);
-							if (span.end <= start) {
-								before = child;
+							const uint32_t reaches_to = reach(child);
+							if (reaches_to <= start) {
+								if (before == nullptr || reaches_to > reach(before)
+									|| (reaches_to == reach(before) && span.start < extent(before).start)) {
+									before = child;
+								}
 							}
 							else if (span.start >= end && after == nullptr) {
 								after = child;
 							}
 						}
-						const bool on_line_before = before != nullptr && breaks_between(extent(before).end, start) == 0;
+						const bool on_line_before = before != nullptr && breaks_between(reach(before), start) == 0;
 						const bool on_line_after = after != nullptr && breaks_between(end, extent(after).start) == 0;
 						if (is_line_comment(comment) && on_line_before) {
 							attached[before].trailing.push_back(comment);
@@ -1136,7 +1192,7 @@ namespace hemera::ast {
 				if (with_dangling) {
 					after.insert(after.end(), attached.dangling.begin(), attached.dangling.end());
 				}
-				uint32_t end = span.end;
+				uint32_t end = comments->reach(node);
 				bool at_line_end = false;
 				for (size_t i = 0; i < after.size(); ++i) {
 					uint32_t index = after[i];
@@ -2046,6 +2102,45 @@ namespace hemera::ast {
 				return lines.empty() ? EMPTY : item_lines(lines);
 			}
 
+			/*
+			 * open and close, a pair with nothing between them, with the comments that were between them: a block
+			 * comment where it was, on their line, or each on a line of its own, one indent deeper, with close on a line
+			 * of its own, where a line comment or a line break was among them. at is the opening bracket's offset.
+			 */
+			Doc empty_pair(std::string_view open, uint32_t at, std::string_view close) {
+				if (comments == nullptr) {
+					return d.concat({ text(open), text(close) });
+				}
+				if (comments->recording) {
+					comments->empty_pairs.insert(at);
+					return d.concat({ text(open), text(close) });
+				}
+				auto found = comments->between.find(at);
+				if (found == comments->between.end() || found->second.empty()) {
+					return d.concat({ text(open), text(close) });
+				}
+				const std::vector<uint32_t>& inside = found->second;
+				bool on_lines = comments->breaks_between(at, comments->end_of(inside.back())) > 0;
+				for (const uint32_t index : inside) {
+					on_lines = on_lines || comments->is_line_comment(index);
+				}
+				Parts out = parts();
+				out << open;
+				if (!on_lines) {
+					for (size_t k = 0; k < inside.size(); ++k) {
+						out << (k > 0 ? " " : "") << comment(inside[k]);
+					}
+					out << close;
+					return out.doc();
+				}
+				Parts lines = parts();
+				for (size_t k = 0; k < inside.size(); ++k) {
+					lines << nl() << comment_or_run(inside, k);
+				}
+				out << d.indent(d.isolate(lines.doc())) << nl() << close << d.break_parent();
+				return out.doc();
+			}
+
 			// The comments in node with nothing else there, each on a line of its own, one indent deeper.
 			Doc dangling_lines(const Node* node) {
 				if (comments == nullptr || comments->recording) {
@@ -2533,7 +2628,7 @@ namespace hemera::ast {
 						++i;
 					}
 					if (call) {
-						out << bracketed("(", inside, ")", false);
+						out << (inside.empty() ? empty_pair("(", marker->value.offset, ")") : bracketed("(", inside, ")", false));
 						continue;
 					}
 					// An index or type arguments never break, as a type's don't
@@ -2587,26 +2682,44 @@ namespace hemera::ast {
 				return expression(node, ANY);
 			}
 
+			/*
+			 * A |> chain's stages, each a line break or a space, then |> name(arguments) with its comments, into stages:
+			 * those of a chain on its left first, as a |> b |> c is (a |> b) |> c. The chain's head, what goes first.
+			 */
+			const Node* pipe_stages(const Node* node, Parts& stages) {
+				const Node* lhs = node->children[0];
+				const Node* head = lhs;
+				if (NodeType::BINARY_OPERATOR == lhs->node_type && is_token(lhs, TokenType::OPERATOR_PIPE) && !lhs->children.empty()) {
+					head = pipe_stages(lhs, stages);
+				}
+				for (size_t i = 1; i < node->children.size(); ++i) {
+					const Node* part = node->children[i];
+					Parts stage = parts();
+					stage << "|> " << text_of(part);
+					if (i + 1 < node->children.size() && NodeType::PAREN_GROUP == node->children[i + 1]->node_type) {
+						const Node* arguments = node->children[++i];
+						stage << (arguments->children.empty() ? empty_pair("(", arguments->value.offset, ")")
+							: bracket_list("(", arguments->children, [&](const Node* a) { return argument(a); }, ")", false));
+					}
+					stages << d.line() << host(part, stage.doc());
+				}
+				return head;
+			}
+
 			Doc binary(const Node* node) {
 				const TokenType op = node->value.type;
 				if (node->children.empty()) {
 					return text(operator_text(op));
 				}
 				const Node* lhs = node->children[0];
-				// a |> f(b): the function's name and its arguments, in a PAREN_GROUP
+				/*
+				 * a |> f(b): the function's name and its arguments, in a PAREN_GROUP. On one line where it fits, and
+				 * otherwise broken before each |>, 4 deeper (B3), each stage with its comments after it
+				 */
 				if (TokenType::OPERATOR_PIPE == op) {
-					Parts out = parts();
-					out << expression(lhs, ATOM);
-					for (size_t i = 1; i < node->children.size(); ++i) {
-						const Node* part = node->children[i];
-						if (NodeType::PAREN_GROUP == part->node_type) {
-							out << bracket_list("(", part->children, [&](const Node* a) { return argument(a); }, ")", false);
-						}
-						else {
-							out << " |> " << text_of(part);
-						}
-					}
-					return out.doc();
+					Parts stages = parts();
+					const Node* head = pipe_stages(node, stages);
+					return d.group(d.concat({ expression(head, ATOM), d.indent(stages.doc()) }));
 				}
 				const Node* rhs = node->children.size() > 1 ? node->children[1] : nullptr;
 				/*
@@ -2879,8 +2992,12 @@ namespace hemera::ast {
 						items = child;
 					}
 				}
-				if (items == nullptr || items->children.empty()) {
+				if (items == nullptr) {
 					out << open << close;
+					return out.doc();
+				}
+				if (items->children.empty()) {
+					out << empty_pair(open, items->value.offset, close);
 					return out.doc();
 				}
 				std::vector<Doc> values;

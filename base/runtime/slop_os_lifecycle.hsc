@@ -93,7 +93,8 @@ import slop_os_abi from "base:slop_os_abi"
             return void
         }
         signals :: slop_os_abi.SIGNAL_READABLE | slop_os_abi.SIGNAL_PEER_CLOSED
-        if slop_os_call(slop_os_abi.CALL_PORT_BIND, port.first, 0, channel, signals, slop_os_abi.BIND_PERSISTENT).tag != 0 {
+        if slop_os_call(slop_os_abi.CALL_PORT_BIND, port.first, 0, channel, signals, slop_os_abi.BIND_PERSISTENT).tag
+            != 0 {
             return void
         }
         loop {

@@ -4,8 +4,7 @@ import intrinsics from "base:intrinsics"
 
 /*
  * f64's functions on lanes: fdlibm's algorithms as the scalar functions have them, every branch worked out in every
- * lane
- * and the lane's own chosen with select, so each lane gives the scalar function's bits exactly. A lane in a branch
+ * lane and the lane's own chosen with select, so each lane gives the scalar function's bits exactly. A lane in a branch
  * that's rare and long, like a huge angle's reduction, or a special case, is worked out again by the scalar function.
  * n is how many lanes.
  */

@@ -673,7 +673,12 @@ checks_of :: fn(fields : FieldCheck[], fixed : usize) -> compiler.Code {
         }
         else if field.kind == .AtMost {
             // A signed field's negative value is under its bound whatever its bits are
-            sign :: if field.is_signed && field.size > 0 { cast[u64](1) << cast[u64](8 * field.size - 1) } else { cast[u64](0) }
+            sign :: if field.is_signed && field.size > 0 {
+                cast[u64](1) << cast[u64](8 * field.size - 1)
+            }
+            else {
+                cast[u64](0)
+            }
             array_add(&made, #code {
                 {
                     value :: os.read_message(message, #insert offset, #insert field.size)
@@ -870,5 +875,13 @@ alignment_of :: fn(type : ptr[compiler.TypeInfo]) -> usize {
     return if size >= 8 {
         cast[usize](8)
     }
-    else if size >= 4 { cast[usize](4) } else if size >= 2 { cast[usize](2) } else { cast[usize](1) }
+    else if size >= 4 {
+        cast[usize](4)
+    }
+    else if size >= 2 {
+        cast[usize](2)
+    }
+    else {
+        cast[usize](1)
+    }
 }

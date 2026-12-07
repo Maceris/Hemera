@@ -376,4 +376,3 @@ copied :: fn(starts : u16[], data : u32[], at : usize, into : mut u32[]) -> usiz
     }
     return end - start
 }
-

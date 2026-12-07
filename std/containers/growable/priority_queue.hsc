@@ -135,7 +135,10 @@ queue_pop :: fn[T, less : (fn(a : T, b : T) -> bool)](queue : ptr[mut PriorityQu
  * @param index The value's index in queue_items, counted from 0.
  * @return The value taken out; null, with the queue as it was, when index is past its last.
  */
-queue_remove_at :: fn[T, less : (fn(a : T, b : T) -> bool)](queue : ptr[mut PriorityQueue[T, less]], index : usize) -> T? {
+queue_remove_at :: fn[T, less : (fn(a : T, b : T) -> bool)](
+    queue : ptr[mut PriorityQueue[T, less]],
+    index : usize
+) -> T? {
     items :: queue.items[0..<queue.items.count]
     count :: items.count
     if index >= count {
@@ -199,7 +202,10 @@ queue_clear :: fn[T, less : (fn(a : T, b : T) -> bool)](queue : ptr[mut Priority
  * @param queue The queue, empty with no memory afterwards, and usable again. Its values aren't released.
  * @param location Where the call is, which the allocator may report; the caller's by default.
  */
-queue_free :: fn[T, less : (fn(a : T, b : T) -> bool)](queue : ptr[mut PriorityQueue[T, less]], location := #caller_location) {
+queue_free :: fn[T, less : (fn(a : T, b : T) -> bool)](
+    queue : ptr[mut PriorityQueue[T, less]],
+    location := #caller_location
+) {
     runtime.array_free(&queue.items, location)
 }
 

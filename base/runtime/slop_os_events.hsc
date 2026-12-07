@@ -211,7 +211,8 @@ import slop_os_abi from "base:slop_os_abi"
     ) -> bool {
         array_reset(&log.entries)
         if log.dropped > 0 {
-            dropped :: events_begin(&log.entries, slop_os_abi.EVENTS_DROPPED, size_of(slop_os_abi.EventsDropped)) or_return false
+            dropped :: events_begin(&log.entries, slop_os_abi.EVENTS_DROPPED, size_of(slop_os_abi.EventsDropped))
+                or_return false
             cast[ptr[mut slop_os_abi.EventsDropped]](events_at(&log.entries, dropped)).count = log.dropped
         }
         // What's given for the first time, before the record
@@ -219,7 +220,8 @@ import slop_os_abi from "base:slop_os_abi"
         offset :: cast[u64](image_offset(cast[rawptr](format_string.data)))
         new_format :: named && !events_knows_format(log, offset)
         if new_format {
-            at :: events_begin(&log.entries, slop_os_abi.EVENTS_FORMAT, size_of(slop_os_abi.EventsFormat)) or_return false
+            at :: events_begin(&log.entries, slop_os_abi.EVENTS_FORMAT, size_of(slop_os_abi.EventsFormat))
+                or_return false
             if !events_bytes(&log.entries, cast[rawptr](format_string.data), format_string.count) {
                 return false
             }
@@ -256,7 +258,8 @@ import slop_os_abi from "base:slop_os_abi"
                         return false
                     }
                     types[i % slop_os_abi.EVENTS_MAX_ARGUMENTS].hash = hash_blake3(log.scratch)
-                    at :: events_begin(&log.entries, slop_os_abi.EVENTS_SCHEMA, size_of(slop_os_abi.EventsSchema)) or_return false
+                    at :: events_begin(&log.entries, slop_os_abi.EVENTS_SCHEMA, size_of(slop_os_abi.EventsSchema))
+                        or_return false
                     if !events_bytes(&log.entries, cast[rawptr](log.scratch.data), log.scratch.count) {
                         return false
                     }
@@ -270,7 +273,8 @@ import slop_os_abi from "base:slop_os_abi"
                 }
             }
         }
-        record_at :: events_begin(&log.entries, slop_os_abi.EVENTS_RECORD, size_of(slop_os_abi.EventsRecord)) or_return false
+        record_at :: events_begin(&log.entries, slop_os_abi.EVENTS_RECORD, size_of(slop_os_abi.EventsRecord))
+            or_return false
         for i in cast[usize](0)..<argument_count {
             argument_at :: events_zeroes(&log.entries, size_of(slop_os_abi.EventsArgument)) or_return false
             value_at :: log.entries.count
@@ -619,7 +623,8 @@ import slop_os_abi from "base:slop_os_abi"
      * caller holds the log's lock, as only one writer may move written on.
      *
      * @param log The process's log, its ring mapped.
-     * @param entries Whole entries, each starting with a slop_os_abi.EventsEntry whose size is a multiple of 8 and covers it.
+     * @param entries Whole entries, each starting with a slop_os_abi.EventsEntry whose size is a multiple of 8 and
+     *     covers it.
      * @return True once they're all in the ring and written is moved past them; false, with nothing put, if there
      *     isn't room for them all, or an entry's size is 0 or more than half the ring.
      */

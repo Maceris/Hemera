@@ -123,11 +123,7 @@ encode :: fn(samples : f32[], sample : SampleFormat, into : mut u8[]) -> usize {
         }
         value :: clipped(samples[i])
         match sample {
-            case .S16 => binary.write_at(
-                into,
-                at,
-                cast[i16le](rounded(cast[f64](value) * 32768.0, -32768.0, 32767.0))
-            )
+            case .S16 => binary.write_at(into, at, cast[i16le](rounded(cast[f64](value) * 32768.0, -32768.0, 32767.0)))
             case .S24 => {
                 bits :: cast[u32](cast[i32](rounded(cast[f64](value) * 8388608.0, -8388608.0, 8388607.0)))
                 put_byte(into, at, cast[u8](bits))

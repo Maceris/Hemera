@@ -102,7 +102,8 @@ CarrierBlock :: struct #align(64) {
     foreign_target : rawptr,
     /**
      * The thread's page the operating system reads at its scheduling points, for the CPU budget it runs on and the
-     * fiber running (on SlopOS, a slop_os_abi.ThreadPage, made the first time it's wanted); null until then, or for none.
+     * fiber running (on SlopOS, a slop_os_abi.ThreadPage, made the first time it's wanted); null until then, or for
+     * none.
      */
     thread_page : rawptr,
     /** Whether making thread_page was tried and failed, so it isn't tried again on this thread. */
@@ -117,8 +118,7 @@ CarrierBlock :: struct #align(64) {
 /**
  * Tell the operating system which fiber is running on this thread, and the CPU budget it's bound to
  * (bind_cpu_budget): a fiber scheduler calls it just before resuming a fiber, and with null once it's back. On SlopOS
- * it
- * writes the thread's per-thread page, so the kernel charges the fiber's loan and names the fiber in samples and the
+ * it writes the thread's per-thread page, so the kernel charges the fiber's loan and names the fiber in samples and the
  * trace (the SlopOS repository's decisions/0041 and 0185); elsewhere it does nothing.
  *
  * @param fiber The fiber about to run on this thread; null for none, which puts the thread back on its own budget.
@@ -207,8 +207,7 @@ fiber_yield :: fn() {
         return void
     }
     /*
-     * The fiber may be on a different carrier when this returns,
-     * so don't use carrier after this.
+     * The fiber may be on a different carrier when this returns, so don't use carrier after this.
      */
     yield_function(carrier)
 }

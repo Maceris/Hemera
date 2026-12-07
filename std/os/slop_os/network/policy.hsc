@@ -123,7 +123,7 @@ name_rule :: fn(name : string, transports : u8, first_port : u16, last_port : u1
 }
 
 /** A dot and an asterisk, as bytes. */
-DOT      : u8 : 46
+DOT : u8 : 46
 ASTERISK : u8 : 42
 
 /**
@@ -189,7 +189,12 @@ rule_address :: fn(rule : ptr[Rule]) -> net_address.Address {
     family :: if rule.family == 4 {
         net_address.Family.V4
     }
-    else if rule.family == 6 { net_address.Family.V6 } else { net_address.Family.None }
+    else if rule.family == 6 {
+        net_address.Family.V6
+    }
+    else {
+        net_address.Family.None
+    }
     return net_address.Address.{family = family, bytes = rule.address}
 }
 
@@ -680,7 +685,12 @@ describe_rule :: fn(rule : ptr[Rule], into : ptr[mut text_buffer.TextBuffer], li
         if rule.transports == TRANSPORT_TCP {
             "TCP"
         }
-        else if rule.transports == TRANSPORT_UDP { "UDP" } else { "TCP and UDP" }
+        else if rule.transports == TRANSPORT_UDP {
+            "UDP"
+        }
+        else {
+            "TCP and UDP"
+        }
     )
     if listening {
         text_buffer.append(into, " listening")

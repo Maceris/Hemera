@@ -7,6 +7,8 @@
 #include <iostream>
 #include <ranges>
 #include <string_view>
+#include <span>
+#include <vector>
 
 #include "version.h"
 #include "cmd_line/arg_parsing.h"
@@ -210,121 +212,80 @@ namespace hemera {
 		std::cout << VERSION_COPYRIGHT_STR << std::endl;
 	}
 
+	namespace {
+		// The names each flag --list knows takes, in lowercase, as process_command_line_args parses them
+		constexpr const char* ARCHITECTURES[] = { "aarch64", "aarch64_32", "arm", "riscv64", "x86", "x86_64" };
+		constexpr const char* SUBARCHITECTURES[] = {
+			"none", "armsubarch_v9_7a", "armsubarch_v9_6a", "armsubarch_v9_5a", "armsubarch_v9_4a", "armsubarch_v9_3a",
+			"armsubarch_v9_2a", "armsubarch_v9_1a", "armsubarch_v9", "armsubarch_v8_9a", "armsubarch_v8_8a",
+			"armsubarch_v8_7a", "armsubarch_v8_6a", "armsubarch_v8_5a", "armsubarch_v8_4a", "armsubarch_v8_3a",
+			"armsubarch_v8_2a", "armsubarch_v8_1a", "armsubarch_v8", "armsubarch_v8r", "armsubarch_v8m_baseline",
+			"armsubarch_v8m_mainline", "armsubarch_v8_1m_mainline", "armsubarch_v7", "armsubarch_v7em",
+			"armsubarch_v7m", "armsubarch_v7s", "armsubarch_v7k", "armsubarch_v7ve", "armsubarch_v6", "armsubarch_v6m",
+			"armsubarch_v6k", "armsubarch_v6t2", "armsubarch_v5", "armsubarch_v5te", "armsubarch_v4t",
+			"aarch64subarch_arm64e", "aarch64subarch_arm64ec", "aarch64subarch_lfi" };
+		constexpr const char* VENDORS[] = { "unknown", "amd", "apple", "intel", "pc" };
+		// unknown is none's other name
+		constexpr const char* OPERATING_SYSTEMS[] = {
+			"none", "darwin", "freebsd", "linux", "macosx", "netbsd", "openbsd", "slopos", "uefi", "win32" };
+		constexpr const char* ENVIRONMENTS[] = {
+			"unknown", "eabi", "eabihf", "gnu", "gnueabi", "gnueabihf", "gnueabihft64", "gnueabit64", "gnuf32", "gnuf64",
+			"gnuilp32", "gnusf", "gnut64", "gnux32", "itanium", "msvc", "musl", "muslabi64", "musleabi", "musleabihf",
+			"muslf32", "muslsf", "muslx32" };
+		constexpr const char* OBJECT_FORMATS[] = { "unknown", "coff", "elf", "macho" };
+
+		struct ListCategory {
+			// What --list takes, which is also the flag's long name, as --architecture is
+			const char* name;
+			const char* heading;
+			std::span<const char* const> names;
+		};
+		constexpr ListCategory LIST_CATEGORIES[] = {
+			{ "architecture", "Architectures", ARCHITECTURES },
+			{ "subarchitecture", "Sub-architectures", SUBARCHITECTURES },
+			{ "vendor", "Vendors", VENDORS },
+			{ "os", "Operating systems", OPERATING_SYSTEMS },
+			{ "environment", "Environments", ENVIRONMENTS },
+			{ "object-format", "Object formats", OBJECT_FORMATS },
+		};
+	}
+
+	std::vector<std::string_view> list_categories() {
+		std::vector<std::string_view> names;
+		for (const ListCategory& category : LIST_CATEGORIES) {
+			names.push_back(category.name);
+		}
+		return names;
+	}
+
+	std::span<const char* const> listed_names(std::string_view category) {
+		for (const ListCategory& listed : LIST_CATEGORIES) {
+			if (category == listed.name) {
+				return listed.names;
+			}
+		}
+		return {};
+	}
+
 	void print_command_line_arg_list(const MyString& value) {
 		using std::cout;
 		using std::endl;
 
-		if (value == "architecture") {
-			cout << "Architectures: ";
-			cout << "arm ";
-			cout << "aarch64 ";
-			cout << "aarch64_32 ";
-			cout << "x86 ";
-			cout << "x86_64 ";
-			cout << endl;
+		for (const ListCategory& category : LIST_CATEGORIES) {
+			if (value == category.name) {
+				cout << category.heading << ":";
+				for (const char* name : category.names) {
+					cout << " " << name;
+				}
+				cout << endl;
+				return;
+			}
 		}
-		else if (value == "subarchitecture") {
-			cout << "Sub-architectures: ";
-			cout << "None ";
-			cout << "ARMSubArch_v9_7a ";
-			cout << "ARMSubArch_v9_6a ";
-			cout << "ARMSubArch_v9_5a ";
-			cout << "ARMSubArch_v9_4a ";
-			cout << "ARMSubArch_v9_3a ";
-			cout << "ARMSubArch_v9_2a ";
-			cout << "ARMSubArch_v9_1a ";
-			cout << "ARMSubArch_v9 ";
-			cout << "ARMSubArch_v8_9a ";
-			cout << "ARMSubArch_v8_8a ";
-			cout << "ARMSubArch_v8_7a ";
-			cout << "ARMSubArch_v8_6a ";
-			cout << "ARMSubArch_v8_5a ";
-			cout << "ARMSubArch_v8_4a ";
-			cout << "ARMSubArch_v8_3a ";
-			cout << "ARMSubArch_v8_2a ";
-			cout << "ARMSubArch_v8_1a ";
-			cout << "ARMSubArch_v8 ";
-			cout << "ARMSubArch_v8r ";
-			cout << "ARMSubArch_v8m_baseline ";
-			cout << "ARMSubArch_v8m_mainline ";
-			cout << "ARMSubArch_v8_1m_mainline ";
-			cout << "ARMSubArch_v7 ";
-			cout << "ARMSubArch_v7em ";
-			cout << "ARMSubArch_v7m ";
-			cout << "ARMSubArch_v7s ";
-			cout << "ARMSubArch_v7k ";
-			cout << "ARMSubArch_v7ve ";
-			cout << "ARMSubArch_v6 ";
-			cout << "ARMSubArch_v6m ";
-			cout << "ARMSubArch_v6k ";
-			cout << "ARMSubArch_v6t2 ";
-			cout << "ARMSubArch_v5 ";
-			cout << "ARMSubArch_v5te ";
-			cout << "ARMSubArch_v4t ";
-			cout << "AArch64SubArch_arm64e ";
-			cout << "AArch64SubArch_arm64ec ";
-			cout << "AArch64SubArch_lfi ";
-			cout << endl;
+		cout << "Nothing to list for " << value << ": --list takes";
+		for (const ListCategory& category : LIST_CATEGORIES) {
+			cout << " " << category.name;
 		}
-		else if (value == "vendor") {
-			cout << "Vendors: ";
-			cout << "Unknown ";
-			cout << "Apple ";
-			cout << "PC ";
-			cout << "AMD ";
-			cout << "Intel ";
-			cout << endl;
-		}
-		else if (value == "os") {
-			// As --os takes them (unknown is none's other name)
-			cout << "Operating systems: ";
-			cout << "none ";
-			cout << "darwin ";
-			cout << "freebsd ";
-			cout << "linux ";
-			cout << "macosx ";
-			cout << "netbsd ";
-			cout << "openbsd ";
-			cout << "slopos ";
-			cout << "uefi ";
-			cout << "win32 ";
-			cout << endl;
-		}
-		else if (value == "environment") {
-			cout << "Environments: ";
-			cout << "Unknown ";
-			cout << "GNU ";
-			cout << "GNUT64 ";
-			cout << "GNUEABI ";
-			cout << "GNUEABIT64 ";
-			cout << "GNUEABIHF ";
-			cout << "GNUEABIHFT64 ";
-			cout << "GNUF32 ";
-			cout << "GNUF64 ";
-			cout << "GNUSF ";
-			cout << "GNUX32 ";
-			cout << "GNUILP32 ";
-			cout << "EABI ";
-			cout << "EABIHF ";
-			cout << "Musl ";
-			cout << "MuslABI64 ";
-			cout << "MuslEABI ";
-			cout << "MuslEABIHF ";
-			cout << "MuslF32 ";
-			cout << "MuslSF ";
-			cout << "MuslX32 ";
-			cout << "MSVC ";
-			cout << "Itanium ";
-			cout << endl;
-		}
-		else if (value == "object-format") {
-			cout << "Object Formats: ";
-			cout << "Unknown ";
-			cout << "COFF ";
-			cout << "ELF ";
-			cout << "MachO ";
-			cout << endl;
-		}
+		cout << endl;
 	}
 
 	/*
@@ -392,7 +353,7 @@ namespace hemera {
 			case hemera::arg_parse::STOP_BEFORE_LOWERING:
 				if (stage_seen) {
 					std::cout << "Duplicate stage flag" << std::endl;
-					return 1;
+					return false;
 				}
 				output.build_extent = BuildExtent::COMPILE;
 				stage_seen = true;
@@ -400,7 +361,7 @@ namespace hemera {
 			case hemera::arg_parse::STOP_BEFORE_ASSEMBLY:
 				if (stage_seen) {
 					std::cout << "Duplicate stage flag" << std::endl;
-					return 1;
+					return false;
 				}
 				output.build_extent = BuildExtent::LOWER;
 				stage_seen = true;
@@ -408,7 +369,7 @@ namespace hemera {
 			case hemera::arg_parse::STOP_BEFORE_LINK:
 				if (stage_seen) {
 					std::cout << "Duplicate stage flag" << std::endl;
-					return 1;
+					return false;
 				}
 				output.build_extent = BuildExtent::ASSEMBLE;
 				stage_seen = true;
@@ -416,7 +377,7 @@ namespace hemera {
 			case hemera::arg_parse::CHECK:
 				if (stage_seen) {
 					std::cout << "Duplicate stage flag" << std::endl;
-					return 1;
+					return false;
 				}
 				output.build_extent = BuildExtent::CHECK;
 				stage_seen = true;
@@ -585,6 +546,7 @@ namespace hemera {
 
 				if (!architecture_seen) {
 					cout << "Unrecognized architecture: " << first_arg << endl;
+					return false;
 				}
 				break;
 			case hemera::arg_parse::ENVIRONMENT:
@@ -688,6 +650,7 @@ namespace hemera {
 
 				if (!environment_seen) {
 					cout << "Unrecognized environment: " << first_arg << endl;
+					return false;
 				}
 				break;
 			case hemera::arg_parse::OBJECT_FORMAT:
@@ -715,6 +678,7 @@ namespace hemera {
 
 				if (!object_format_seen) {
 					cout << "Unrecognized object format: " << first_arg << endl;
+					return false;
 				}
 				break;
 			case hemera::arg_parse::OS:
@@ -766,6 +730,7 @@ namespace hemera {
 
 				if (!os_seen) {
 					cout << "Unrecognized os: " << first_arg << endl;
+					return false;
 				}
 				break;
 			case hemera::arg_parse::SUBARCHITECTURE:
@@ -933,6 +898,7 @@ namespace hemera {
 
 				if (!subarchitecture_seen) {
 					cout << "Unrecognized subarchitecture: " << first_arg << endl;
+					return false;
 				}
 				break;
 			case hemera::arg_parse::VENDOR:
@@ -964,6 +930,7 @@ namespace hemera {
 
 				if (!vendor_seen) {
 					cout << "Unrecognized vendor: " << first_arg << endl;
+					return false;
 				}
 				break;
 			case hemera::arg_parse::CPU:

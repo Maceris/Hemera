@@ -41,13 +41,13 @@ MOST_OFFSET_MINUTES :: 23 * 60 + 59
  *
  * @param text Where it's appended; what doesn't fit is cut off, as TextBuffer does.
  * @param t The instant.
- * @param offset_minutes The offset from UTC the text is written in, in minutes, -23:59 to +23:59; 0, the default, writes
- *     UTC with a 'Z'.
+ * @param offset_minutes The offset from UTC the text is written in, in minutes, -23:59 to +23:59; 0, the default,
+ *     writes UTC with a 'Z'.
  * @param fraction_digits How many digits of the second's fraction: 0 to 9 write that many, cut short rather than
  *     rounded, and none with 0; -1, the default, writes as many as it takes, with no trailing zeros, and none for a
  *     whole second.
- * @return Whether it was appended: false, with nothing appended, for an offset or digits out of range, or a year in that
- *     offset outside 0 to 9999, which RFC 3339 can't write.
+ * @return Whether it was appended: false, with nothing appended, for an offset or digits out of range, or a year in
+ *     that offset outside 0 to 9999, which RFC 3339 can't write.
  */
 append_rfc3339 :: fn(
     text : ptr[mut text_buffer.TextBuffer],
@@ -89,7 +89,8 @@ append_rfc3339 :: fn(
             text_buffer.append(text, ".")
             text_buffer.append_unsigned(text, shown, 10, places)
         }
-    } else if fraction_digits > 0 {
+    }
+    else if fraction_digits > 0 {
         shown := nanos
         for drop in 0..<(9 - fraction_digits) {
             shown /= 10
@@ -99,7 +100,8 @@ append_rfc3339 :: fn(
     }
     if offset_minutes == 0 {
         text_buffer.append(text, "Z")
-    } else {
+    }
+    else {
         text_buffer.append(text, if offset_minutes < 0 { "-" } else { "+" })
         size :: if offset_minutes < 0 { -offset_minutes } else { offset_minutes }
         text_buffer.append_unsigned(text, cast[u64](size / 60), 10, 2)
@@ -140,7 +142,10 @@ parse_rfc3339 :: fn(text : string) -> Result[Rfc3339Time, TextError] {
     minute :: digits_at(bytes, 14, 2) or_return .Error(.Malformed)
     second :: digits_at(bytes, 17, 2) or_return .Error(.Malformed)
     separator :: bytes[10]
-    if bytes[4] != cast[u8]('-') || bytes[7] != cast[u8]('-') || bytes[13] != cast[u8](':') || bytes[16] != cast[u8](':') {
+    if bytes[4] != cast[u8]('-')
+        || bytes[7] != cast[u8]('-')
+        || bytes[13] != cast[u8](':')
+        || bytes[16] != cast[u8](':') {
         return .Error(.Malformed)
     }
     if separator != cast[u8]('T') && separator != cast[u8]('t') && separator != cast[u8](' ') {
@@ -173,7 +178,8 @@ parse_rfc3339 :: fn(text : string) -> Result[Rfc3339Time, TextError] {
     zone :: bytes[at]
     if zone == cast[u8]('Z') || zone == cast[u8]('z') {
         at += 1
-    } else if zone == cast[u8]('+') || zone == cast[u8]('-') {
+    }
+    else if zone == cast[u8]('+') || zone == cast[u8]('-') {
         offset_hours :: digits_at(bytes, at + 1, 2) or_return .Error(.Malformed)
         offset_minutes :: digits_at(bytes, at + 4, 2) or_return .Error(.Malformed)
         colon :: at + 3
@@ -188,7 +194,8 @@ parse_rfc3339 :: fn(text : string) -> Result[Rfc3339Time, TextError] {
             offset = -offset
         }
         at += 6
-    } else {
+    }
+    else {
         return .Error(.Malformed)
     }
     if at != bytes.count {
@@ -200,15 +207,17 @@ parse_rfc3339 :: fn(text : string) -> Result[Rfc3339Time, TextError] {
     if hour > 23 || minute > 59 || second > 59 {
         return .Error(.OutOfRange)
     }
-    local :: from_utc(DateTime.{
-        year = cast[i64](year),
-        month = month,
-        day = day,
-        hour = hour,
-        minute = minute,
-        second = second,
-        nanosecond = cast[int](nanos),
-    })
+    local :: from_utc(
+        DateTime.{
+            year = cast[i64](year),
+            month = month,
+            day = day,
+            hour = hour,
+            minute = minute,
+            second = second,
+            nanosecond = cast[int](nanos),
+        }
+    )
     return .Ok(Rfc3339Time.{instant = add(local, from_minutes(cast[i64](-offset))), offset_minutes = offset})
 }
 

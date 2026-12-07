@@ -399,7 +399,10 @@ import intrinsics from "base:intrinsics"
         tid : u32,
         /** The lowest address of its own stack, THREAD_STACK_SIZE bytes from map_pages. */
         stack_memory : rawptr,
-        /** Its alternate signal stack, SIGNAL_STACK_SIZE bytes from map_pages, which faults are reported on; null without one. */
+        /**
+         * Its alternate signal stack, SIGNAL_STACK_SIZE bytes from map_pages, which faults are reported on; null
+         * without one.
+         */
         signal_stack : rawptr,
         /** Linking C, the thread's pthread_t, which pthread_join takes; unused otherwise. */
         pthread : u64,

@@ -473,8 +473,7 @@ put_ecdsa_der :: fn(into : mut u8[], writer : ptr[mut Writer], pair : u8[]) {
 
 /**
  * Queue the server's flight after its ServerHello: EncryptedExtensions, Certificate, CertificateVerify and Finished,
- * and
- * move to the application traffic keys to write with.
+ * and move to the application traffic keys to write with.
  *
  * @param connection The connection, its handshake keys set.
  */

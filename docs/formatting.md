@@ -132,9 +132,9 @@ by its first one.
 What it does:
 
 * A line that doesn't fit breaks at the outermost place it can: an argument, parameter or struct literal list puts an
-  item to a line, indented, with the closing bracket on a line of its own; a run of `&&`, `+` and the like breaks before
-  each operator, continuing 4 spaces deeper. Lines broken by hand that fit are joined again, but for a literal's rows
-  (below).
+  item to a line, indented, with the closing bracket on a line of its own; a run of `&&`, `+` and the like, or a `|>`
+  chain, breaks before each operator, continuing 4 spaces deeper. Lines broken by hand that fit are joined again, but
+  for a literal's rows (below).
 * A struct literal, struct, enum, union or `push_context` list broken over lines has a comma after its last item.
 * An array of numbers that doesn't fit packs as many to a line as fit.
 * A literal whose items aren't named, written over several lines with more than one item on some line, like a matrix
@@ -154,10 +154,12 @@ What it does:
   comment is indented with its code, and its lines that end up past 120 characters are broken, a block tag's
   continuation indented 4 spaces past its `@`; code examples, list items, table rows and URLs aren't. What's left of a
   broken line joins the next line when that goes on with the same paragraph, so no word is left on a line of its own,
-  and that line is broken in turn if it no longer fits. A one-line
-  comment on a line of its own that ends up past 120 becomes a block comment, `/**` if it was one, and is broken the
-  same way, unless it holds a `/*` or `*/`; one after code on its line stays as it is. Block tags go in the order
-  `@tparam`, `@param`, `@return`, `@error`.
+  and that line is broken in turn if it no longer fits. A one-line comment on a line of its own that ends up past 120
+  becomes a block comment, `/**` if it was one, and is broken the same way, unless it holds a `/*` or `*/`; one after
+  code on its line stays as it is. Block tags go in the order `@tparam`, `@param`, `@return`, `@error`.
+* A comment after a union's variant or a `|>` stage stays after it, past its payload's or arguments' `)`, and one
+  between empty brackets, like `f(/* none yet */)` or `Point.{}`'s, stays between them: on their line if it was, and
+  otherwise on lines of its own, the closing bracket on the line after.
 
 The lines between `// hemera-format: off` and `// hemera-format: on` (or the end of the file) are kept exactly as they
 were written, for a table laid out by hand.

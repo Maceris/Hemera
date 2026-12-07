@@ -149,15 +149,16 @@ import slop_os_abi from "base:slop_os_abi"
         else if done >= total {
             cast[u64](1000)
         }
-        else if total < 1_000_000 { done * 1000 / total } else { done / (total / 1000) }
+        else if total < 1_000_000 {
+            done * 1000 / total
+        }
+        else {
+            done / (total / 1000)
+        }
         thousandths :: if scaled > 1000 { cast[u64](1000) } else { scaled }
         for &grant in slop_os.grants_of(slop_os.startup_block()) {
             if grant.kind == .Channel && slop_os.label_of(grant) == "lifecycle" {
-                return send(
-                    cast[slop_os.Channel](grant.handle),
-                    slop_os_abi.LIFECYCLE_PROGRESS,
-                    cast[u32](thousandths)
-                )
+                return send(cast[slop_os.Channel](grant.handle), slop_os_abi.LIFECYCLE_PROGRESS, cast[u32](thousandths))
             }
         }
         return false

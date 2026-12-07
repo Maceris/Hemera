@@ -18,7 +18,6 @@ import slop_os_abi from "base:slop_os_abi"
      */
     SLOP_OS_THREAD_STACK : usize : 256 * 1024
 
-
     /** What a Thread has on SlopOS: set by os_thread_start, and given back by os_thread_join. */
     ThreadSpecificOS :: struct {
         /** The kernel thread's owning handle, which os_thread_join closes. */
@@ -98,10 +97,8 @@ import slop_os_abi from "base:slop_os_abi"
         startup :: cast[ptr[slop_os_abi.Startup]](intrinsics.process_state().startup_block)
         /*
          * The top, 16-byte aligned, as both architectures' calls want it; on x86-64, 8 bytes below, where a call's
-         * return
-         * address would be, as the entry is a function entered as if called: otherwise its frames are 8 bytes off, and
-         * an
-         * aligned store to one faults
+         * return address would be, as the entry is a function entered as if called: otherwise its frames are 8 bytes
+         * off, and an aligned store to one faults
          */
         aligned :: (cast[u64](cast[uintptr](stack)) + cast[u64](size)) & ~cast[u64](15)
         top :: if TARGET_ARCH == .x86_64 { aligned - 8 } else { aligned }
@@ -187,8 +184,8 @@ import slop_os_abi from "base:slop_os_abi"
     /**
      * Write the calling thread's per-thread page (the SlopOS repository's decisions/0041 and 0185): the fiber running
      * and the CPU budget it's bound to. The page is made the first time it's wanted: a page of memory of its own
-     * (map_pages), given to the kernel with slop_os_abi.CALL_THREAD_SET_PAGE; if that fails, it isn't tried again on this
-     * thread, and nothing is written.
+     * (map_pages), given to the kernel with slop_os_abi.CALL_THREAD_SET_PAGE; if that fails, it isn't tried again on
+     * this thread, and nothing is written.
      *
      * @param carrier The calling thread's carrier block, whose thread_page it is.
      * @param fiber The fiber running, its Fiber's address; 0 for none.

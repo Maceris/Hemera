@@ -1,8 +1,10 @@
 #include <format>
+#include <filesystem>
 
 #include "gtest/gtest.h"
 
 #include "cmd_line/arg_parsing.h"
+#include "cmd_line/cmd_line_utils.h"
 #include "cmd_line/options.h"
 #include "util/console.h"
 
@@ -220,4 +222,58 @@ TEST(ArgParsingTest, OutputStemDropsTheLinkedExtension)
 	EXPECT_EQ(hemera::output_stem("maths.dll", OSType::Win32, false), "maths.dll");
 	EXPECT_EQ(hemera::output_stem(".exe", OSType::Win32, false), ".exe");
 	EXPECT_EQ(hemera::output_stem("program.exe", OSType::Linux, false), "program.exe");
+}
+
+// Every name --list prints is one its flag accepts, so the list and the parser can't drift apart
+TEST(ArgParsingTest, ListedNamesAreAccepted)
+{
+	Allocator<> alloc;
+
+	char application[] = "hemera.exe";
+	std::string folder = std::filesystem::temp_directory_path().string();
+
+	for (std::string_view category : hemera::list_categories()) {
+		std::span<const char* const> names = hemera::listed_names(category);
+		EXPECT_FALSE(names.empty()) << category;
+		for (const char* name : names) {
+			std::string flag = std::format("--{}={}", category, name);
+			char* arguments[] = { application, flag.data(), folder.data() };
+			UnprocessedOptions parsed{ alloc };
+			ASSERT_TRUE(hemera::arg_parse::parse_arguments(3, arguments, parsed, alloc)) << flag;
+
+			hemera::Options options;
+			EXPECT_TRUE(hemera::process_command_line_args(parsed, options)) << flag;
+		}
+	}
+	EXPECT_TRUE(hemera::listed_names("cpu").empty());
+}
+
+// A name no flag knows, or a second stage flag, stops the build rather than leaving the default in place
+TEST(ArgParsingTest, UnknownNamesAndSecondStagesAreRejected)
+{
+	Allocator<> alloc;
+
+	char application[] = "hemera.exe";
+	std::string folder = std::filesystem::temp_directory_path().string();
+
+	std::vector<std::vector<std::string>> rejected;
+	for (std::string_view category : hemera::list_categories()) {
+		rejected.push_back({ std::format("--{}=bogus", category) });
+	}
+	rejected.push_back({ "--check", "-c" });
+	rejected.push_back({ "-S", "-S" });
+
+	for (std::vector<std::string>& flags : rejected) {
+		std::vector<char*> arguments = { application };
+		for (std::string& flag : flags) {
+			arguments.push_back(flag.data());
+		}
+		arguments.push_back(folder.data());
+		UnprocessedOptions parsed{ alloc };
+		ASSERT_TRUE(hemera::arg_parse::parse_arguments(static_cast<int>(arguments.size()), arguments.data(), parsed, alloc))
+			<< flags[0];
+
+		hemera::Options options;
+		EXPECT_FALSE(hemera::process_command_line_args(parsed, options)) << flags[0];
+	}
 }

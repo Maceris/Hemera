@@ -55,8 +55,7 @@ ModelFiber :: struct {
     finished : bool,
     /**
      * Whether it's waiting for another thread, stopped at a spin hint or a join, since nothing it could see has
-     * changed:
-     * it isn't chosen until another thread changes memory or ends.
+     * changed: it isn't chosen until another thread changes memory or ends.
      */
     spinning : bool,
     /**
@@ -637,8 +636,7 @@ wake_spinners #no_context :: fn(model : ptr[mut Model]) {
 
 /**
  * The model's hook for a fence (runtime.ModelChecker.fence): a stop, at which the driver does it as the memory model
- * has
- * it (memory_fence).
+ * has it (memory_fence).
  *
  * @param data The model.
  * @param order The fence's order.

@@ -135,7 +135,7 @@ image_size #no_context :: fn(base : usize) -> usize {
         }
         return cast[usize](read_at[u32](signature, 24 + 56))
     }
-    //SPEC: Apple's <mach-o/loader.h>: mach_header_64, then ncmds load commands, each starting with cmd and cmdsize
+    // SPEC: Apple's <mach-o/loader.h>: mach_header_64, then ncmds load commands, each starting with cmd and cmdsize
     if read_at[u32](base, 0) == 0xfeedfacf {
         // 64-bit Mach-O: its segments that map anything, from the lowest address any has to the highest it reaches
         count :: cast[usize](read_at[u32](base, 16))

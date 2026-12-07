@@ -258,7 +258,8 @@ rw_unlock_write :: fn(rw : ptr[mut RwLock]) {
     rw.writing = false
     if rw.writers_waiting > 0 {
         condition_signal(&rw.writable)
-    } else {
+    }
+    else {
         condition_broadcast(&rw.readable)
     }
 }

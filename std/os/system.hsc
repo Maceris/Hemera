@@ -32,10 +32,12 @@ sleep :: fn(duration : runtime.Duration) {
  * @param milliseconds How long, at least; 0 returns at once.
  */
 sleep_milliseconds :: fn(milliseconds : u64) {
-    sleep(runtime.Duration.{
-        seconds = cast[i64](milliseconds / 1000),
-        nanos = cast[u32]((milliseconds % 1000) * 1_000_000),
-    })
+    sleep(
+        runtime.Duration.{
+            seconds = cast[i64](milliseconds / 1000),
+            nanos = cast[u32]((milliseconds % 1000) * 1_000_000),
+        }
+    )
 }
 
 /**
@@ -118,10 +120,10 @@ cpu_count :: fn() -> usize {
         return cast[usize](GetActiveProcessorCount(ALL_PROCESSOR_GROUPS))
     }
 
-    GetTempPathW #foreign(KERNEL32) : fn(size : u32, buffer : rawptr) -> u32 : ---
+    GetTempPathW #foreign(KERNEL32)            : fn(size : u32, buffer : rawptr) -> u32   : ---
     SetEnvironmentVariableW #foreign(KERNEL32) : fn(name : rawptr, value : rawptr) -> i32 : ---
-    GetEnvironmentStringsW #foreign(KERNEL32) : fn() -> rawptr : ---
-    FreeEnvironmentStringsW #foreign(KERNEL32) : fn(block : rawptr) -> i32 : ---
+    GetEnvironmentStringsW #foreign(KERNEL32)  : fn() -> rawptr                           : ---
+    FreeEnvironmentStringsW #foreign(KERNEL32) : fn(block : rawptr) -> i32                : ---
 
     /**
      * Set or remove an environment variable, with SetEnvironmentVariableW.
@@ -166,7 +168,10 @@ cpu_count :: fn() -> usize {
      * @param allocator Where names and values are allocated from.
      * @return Null, or OutOfMemory, or Other when there's no block.
      */
-    system_list_environment :: fn(listing : ptr[mut EnvironmentVariable[..]], allocator : runtime.Allocator) -> OsError? {
+    system_list_environment :: fn(
+        listing : ptr[mut EnvironmentVariable[..]],
+        allocator : runtime.Allocator
+    ) -> OsError? {
         block :: GetEnvironmentStringsW()
         if block == null {
             return OsError.Other
@@ -307,7 +312,13 @@ cpu_count :: fn() -> usize {
         wanted := Timespec.{seconds = duration.seconds, nanoseconds = cast[i64](duration.nanos)}
         left := Timespec.{}
         loop {
-            result :: runtime.linux_syscall(SYS_CLOCK_NANOSLEEP, CLOCK_MONOTONIC, 0, cast[u64](&wanted), cast[u64](&left))
+            result :: runtime.linux_syscall(
+                SYS_CLOCK_NANOSLEEP,
+                CLOCK_MONOTONIC,
+                0,
+                cast[u64](&wanted),
+                cast[u64](&left)
+            )
             if result != EINTR_RESULT {
                 return void
             }
@@ -554,7 +565,10 @@ cpu_count :: fn() -> usize {
      * @param allocator Where names would be allocated from; nothing is.
      * @return Always Unsupported.
      */
-    system_list_environment :: fn(listing : ptr[mut EnvironmentVariable[..]], allocator : runtime.Allocator) -> OsError? {
+    system_list_environment :: fn(
+        listing : ptr[mut EnvironmentVariable[..]],
+        allocator : runtime.Allocator
+    ) -> OsError? {
         return OsError.Unsupported
     }
 
@@ -626,7 +640,10 @@ cpu_count :: fn() -> usize {
      * @param allocator Where names would be allocated from; nothing is.
      * @return Always Unsupported.
      */
-    system_list_environment :: fn(listing : ptr[mut EnvironmentVariable[..]], allocator : runtime.Allocator) -> OsError? {
+    system_list_environment :: fn(
+        listing : ptr[mut EnvironmentVariable[..]],
+        allocator : runtime.Allocator
+    ) -> OsError? {
         return OsError.Unsupported
     }
 

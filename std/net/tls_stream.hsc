@@ -451,10 +451,8 @@ package net
 
     /**
      * Close a stream: close_notify sent, the TCP connection finished, waited on until the peer's acknowledged
-     * everything
-     * or it's ended, and closed; and its state freed. Closing a connection that hasn't ended resets it, which could
-     * lose
-     * the close_notify, so it waits.
+     * everything or it's ended, and closed; and its state freed. Closing a connection that hasn't ended resets it,
+     * which could lose the close_notify, so it waits.
      *
      * @param stream The stream, not used after.
      */

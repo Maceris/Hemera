@@ -209,8 +209,13 @@ REPORTS = {
     "fault_trap": ("fault: illegal instruction\n    0x", ""),
 }
 
-# Tests of what only x86-64 does so far, left out through QEMU: reporting faults
-NATIVE_ONLY = {"fault_read", "fault_trap"}
+# What reports say differently on an architecture: AArch64's trap instruction, brk, raises SIGTRAP rather than SIGILL
+ARCHITECTURE_REPORTS = {
+    "aarch64": {"fault_trap": ("fault: trap instruction\n    0x", "")},
+}
+
+# Tests of what only x86-64 does so far, left out through QEMU
+NATIVE_ONLY: set[str] = set()
 
 
 # The architectures run through user-mode QEMU: each one's C library folder on the Linux machine, and the variable
@@ -344,7 +349,8 @@ def main() -> int:
                     problems.append(f"wrote {written!r} rather than {stream}")
             if name.startswith("assertion") and not ran.stderr.startswith(ASSERTION_REPORT):
                 problems.append(f"reported {ran.stderr!r}")
-            if name in REPORTS and not (ran.stderr.startswith(REPORTS[name][0]) and REPORTS[name][1] in ran.stderr):
+            report = ARCHITECTURE_REPORTS.get(machine, {}).get(name, REPORTS.get(name))
+            if report is not None and not (ran.stderr.startswith(report[0]) and report[1] in ran.stderr):
                 problems.append(f"reported {ran.stderr!r}")
             if name == "assertion_debug":
                 offsets = [line.split()[0] for line in ran.stderr.splitlines() if line.startswith("    0x")]

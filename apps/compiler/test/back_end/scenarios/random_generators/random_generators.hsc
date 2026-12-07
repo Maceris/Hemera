@@ -22,6 +22,50 @@ matches_the_published_outputs #test :: fn(t: ptr[mut testing.T]) -> testing.Outc
     return .Ok
 }
 
+matches_pcg64s_published_outputs #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
+    // The PCG reference implementation's check-pcg64, seeded with pcg64_srandom_r(42, 54)
+    generator := random.pcg64_of(42, 54)
+    expected :: u64.[0x86b1da1d72062b68, 0x1304aa46c9853d39, 0xa3670e9e0dd50358, 0xf9090e529a7dae00, 0xc85b9fd837996f2c, 0x606121f8e3919196]
+    for value in expected {
+        testing.require_eq(t, random.generator_u64(&generator), value, "PCG64's next output")?
+    }
+    return .Ok
+}
+
+draws_from_pcg64 #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
+    a := random.seeded_pcg64(42)
+    b := random.seeded_pcg64(42)
+    c := random.seeded_pcg64(43)
+    testing.expect(t, a.algorithm == .Pcg64, "seeded_pcg64 makes a PCG64 generator")
+    testing.expect(t, (a.state[2] & 1) == 1, "whose increment is odd")
+    differs := false
+    for i in 0..<100 {
+        from_a :: random.generator_u64(&a)
+        testing.require_eq(t, from_a, random.generator_u64(&b), "the same seed gives the same numbers")?
+        if from_a != random.generator_u64(&c) {
+            differs = true
+        }
+    }
+    testing.expect(t, differs, "another seed gives others")
+    xoshiro := random.seeded(42)
+    pcg := random.seeded_pcg64(42)
+    testing.expect(t, random.generator_u64(&xoshiro) != random.generator_u64(&pcg), "the two algorithms differ")
+    // The helpers draw through either
+    counts : u32[6]
+    for i in 0..<60000 {
+        roll :: random.generator_below(&pcg, 6)
+        if roll < 6 {
+            counts[roll] += 1
+        }
+    }
+    for count in counts {
+        testing.expect_within(t, count, 9500, 10500, "each face about a sixth of the time")
+    }
+    unit :: random.generator_f64(&pcg)
+    testing.expect(t, unit >= 0.0 && unit < 1.0, "a float from 0 up to 1")
+    return .Ok
+}
+
 repeats_for_a_seed #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
     a := random.seeded(42)
     b := random.seeded(42)

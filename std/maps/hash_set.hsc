@@ -96,7 +96,10 @@ set_has :: fn[K : compiler.Equatable, hash : (fn(key : K) -> u64)](set : ptr[Has
  * @param key The key to take out, found by its hash and compared with ==.
  * @return True if the set had it; false if it didn't, leaving the set unchanged.
  */
-set_remove :: fn[K : compiler.Equatable, hash : (fn(key : K) -> u64)](set : ptr[mut HashSet[K, hash]], key : K) -> bool {
+set_remove :: fn[K : compiler.Equatable, hash : (fn(key : K) -> u64)](
+    set : ptr[mut HashSet[K, hash]],
+    key : K
+) -> bool {
     return map_remove(&set.map, key)
 }
 

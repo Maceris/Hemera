@@ -496,9 +496,11 @@ Syscalls :: struct {
      * Make a memory object, its pages zero-filled as they're touched, paid for by a budget.
      *
      * @param budget The memory budget that pays for it.
-     * @param size Its size in bytes: a whole number of pages, at least one, at most the startup block's max_memory_size.
+     * @param size Its size in bytes: a whole number of pages, at least one, at most the startup block's
+     *     max_memory_size.
      * @return An owning handle to it, with every right.
-     * @error InvalidSize The size isn't a whole number of pages, is 0, or is more than the startup block's max_memory_size.
+     * @error InvalidSize The size isn't a whole number of pages, is 0, or is more than the startup block's
+     *     max_memory_size.
      */
     memory_create : fn(budget : MemoryBudget, size : u64) -> Result[Memory, MemoryError],
     /**
@@ -1344,13 +1346,11 @@ Syscalls :: struct {
     thread_set_page : fn(memory : Memory, offset : u64) -> Result[void, MemoryError],
     /**
      * Say what hardware control-flow integrity a process's code was built for, as its ELF's property note says, and
-     * give
-     * the region of its address space its threads' shadow stacks go in (the SlopOS repository's decisions/0186). From
-     * then
-     * on, where the CPU has them, each thread made in it gets a shadow stack of its own there before it runs, in a slot
-     * of
-     * a guard page and SHADOW_STACK_BYTES, which the kernel makes and maps and gives back when the thread ends; and its
-     * threads have landing pads checked. Made before its first thread, normally by whoever loads its program.
+     * give the region of its address space its threads' shadow stacks go in (the SlopOS repository's decisions/0186).
+     * From then on, where the CPU has them, each thread made in it gets a shadow stack of its own there before it runs,
+     * in a slot of a guard page and SHADOW_STACK_BYTES, which the kernel makes and maps and gives back when the thread
+     * ends; and its threads have landing pads checked. Made before its first thread, normally by whoever loads its
+     * program.
      *
      * @param process The process, which needs RIGHT_PROCESS_THREADS.
      * @param features CONTROL_FLOW_ bits; others are ignored.
@@ -1370,9 +1370,8 @@ Syscalls :: struct {
     ) -> Result[void, ControlError],
     /**
      * Take the kernel's coverage counters, for the system call fuzzer (the SlopOS repository's decisions/0186): a byte
-     * for
-     * each basic block of its code, bumped each time the block runs, wrapping past 255, copied into counters as far as
-     * it reaches, then every one zeroed, so the next take counts from here. Only in a kernel built with them, a test
+     * for each basic block of its code, bumped each time the block runs, wrapping past 255, copied into counters as far
+     * as it reaches, then every one zeroed, so the next take counts from here. Only in a kernel built with them, a test
      * build (the SlopOS build's coverage=on), and only for a holder of the trace's right, as what they show of every
      * process's code is what the trace shows (trace_set).
      *
@@ -2360,7 +2359,10 @@ MemoryError :: enum #backed_by(u32) {
     NoSuchCall = 7,
     /** Not a page-aligned user address range, or it overlaps a mapping. */
     BadAddress = 18,
-    /** Not a whole number of pages, none at all, more than the startup block's max_memory_size, or past the memory object's end. */
+    /**
+     * Not a whole number of pages, none at all, more than the startup block's max_memory_size, or past the memory
+     * object's end.
+     */
     InvalidSize = 24,
     /** The budget can't pay for it (decisions/0011). */
     BudgetExceeded = 25,
@@ -2528,4 +2530,3 @@ Relative :: struct[T] {
 
 /** A handle field of a message as it travels: its index in the message's batch, or this for none. */
 NO_HANDLE_INDEX : u32 : 0xffffffff
-

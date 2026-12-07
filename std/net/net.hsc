@@ -183,9 +183,8 @@ package net
 
     /**
      * Open a TCP connection to a host by name, and wait until it's open or has failed. The service resolves the name
-     * and
-     * tries its addresses, IPv6 first, as RFC 8305's Happy Eyeballs does, each as the connection's policy allows a name
-     * to reach (network.allows_named).
+     * and tries its addresses, IPv6 first, as RFC 8305's Happy Eyeballs does, each as the connection's policy allows a
+     * name to reach (network.allows_named).
      *
      * @param service A connection to the network service, the caller's.
      * @param name The host's name: any case, a final dot or not, at most network.MAX_NAME bytes.

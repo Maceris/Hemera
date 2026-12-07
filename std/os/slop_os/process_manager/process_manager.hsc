@@ -12,8 +12,8 @@ import slop_os from "std:os/slop_os"
  * the program's faults and samples it, but can't steer it (RIGHT_INTERCEPT_STEER). Steering a program, as a debugger
  * or a recorder does, is given only on the user's say (decisions/0195, 18b): Steer, which the manager answers only on
  * the connections of its steering listener, whose end the system's supervisor holds and gives on to the session
- * manager. It serves each client one request at a time, in order; std/os's launch speaks it. Its messages' code is generated
- * (os.protocol_code), so a handle in one moves with it.
+ * manager. It serves each client one request at a time, in order; std/os's launch speaks it. Its messages' code is
+ * generated (os.protocol_code), so a handle in one moves with it.
  */
 
 /** The protocol, for os.Channel[ProcessManager]: its name is its tag's (os.protocol_tag). */
@@ -297,7 +297,8 @@ steer :: fn(
     given.process = cast[slop_os.Process](slop_os.handle_duplicate(
         cast[slop_os.Handle](process),
         cast[slop_os.Rights](cast[u32](slop_os.RIGHT_PROCESS_KILL) | cast[u32](slop_os.RIGHT_TRANSFER))
-    ) or_else slop_os.NO_HANDLE)
+    )
+        or_else slop_os.NO_HANDLE)
     if cast[slop_os.Handle](given.process) == slop_os.NO_HANDLE {
         match stops {
             case Some(stopping) => _ = slop_os.handle_close(cast[slop_os.Handle](stopping))
@@ -377,7 +378,8 @@ identify_process :: fn(
     copy :: slop_os.handle_duplicate(
         cast[slop_os.Handle](process),
         cast[slop_os.Rights](cast[u32](slop_os.RIGHT_PROCESS_KILL) | cast[u32](slop_os.RIGHT_TRANSFER))
-    ) or_return .Error(.Failed)
+    )
+        or_return .Error(.Failed)
     out := os.Outgoing.{}
     request :: os.begin[Request](&out)
     request^ = .IdentifyProcess(cast[slop_os.Process](copy))

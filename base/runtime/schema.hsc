@@ -762,7 +762,10 @@ schema_relocate :: fn(
             if !schema_relocate(copy, at + member.offset, member.member_type, depth, next) {
                 return false
             }
-            // A field with #at_most past it, which code reading the value trusts it isn't (docs/types.md, Bounded Fields)
+            /*
+             * A field with #at_most past it, which code reading the value trusts it isn't (docs/types.md, Bounded
+             * Fields)
+             */
             if member.has_at_most {
                 size :: member.member_type.size
                 value :: schema_read_word(copy, at + member.offset) & schema_mask_of(size)

@@ -37,8 +37,7 @@ Type :: struct {
     name : string,
     /**
      * An alias's type, an array's, a vector's or a matrix's elements', a pointer's (NOWHERE for a rawptr) or an enum's
-     * backing
-     * type, as a place among the schema's types; NOWHERE for other kinds.
+     * backing type, as a place among the schema's types; NOWHERE for other kinds.
      */
     base : usize,
     /** An integer's and a float's byte order: 0 native, 1 little, 2 big. */

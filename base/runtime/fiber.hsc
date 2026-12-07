@@ -129,8 +129,7 @@ FiberScheduler :: struct {
 }
 
 /**
- * Where a suspended fiber continues, see docs/calling_convention.md
- * (Suspending and Resuming a Fiber).
+ * Where a suspended fiber continues, see docs/calling_convention.md (Suspending and Resuming a Fiber).
  *
  * While suspended, everything else is on the fiber's own stack, where fiber_suspend pushed it,
  * from saved_sp up, on x86-64 (Windows too, where Hemera's functions use System V's registers):

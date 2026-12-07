@@ -197,9 +197,9 @@ import slop_os_abi from "base:slop_os_abi"
      * left as it is and the lifecycle channel isn't served.
      *
      * @param carrier The first thread's carrier block, whose native_stack_limit and stack_limit are set.
-     * @note A startup block of an earlier ABI version than slop_os_abi.ABI_VERSION, from a kernel older than the program,
-     *     or smaller than slop_os_abi.Startup, ends the process with slop_os_abi.EXIT_WRONG_ABI, so nothing reads what it can't.
-     *     A later version is read, as a later kernel keeps what earlier ones wrote.
+     * @note A startup block of an earlier ABI version than slop_os_abi.ABI_VERSION, from a kernel older than the
+     *     program, or smaller than slop_os_abi.Startup, ends the process with slop_os_abi.EXIT_WRONG_ABI, so nothing
+     *     reads what it can't. A later version is read, as a later kernel keeps what earlier ones wrote.
      */
     os_prepare_carrier #no_context :: fn(carrier : ptr[mut CarrierBlock]) {
         state :: intrinsics.process_state()
@@ -208,7 +208,8 @@ import slop_os_abi from "base:slop_os_abi"
         }
         startup :: cast[ptr[slop_os_abi.Startup]](state.startup_block)
         // An older kernel's block can't be read: the process ends before anything reads it
-        if startup.abi_version < slop_os_abi.ABI_VERSION || cast[u64](startup.size) < cast[u64](size_of(slop_os_abi.Startup)) {
+        if startup.abi_version < slop_os_abi.ABI_VERSION
+            || cast[u64](startup.size) < cast[u64](size_of(slop_os_abi.Startup)) {
             os_exit_process(slop_os_abi.EXIT_WRONG_ABI)
         }
         if startup.stack_size <= STACK_RESERVE {
@@ -378,7 +379,15 @@ import slop_os_abi from "base:slop_os_abi"
         return if kind == "Config" {
             "ConfigValue"
         }
-        else if kind == "AppData" { "Dir" } else if kind == "Stream" || kind == "Sink" { "Stream" } else { argument }
+        else if kind == "AppData" {
+            "Dir"
+        }
+        else if kind == "Stream" || kind == "Sink" {
+            "Stream"
+        }
+        else {
+            argument
+        }
     }
 
     /**
@@ -834,8 +843,8 @@ import slop_os_abi from "base:slop_os_abi"
      * value of type, copied to the heap with its pointers made pointers again, and stored at into.
      *
      * An optional's is None when it isn't there, or isn't of its type; a required one that isn't there, or isn't of
-     * its type, ends the process with slop_os_abi.EXIT_MISSING_GRANT. It's meant for the entry, before other threads run:
-     * reading the grant the first time isn't guarded against another thread doing it at once.
+     * its type, ends the process with slop_os_abi.EXIT_MISSING_GRANT. It's meant for the entry, before other threads
+     * run: reading the grant the first time isn't guarded against another thread doing it at once.
      *
      * @param name The parameter's name, as it was written in the grant.
      * @param type The parameter's type. An optional (a union of Some with one type and None, that isn't null for
@@ -910,10 +919,9 @@ import slop_os_abi from "base:slop_os_abi"
      * gives back anything but an integer (docs/compilation.md, Entry Results): written in the grant "result", if the
      * launcher gave one, and the process's exit code made from it.
      *
-     * The grant is a memory object the launcher can read: slop_os_abi.ResultHeader, then the value as schema_write_value
-     * writes one. A value that doesn't fit, or can't be written for want of memory, leaves the grant as it was; the
-     * exit
-     * code still says Ok or Error.
+     * The grant is a memory object the launcher can read: slop_os_abi.ResultHeader, then the value as
+     * schema_write_value writes one. A value that doesn't fit, or can't be written for want of memory, leaves the grant
+     * as it was; the exit code still says Ok or Error.
      *
      * @param type The entry's result type.
      * @param value Where the result is: type.size bytes, read and not kept.

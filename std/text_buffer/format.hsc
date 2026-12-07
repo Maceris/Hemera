@@ -87,8 +87,7 @@ text_sink_byte :: fn(target : rawptr, byte : u8) {
 /**
  * Append a value with options (docs/format_strings.md): integers, and characters, booleans, enums and
  * pointers as numbers, worked out with them; floats with their precision as decimals, or without one, as
- * the shortest text that reads back as the same value; anything else
- * as append_value writes it, then padded.
+ * the shortest text that reads back as the same value; anything else as append_value writes it, then padded.
  *
  * Anything else is written first into 256 bytes on the stack, so what's padded is at most that long.
  *

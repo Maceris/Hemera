@@ -1,8 +1,8 @@
 package json
 
+import runtime from "base:runtime"
 import hex from "std:encoding/hex"
 import math from "std:math"
-import runtime from "base:runtime"
 import slices from "std:slices"
 import strings from "std:strings"
 import unicode from "std:unicode"

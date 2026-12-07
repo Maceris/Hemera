@@ -1,8 +1,8 @@
 package ntp
 
 import compiler from "base:compiler"
-import binary from "std:encoding/binary"
 import crypto from "std:crypto"
+import binary from "std:encoding/binary"
 import random from "std:random"
 import tls from "std:tls"
 

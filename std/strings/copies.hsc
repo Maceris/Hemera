@@ -55,7 +55,10 @@ join :: fn(
  * @return The pieces one after another, as join with an empty separator gives them.
  * @error OutOfMemory As join gives it.
  */
-concat :: fn(pieces : string[], allocator := context.allocator) -> Result[string, runtime.AllocatorError] #unrestricted {
+concat :: fn(
+    pieces : string[],
+    allocator := context.allocator
+) -> Result[string, runtime.AllocatorError] #unrestricted {
     return join(pieces, "", allocator)
 }
 
@@ -118,7 +121,11 @@ replace :: fn(
  * @error OutOfMemory The allocator had no memory for the string, or its size is more than a usize holds; nothing is
  *     left allocated. Any other error the allocator gives is returned the same way.
  */
-repeat :: fn(text : string, count : usize, allocator := context.allocator) -> Result[string, runtime.AllocatorError] #unrestricted {
+repeat :: fn(
+    text : string,
+    count : usize,
+    allocator := context.allocator
+) -> Result[string, runtime.AllocatorError] #unrestricted {
     if text.count == 0 || count == 0 {
         return .Ok("")
     }

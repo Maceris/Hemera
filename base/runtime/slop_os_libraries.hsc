@@ -7,10 +7,9 @@ import slop_os_abi from "base:slop_os_abi"
  * Loading a typed library on SlopOS (libraries.hsc; the SlopOS repository's decisions 0119, 0120): whoever launched the
  * program gave it each library it imports as a grant, library:<the library's file>, read-only memory holding the file,
  * from the bundle store or a boot module. Its segments that aren't written are mapped from that memory, so every
- * process
- * using the library shares their pages, its text read and execute; each that is written is copied into memory of the
- * program's own. Its relative relocations are applied, only ever within those copies, and its interface record is
- * found at its entry, where the compiler puts it. Anything else, a relocation of another kind or one into what's
+ * process using the library shares their pages, its text read and execute; each that is written is copied into memory
+ * of the program's own. Its relative relocations are applied, only ever within those copies, and its interface record
+ * is found at its entry, where the compiler puts it. Anything else, a relocation of another kind or one into what's
  * shared, refuses the library.
  */
 #if OS == .SlopOS {

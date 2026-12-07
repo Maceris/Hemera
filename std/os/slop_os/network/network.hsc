@@ -40,8 +40,7 @@ OpenTo :: struct {
     to : net_address.Endpoint,
     /**
      * The connection's memory, which moves to the service: at least two pages, a whole number of them, two rings of
-     * half
-     * its size each, as the service finds it.
+     * half its size each, as the service finds it.
      */
     memory : slop_os.Memory,
 }

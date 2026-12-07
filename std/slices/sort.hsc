@@ -223,7 +223,13 @@ key_less :: fn[T, K : compiler.Ordered](key : (fn(item : T) -> K), a : T, b : T)
  */
 
 /** Whether items[a] goes before items[b]; false when either is past the end. */
-less_at :: fn[T, C](items : T[], context : C, less : (fn(context : C, a : T, b : T) -> bool), a : usize, b : usize) -> bool {
+less_at :: fn[T, C](
+    items : T[],
+    context : C,
+    less : (fn(context : C, a : T, b : T) -> bool),
+    a : usize,
+    b : usize
+) -> bool {
     if a >= items.count || b >= items.count {
         return false
     }
@@ -344,7 +350,13 @@ heap_sort :: fn[T, C](items : mut T[], context : C, less : (fn(context : C, a : 
 }
 
 /** Move items[root] down the heap of the first count values until neither child is larger. */
-sift_down :: fn[T, C](items : mut T[], context : C, less : (fn(context : C, a : T, b : T) -> bool), root : usize, count : usize) {
+sift_down :: fn[T, C](
+    items : mut T[],
+    context : C,
+    less : (fn(context : C, a : T, b : T) -> bool),
+    root : usize,
+    count : usize
+) {
     node := root
     loop {
         child := node * 2 + 1
@@ -366,7 +378,14 @@ sift_down :: fn[T, C](items : mut T[], context : C, less : (fn(context : C, a : 
  * Merge the sorted runs items[a..<m] and items[m..<b] stably, in place (SymMerge): find where to rotate so the first
  * run's tail and the second's head trade places, then merge the two halves that leaves.
  */
-merge :: fn[T, C](items : mut T[], context : C, less : (fn(context : C, a : T, b : T) -> bool), a : usize, m : usize, b : usize) {
+merge :: fn[T, C](
+    items : mut T[],
+    context : C,
+    less : (fn(context : C, a : T, b : T) -> bool),
+    a : usize,
+    m : usize,
+    b : usize
+) {
     if a >= m || m >= b {
         return void
     }

@@ -5,13 +5,12 @@ package stream
  * ring of shared memory and sends Open with it, the ring's size and T's schema hash; the reader keeps it, answering
  * Consumed(0), or WrongType for another T. The reader copies what it reads out of the ring through memory_read rather
  * than mapping it, so a writer that ends while its ring is being read ends the stream, not the reader. The writer puts
- * records in the ring, each its byte count, its kind and its
- * value, written as base's schema_write_value writes one (for a Stream[u8], the bytes themselves), padded to 8 bytes; a
- * record that wouldn't fit before the ring's end is preceded by a wrap, and starts again at the ring's start. Wrote
- * says how many bytes it has written in all, once a quarter of the ring is waiting or it flushes; the reader answers
- * each Wrote with Consumed, how many it has read in all, once it has read that far, so the writer waits for room only
- * while the ring is full. Ended ends the stream, with the writer's status, and is answered once the reader has read
- * everything.
+ * records in the ring, each its byte count, its kind and its value, written as base's schema_write_value writes one
+ * (for a Stream[u8], the bytes themselves), padded to 8 bytes; a record that wouldn't fit before the ring's end is
+ * preceded by a wrap, and starts again at the ring's start. Wrote says how many bytes it has written in all, once a
+ * quarter of the ring is waiting or it flushes; the reader answers each Wrote with Consumed, how many it has read in
+ * all, once it has read that far, so the writer waits for room only while the ring is full. Ended ends the stream, with
+ * the writer's status, and is answered once the reader has read everything.
  *
  *     ends :: stream.pair[Item](budget)?
  *     writer := stream.writer_on(ends.sink)?      // the writing end

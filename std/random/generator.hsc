@@ -3,20 +3,42 @@ package random
 /*
  * Generators that are values: given a seed, each gives the same numbers every run, on every target,
  * for simulations, tests, games and shuffles that have to be repeatable. They're xoshiro256**
- * (Blackman and Vigna), seeded through SplitMix64, and fast, but predictable from their output, so
- * never for keys or anything secret: those come from context.random, and a Generator is never
- * installed as it.
+ * (Blackman and Vigna) by default, or PCG64 (O'Neill's 128-bit generator, the one NumPy uses), both
+ * seeded through SplitMix64, and fast, but predictable from their output, so never for keys or
+ * anything secret: those come from context.random, and a Generator is never installed as it.
  *
  *     generator := random.seeded(42)
  *     roll :: random.generator_between(&generator, 1, 6)
  *     random.shuffle(&generator, deck)
  */
 
-/** A xoshiro256** generator's state: 256 bits, never all zero. Make one with seeded; copy it to fork its sequence. */
+/** Which algorithm a Generator draws with. */
+Algorithm :: enum #backed_by(u8) {
+    /** xoshiro256**: four words of state, never all zero, with a period of 2^256 - 1. */
+    Xoshiro256StarStar,
+    /**
+     * PCG64 (pcg_setseq_128_xsl_rr_64): a 128-bit linear congruential state and an odd 128-bit increment, which picks
+     * one of 2^127 streams, output through a xor-shift and a random rotation; a period of 2^128.
+     */
+    Pcg64,
+}
+
+/**
+ * A generator's state. Make one with seeded or seeded_pcg64, or pcg64_of for a given state and stream; copy it to
+ * fork its sequence.
+ */
 Generator :: struct {
-    /** The four words of state, which every draw advances. */
+    /** The algorithm it draws with; xoshiro256** unless made for PCG64. */
+    algorithm : Algorithm = .Xoshiro256StarStar,
+    /**
+     * The state, which every draw advances: xoshiro256**'s four words, never all zero; or PCG64's state, low word
+     * first, then its increment, low word first, which is always odd.
+     */
     state : u64[4],
 }
+
+/** PCG64's multiplier, from the PCG reference implementation, in halves, as a literal is at most 64 bits. */
+PCG64_MULTIPLIER : u128 : (cast[u128](0x2360ed051fc65da4) << 64) | 0x4385df649fccf645
 
 /**
  * Make a generator from a seed: the same seed always gives the same numbers.
@@ -31,6 +53,48 @@ seeded #no_context :: fn(seed : u64) -> Generator {
         word^ = splitmix64(&mixer)
     }
     return generator
+}
+
+/**
+ * Make a PCG64 generator from a seed: the same seed always gives the same numbers.
+ *
+ * @param seed Any number, 0 included; SplitMix64 spreads it over PCG64's state and stream, so close seeds give
+ *     unrelated sequences.
+ * @return The generator, ready to draw from.
+ */
+seeded_pcg64 #no_context :: fn(seed : u64) -> Generator {
+    mixer := seed
+    state :: cast[u128](splitmix64(&mixer)) | (cast[u128](splitmix64(&mixer)) << 64)
+    stream :: cast[u128](splitmix64(&mixer)) | (cast[u128](splitmix64(&mixer)) << 64)
+    return pcg64_of(state, stream)
+}
+
+/**
+ * Make a PCG64 generator as the PCG reference implementation's pcg64_srandom_r does, for a sequence that has to
+ * match another implementation's.
+ *
+ * @param state The initial state, any value.
+ * @param stream Which of the 2^127 streams to draw from: any value, of which the top bit is ignored.
+ * @return The generator, ready to draw from.
+ */
+pcg64_of #no_context :: fn(state : u128, stream : u128) -> Generator {
+    increment :: (stream << 1) | 1
+    current := pcg64_step(0, increment)
+    current = pcg64_step(current + state, increment)
+    return pcg64_generator(current, increment)
+}
+
+/** A PCG64 generator with the given state and increment. */
+pcg64_generator #no_context :: fn(state : u128, increment : u128) -> Generator {
+    return Generator.{
+        algorithm = .Pcg64,
+        state = u64.[cast[u64](state), cast[u64](state >> 64), cast[u64](increment), cast[u64](increment >> 64)],
+    }
+}
+
+/** PCG64's state after state, advanced once along the stream of increment. */
+pcg64_step #no_context :: fn(state : u128, increment : u128) -> u128 {
+    return state * PCG64_MULTIPLIER + increment
 }
 
 /**
@@ -51,9 +115,30 @@ splitmix64 #no_context :: fn(state : ptr[mut u64]) -> u64 {
  * Draw the next 64-bit number from a generator.
  *
  * @param generator The generator, advanced.
- * @return Any u64, each as likely as the others over the generator's period, 2^256 - 1.
+ * @return Any u64, each as likely as the others over the generator's period: 2^256 - 1 for xoshiro256**, 2^128 for
+ *     PCG64.
  */
 generator_u64 #no_context :: fn(generator : ptr[mut Generator]) -> u64 {
+    if generator.algorithm == .Pcg64 {
+        return pcg64_u64(generator)
+    }
+    return xoshiro256_u64(generator)
+}
+
+/** The next number from a PCG64 generator: a step, then its xor-shift and rotation (XSL RR). */
+pcg64_u64 #no_context :: fn(generator : ptr[mut Generator]) -> u64 {
+    words :: generator.state
+    increment :: cast[u128](words[2]) | (cast[u128](words[3]) << 64)
+    state :: pcg64_step(cast[u128](words[0]) | (cast[u128](words[1]) << 64), increment)
+    generator.state[0] = cast[u64](state)
+    generator.state[1] = cast[u64](state >> 64)
+    rotation :: cast[u64](state >> 122)
+    folded :: cast[u64](state >> 64) ~ cast[u64](state)
+    return (folded >> rotation) | (folded << ((0 - rotation) & 63))
+}
+
+/** The next number from a xoshiro256** generator. */
+xoshiro256_u64 #no_context :: fn(generator : ptr[mut Generator]) -> u64 {
     s0 := generator.state[0]
     s1 := generator.state[1]
     s2 := generator.state[2]

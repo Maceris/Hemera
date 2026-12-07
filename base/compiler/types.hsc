@@ -225,8 +225,7 @@ TypeInfoVector :: struct {
 
 /**
  * matrix[T, rows, columns], its elements stored column by column: element (r, c) is the (c × rows + r)th
- * (docs/types.md,
- * Matrices).
+ * (docs/types.md, Matrices).
  */
 TypeInfoMatrix :: struct {
     using TypeInfo,
