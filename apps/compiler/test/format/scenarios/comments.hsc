@@ -64,6 +64,20 @@ reflowed :: fn(value : int) -> int {
     return value
 }
 
+/**
+ * C5: a list item that runs past the width is broken too, its later lines lined up with the words after its marker:
+ * - name: a list item long enough that it runs past 120 columns, so the formatter breaks it and lines up the rest of it.
+ * 12. a numbered item is lined up past its number and the dot after it, however many digits the number has, all of them.
+ *
+ *     code_examples(that_run_past_the_width, are_kept_whole, since_breaking_them, would_change_what_they_say, at_all, ok)
+ *
+ * @param value A tag's text that's already continued on a second line keeps being broken where that line runs long:
+ *     this continuation line, written by hand, runs past 120 columns, so it's broken 4 past the tag's @ like the first one.
+ */
+listed :: fn(value : int) -> int {
+    return value
+}
+
 empty :: fn() {
     // A block with only a comment keeps it inside
 }

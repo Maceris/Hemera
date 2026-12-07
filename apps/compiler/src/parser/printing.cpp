@@ -3244,39 +3244,67 @@ namespace hemera::ast {
 		}
 
 		/*
-		 * Whether a block comment's line, the text after its "* ", is never broken (C6): a code example, indented 4
-		 * past the *, a list item, a table row or a line with a URL.
+		 * How long a list item's marker is with the space after it, "- ", "* ", "+ " or a number and ". ", at the start
+		 * of a block comment's line's text after its "* "; 0 when it isn't a list item.
 		 */
-		bool never_broken(std::string_view words) {
-			if (words.starts_with("    ") || words.starts_with("- ") || words.starts_with("* ") || words.starts_with("+ ")
-				|| words.starts_with("|") || words.find("://") != std::string_view::npos) {
-				return true;
+		size_t list_marker_length(std::string_view words) {
+			if (words.starts_with("- ") || words.starts_with("* ") || words.starts_with("+ ")) {
+				return 2;
 			}
 			size_t digits = 0;
 			while (digits < words.size() && words[digits] >= '0' && words[digits] <= '9') {
 				++digits;
 			}
-			return digits > 0 && digits + 1 < words.size() && words[digits] == '.' && words[digits + 1] == ' ';
+			return digits > 0 && digits + 1 < words.size() && words[digits] == '.' && words[digits + 1] == ' ' ? digits + 2 : 0;
 		}
 
 		/*
-		 * The block comments' lines in text that are wider than width broken at the last space that fits (C5), each
-		 * part after the first starting as the line did: the same * and indent, or a block tag's indented 4 past its
-		 * @ (C7). Lines C6 keeps whole, and lines with no space to break at, run over.
+		 * Whether a block comment's line, the text after its "* ", is never broken (C6): a code example, indented 4
+		 * past the *, a table row or a line with a URL.
 		 */
+		bool never_broken(std::string_view words) {
+			return words.starts_with("    ") || words.starts_with("|") || words.find("://") != std::string_view::npos;
+		}
+
+		/*
+		 * Whether a block comment's line indented 4 past the * goes on with a block tag rather than being a code
+		 * example: the nearest line before it in the comment that isn't indented 4 is the tag's, starting with @.
+		 * lines are the text's, and index this line's.
+		 */
+		bool continues_tag(const std::vector<std::string_view>& lines, size_t index) {
+			for (size_t i = index; i-- > 0;) {
+				const std::string_view words = trimmed(lines[i]);
+				if (!words.starts_with("* ")) {
+					return false;
+				}
+				const std::string_view text = lines[i].substr(lines[i].find('*') + 2);
+				if (!text.starts_with("    ") || text.starts_with("     ")) {
+					return text.starts_with("@");
+				}
+			}
+			return false;
+		}
+
 		/*
 		 * Whether a block comment's line goes on with the paragraph of a line broken with continuation as the prefix
 		 * of its later parts, so what's left of that line joins it (C5): it starts with the same prefix, then words,
-		 * not a block tag or a line C6 keeps whole.
+		 * not a block tag, a list item or a line C6 keeps whole.
 		 */
 		bool continues_paragraph(std::string_view next, std::string_view continuation) {
 			if (!next.starts_with(continuation) || next.size() == continuation.size()) {
 				return false;
 			}
 			const std::string_view words = next.substr(continuation.size());
-			return words[0] != ' ' && !words.starts_with("@") && !words.starts_with("*/") && !never_broken(words);
+			return words[0] != ' ' && !words.starts_with("@") && !words.starts_with("*/") && list_marker_length(words) == 0
+				&& !never_broken(words);
 		}
 
+		/*
+		 * The block comments' lines in text that are wider than width broken at the last space that fits (C5), each
+		 * part after the first starting as the line did: the same * and indent, a block tag's indented 4 past its @
+		 * (C7), or a list item's lined up with the words after its marker. Lines C6 keeps whole, and lines with no
+		 * space to break at, run over.
+		 */
 		std::string wrap_comments(const std::string& text, size_t width, std::string_view newline) {
 			if (width == SIZE_MAX) {
 				return text;
@@ -3297,11 +3325,17 @@ namespace hemera::ast {
 				else if (in_comment && words_of_line.starts_with("* ") && layout::width_of(line) > width) {
 					const size_t star = line.find('*');
 					std::string_view words = line.substr(star + 2);
-					if (!never_broken(words)) {
-						// The prefix later parts start with: a tag's continuation is 4 past its @
+					const bool tag_continuation = words.starts_with("    ") && !words.starts_with("     ")
+						&& continues_tag(lines, index);
+					if (tag_continuation || !never_broken(words)) {
+						/*
+						 * The prefix later parts start with: a tag's continuation is 4 past its @, and a list item's
+						 * past its marker
+						 */
 						const size_t words_indent = words.find_first_not_of(' ');
+						const size_t marker = list_marker_length(words.substr(words_indent));
 						std::string continuation(line.substr(0, star + 1));
-						continuation += words.starts_with("@") ? std::string(5, ' ') : std::string(words_indent + 1, ' ');
+						continuation += words.starts_with("@") ? std::string(5, ' ') : std::string(words_indent + marker + 1, ' ');
 						std::string rest(line);
 						bool first = true;
 						for (;;) {

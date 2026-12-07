@@ -246,6 +246,11 @@ TEST(ArgParsingTest, ListedNamesAreAccepted)
 		}
 	}
 	EXPECT_TRUE(hemera::listed_names("cpu").empty());
+	// A flag's short name lists what its long name does
+	for (auto [short_name, long_name] : { std::pair{ "arch", "architecture" }, std::pair{ "subarch", "subarchitecture" },
+			std::pair{ "env", "environment" }, std::pair{ "obj", "object-format" } }) {
+		EXPECT_EQ(hemera::listed_names(short_name).data(), hemera::listed_names(long_name).data()) << short_name;
+	}
 }
 
 // A name no flag knows, or a second stage flag, stops the build rather than leaving the default in place

@@ -237,17 +237,29 @@ namespace hemera {
 		struct ListCategory {
 			// What --list takes, which is also the flag's long name, as --architecture is
 			const char* name;
+			// The flag's short name, which --list also takes, as --arch is; null when it has none
+			const char* short_name;
 			const char* heading;
 			std::span<const char* const> names;
 		};
 		constexpr ListCategory LIST_CATEGORIES[] = {
-			{ "architecture", "Architectures", ARCHITECTURES },
-			{ "subarchitecture", "Sub-architectures", SUBARCHITECTURES },
-			{ "vendor", "Vendors", VENDORS },
-			{ "os", "Operating systems", OPERATING_SYSTEMS },
-			{ "environment", "Environments", ENVIRONMENTS },
-			{ "object-format", "Object formats", OBJECT_FORMATS },
+			{ "architecture", "arch", "Architectures", ARCHITECTURES },
+			{ "subarchitecture", "subarch", "Sub-architectures", SUBARCHITECTURES },
+			{ "vendor", nullptr, "Vendors", VENDORS },
+			{ "os", nullptr, "Operating systems", OPERATING_SYSTEMS },
+			{ "environment", "env", "Environments", ENVIRONMENTS },
+			{ "object-format", "obj", "Object formats", OBJECT_FORMATS },
 		};
+
+		// The category --list takes name for, by its long or short name; null for none
+		const ListCategory* list_category(std::string_view name) {
+			for (const ListCategory& category : LIST_CATEGORIES) {
+				if (name == category.name || (category.short_name != nullptr && name == category.short_name)) {
+					return &category;
+				}
+			}
+			return nullptr;
+		}
 	}
 
 	std::vector<std::string_view> list_categories() {
@@ -259,31 +271,26 @@ namespace hemera {
 	}
 
 	std::span<const char* const> listed_names(std::string_view category) {
-		for (const ListCategory& listed : LIST_CATEGORIES) {
-			if (category == listed.name) {
-				return listed.names;
-			}
-		}
-		return {};
+		const ListCategory* listed = list_category(category);
+		return listed == nullptr ? std::span<const char* const>{} : listed->names;
 	}
 
 	void print_command_line_arg_list(const MyString& value) {
 		using std::cout;
 		using std::endl;
 
-		for (const ListCategory& category : LIST_CATEGORIES) {
-			if (value == category.name) {
-				cout << category.heading << ":";
-				for (const char* name : category.names) {
-					cout << " " << name;
-				}
-				cout << endl;
-				return;
+		const ListCategory* category = list_category(std::string_view(value.c_str(), value.size()));
+		if (category != nullptr) {
+			cout << category->heading << ":";
+			for (const char* name : category->names) {
+				cout << " " << name;
 			}
+			cout << endl;
+			return;
 		}
 		cout << "Nothing to list for " << value << ": --list takes";
-		for (const ListCategory& category : LIST_CATEGORIES) {
-			cout << " " << category.name;
+		for (const ListCategory& listed : LIST_CATEGORIES) {
+			cout << " " << listed.name;
 		}
 		cout << endl;
 	}

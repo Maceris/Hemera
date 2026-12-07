@@ -1149,7 +1149,8 @@ Only ELF targets: on Windows, UEFI and macOS the option does nothing.
 A build package sets `TargetOptions` for each target it adds (see [Build Packages](#build-packages)). Building a
 package directly, the compiler takes the target and the options freestanding programs need as flags, before or after
 the package's path (`hemera --help` lists them all; `--list=os`, or `architecture`, `subarchitecture`, `vendor`,
-`environment` or `object-format`, lists the names one takes, in any case; a name it doesn't know stops the build):
+`environment` or `object-format`, or a flag's short name like `arch`, lists the names one takes, in any case; a name
+it doesn't know stops the build):
 
 | Flag | `TargetOptions` |
 |---|---|

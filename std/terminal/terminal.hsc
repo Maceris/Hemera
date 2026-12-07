@@ -165,8 +165,8 @@ import unicode from "std:unicode"
      *     Read when its events are used up, and is marked hung up, for good, once a request or its connection fails.
      * @return The next Event, its text the client's until the next call, or interrupted; HangUp once the terminal's
      *     gone,
-     *     or answers with what isn't the protocol, and every time after; Stop once the program's been asked to stop, and
-     *     every time after, unless it's hung up first; Other for a packet under another key, the oldest kept first.
+     *     or answers with what isn't the protocol, and every time after; Stop once the program's been asked to stop,
+     *     and every time after, unless it's hung up first; Other for a packet under another key, the oldest kept first.
      */
     next_event :: fn(terminal : ptr[mut Terminal]) -> Input {
         loop {

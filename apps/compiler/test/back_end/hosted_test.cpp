@@ -414,7 +414,8 @@ TEST(Hosted, UsesContainers)
 	run_hosted("containers", hemera::TargetStackCheck::Off, 0, "", false, false, false, {}, true);
 }
 
-// std/slices: sorts, stable and not, on fixed and drawn values; searches against a scan; the whole-view functions.
+// std/slices: sorts, stable and not, in place and through scratch, on fixed, patterned and drawn values; std/slices/allocating;
+// searches against a scan; the whole-view functions.
 TEST(Hosted, SortsAndSearchesSlices)
 {
 	run_hosted("slices", hemera::TargetStackCheck::Off, 0, "", false, false, false, {}, true);

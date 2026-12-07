@@ -2,9 +2,11 @@
  * std/slices: sorts, stable and not, checked on fixed values and on drawn ones against what sorted
  * means; the searches against a plain scan; and the small whole-view functions.
  */
+
 package slices_test
 
 import slices from "std:slices"
+import allocating from "std:slices/allocating"
 import testing from "std:testing"
 
 /** A value with a key to sort by, and where it started, to see whether equal keys stay in order. */
@@ -50,7 +52,7 @@ same_values :: fn(a : i32[64], b : i32[64], count : usize) -> bool {
     return true
 }
 
-sorts_fixed_values #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
+sorts_fixed_values #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     values := i32.[5, -3, 9, 0, 9, 2, -3, 7, 1, 1, 8, -100, 42, 6, 3, 4, 0, 11, -7, 13, 2]
     slices.sort(values)
     testing.expect(t, slices.is_sorted(values), "sort puts them in ascending order")
@@ -70,7 +72,7 @@ sorts_fixed_values #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
     return .Ok
 }
 
-sorts_drawn_values #test :: fn(t: ptr[mut testing.T], source: ptr[mut testing.Source]) -> testing.Outcome {
+sorts_drawn_values #test :: fn(t : ptr[mut testing.T], source : ptr[mut testing.Source]) -> testing.Outcome {
     drawn :: testing.draw[i32[64]](source)
     count :: testing.draw_count(source, 64)
     if count > 64 {
@@ -84,15 +86,22 @@ sorts_drawn_values #test :: fn(t: ptr[mut testing.T], source: ptr[mut testing.So
     slices.sort_stable(stable[0..<count])
     testing.expect(t, slices.is_sorted(stable[0..<count]), "sort_stable leaves them ascending")
     testing.expect(t, slices.equal(values[0..<count], stable[0..<count]), "and the same as sort does")
-    // The heapsort the introsort falls back on past its depth, which drawn values rarely reach
+    buffered := drawn
+    scratch : i32[32]
+    slices.sort_stable_buffered(buffered[0..<count], scratch)
+    testing.expect(t, slices.equal(values[0..<count], buffered[0..<count]), "sort_stable_buffered sorts them the same")
+    allocated := drawn
+    allocating.sort_stable(allocated[0..<count])
+    testing.expect(t, slices.equal(values[0..<count], allocated[0..<count]), "and so does allocating.sort_stable")
+    // The heapsort the quicksort falls back on after too many lopsided partitions, which drawn values rarely reach
     heaped := drawn
     slices.heap_sort(heaped[0..<count], cast[u8](0), slices.ordered_less[i32])
     testing.expect(t, slices.equal(values[0..<count], heaped[0..<count]), "heapsort sorts them the same")
     return .Ok
 }
 
-sorts_many_equal_values #test :: fn(t: ptr[mut testing.T], source: ptr[mut testing.Source]) -> testing.Outcome {
-    // Long enough for the introsort's partitions and the stable sort's merges, with few distinct values
+sorts_many_equal_values #test :: fn(t : ptr[mut testing.T], source : ptr[mut testing.Source]) -> testing.Outcome {
+    // Long enough for the quicksort's partitions and the stable sort's merges, with few distinct values
     values : i32[200]
     for &value in values {
         value^ = cast[i32](testing.draw_below(source, 4))
@@ -102,7 +111,7 @@ sorts_many_equal_values #test :: fn(t: ptr[mut testing.T], source: ptr[mut testi
     return .Ok
 }
 
-keeps_equal_keys_in_order #test :: fn(t: ptr[mut testing.T], source: ptr[mut testing.Source]) -> testing.Outcome {
+keeps_equal_keys_in_order #test :: fn(t : ptr[mut testing.T], source : ptr[mut testing.Source]) -> testing.Outcome {
     items : Keyed[150]
     for &item, index in items {
         item^ = Keyed.{key = cast[u8](testing.draw_below(source, 5)), origin = cast[u32](index)}
@@ -137,7 +146,7 @@ ordered_before :: fn(ordering : Ordering, a : Keyed, b : Keyed) -> bool {
     return if ordering.descending { left > right } else { left < right }
 }
 
-sorts_with_a_context #test :: fn(t: ptr[mut testing.T], source: ptr[mut testing.Source]) -> testing.Outcome {
+sorts_with_a_context #test :: fn(t : ptr[mut testing.T], source : ptr[mut testing.Source]) -> testing.Outcome {
     items : Keyed[150]
     for &item, index in items {
         item^ = Keyed.{key = cast[u8](testing.draw_below(source, 5)), origin = cast[u32](index)}
@@ -156,10 +165,115 @@ sorts_with_a_context #test :: fn(t: ptr[mut testing.T], source: ptr[mut testing.
     for item, index in items {
         testing.require(t, item.origin == cast[u32](index), "back where each started")?
     }
+    // The same stable order through scratch, and through allocated scratch
+    buffered := items
+    scratch : Keyed[75]
+    slices.sort_stable_buffered_with(buffered, scratch, descending_keys, ordered_before)
+    allocated := items
+    allocating.sort_stable_with(allocated, descending_keys, ordered_before)
+    slices.sort_stable_with(items, descending_keys, ordered_before)
+    for item, index in items {
+        testing.require(t, buffered[index].origin == item.origin, "sort_stable_buffered_with keeps the same order")?
+        testing.require(t, allocated[index].origin == item.origin, "and so does allocating.sort_stable_with")?
+    }
     return .Ok
 }
 
-searches_sorted_values #test :: fn(t: ptr[mut testing.T], source: ptr[mut testing.Source]) -> testing.Outcome {
+sorts_long_drawn_values #test :: fn(t : ptr[mut testing.T], source : ptr[mut testing.Source]) -> testing.Outcome {
+    // Long enough for the median of medians and for runs of equal values, from a few distinct values to many
+    different :: 2 + testing.draw_below(source, 1000)
+    values : i32[600]
+    for &value in values {
+        value^ = cast[i32](testing.draw_below(source, different))
+    }
+    merged := values
+    scratch : i32[300]
+    slices.sort(values)
+    slices.sort_stable_buffered(merged, scratch)
+    testing.expect(t, slices.is_sorted(values), "sort leaves them ascending")
+    testing.expect(t, slices.equal(values, merged), "the same as the merge sort leaves them")
+    return .Ok
+}
+
+/** a < b, counting each comparison in what counted points to. */
+counted_less :: fn(counted : ptr[mut usize], a : i32, b : i32) -> bool {
+    counted^ += 1
+    return a < b
+}
+
+sorts_patterns_in_linear_time #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    values : i32[1000]
+    // Already in order: seen in one pass
+    for &value, index in values {
+        value^ = cast[i32](index)
+    }
+    comparisons : usize = 0
+    slices.sort_with(values, &comparisons, counted_less)
+    testing.expect(t, slices.is_sorted(values), "values in order stay in order")
+    testing.expect(t, comparisons < 2 * values.count, "in about one comparison each")
+    // In reverse: reversed, then seen in order
+    for &value, index in values {
+        value^ = cast[i32](values.count - index)
+    }
+    comparisons = 0
+    slices.sort_with(values, &comparisons, counted_less)
+    testing.expect(t, slices.is_sorted(values), "values in reverse are sorted")
+    testing.expect(t, comparisons < 2 * values.count, "in about one comparison each")
+    // All equal
+    slices.fill(values, 7)
+    comparisons = 0
+    slices.sort_with(values, &comparisons, counted_less)
+    testing.expect(t, comparisons < 2 * values.count, "equal values in about one comparison each")
+    // Shapes that defeat a plain quicksort's pivots: up then down, and a sawtooth
+    for &value, index in values {
+        value^ = cast[i32](if index < 500 { index } else { 1000 - index })
+    }
+    slices.sort(values)
+    testing.expect(t, slices.is_sorted(values), "up then down is sorted")
+    for &value, index in values {
+        value^ = cast[i32](index % 37)
+    }
+    slices.sort(values)
+    testing.expect(t, slices.is_sorted(values), "a sawtooth is sorted")
+    return .Ok
+}
+
+keeps_equal_keys_in_order_through_scratch #test :: fn(
+    t : ptr[mut testing.T],
+    source : ptr[mut testing.Source]
+) -> testing.Outcome {
+    original : Keyed[150]
+    for &item, index in original {
+        item^ = Keyed.{key = cast[u8](testing.draw_below(source, 5)), origin = cast[u32](index)}
+    }
+    expected := original
+    slices.sort_stable_by_key(expected, key_of)
+    // Scratch for every merge, for some, and for none: the same order each way
+    scratch : Keyed[75]
+    whole := original
+    slices.sort_stable_buffered_by_key(whole, scratch, key_of)
+    some := original
+    slices.sort_stable_buffered_by_key(some, scratch[0..<10], key_of)
+    none := original
+    slices.sort_stable_buffered_by_key(none, scratch[0..<0], key_of)
+    allocated := original
+    allocating.sort_stable_by_key(allocated, key_of)
+    for item, index in expected {
+        testing.require(t, whole[index].origin == item.origin, "scratch for every merge keeps equal keys in order")?
+        testing.require(t, some[index].origin == item.origin, "and scratch for some")?
+        testing.require(t, none[index].origin == item.origin, "and none")?
+        testing.require(t, allocated[index].origin == item.origin, "and allocated scratch")?
+    }
+    by_greater := i32.[5, -3, 9, 0, 9, 2, -3, 7, 1, 1, 8, -100, 42, 6, 3, 4, 0, 11, -7, 13, 2, 30, 31, 2, -1]
+    numbers : i32[12]
+    slices.sort_stable_buffered_by(by_greater, numbers, greater)
+    testing.expect(t, slices.is_sorted_by(by_greater, greater), "sort_stable_buffered_by puts them in its order")
+    allocating.sort_stable_by(by_greater, greater)
+    testing.expect(t, slices.is_sorted_by(by_greater, greater), "and allocating.sort_stable_by keeps it")
+    return .Ok
+}
+
+searches_sorted_values #test :: fn(t : ptr[mut testing.T], source : ptr[mut testing.Source]) -> testing.Outcome {
     values : i32[40]
     for &value in values {
         value^ = cast[i32](testing.draw_below(source, 30))
@@ -188,7 +302,7 @@ searches_sorted_values #test :: fn(t: ptr[mut testing.T], source: ptr[mut testin
     return .Ok
 }
 
-works_on_whole_views #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
+works_on_whole_views #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     values := i32.[1, 2, 3, 4, 5]
     slices.reverse(values)
     testing.expect_eq(t, values, i32.[5, 4, 3, 2, 1], "reverse")

@@ -152,11 +152,12 @@ What it does:
 * A line comment has one space after its `//`, and a run of them on lines of their own becomes one `/* */` block. A
   block comment of several lines opens and closes on lines of its own, with a `*` starting each line in between. A
   comment is indented with its code, and its lines that end up past 120 characters are broken, a block tag's
-  continuation indented 4 spaces past its `@`; code examples, list items, table rows and URLs aren't. What's left of a
-  broken line joins the next line when that goes on with the same paragraph, so no word is left on a line of its own,
-  and that line is broken in turn if it no longer fits. A one-line comment on a line of its own that ends up past 120
-  becomes a block comment, `/**` if it was one, and is broken the same way, unless it holds a `/*` or `*/`; one after
-  code on its line stays as it is. Block tags go in the order `@tparam`, `@param`, `@return`, `@error`.
+  continuation indented 4 spaces past its `@`, on its first line or a later one, and a list item's lined up with the
+  words after its `-` or number; code examples, table rows and URLs aren't. What's left of a broken line joins the
+  next line when that goes on with the same paragraph, so no word is left on a line of its own, and that line is
+  broken in turn if it no longer fits. A one-line comment on a line of its own that ends up past 120 becomes a block
+  comment, `/**` if it was one, and is broken the same way, unless it holds a `/*` or `*/`; one after code on its line
+  stays as it is. Block tags go in the order `@tparam`, `@param`, `@return`, `@error`.
 * A comment after a union's variant or a `|>` stage stays after it, past its payload's or arguments' `)`, and one
   between empty brackets, like `f(/* none yet */)` or `Point.{}`'s, stays between them: on their line if it was, and
   otherwise on lines of its own, the closing bracket on the line after.

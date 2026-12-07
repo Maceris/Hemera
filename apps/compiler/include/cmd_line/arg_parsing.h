@@ -208,7 +208,7 @@ namespace hemera {
 			{Option::CHECK, "Check the program and run its compile-time code, writing nothing: for a build package, each target, without the build's steps", NO_ARGS},
 			{Option::OUTPUT, "Place output in the specified file", HAS_ARGS},
 			{Option::HELP, "Print out a help message", NO_ARGS},
-			{Option::LIST, "List supported options. Valid values are: architecture, subarchitecture, vendor, os, environment, object-format", HAS_ARGS, MULTIPLE_ARGS},
+			{Option::LIST, "List the names a target flag takes: architecture (arch), subarchitecture (subarch), vendor, os, environment (env) or object-format (obj)", HAS_ARGS, MULTIPLE_ARGS},
 			{Option::VERSION, "Print version information", NO_ARGS},
 			{Option::O0, "Disable as many optimizations as possible", NO_ARGS},
 			{Option::O1, "Optimize quickly without destroying debuggability", NO_ARGS},
