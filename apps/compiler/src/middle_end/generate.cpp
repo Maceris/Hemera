@@ -3952,6 +3952,11 @@ namespace hemera {
 		int64_t count, const uint8_t* context, const char* file, int64_t file_count);
 	constexpr const char* COMPILER_SERVICE_SYMBOL = "hemera.compiler_service";
 
+	// Whether a file is in the input package, the build package when building one, which permissions are for.
+	static bool in_input_package(const std::string& file, const Options& options) {
+		return std::string_view(file).starts_with(options.input.string());
+	}
+
 	// What compile-time code's calls to base/compiler reach (compiler_service), while it runs.
 	struct ServiceScope {
 		ProgramInfo* program;
@@ -3959,6 +3964,12 @@ namespace hemera {
 		// The program PackageInfo records describe, and its options: a target's during its checks
 		ProgramInfo* reflected = nullptr;
 		const Options* reflected_options = nullptr;
+		/*
+		 * Whether the build package started this run: its own #run code, or a step or check it registered. Only
+		 * such a run is given the command line's permissions, with all the code it calls (docs/compilation.md,
+		 * Compile-Time Permissions).
+		 */
+		bool build_started = false;
 		// While a constraint runs, where its requirements say what isn't satisfied (docs/types.md, Constraints)
 		std::vector<std::string>* unsatisfied = nullptr;
 		// Each require_any being run: where its failures start, then where each alternative's ended
@@ -4154,6 +4165,7 @@ namespace hemera {
 		// The program's options, not the ones compile-time code is compiled with, when this runs from compile-time code
 		const Options* program_options = generator.compile_time && service_scope != nullptr ? service_scope->options : generator.options;
 		ServiceScope scope{ generator.program, program_options };
+		scope.build_started = in_input_package(compiled.file_path, *program_options);
 		scope.unsatisfied = unsatisfied;
 		ServiceScope* outer_scope = service_scope;
 		service_scope = &scope;
@@ -12560,6 +12572,8 @@ namespace hemera {
 			 * it, so the work itself can run beside other targets'. Null when the caller holds it throughout.
 			 */
 			std::mutex* build_memory = nullptr;
+			// Whether the build package started the run making the call (ServiceScope::build_started)
+			bool build_started = false;
 		};
 
 		uint64_t read_u64(const uint8_t* at) {
@@ -13548,11 +13562,6 @@ namespace hemera {
 			return true;
 		}
 
-		// Whether the calling code is the build package's, the input package, which the permissions are for.
-		bool in_root_package(Call& call) {
-			return call.file.starts_with(call.options->input.string());
-		}
-
 		const char* operating_system_name(OSType os) {
 			return OSType::Win32 == os ? "Windows" : OSType::Linux == os ? "Linux" : OSType::Darwin == os || OSType::MacOSX == os ? "Mac"
 				: OSType::UEFI == os ? "UEFI" : OSType::SlopOS == os ? "SlopOS" : "None";
@@ -14201,7 +14210,7 @@ namespace hemera {
 			}
 			if (name == "build_permissions") {
 				const TypeInfoStruct* layout = struct_of(call.type->output[0].type);
-				const bool granted = call.options->allow_run && in_root_package(call);
+				const bool granted = call.options->allow_run && call.build_started;
 				data.write_number(call.result, layout, "run_processes", granted);
 				data.write_number(call.result, layout, "write_outside_output", granted);
 				return;
@@ -14339,6 +14348,8 @@ namespace hemera {
 				callback.caller = reinterpret_cast<void (*)(void*)>(call.arguments[call.count]);
 				const size_t location_index = name == "add_check" ? 1 : 2;
 				read_location(call, location_index, callback.location.file, callback.location.line, callback.location.column);
+				// A step or check runs with the permissions of the run that registered it
+				callback.build_started = call.build_started;
 				// The code they're in has to stay loaded for the compiler to call them
 				keep_running_code_loaded();
 				BuildRegistry& registry = build_registry();
@@ -14381,6 +14392,7 @@ namespace hemera {
 		Call call{ called, result, arguments, static_cast<size_t>(count), context, std::string(file, static_cast<size_t>(file_count)),
 			declaration != nullptr ? static_cast<TypeInfoFunction const*>(declaration->value_type) : nullptr, scope->program, scope->options,
 			compile_time_data(scope->program) };
+		call.build_started = scope->build_started;
 		carry_out(call);
 	}
 
@@ -14603,6 +14615,7 @@ namespace hemera {
 		run.column = callback.location.column;
 		frame[0] = reinterpret_cast<uintptr_t>(callback.function);
 		ServiceScope scope{ build, &build_options, reflected, reflected_options };
+		scope.build_started = callback.build_started;
 		ServiceScope* outer = service_scope;
 		service_scope = &scope;
 		const RunResult ran = call_loaded(callback.caller, frame.data(), run);

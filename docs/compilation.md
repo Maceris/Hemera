@@ -649,7 +649,8 @@ with `--allow-run`. Code reads what it was granted with `compiler.build_permissi
 `os.run_process` check it themselves.
 
 The grant only covers compile-time execution started by the build package: its own `#run` code, and the steps
-and checks it registers. That includes any library code they call. `#run` code anywhere else, like in an imported
+and checks it registers. That includes any library code they call, like `std`'s `os.run_process`, which reads the
+grant from where the run started rather than from the file it's in. `#run` code anywhere else, like in an imported
 package, always runs without it, so importing a package never hands it the build's permissions.
 
 ## Freestanding Programs

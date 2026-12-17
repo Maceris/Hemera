@@ -103,6 +103,8 @@ namespace hemera {
 		// For a step, what it runs after
 		std::vector<uint32_t> after;
 		BuildLocation location;
+		// Whether the build package's own compile-time code registered it, so it runs with the build's permissions
+		bool build_started = false;
 	};
 
 	struct BuildRegistry {

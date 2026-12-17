@@ -1444,6 +1444,56 @@ TEST(Build, BuildsTargets)
 }
 
 /*
+ * scenarios/build_permissions built, with --allow-run or without: its step runs a shell through std/os's run_process.
+ * Returns whether the build worked, with the warnings it reported counted in warnings.
+ */
+static bool build_with_permissions(bool allow_run, size_t& warnings) {
+	hemera::reset_reporting_storage();
+	hemera::reset_build_registry();
+	mlir::MLIRContext context;
+	context.loadDialect<mlir::BuiltinDialect>();
+	context.loadDialect<hmir::HemeraDialect>();
+	mlir::OpBuilder builder(&context);
+	mlir::ModuleOp module = mlir::ModuleOp::create(builder, builder.getUnknownLoc(), "build");
+	auto program_info = std::make_unique<hemera::ProgramInfo>(&context, &builder, &module);
+	const std::filesystem::path output_folder = std::filesystem::path(HEMERA_TEST_OUTPUT_DIR) / "build_permissions";
+	std::filesystem::create_directories(output_folder);
+	hemera::Options options;
+	options.input = std::filesystem::canonical(scenario("build_permissions") / "build");
+	options.output_name = (output_folder / "build").string();
+	options.allow_run = allow_run;
+	hemera::kick_off_processing(program_info.get(), &options);
+	hemera::Allocator<> alloc;
+	const bool built = hemera::error_count() == 0 && hemera::build_targets(program_info.get(), options, alloc)
+		&& hemera::error_count() == 0;
+	warnings = static_cast<size_t>(std::count(hemera::warning_list()->begin(), hemera::warning_list()->end(),
+		hemera::WarningCode::W4001));
+	hemera::reset_build_registry();
+	module.erase();
+	return built;
+}
+
+// A build step granted --allow-run runs a program through std, whose own code checks the grant; a package the build
+// imports isn't granted it (docs/compilation.md, Compile-Time Permissions).
+TEST(Build, StepsRunProgramsThroughStdWhenAllowed)
+{
+	StringCacheGuard string_cache;
+	size_t warnings = 0;
+	EXPECT_TRUE(build_with_permissions(true, warnings));
+	// Only the shell's exit code: the imported package's #run wasn't granted anything
+	EXPECT_EQ(warnings, 1u);
+}
+
+// Without --allow-run, the step's run_process is refused, and the build fails.
+TEST(Build, StepsCantRunProgramsWithoutAllowRun)
+{
+	StringCacheGuard string_cache;
+	size_t warnings = 0;
+	EXPECT_FALSE(build_with_permissions(false, warnings));
+	EXPECT_EQ(warnings, 0u);
+}
+
+/*
  * scenarios/build_package built with the build cache in cache (docs/compilation.md, The Build Cache), its program
  * answering answer, written to output. Returns whether the build worked.
  */
