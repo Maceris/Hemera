@@ -1027,7 +1027,8 @@ again; nor is one fuzzed (`--fuzz`), nor one stopped short of linking.
 A build package's target goes further: once it's built, what its build used is kept too, and a later build of it
 whose every file is as it was doesn't check or build it at all. What it used is:
 
-* every file of its program's packages but `base`'s, and every `.hsc` file now in those packages' folders;
+* every file of its program's packages but `base`'s, every `.hsc` file now in those packages' folders, and which
+  entries each of those folders holds, so a file added to a package builds it again;
 * each file its compile-time code, its own and the build's checks run on it, read, listed or looked for through std's
   file functions (`os.read_entire_file`, `os.open`, `os.list_directory`, `os.path_kind` and the like), which tell the
   compiler as they run (`compiler.note_file`), and each `#file_data`'s file;

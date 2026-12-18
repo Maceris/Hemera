@@ -1686,6 +1686,31 @@ TEST(Build, SkipsTargetsWhoseFilesAreAsTheyWere)
 }
 
 /*
+ * docs/compilation.md, Targets as They Were: a file added to one of a target's packages, every file before it as it
+ * was, builds the target again. One that doesn't compile fails the build, where a target replayed would pass.
+ */
+TEST(Build, BuildsTargetsAgainWhenAPackageGainsAFile)
+{
+	StringCacheGuard string_cache;
+	const std::filesystem::path work = std::filesystem::path(HEMERA_TEST_OUTPUT_DIR) / "build_cache_added_file";
+	std::filesystem::remove_all(work);
+	std::filesystem::create_directories(work / "out");
+	std::filesystem::copy(scenario("build_cache"), work / "src", std::filesystem::copy_options::recursive);
+	write_whole(work / "data.txt", "first");
+	const std::string app = (work / "out" / "app.exe").string();
+
+	ASSERT_TRUE(build_cache_scenario(work));
+	EXPECT_EQ(std::system(std::format("\"{}\"", app).c_str()), 42);
+
+	write_whole(work / "src" / "app" / "added.hsc", "package app\n\nadded :: fn( {\n");
+	EXPECT_FALSE(build_cache_scenario(work)) << "the target was replayed without its new file";
+
+	std::filesystem::remove(work / "src" / "app" / "added.hsc");
+	ASSERT_TRUE(build_cache_scenario(work));
+	EXPECT_EQ(std::system(std::format("\"{}\"", app).c_str()), 42);
+}
+
+/*
  * docs/compilation.md, Build Packages: a target's output's folder is made as it's built, but not while checking, when
  * compiler.checking() tells compile-time code to write nothing too.
  */

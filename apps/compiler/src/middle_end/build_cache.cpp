@@ -395,7 +395,7 @@ namespace hemera {
 		thread_local FileRecord* current_record = nullptr;
 
 		// What changes when a target's entry's layout does
-		constexpr std::string_view TARGET_VERSION = "hemera target 2";
+		constexpr std::string_view TARGET_VERSION = "hemera target 3";
 
 		// The bytes compile-time code reads for path: an overlay's, or the file's; read is false if neither can be read
 		std::string reading_bytes(const Options& options, const std::string& path, bool& read) {
@@ -547,6 +547,19 @@ namespace hemera {
 			std::sort(paths.begin(), paths.end());
 			paths.erase(std::unique(paths.begin(), paths.end()), paths.end());
 			return paths;
+		}
+
+		// The folders of program's packages but base's, whose listings say which files each package has
+		std::vector<std::string> package_folders(ProgramInfo* program) {
+			std::vector<std::string> folders;
+			for (const auto& [path, package] : program->packages) {
+				if (!is_base_package(path)) {
+					folders.emplace_back(*path);
+				}
+			}
+			std::sort(folders.begin(), folders.end());
+			folders.erase(std::unique(folders.begin(), folders.end()), folders.end());
+			return folders;
 		}
 
 		// A path as the record keeps it: absolute, from the compiler's current folder, with its own separators
@@ -729,6 +742,12 @@ namespace hemera {
 		for (const std::string& path : program_files(program)) {
 			if (seen.insert(path).second) {
 				text += std::format("read {} {}\n", hashes.of(path, options), path);
+			}
+		}
+		// Which files its packages' folders hold, so a file added to one builds it again
+		for (const std::string& folder : package_folders(program)) {
+			if (seen.insert(std::format("{} {}", static_cast<int>(FileUse::LISTED), folder)).second) {
+				text += std::format("listed {} {}\n", listing_of(folder), folder);
 			}
 		}
 		std::set<std::string> written;
