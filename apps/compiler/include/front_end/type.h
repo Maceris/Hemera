@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -342,7 +343,9 @@ namespace hemera {
 		/// It has a default value (= value), a compile-time constant worked out when the struct is
 		/// declared: default_integer for an integer or a boolean (0 or 1), default_member for an
 		/// enum member, by name, default_float for a float literal, default_text for a string literal,
-		/// or default_declaration for a function or a constant named, of any type.
+		/// default_declaration for a function or a constant named, of any type, or for anything else,
+		/// like 1.0 / 60.0 or f32.[8, 8], default_expression, checked as a constant of the field's type
+		/// into default_checked (docs/types.md, Default Values).
 		/// </summary>
 		bool has_value = false;
 		/// <summary>
@@ -359,10 +362,16 @@ namespace hemera {
 		InternedString at_most_of = nullptr;
 		int64_t default_integer = 0;
 		std::string default_member;
-		enum class Default : uint8_t { INTEGER, FLOAT, TEXT, DECLARATION } default_kind = Default::INTEGER;
+		enum class Default : uint8_t { INTEGER, FLOAT, TEXT, DECLARATION, EXPRESSION } default_kind = Default::INTEGER;
 		double default_float = 0;
 		std::string default_text;
 		struct Declaration* default_declaration = nullptr;
+		/// <summary>
+		/// For an EXPRESSION default: the expression as written, never null, and what checking it found, which the
+		/// generator emits it with, never null once the struct is declared. Shared by the copies of the member.
+		/// </summary>
+		ast::Node* default_expression = nullptr;
+		std::shared_ptr<struct CheckedBody> default_checked;
 	};
 
 	struct TypeInfoStruct : public TypeInfo {

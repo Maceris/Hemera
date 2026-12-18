@@ -9627,6 +9627,18 @@ namespace hemera {
 			}
 			return emit_constant_value(generator, declaration, member.member_type, nullptr);
 		}
+		// Anything else, like 1.0 / 60.0 or f32.[8, 8], as checking found it where the struct's declared
+		if (StructMember::Default::EXPRESSION == member.default_kind && member.default_checked != nullptr) {
+			FunctionState default_state;
+			default_state.checked = member.default_checked.get();
+			default_state.context = generator.state != nullptr ? generator.state->context : mlir::Value();
+			default_state.entry = generator.state != nullptr ? generator.state->entry : nullptr;
+			FunctionState* outer = generator.state;
+			generator.state = &default_state;
+			mlir::Value result = emit_as(generator, member.default_expression, member.member_type);
+			generator.state = outer;
+			return result;
+		}
 		if (!member.default_member.empty() && is_variant(member.member_type, TypeInfoVariant::ENUM)) {
 			return constant_int(generator, type, enum_value(member.member_type, intern(member.default_member)));
 		}

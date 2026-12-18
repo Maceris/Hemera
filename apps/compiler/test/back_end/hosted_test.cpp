@@ -983,7 +983,8 @@ TEST(Hosted, StartsNewValuesWithDefaults)
 	run_hosted("new_defaults", hemera::TargetStackCheck::Off, 0, "", false, false, false, {}, true);
 }
 
-// Struct fields defaulting to floats, strings, functions and named constants of any type (docs/types.md, Structs).
+// Struct fields defaulting to floats, strings, functions, named constants of any type, arithmetic on floats, and array
+// and struct literals of constants (docs/types.md, Default Values).
 TEST(Hosted, DefaultsFieldsToAnyConstant)
 {
 	run_hosted("field_defaults", hemera::TargetStackCheck::Off, 0, "", false, false, false, {}, true);
