@@ -191,7 +191,7 @@ import intrinsics from "base:intrinsics"
                 return empty, AllocatorError.OutOfMemory
             }
             start :: align_up(cast[usize](raw) + 8, align)
-            cast[ptr[mut usize]](cast[rawptr](start - 8))^ = cast[usize](raw)
+            cast[ptr[mut AlignedBlockHeader]](cast[rawptr](start - 8))^ = AlignedBlockHeader.{raw}
             result = view_of(cast[ptr[mut u8]](cast[rawptr](start)), size)
             intrinsics.mem_zero(cast[mut rawptr](result.data), size)
         }
@@ -199,8 +199,8 @@ import intrinsics from "base:intrinsics"
             if size > 0 {
                 intrinsics.mem_copy(cast[mut rawptr](result.data), old_memory, min(old_size, size))
             }
-            raw :: cast[ptr[usize]](cast[rawptr](cast[usize](old_memory) - 8))^
-            _ = services.free_pool(cast[rawptr](raw))
+            header :: cast[ptr[AlignedBlockHeader]](cast[rawptr](cast[usize](old_memory) - 8))
+            _ = services.free_pool(header.start)
         }
         return result, null
     }

@@ -253,6 +253,12 @@ namespace hemera {
 		/// </summary>
 		int32_t variadic_after = -1;
 		/// <summary>
+		/// For a #foreign function marked #writes_nothing (docs/directives.md): it's trusted to write no memory the
+		/// program holds values in, only what's its own, like a heap's bookkeeping, or memory it hands out or takes
+		/// back, so the bounds proof keeps what's known across a call to it.
+		/// </summary>
+		bool writes_nothing = false;
+		/// <summary>
 		/// From #target_features("aes,pclmul"): CPU features the function's code may use beyond the
 		/// target's, as LLVM takes them ("+aes,+pclmul"), or null.
 		/// </summary>

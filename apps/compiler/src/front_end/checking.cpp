@@ -7932,10 +7932,10 @@ namespace hemera {
 			}
 			/*
 			 * And that every index is in bounds (docs/types.md, Bounds Checking): here, as a call forgets what's known
-			 * through pointers; what isn't proven so is proven again once every body is checked, knowing which calls
-			 * write nothing, and only then reported (check_pending_bounds)
+			 * through pointers; what isn't proven so is proven again once every body is checked, knowing what each call
+			 * may write, and only then reported (check_pending_bounds)
 			 */
-			const bool proven = check_bounds(*checked, body, type, checker.walk.file_path, nullptr, false,
+			const bool proven = check_bounds(*checked, body, type, checker.walk.file_path, false,
 				&checked->nonzero_divisors);
 			{
 				ProgramInfo* program = checker.walk.executor.program_info;

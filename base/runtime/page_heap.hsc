@@ -55,6 +55,30 @@ import intrinsics from "base:intrinsics"
         return result, null
     }
 
+    /*
+     * A block's 16-byte header, and a free block's link, as structs of their own rather than integers, so storing them
+     * changes nothing read as another type (docs/types.md, What a Call Keeps).
+     */
+
+    /** In front of a block with pages of its own: its pages' size, at least PAGE_HEAP_CLASSES, and where they start. */
+    PagesBlockHeader :: struct {
+        /** How many bytes of pages, as map_pages was asked for. */
+        total : usize,
+        /** The pages' first byte, as map_pages gave it. */
+        pages : rawptr,
+    }
+
+    /** In front of a small block: its class, below PAGE_HEAP_CLASSES, where PagesBlockHeader has its total. */
+    SmallBlockHeader :: struct {
+        /** The class whose free list it goes back on. */
+        class : usize,
+    }
+
+    /** A free small block, where its header was: the next free block of its class, or null. */
+    FreeBlock :: struct {
+        next : rawptr,
+    }
+
     /** The allocator over the process's PageHeap; it holds no state, so it's a constant. */
     PAGES_ALLOCATOR :: Allocator.{pages_allocator_function, null}
 
@@ -141,8 +165,7 @@ import intrinsics from "base:intrinsics"
                 return null
             }
             start :: align_up(cast[usize](pages) + 16, align)
-            cast[ptr[mut usize]](cast[rawptr](start - 16))^ = total
-            cast[ptr[mut usize]](cast[rawptr](start - 8))^ = cast[usize](pages)
+            cast[ptr[mut PagesBlockHeader]](cast[rawptr](start - 16))^ = PagesBlockHeader.{total, pages}
             return cast[rawptr](start)
         }
         heap :: &intrinsics.process_state().heap
@@ -158,20 +181,20 @@ import intrinsics from "base:intrinsics"
             }
             count :: chunk_size / block_size
             for i in 0..<count {
-                block :: cast[ptr[mut rawptr]](cast[rawptr](cast[usize](chunk) + i * block_size))
-                block^ = heap.free_lists[class]
+                block :: cast[ptr[mut FreeBlock]](cast[rawptr](cast[usize](chunk) + i * block_size))
+                block^ = FreeBlock.{heap.free_lists[class]}
                 heap.free_lists[class] = cast[rawptr](block)
             }
         }
         header :: if class < PAGE_HEAP_CLASSES { heap.free_lists[class] } else { null }
         if class < PAGE_HEAP_CLASSES {
-            heap.free_lists[class] = cast[ptr[rawptr]](header)^
+            heap.free_lists[class] = cast[ptr[FreeBlock]](header).next
         }
         heap_unlock(heap)
-        cast[ptr[mut usize]](header)^ = class
-        start :: cast[mut rawptr](cast[usize](header) + 16)
-        intrinsics.mem_zero(start, size)
-        return start
+        cast[ptr[mut SmallBlockHeader]](header)^ = SmallBlockHeader.{class}
+        start :: cast[ptr[mut u8]](cast[rawptr](cast[usize](header) + 16))
+        intrinsics.mem_zero(cast[mut rawptr](start), size)
+        return cast[rawptr](start)
     }
 
     /**
@@ -182,15 +205,16 @@ import intrinsics from "base:intrinsics"
      */
     heap_free #no_context :: fn(memory : rawptr) {
         header :: cast[usize](memory) - 16
-        first :: cast[ptr[usize]](cast[rawptr](header))^
+        first :: cast[ptr[SmallBlockHeader]](cast[rawptr](header)).class
         if first >= PAGE_HEAP_CLASSES {
-            // Pages of its own: how many bytes of them, then where they start
-            unmap_pages(cast[rawptr](cast[ptr[usize]](cast[rawptr](header + 8))^), first)
+            // Pages of its own, whose header has how many bytes of them, then where they start
+            own :: cast[ptr[PagesBlockHeader]](cast[rawptr](header))
+            unmap_pages(own.pages, own.total)
             return void
         }
         heap :: &intrinsics.process_state().heap
         heap_lock(heap)
-        cast[ptr[mut rawptr]](cast[rawptr](header))^ = heap.free_lists[first]
+        cast[ptr[mut FreeBlock]](cast[rawptr](header))^ = FreeBlock.{heap.free_lists[first]}
         heap.free_lists[first] = cast[rawptr](header)
         heap_unlock(heap)
     }

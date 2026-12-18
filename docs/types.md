@@ -471,7 +471,8 @@ about an element's fields is forgotten when its index changes, as well as when t
   bounds and `min(x, LIMIT)` keeps a field `#at_most(LIMIT)`; a package's own function of one of those names isn't
   known to do what base's does
 * a store into one field of what a local reaches, like `named.name[i] = byte`, keeps what's known of its other fields,
-  like `named.count`, when their bytes are apart (not a `#union`'s), at whatever index it's proven within; and a store
+  like `named.count`, when their bytes are apart (not a `#union`'s), at whatever index it's proven within, unless the
+  other field is read on through a pointer, like `node.next.used`, which may lead back to what's stored; and a store
   into a local's own field or fixed array, through no pointer, with its address never taken, keeps what's known of
   memory elsewhere
 * a difference that can't wrap, `a - b` with `b` known to be at least 0 and at most `a`, which is from 0 to `a`, like
@@ -481,6 +482,36 @@ about an element's fields is forgotten when its index changes, as well as when t
   count of an array it's given or the value of an integer it's given, as its parameters were on entry, so
   `field.count = copy_into(&field.bytes, text)` is known to be at most the buffer's count when `copy_into`'s every
   return is
+* what a function's view, dynamic array or string result's count is at every return, once every body's checked: at
+  least and at most a constant, or exactly the value of an integer it's given or the count of an array it's given, as
+  its parameters were on entry. So after `head := first(items, 3)`, where every return of `first` is `items[0..<n]`,
+  `head[2]` is in bounds, and a slice `items[at..<at + 4]` has the count 4
+* base's array functions, by what each does to a dynamic array's count: after `array_add` or `array_insert` it's one
+  more than before, after `array_remove` or `array_remove_fast` one less, after `array_reset` or `array_free` 0, after
+  `array_resize(&a, n)` `n`, and after `array_reserve` what it was. So `at :: list.count; array_add(&list, x)` leaves
+  `list[at]` in bounds. A package's own function of one of those names isn't known to do this, beyond what its body
+  leaves (below)
+* what a function leaves in memory it's given, once every body's checked: each count, and each integer field, that it
+  writes through a pointer parameter, in place from what that points to, as it is at every return: at least and at
+  most a constant, from one constant to another more than an integer parameter's value on entry, or than its own value
+  on entry. A call then knows that of what it gave: with `grow_to :: fn[T](array : ptr[mut T[..]], count : usize)`
+  ending in `array_resize(array, count)`, `grow_to(&buffers.normals, n)` leaves `buffers.normals.count` equal to `n`,
+  and a function that only calls `array_add` on a list it's given leaves the list's count one more than it was. A
+  function that calls itself, or another that calls it back, leaves nothing known, and so does one with a `defer` or
+  that returns through `?` or `or_return`
+* a guard: a function giving a bool, an optional or a result that succeeds, `true`, Some or Ok, only on a path where a
+  bool parameter was true on entry, like `testing.expect` and `testing.require`. Where a call to one has succeeded, in
+  the branch of `if expect(t, i < n, "")` or after `require(t, i < n, "")?`, what was given for that parameter holds
+  as a condition would. A bool local or parameter is a condition of its own, true in one branch and false in the other
+* bitwise operators on values from 0 to a bound: `a & b` is at most the smaller bound, or the one bound when only one
+  is known, and `a | b` and `a ~ b` are at most every bit up to the larger bound's highest, so `h ~ (h >> 4)` of a byte
+  is at most 255. `>>` and `>>>` of a value at least 0 shift its bound alike
+* a float converted to an integer, which saturates at the type's ends and makes NaN 0, towards 0: from base's
+  `clamp(x, low, high)` or `min(x, high)` with literal bounds, it's at most `high`, and from `clamp` with a `low`
+  above -1, or into an unsigned type, at least 0, so `table[cast[usize](clamp(x, 0.0, 255.0))]` is in bounds for a
+  table of 256
+* `min` is at most each value it's given, and `max` at least each, even beside a value that isn't known, like
+  `min(frames * size, there)`
 * what a fact said of other values through one that's forgotten: `left <= queue.count` and `queue.count <= 64`, with
   `queue.count` forgotten across a call, still leave `left <= 64`
 
@@ -496,20 +527,81 @@ a count. `if offset + 4 <= bytes.count` proves nothing about `offset`, since a h
 
 #### What Isn't
 
-* What other functions do, beyond an integer result's bound (above) and whether they write memory (below). A view a
-  function returns, its count, or a relation between its result and anything but what it's given, is unknown to the
-  caller: check it, or state it with `runtime.assert`, which documents the contract and checks it at run time.
-* Memory reached through a pointer, after anything that could write it: a store through a pointer, or a call to a
-  function that may write memory, by a store outside its own locals or a call to one that may, a call through a
-  function value, a foreign function or an intrinsic among them. `info.cpus.count` is forgotten across such a call; a
-  copy of the view in a local, `cpus :: info.cpus`, isn't. Which functions write nothing is known once every body is
-  checked, so a function proven only with it is proven then, as pointers into the stack are, after compile-time code
-  has run.
+* What other functions do, beyond what their results are and what they leave in memory they're given (above), and
+  what they may write (What a Call Keeps, below). What a call leaves elsewhere, like in a global or through a pointer
+  held in what it's given, a relation between two counts it leaves beyond their constants and parameters, or a
+  relation between a result and anything but what it's given, is unknown to the caller: check it, or state it with
+  `runtime.assert`, which documents the contract and checks it at run time.
+* Memory reached through a pointer, after anything that may write it: a store through a pointer of a type that may be
+  the same memory, or a call that may write it (What a Call Keeps, below).
 * Relations between more than two values that aren't bounded by constants, like `i + j < n`, beyond a sum compared and
   indexed as it is, or products of two variables. Compute the index into a
   local and compare that, or loop with an index that counts the way the code needs.
 * Invariants of a data structure, like a struct's array having one entry per frame, beyond a field's bound (below).
   Compare against the array's own count, rather than a field that's meant to equal it.
+
+#### What a Call Keeps
+
+A store or a call forgets only what it may write, by type. A store writes what its last step names: a field of a
+struct type, a dynamic array's, view's or string's `count`, `data`, `capacity` or `allocator`, an element of a type,
+or, through a pointer or into a global, a whole value of the pointer's type, wherever one is. A call writes what the
+stores in its body write, and what the functions it calls do, worked out once every body is checked; so a function
+proven only with it is proven then, as pointers into the stack are, after compile-time code has run.
+
+What it may write is forgotten wherever it's read from: `items[i].used`, through a pointer, is forgotten by a store to
+any `Item`'s `used`, or to a whole `Item`, and kept across one to a `Pane`'s `hidden`. The count of `g.windows` is
+kept across `g.windows[at] = window`, which writes an element, and across a call that writes only fields of another
+type. A local's own value, with its address never taken, isn't memory any of them reach.
+
+What a call writes through a pointer it's given is written where the caller's pointer points. A store in its body
+through a pointer parameter, in place from what that points to, like `array.count` or `buffers.normals`, and a call
+that's given such a pointer or `&` of such a place, write there; so `grow_to(&buffers.lengths, n)` writes only
+`buffers.lengths` of what `buffers` reaches, and what's known of `buffers.normals.count` is kept, as it would be across
+a store to `buffers.lengths`. Anything else read through another pointer, which may be the same memory, is forgotten
+by type as before, as is what the call writes when it's given any other pointer. A local defined as a pointer
+parameter, through casts or a call to a function whose body only returns one it's given, like runtime's
+`resizable(array)`, is that pointer, as long as neither has its address taken.
+
+This trusts types, as the rest of the language does:
+
+* Values of types of the same size and kind may be the same memory: every integer, float, enum and pointer of 8 bytes
+  is one kind, so a store through a `ptr[mut usize]` forgets what's known of any 8-byte value through a pointer, a
+  count included.
+* Every view's, dynamic array's and string's header is one kind, with runtime's `ResizableArray`, `ArrayView` and
+  `StringView`, so `runtime.resizable(&list).count = 0` forgets what's known of every such count.
+* A `#union`'s members are the same bytes: a store into one writes all of them.
+* A pointer cast from a `rawptr` to an unrelated type, and memory written as bytes, like `mem_copy` into a `u8` buffer
+  that holds a struct, write what their own type says. An intrinsic given a `mut rawptr` writes what the argument's type
+  was before the cast, or for a view's, dynamic array's or string's `data`, its elements.
+
+A call through a function value writes what any function that may be that value writes: each function named as a value
+of its type anywhere in the program, rather than called where it's named, like `widen` in `handle(&pane, widen)` or
+`heap_function` in `Allocator.{heap_function, null}`, in a function, a constant or a field's default. So a call through
+a `Handler` that only `widen` is ever given as forgets only what `widen` may write. It writes anything when a value of
+its type may come from outside what's checked:
+
+* a cast makes one, from a `rawptr` or another type;
+* a function without a checked body, a foreign one or one of the compiler's, gives one, or is given a pointer through
+  which it may store one, like a struct of callbacks it fills in; an intrinsic only gives what its result holds in
+  place, like a `bit_cast`'s;
+* or no function is named as one, so the value can't be known.
+
+A call to a foreign function writes anything it may reach, and so forgets everything through pointers, unless it's
+marked `#writes_nothing` ([directives.md](directives.md#writes_nothing)): it's then trusted to write no memory the
+program holds values in. A call to an intrinsic that switches fibers or orders memory between threads writes anything
+too.
+
+Base's allocators store their blocks' headers as structs of their own, like `runtime.AlignedBlockHeader`, rather than
+through a `ptr[mut usize]`, which may be any 8-byte value, a count among them. On Windows and macOS they call the
+system's heap or page functions, which are marked `#writes_nothing`, so a call through `Allocator.function`, as base's
+`array_add` and the like make, writes only the allocators' own headers and the bytes of the blocks they give, and a
+dynamic array's header and elements: what's known of an `int[8]` and its `usize` index in a struct is kept across
+`array_add(&shelf.panes, pane)`, while an array of 8-byte elements, like pointers, writes 8-byte values, which may be the
+index. Where the heap maps its pages with a system call, as on Linux, or calls the firmware through its table, as on
+UEFI, the allocator may write anything, and so may such a call. An allocator of a program's own that
+writes anything, by storing through a `ptr[mut usize]` or calling a foreign function that isn't marked, makes every call
+through `Allocator.function` write anything, once it's named as one. Base's array functions still say what they leave
+the count (What's Proven, above).
 
 #### Bounded Fields
 

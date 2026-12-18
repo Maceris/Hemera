@@ -38,7 +38,7 @@ import intrinsics from "base:intrinsics"
      * @param offset Where in the file it starts, a multiple of PAGE_SIZE; 0 without one.
      * @return The mapping's first byte, page-aligned; or MAP_FAILED, all ones, with errno set.
      */
-    mmap #foreign(LIBSYSTEM) : fn(
+    mmap #foreign(LIBSYSTEM) #writes_nothing : fn(
         address : rawptr,
         size : usize,
         protection : i32,
@@ -54,7 +54,7 @@ import intrinsics from "base:intrinsics"
      * @param size How many bytes, rounded up to whole pages.
      * @return 0, or -1 with errno set.
      */
-    munmap #foreign(LIBSYSTEM) : fn(address : rawptr, size : usize) -> i32 : ---
+    munmap #foreign(LIBSYSTEM) #writes_nothing : fn(address : rawptr, size : usize) -> i32 : ---
 
     /**
      * Write to a descriptor, write(2).

@@ -206,6 +206,16 @@ new_array_aligned :: fn[T](
 }
 
 /**
+ * What's just in front of a block an allocator gives that aligns a block from below it, like the Windows heap's and
+ * UEFI's pool's: where the block from below starts, which freeing gives back. A struct of its own rather than a usize,
+ * so storing it changes nothing read as another type (docs/types.md, What a Call Keeps).
+ */
+AlignedBlockHeader :: struct {
+    /** Where the block from below starts, as it gave it. */
+    start : rawptr,
+}
+
+/**
  * Allocate nothing: the function of an allocator with no memory, FAILING_ALLOCATOR.
  *
  * For a Context needed before any heap exists, like early in a kernel's boot. It holds no state, so

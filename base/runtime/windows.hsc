@@ -19,7 +19,7 @@ import intrinsics from "base:intrinsics"
      *
      * @return The heap's handle, which isn't closed; null only if Windows can't give it.
      */
-    GetProcessHeap #foreign(KERNEL32) : fn() -> rawptr : ---
+    GetProcessHeap #foreign(KERNEL32) #writes_nothing : fn() -> rawptr : ---
     /**
      * Allocate a block from a heap.
      *
@@ -28,7 +28,7 @@ import intrinsics from "base:intrinsics"
      * @param size The block's size in bytes.
      * @return The block, aligned to 16 bytes on 64-bit Windows, which HeapFree gives back; or null without the memory.
      */
-    HeapAlloc #foreign(KERNEL32) : fn(heap : rawptr, flags : u32, size : usize) -> rawptr : ---
+    HeapAlloc #foreign(KERNEL32) #writes_nothing : fn(heap : rawptr, flags : u32, size : usize) -> rawptr : ---
     /**
      * Give a block back to the heap it came from.
      *
@@ -37,7 +37,7 @@ import intrinsics from "base:intrinsics"
      * @param memory The block, as HeapAlloc gave it, which mustn't be used after.
      * @return Nonzero if it was freed; 0 if not.
      */
-    HeapFree #foreign(KERNEL32) : fn(heap : rawptr, flags : u32, memory : rawptr) -> i32 : ---
+    HeapFree #foreign(KERNEL32) #writes_nothing : fn(heap : rawptr, flags : u32, memory : rawptr) -> i32 : ---
     /**
      * Start a thread of this process, calling start(parameter) on its own stack.
      *
@@ -257,15 +257,15 @@ import intrinsics from "base:intrinsics"
             }
             // At least 8 bytes in, for the header just in front
             start :: align_up(cast[usize](raw) + 8, align)
-            cast[ptr[mut usize]](cast[rawptr](start - 8))^ = cast[usize](raw)
+            cast[ptr[mut AlignedBlockHeader]](cast[rawptr](start - 8))^ = AlignedBlockHeader.{raw}
             result = view_of(cast[ptr[mut u8]](cast[rawptr](start)), size)
         }
         if old_memory != null {
             if size > 0 {
                 intrinsics.mem_copy(cast[mut rawptr](result.data), old_memory, min(old_size, size))
             }
-            raw :: cast[ptr[usize]](cast[rawptr](cast[usize](old_memory) - 8))^
-            HeapFree(heap, 0, cast[rawptr](raw))
+            header :: cast[ptr[AlignedBlockHeader]](cast[rawptr](cast[usize](old_memory) - 8))
+            HeapFree(heap, 0, header.start)
         }
         return result, null
     }

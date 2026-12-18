@@ -331,6 +331,7 @@ multi_byte_to_wide_char #foreign(KERNEL32) #link_name("MultiByteToWideChar") : f
   to fit a register (integers, floating-point values, booleans, enums, and pointers: `cstring`s, function values and
   optional pointers included, null for None), and only x86-64, AArch64 and RISC-V are supported.
 * A variadic C function is declared with `#variadic_after`, below.
+* One the bounds proof can trust to write no memory the program holds values in is marked `#writes_nothing`, below.
 
 ### `#variadic_after`
 
@@ -364,6 +365,26 @@ print_text #foreign(LIBC) #link_name("printf") #variadic_after(1) : fn(format : 
   None). An `f32`, a `bool`, an integer of 8 or 16 bits or a struct is an error (E4014): widen it to the type C reads.
 * It's only for `#foreign` functions, and such a function can only be called: a function value's type has no place for
   how C passes the variadic arguments, so naming it anywhere but in a call is an error (E4014).
+
+### `#writes_nothing`
+
+`#writes_nothing` after a `#foreign` function's name says it writes no memory the program holds values in: only memory
+of its own, like a heap's bookkeeping or the system's, or memory it hands out or takes back, like an allocation's bytes
+before the program stores anything in them. The bounds proof then keeps what's known across a call to it, as it does
+across a call to a function whose body writes nothing ([types.md](types.md#what-a-call-keeps)); without it, a call to a
+foreign function may write anything the program's pointers reach. It also says the function stores no function value
+through what it's given, so a call through a value of a type it's given doesn't become one that may be anything.
+
+```
+KERNEL32 :: #library("kernel32")
+
+HeapAlloc #foreign(KERNEL32) #writes_nothing : fn(heap : rawptr, flags : u32, size : usize) -> rawptr : ---
+```
+
+* It's a promise the compiler can't check: a function marked with it that writes a value the program holds, like
+  `ReadFile` into a buffer or one that fills in a struct, can make the proof keep a fact that's no longer true, and an
+  index it proved go out of bounds. Mark only functions that write nothing the program reads back as values.
+* It's only for `#foreign` functions (E4014): what a function with a body writes is worked out from it.
 
 ### `#test`
 

@@ -914,6 +914,8 @@ TEST(FrontEnd, ReportsBodyErrors)
 		{ "link_name_alone", hemera::ErrorCode::E4014 },
 		{ "link_name_empty", hemera::ErrorCode::E4014 },
 		{ "variadic_after_not_foreign", hemera::ErrorCode::E4014 },
+		// #writes_nothing is a trust given to a #foreign function, which has no body to work it out from
+		{ "writes_nothing_not_foreign", hemera::ErrorCode::E4014 },
 		{ "variadic_after_past_parameters", hemera::ErrorCode::E4014 },
 		{ "variadic_after_narrow", hemera::ErrorCode::E4014 },
 		{ "variadic_after_as_value", hemera::ErrorCode::E4014 },
@@ -1005,6 +1007,35 @@ TEST(FrontEnd, ReportsBodyErrors)
 		{ "bounds_if_value_past", hemera::ErrorCode::E4031 },
 		// A call to what calls a function that writes through its pointer forgets what's known through it
 		{ "bounds_call_writes", hemera::ErrorCode::E4031 },
+		{ "bounds_literal_call_writes", hemera::ErrorCode::E4031 },
+		// What a call or a store writes, by type: a scalar through a pointer, an element's field, a count through runtime
+		{ "bounds_pointer_writes_scalar", hemera::ErrorCode::E4031 },
+		{ "bounds_call_writes_element", hemera::ErrorCode::E4031 },
+		{ "bounds_reset_through_runtime", hemera::ErrorCode::E4031 },
+		// What's known of a call's result, of base's array functions and of a guard is only what every path keeps
+		{ "bounds_count_not_equal", hemera::ErrorCode::E4031 },
+		{ "bounds_array_removed", hemera::ErrorCode::E4031 },
+		{ "bounds_guard_leaky", hemera::ErrorCode::E4031 },
+		// A variant's value, a bitwise or past the end, and a float clamped past it
+		{ "bounds_variant_payload", hemera::ErrorCode::E4031 },
+		{ "bounds_bitwise_past", hemera::ErrorCode::E4031 },
+		{ "bounds_float_cast_past", hemera::ErrorCode::E4031 },
+		// A call through a function value writes what a function named as one does, or anything when one comes from a cast
+		{ "bounds_value_call_writes", hemera::ErrorCode::E4031 },
+		{ "bounds_value_from_cast", hemera::ErrorCode::E4031 },
+		// A foreign function without #writes_nothing may write anything
+		{ "bounds_foreign_writes", hemera::ErrorCode::E4031 },
+		/*
+		 * What a call leaves is only what every return proves, and lasts until something may change it: the same array
+		 * again, another pointer that may be the same, a defer, a call to itself, or a struct's pointer back to itself
+		 */
+		{ "bounds_left_resized_again", hemera::ErrorCode::E4031 },
+		{ "bounds_left_other_pointer", hemera::ErrorCode::E4031 },
+		{ "bounds_left_returns_differ", hemera::ErrorCode::E4031 },
+		{ "bounds_left_deferred", hemera::ErrorCode::E4031 },
+		{ "bounds_left_recursive", hemera::ErrorCode::E4031 },
+		{ "bounds_left_through_pointer", hemera::ErrorCode::E4031 },
+		{ "bounds_store_through_pointer", hemera::ErrorCode::E4031 },
 		// Only base's min, max and clamp are known to pick one of their values; a package's own min isn't
 		{ "bounds_own_min", hemera::ErrorCode::E4031 },
 		// Another package's constant, through a cast in this one, is proven past the end as a literal would be

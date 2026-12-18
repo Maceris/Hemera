@@ -59,10 +59,12 @@ read_wav :: fn(bytes : u8[]) -> Result[Wav, WavError] {
         }
         size :: cast[usize](binary.read_at[u32le](bytes, at + 4) or_else 0)
         body :: at + 8
+        // From body on, which the check above keeps within bytes
+        rest :: bytes[min(body, bytes.count)..<bytes.count]
         // What's there of it, past which the file ends
-        there :: min(size, bytes.count - body)
+        there :: min(size, rest.count)
         if has_tag(bytes, at, "fmt ") {
-            format = .Some(fmt_of(bytes[body..<body + there])?)
+            format = .Some(fmt_of(rest[0..<there])?)
         }
         else if has_tag(bytes, at, "data") {
             found :: format or_return .Error(.Incomplete)
@@ -71,7 +73,8 @@ read_wav :: fn(bytes : u8[]) -> Result[Wav, WavError] {
                 return .Error(.Unsupported)
             }
             frames :: there / frame
-            return .Ok(Wav.{format = found, data = bytes[body..<body + frames * frame], frames = frames})
+            // Whole frames, frames * frame, which is never more than there
+            return .Ok(Wav.{format = found, data = rest[0..<min(frames * frame, there)], frames = frames})
         }
         // A chunk of an odd size is padded to an even one
         step :: there + (there & 1)

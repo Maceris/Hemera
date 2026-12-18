@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <format>
 #include <functional>
@@ -236,6 +237,18 @@ namespace hemera {
 		// The term that's always zero, which facts about constants are relative to
 		constexpr Term ZERO = 0;
 
+		/*
+		 * What a term reads, from the local it starts at (docs/types.md, What a Call Keeps): the members and elements it
+		 * goes through (steps), as keys like SWindow.pos, hdr.count or elem:n4, a #union's members all SName.*; the
+		 * objects it goes through, the integer it ends at too (objects); and those reached through a pointer, which may be
+		 * anywhere, the local itself when its address is taken, and an index's local when its is (roots), by type_key.
+		 */
+		struct Footprint {
+			std::vector<std::string> steps;
+			std::vector<std::string> objects;
+			std::vector<std::string> roots;
+		};
+
 		enum class TermKind : uint8_t {
 			ZERO,
 			// An integer local
@@ -261,6 +274,8 @@ namespace hemera {
 			std::optional<int64_t> maximum;
 			// A path's steps from its local, like ^.name[L3] or ^.count#; empty for other kinds
 			std::string path = {};
+			// What memory it reads, for whether a store or a call may change it; none when that isn't known
+			std::optional<Footprint> footprint = {};
 		};
 
 		/*
@@ -290,7 +305,11 @@ namespace hemera {
 			return {};
 		}
 
-		bool disjoint_paths(std::string_view a, std::string_view b) {
+		/*
+		 * With in_place, also that neither goes on through a pointer from where they part, which may lead back to the
+		 * other's memory, as a struct's pointer to itself does.
+		 */
+		bool disjoint_paths(std::string_view a, std::string_view b, bool in_place = false) {
 			auto next_step = [](std::string_view path, size_t at) {
 				size_t end = at + 1;
 				if (path[at] == '[') {
@@ -309,6 +328,9 @@ namespace hemera {
 				const std::string_view left = next_step(a, i);
 				const std::string_view right = next_step(b, i);
 				if (left != right) {
+					if (in_place && (a.substr(i).find('^') != std::string_view::npos || b.substr(i).find('^') != std::string_view::npos)) {
+						return false;
+					}
 					// Two members, each with where it is: apart when their bytes are
 					auto bytes = [](std::string_view step, uint64_t& start, uint64_t& size) {
 						const size_t at = step.find('@');
@@ -325,6 +347,267 @@ namespace hemera {
 						&& (left_start + left_size <= right_start || right_start + right_size <= left_start);
 				}
 				i += left.size();
+			}
+			return false;
+		}
+
+		// ---------------------------------------------------------------------------------------------
+		// What a term reads, and what a store or a call writes
+
+		/*
+		 * Memory holds what its types say, as a pointer's type is trusted to say what it points to (docs/types.md, What a
+		 * Call Keeps): an object of one type is never also one of another, except that a member is inside its struct, an
+		 * element inside its array, and a #union's members share their bytes. So a store changes what a path reads only
+		 * when the path goes through what's stored, or starts inside it.
+		 *
+		 * Types are told apart by a key (type_key) that merges those code may reach one as the other through a cast:
+		 * scalars of a size, whatever they are, as a u32 may be read as an f32 or a pointer as a uintptr; the count, data,
+		 * capacity and allocator of every array view, dynamic array and string, which runtime's ResizableArray, ArrayView
+		 * and StringView reach as fields; and structs and unions by name. Merging only makes more of them overlap.
+		 */
+
+		// runtime's ResizableArray, ArrayView or StringView, which a view's, a dynamic array's or a string's fields are.
+		bool is_header_struct(TypeInfo const* type) {
+			type = base(type);
+			if (type == nullptr || TypeInfoVariant::STRUCT != type->variant) {
+				return false;
+			}
+			const InternedString name = static_cast<TypeInfoStruct const*>(type)->name;
+			return is_text(name, "ResizableArray") || is_text(name, "ArrayView") || is_text(name, "StringView");
+		}
+
+		// A count and a pointer to elements somewhere else: a view, a dynamic array, a string, or runtime's struct for one.
+		bool is_header(TypeInfo const* type) {
+			type = base(type);
+			if (type == nullptr) {
+				return false;
+			}
+			if (TypeInfoVariant::ARRAY == type->variant) {
+				return ArrayType::STATIC != static_cast<TypeInfoArray const*>(type)->array_type;
+			}
+			if (TypeInfoVariant::STRING == type->variant) {
+				return !static_cast<TypeInfoString const*>(type)->is_raw;
+			}
+			return is_header_struct(type);
+		}
+
+		// A scalar: one value of a size, which may be read as another of that size.
+		bool is_scalar(TypeInfo const* type) {
+			const TypeInfoVariant variant = type->variant;
+			return TypeInfoVariant::INTEGER == variant || TypeInfoVariant::BOOLEAN == variant || TypeInfoVariant::CHAR == variant
+				|| TypeInfoVariant::ENUM == variant || TypeInfoVariant::FLOAT == variant || TypeInfoVariant::POINTER == variant
+				|| TypeInfoVariant::FUNCTION == variant || TypeInfoVariant::TYPE == variant || TypeInfoVariant::STRING == variant;
+		}
+
+		// What a type is known as, for whether objects of two types may be the same memory; never empty.
+		std::string type_key(TypeInfo const* type) {
+			type = base(type);
+			if (type == nullptr) {
+				return "?";
+			}
+			if (is_header(type)) {
+				return "hdr";
+			}
+			if (is_scalar(type)) {
+				return std::format("n{}", type->size);
+			}
+			if (TypeInfoVariant::ARRAY == type->variant) {
+				auto array = static_cast<TypeInfoArray const*>(type);
+				return std::format("a{}:{}", array->count, type_key(array->element_type));
+			}
+			if (TypeInfoVariant::STRUCT == type->variant) {
+				return "S" + text_of(static_cast<TypeInfoStruct const*>(type)->name);
+			}
+			if (TypeInfoVariant::UNION == type->variant) {
+				return "U" + text_of(static_cast<TypeInfoUnion const*>(type)->name);
+			}
+			return std::format("v{}:{}", static_cast<int>(type->variant), type->size);
+		}
+
+		/*
+		 * Adds the keys of a type and of everything held in it, not through a pointer: its members, elements, lanes and
+		 * variants. False when a type isn't known, which may hold anything.
+		 */
+		bool add_contained(TypeInfo const* type, std::set<std::string>& into, std::unordered_set<TypeInfo const*>& seen) {
+			type = base(type);
+			if (type == nullptr) {
+				return false;
+			}
+			into.insert(type_key(type));
+			if (!seen.insert(type).second) {
+				return true;
+			}
+			if (is_header(type)) {
+				// The count, data and capacity, and a dynamic array's allocator
+				into.insert("n8");
+				into.insert("SAllocator");
+				return true;
+			}
+			if (is_scalar(type) || TypeInfoVariant::VOID == type->variant) {
+				return true;
+			}
+			bool known = true;
+			if (TypeInfoVariant::STRUCT == type->variant) {
+				for (const StructMember& member : static_cast<TypeInfoStruct const*>(type)->members) {
+					known = add_contained(member.member_type, into, seen) && known;
+				}
+			}
+			else if (TypeInfoVariant::ARRAY == type->variant) {
+				known = add_contained(static_cast<TypeInfoArray const*>(type)->element_type, into, seen);
+			}
+			else if (TypeInfoVariant::UNION == type->variant) {
+				auto tagged = static_cast<TypeInfoUnion const*>(type);
+				if (tagged->tag_type != nullptr) {
+					known = add_contained(tagged->tag_type, into, seen);
+				}
+				for (const UnionVariant& variant : tagged->variants) {
+					for (TypeInfo* each : variant.types) {
+						known = add_contained(each, into, seen) && known;
+					}
+				}
+			}
+			else {
+				// A vector's, a matrix's or a complex number's lanes, an any's pointer and type: scalars of any size
+				for (const char* scalar : { "n1", "n2", "n4", "n8", "n16" }) {
+					into.insert(scalar);
+				}
+			}
+			return known;
+		}
+
+		// An object a pointer reaches: wherever it is, as far as the path knows.
+		void enter(Footprint& footprint, TypeInfo const* object) {
+			const std::string key = type_key(object);
+			footprint.roots.push_back(key);
+			footprint.objects.push_back(key);
+		}
+
+		void step_into(Footprint& footprint, const std::string& step, TypeInfo const* part) {
+			footprint.steps.push_back(step);
+			footprint.objects.push_back(type_key(part));
+		}
+
+		/*
+		 * The steps from a struct to one of its members, by name, onto footprint: through its using members to the struct
+		 * that has it, and what a using pointer points to. False when it has none by that name.
+		 */
+		bool member_steps(TypeInfo const* container, InternedString name, Footprint& footprint) {
+			TypeInfo const* type = base(container);
+			if (type == nullptr || TypeInfoVariant::STRUCT != type->variant || name == nullptr) {
+				return false;
+			}
+			auto structure = static_cast<TypeInfoStruct const*>(type);
+			const std::string prefix = "S" + text_of(structure->name) + ".";
+			auto key = [&](InternedString member) {
+				return structure->is_union ? prefix + "*" : prefix + text_of(member);
+			};
+			for (const StructMember& member : structure->members) {
+				if (member.name == name && !member.is_using) {
+					if (member.member_type == nullptr) {
+						return false;
+					}
+					step_into(footprint, key(name), member.member_type);
+					return true;
+				}
+			}
+			for (const StructMember& member : structure->members) {
+				if (!member.is_using || member.member_type == nullptr) {
+					continue;
+				}
+				Footprint inside = footprint;
+				step_into(inside, key(member.name), member.member_type);
+				TypeInfo const* held = base(member.member_type);
+				if (held != nullptr && TypeInfoVariant::POINTER == held->variant) {
+					held = static_cast<TypeInfoPointer const*>(held)->base_type;
+					if (held == nullptr) {
+						continue;
+					}
+					enter(inside, held);
+				}
+				if (member_steps(held, name, inside)) {
+					footprint = std::move(inside);
+					return true;
+				}
+			}
+			return false;
+		}
+
+		/*
+		 * What a store, or a call, may write (docs/types.md, What a Call Keeps): a member or element, which changes what's
+		 * read through it, and what's held in it, which a path reaching it through a pointer starts inside (steps and
+		 * roots); an object stored whole through a pointer, which may be any of its type, and what's held in it (objects
+		 * and roots); or anything at all.
+		 */
+		struct Effects {
+			bool everything = false;
+			std::set<std::string> steps;
+			std::set<std::string> objects;
+			std::set<std::string> roots;
+
+			bool empty() const {
+				return !everything && steps.empty() && objects.empty() && roots.empty();
+			}
+
+			// Adds what other writes; whether that's more than this wrote. Anything at all needs nothing else.
+			bool merge(const Effects& other) {
+				if (everything) {
+					return false;
+				}
+				if (other.everything) {
+					*this = Effects{};
+					everything = true;
+					return true;
+				}
+				const size_t before = steps.size() + objects.size() + roots.size();
+				steps.insert(other.steps.begin(), other.steps.end());
+				objects.insert(other.objects.begin(), other.objects.end());
+				roots.insert(other.roots.begin(), other.roots.end());
+				return steps.size() + objects.size() + roots.size() != before;
+			}
+		};
+
+		Effects writes_everything() {
+			Effects effects;
+			effects.everything = true;
+			return effects;
+		}
+
+		// A store into a member or an element, by its step's key, of the part's type.
+		void store_part(Effects& effects, const std::string& step, TypeInfo const* part) {
+			std::unordered_set<TypeInfo const*> seen;
+			effects.steps.insert(step);
+			effects.everything = !add_contained(part, effects.roots, seen) || effects.everything;
+		}
+
+		// A store of a whole object, which may be anywhere, like one through a pointer.
+		void store_object(Effects& effects, TypeInfo const* object) {
+			std::unordered_set<TypeInfo const*> seen;
+			effects.objects.insert(type_key(object));
+			effects.everything = !add_contained(object, effects.roots, seen) || effects.everything;
+		}
+
+		/*
+		 * Whether what effects writes may change what a footprint reads: it goes through a member or element written, or an
+		 * object of a type written whole, or starts inside what's written. Anything written may change what's unknown.
+		 */
+		bool touches(const Effects& effects, const std::optional<Footprint>& footprint) {
+			if (effects.everything || !footprint.has_value()) {
+				return !effects.empty();
+			}
+			for (const std::string& step : footprint->steps) {
+				if (effects.steps.contains(step)) {
+					return true;
+				}
+			}
+			for (const std::string& object : footprint->objects) {
+				if (effects.objects.contains(object)) {
+					return true;
+				}
+			}
+			for (const std::string& root : footprint->roots) {
+				if (effects.roots.contains(root)) {
+					return true;
+				}
 			}
 			return false;
 		}
@@ -402,16 +685,187 @@ namespace hemera {
 		}
 
 		/*
+		 * What a function leaves a count or an integer field at, through a pointer parameter, at every return: the
+		 * parameter by its place, and the term's path from what it points to (ParamWrite::term); at least least and at most
+		 * most; and for each anchor, from lo to hi more than it, an anchor being an integer parameter's value on entry,
+		 * by its place, or with none, the term's own value on entry. So a function that resizes array to n leaves its count
+		 * 0 more than n, and one that only calls array_add on it leaves it 1 more than it was.
+		 */
+		struct LeftAnchor {
+			std::optional<size_t> parameter;
+			std::optional<int64_t> lo;
+			std::optional<int64_t> hi;
+		};
+
+		struct LeftBound {
+			size_t parameter = 0;
+			std::string term;
+			std::optional<int64_t> least;
+			std::optional<int64_t> most;
+			std::vector<LeftAnchor> anchors;
+		};
+
+		/*
 		 * What a function's integer result is proven to be at every return, once every body is checked: at most a
-		 * constant, and at most an array parameter's count, by the parameter's place
+		 * constant, and at most an array parameter's count, by the parameter's place. For a view, a dynamic array or a
+		 * string, what its count is at every return instead (counted): at least count_least and at most count_most, and
+		 * the value of an integer parameter, or an array parameter's count, as it was on entry, by its place.
 		 */
 		struct ResultBound {
 			bool known = false;
 			std::optional<int64_t> most;
 			std::optional<size_t> parameter;
+			bool counted = false;
+			std::optional<int64_t> count_least;
+			std::optional<int64_t> count_most;
+			std::optional<size_t> count_parameter;
+			/*
+			 * For a bool, optional or result: a bool parameter, by its place, that was true on entry whenever the result
+			 * succeeds, true, Some or Ok (record_guard), as expect's condition is when it gives true
+			 */
+			std::optional<size_t> guard;
+			// What it leaves in memory it's given: counts and integer fields through its pointer parameters (LeftBound)
+			std::vector<LeftBound> left = {};
 		};
 
+		// Whether a type is an optional or a result, which ? takes: an instance of base's Optional or Result.
+		bool is_fallible(TypeInfo const* type) {
+			type = base(type);
+			if (type == nullptr || TypeInfoVariant::UNION != type->variant) {
+				return false;
+			}
+			const std::string name = text_of(static_cast<TypeInfoUnion const*>(type)->name);
+			return name.starts_with("Optional[") || name.starts_with("Result[");
+		}
+
+		// Whether a function's result can say it succeeded, which a guard is for: a bool, an optional or a result.
+		bool is_guarding(TypeInfo const* type) {
+			return is_variant(type, TypeInfoVariant::BOOLEAN) || is_fallible(type);
+		}
+
+		// Whether a function's result has a count that isn't a constant: a view's, a dynamic array's or a string's.
+		bool is_counted(TypeInfo const* type) {
+			return is_indexable(type) && !static_count(type).has_value() && !is_variant(type, TypeInfoVariant::POINTER);
+		}
+
 		struct Summaries;
+
+		/*
+		 * Which function type a type is, for calls through values of it: by its parameters' and results' types, as two
+		 * written apart are the same type, and by the TypeInfo of each struct, union, enum and builtin it names. Empty for
+		 * a type that isn't a function's.
+		 */
+		std::string identity_of(TypeInfo const* type) {
+			type = base(type);
+			if (type == nullptr) {
+				return "?";
+			}
+			const TypeInfoVariant variant = type->variant;
+			if (TypeInfoVariant::FUNCTION == variant) {
+				auto function = static_cast<TypeInfoFunction const*>(type);
+				std::string text = "fn(";
+				for (const FunctionInput& input : function->input) {
+					text += identity_of(input.type) + ",";
+				}
+				text += ")(";
+				for (const FunctionOutput& output : function->output) {
+					text += identity_of(output.type) + ",";
+				}
+				text += std::format("){}{}{}", function->never_returns ? "!" : "", function->no_context ? "n" : "",
+					static_cast<const void*>(function->calling_convention));
+				return text;
+			}
+			if (TypeInfoVariant::POINTER == variant) {
+				auto pointer = static_cast<TypeInfoPointer const*>(type);
+				return std::format("p{}{}[{}]", pointer->is_mutable ? "m" : "", pointer->is_relative ? "r" : "",
+					pointer->base_type != nullptr ? identity_of(pointer->base_type) : std::string("raw"));
+			}
+			if (TypeInfoVariant::ARRAY == variant) {
+				auto array = static_cast<TypeInfoArray const*>(type);
+				return std::format("a{}{}{}[{}]", static_cast<int>(array->array_type), array->count, array->is_mutable ? "m" : "",
+					identity_of(array->element_type));
+			}
+			return std::format("{}", static_cast<const void*>(type));
+		}
+
+		std::string function_identity(TypeInfo const* type) {
+			return is_variant(type, TypeInfoVariant::FUNCTION) ? identity_of(type) : std::string();
+		}
+
+		/*
+		 * What calls may write, once every body is checked (check_pending_bounds): each function with a checked body's,
+		 * its calls' included, and for a call through a function value, by the function's type, what any function that may
+		 * be such a value writes (FunctionValues).
+		 */
+		/*
+		 * A write through a pointer a function is given, as a caller sees it (docs/types.md, What a Call Keeps): the
+		 * parameter, by its place; the path from what it points to, as a chain's path has it after the pointer's ^, like
+		 * .count or .items@8+24.count, empty for all of it, never through another pointer or an element; the count or
+		 * integer field that changes with it, as a term's path from there, like .items@8+24 for that array's count or
+		 * .n@0+8# for a field, when it's one; and what it writes by type, for whatever the caller reaches it by otherwise.
+		 */
+		struct ParamWrite {
+			size_t parameter = 0;
+			std::string path;
+			std::optional<std::string> term;
+			Effects effects;
+		};
+
+		/*
+		 * What a call may write: through each pointer parameter, in place (ParamWrite), which a caller that gives a path
+		 * keeps apart from the rest of what that path's local reaches; and everything else, by type (other). all is the
+		 * two together, by type, for where what was given isn't known.
+		 */
+		struct CallWrites {
+			Effects other;
+			std::vector<ParamWrite> through;
+			Effects all;
+
+			// Adds a write by type; whether that's more than was written.
+			bool add_other(const Effects& effects) {
+				const bool more = other.merge(effects);
+				all.merge(effects);
+				return more;
+			}
+
+			/*
+			 * Adds a write through a parameter, or by type once there are many, which only happens for deeply nested
+			 * structs; whether that's more than was written.
+			 */
+			bool add_through(size_t parameter, const std::string& path, const std::optional<std::string>& term, const Effects& effects) {
+				if (other.everything) {
+					return false;
+				}
+				for (ParamWrite& each : through) {
+					if (each.parameter == parameter && each.path == path && each.term == term) {
+						all.merge(effects);
+						return each.effects.merge(effects);
+					}
+				}
+				if (through.size() >= 64 || path.size() > 512) {
+					return add_other(effects);
+				}
+				through.push_back(ParamWrite{ parameter, path, term, effects });
+				all.merge(effects);
+				return true;
+			}
+
+			// Anything at all: nothing else is needed.
+			bool writes_anything() const {
+				return other.everything;
+			}
+		};
+
+		CallWrites written_by_type(const Effects& effects) {
+			CallWrites writes;
+			writes.add_other(effects);
+			return writes;
+		}
+
+		struct KnownEffects {
+			std::unordered_map<const Declaration*, CallWrites> functions;
+			std::unordered_map<std::string, Effects> values;
+		};
 
 		struct Analysis {
 			const CheckedBody& checked;
@@ -442,8 +896,11 @@ namespace hemera {
 			 * that keeps loosening is tried before it's dropped (widen), like a counter kept below a fixed array's count
 			 */
 			std::set<int64_t> thresholds = {};
-			// The functions that write no memory but their own locals, which a call to keeps what's known; null for none
-			const std::unordered_set<const Declaration*>* writes_nothing = nullptr;
+			/*
+			 * What each function with a checked body may write, its calls' included, which a call to it forgets what's
+			 * known of (check_pending_bounds); null before every body's checked, when a call may write anything
+			 */
+			const KnownEffects* effects = nullptr;
 			// Whether what isn't proven is only counted, not reported, as where a body's first checked
 			bool silent = false;
 			// What's known of other functions' results, once every body is checked; null before (check_pending_bounds)
@@ -457,10 +914,37 @@ namespace hemera {
 			std::optional<int64_t> return_most = {};
 			std::vector<bool> return_within = {};
 			/*
+			 * And for a result with a count (is_counted): the least and the most every return's count is, and for each
+			 * parameter, whether every one's count is its value, or its count, on entry
+			 */
+			std::optional<int64_t> count_least = {};
+			std::optional<int64_t> count_most = {};
+			std::vector<bool> count_equal = {};
+			/*
+			 * And for a result that can say it succeeded (is_guarding): each bool parameter's value on entry, as a term of
+			 * its own, and whether every return that succeeds is proven to have it true (record_guard)
+			 */
+			std::vector<std::optional<Term>> flags = {};
+			std::vector<bool> guard_holds = {};
+			/*
 			 * Each parameter's value on entry, an integer's or an array's count, as a term of its own that reassigning the
 			 * parameter doesn't change, which a return's compared with; none for another kind
 			 */
 			std::vector<std::optional<Term>> entries = {};
+			/*
+			 * And what it leaves in memory it's given (LeftBound): each count or field it writes through a pointer
+			 * parameter, as a term now and as one for its value on entry, and what every return so far has had of each,
+			 * none when any leaves early in a way that isn't followed (leaves_early)
+			 */
+			struct LeftCandidate {
+				size_t parameter = 0;
+				std::string term;
+				Term now = ZERO;
+				Term entry = ZERO;
+			};
+			std::vector<LeftCandidate> left_candidates = {};
+			std::vector<LeftBound> left_bounds = {};
+			bool left_seen = false;
 			/*
 			 * Where to record what's proven of each integer division's divisor (note_divisor), by its operator's node:
 			 * 0 for not proven nonzero, 1 for at least 1, 2 for at least 1 and at most what its type holds; null for
@@ -518,7 +1002,14 @@ namespace hemera {
 		}
 
 		Term local_term(Analysis& analysis, const void* local, TypeInfo const* type) {
-			return bounded_by_type(analysis, term_for(analysis, TermKind::LOCAL, local, "", is_unsigned(type)), type);
+			const Term term = bounded_by_type(analysis, term_for(analysis, TermKind::LOCAL, local, "", is_unsigned(type)), type);
+			// A local integer is an object of its own, which memory reaches only when its address is taken
+			if (type != nullptr && !analysis.terms[term].footprint.has_value()) {
+				Footprint footprint;
+				enter(footprint, type);
+				analysis.terms[term].footprint = std::move(footprint);
+			}
+			return term;
 		}
 
 		/*
@@ -818,12 +1309,45 @@ namespace hemera {
 			});
 		}
 
-		// Something wrote memory, or called a function that may have.
-		void forget_memory(Analysis& analysis, Facts& facts) {
-			forget(analysis, facts, [&](Term term) {
-				const TermInfo& info = analysis.terms[term];
-				return info.through_pointer || (info.local != nullptr && analysis.address_taken.contains(info.local));
-			});
+		/*
+		 * Whether memory can change a term at all: one read through a pointer, or a local whose address is taken, or one
+		 * indexed by such a local, which a store may make another element.
+		 */
+		bool exposed(const Analysis& analysis, Term term) {
+			const TermInfo& info = analysis.terms[term];
+			if (info.through_pointer || (info.local != nullptr && analysis.address_taken.contains(info.local))) {
+				return true;
+			}
+			auto indexes = analysis.indexed_by.find(term);
+			if (indexes != analysis.indexed_by.end()) {
+				for (const void* local : indexes->second) {
+					if (analysis.address_taken.contains(local)) {
+						return true;
+					}
+				}
+			}
+			return false;
+		}
+
+		// Whether what effects writes may change a term: a sum when either of its terms may change.
+		bool may_change(const Analysis& analysis, Term term, const Effects& effects) {
+			if (ZERO == term || effects.empty()) {
+				return false;
+			}
+			if (TermKind::SUM == analysis.terms[term].kind) {
+				auto parts = analysis.sums.find(term);
+				return parts == analysis.sums.end() || may_change(analysis, parts->second.first, effects)
+					|| may_change(analysis, parts->second.second, effects);
+			}
+			return exposed(analysis, term) && touches(effects, analysis.terms[term].footprint);
+		}
+
+		// Something wrote memory, or called a function that may have: what it may have changed is forgotten.
+		void forget_memory(Analysis& analysis, Facts& facts, const Effects& effects) {
+			if (effects.empty()) {
+				return;
+			}
+			forget(analysis, facts, [&](Term term) { return may_change(analysis, term, effects); });
 		}
 
 		// x = x + by: what was known about x, moved by by.
@@ -976,19 +1500,53 @@ namespace hemera {
 			 */
 			std::string within = {};
 			const void* within_local = nullptr;
+			// What memory its path reads (Footprint); none when it has no path, or what it reads isn't known
+			std::optional<Footprint> footprint = {};
 		};
+
+		// A chain's footprint, through the pointer it is, to what that points to; none for a pointer to what isn't known.
+		void enter_pointee(std::optional<Footprint>& footprint, TypeInfo const* pointer) {
+			TypeInfo const* type = base(pointer);
+			TypeInfo const* pointee = type != nullptr && TypeInfoVariant::POINTER == type->variant
+				? static_cast<TypeInfoPointer const*>(type)->base_type : nullptr;
+			if (footprint.has_value() && pointee != nullptr) {
+				enter(*footprint, pointee);
+			}
+			else {
+				footprint.reset();
+			}
+		}
+
+		// A footprint and one more step, as a count's or a member's read is; none if the footprint's unknown.
+		std::optional<Footprint> stepped(const std::optional<Footprint>& footprint, const std::string& step, TypeInfo const* part) {
+			if (!footprint.has_value() || part == nullptr) {
+				return std::nullopt;
+			}
+			Footprint result = *footprint;
+			step_into(result, step, part);
+			return result;
+		}
 
 		Value evaluate(Analysis& analysis, Facts& facts, ast::Node* node);
 		void walk_statement(Analysis& analysis, Facts& facts, ast::Node* statement);
 		void walk_block(Analysis& analysis, Facts& facts, ast::Node* block);
 		std::pair<Facts, Facts> condition(Analysis& analysis, const Facts& facts, ast::Node* node);
+		std::optional<Facts> guarded(Analysis& analysis, const Facts& facts, ast::Node* node);
+		Value float_cast(const Analysis& analysis, ast::Node* operand, TypeInfo const* target);
 		void note_divisor(Analysis& analysis, const Facts& facts, const ast::Node* where, const Value& divisor, TypeInfo const* type);
 		void call_result(Analysis& analysis, const Facts& facts, const CheckedNode* found, const ast::Node* paren,
-			const std::vector<ast::Node*>& arguments, bool writes_nothing, Value& result);
+			const std::vector<ast::Node*>& arguments, const Effects& effects, Value& result);
+		std::optional<Value> call_count(Analysis& analysis, Facts& facts, const Facts& before, const CheckedNode* found,
+			const ast::Node* paren, const std::vector<ast::Node*>& arguments, const Effects& effects);
 
-		// The term for a path from a chain's local, remembering the locals its indexes are.
-		Term path_term(Analysis& analysis, const Chain& chain, const std::string& path, bool nonnegative) {
+		// The term for a path from a chain's local, remembering the locals its indexes are, and what memory it reads.
+		Term path_term(Analysis& analysis, const Chain& chain, const std::string& path, bool nonnegative,
+			const std::optional<Footprint>& footprint) {
+
 			const Term term = term_for(analysis, TermKind::PATH, chain.local, path, nonnegative);
+			if (footprint.has_value() && !analysis.terms[term].footprint.has_value()) {
+				analysis.terms[term].footprint = footprint;
+			}
 			if (!chain.indexed_by.empty()) {
 				std::vector<const void*>& indexes = analysis.indexed_by[term];
 				for (const void* local : chain.indexed_by) {
@@ -1011,10 +1569,16 @@ namespace hemera {
 			if (chain.local == nullptr || chain.pathless) {
 				return Value{};
 			}
+			// The count of the view, dynamic array or string the chain is
+			const std::optional<Footprint> footprint = stepped(chain.footprint, "hdr.count", BUILTIN_usize);
 			if (chain.path.empty()) {
-				return of_term(term_for(analysis, TermKind::COUNT, chain.local, "", true));
+				const Term term = term_for(analysis, TermKind::COUNT, chain.local, "", true);
+				if (footprint.has_value() && !analysis.terms[term].footprint.has_value()) {
+					analysis.terms[term].footprint = footprint;
+				}
+				return of_term(term);
 			}
-			return of_term(path_term(analysis, chain, chain.path, true));
+			return of_term(path_term(analysis, chain, chain.path, true, footprint));
 		}
 
 		// Whether value <= limit - 1 and 0 <= value, for value and limit as known.
@@ -1106,6 +1670,10 @@ namespace hemera {
 				sliced.offset -= low.offset;
 				return sliced;
 			}
+			// From the same term to it plus a constant, as [at..<at + 4] is: that constant
+			if (high.known && low.known && high.term == low.term && 0 == high.spread && 0 == low.spread) {
+				return constant(high.offset - low.offset);
+			}
 			return std::nullopt;
 		}
 
@@ -1128,6 +1696,13 @@ namespace hemera {
 			}
 			if (found->local != nullptr) {
 				chain.local = found->local;
+				// A local whose address is taken is memory a pointer may reach, whatever's read from it
+				if (found->type != nullptr) {
+					chain.footprint = Footprint{};
+					if (analysis.address_taken.contains(found->local)) {
+						enter(*chain.footprint, found->type);
+					}
+				}
 				if (is_variant(found->type, TypeInfoVariant::INTEGER) || (found->type == nullptr && ValueKind::UNTYPED_INTEGER == found->kind)) {
 					// One a defer assigns is whatever its type allows, a term of its own each time it's read
 					chain.value = analysis.deferred_writes.contains(found->local)
@@ -1170,6 +1745,331 @@ namespace hemera {
 			Declaration* called = found != nullptr ? found->called_declaration : nullptr;
 			return called != nullptr && is_text(called->name, "assert") && called->package_path != nullptr
 				&& std::string_view(*called->package_path).ends_with("runtime");
+		}
+
+		/*
+		 * What a store to target writes (docs/types.md, What a Call Keeps), by its last step: a member or an element, that
+		 * part of whatever has it; through a pointer, or a name that isn't a local, like a global, an object of its type,
+		 * wherever one is. A part inside a #union's member, since the last pointer, is in its other members' bytes too.
+		 * Nothing for a local itself; anything when its steps aren't known.
+		 */
+		/*
+		 * Where a chain's steps start: after a cast's type and value, like ^ in cast[ptr[mut T]](p)^, or after its name,
+		 * as checking left it in its head. Past the end for a chain with no steps.
+		 */
+		size_t first_step(const ast::Node* chain, const CheckedNode& head) {
+			if (ast::NodeType::CAST == chain->node_type) {
+				const bool automatic = TokenType::KEYWORD_AUTO_CAST == chain->value.type || TokenType::SYM_LPAREN == chain->value.type;
+				return automatic ? 1 : 2;
+			}
+			return head.next;
+		}
+
+		/*
+		 * An expression's type, a chain's or a cast's after all its steps; null when checking left none. With before, also
+		 * the type its last step is taken from, and with last_member, that step's member name when it's one, like data in
+		 * view.data; both null otherwise.
+		 */
+		TypeInfo const* value_type(const CheckedBody& checked, const ast::Node* node, TypeInfo const** before = nullptr,
+			const ast::Node** last_member = nullptr) {
+
+			if (before != nullptr) {
+				*before = nullptr;
+			}
+			if (last_member != nullptr) {
+				*last_member = nullptr;
+			}
+			auto found_of = [&](const ast::Node* key) -> const CheckedNode* {
+				auto iter = checked.nodes.find(key);
+				return iter == checked.nodes.end() ? nullptr : &iter->second;
+			};
+			auto head = checked.heads.find(node);
+			const bool chain = ast::NodeType::IDENTIFIER == node->node_type || ast::NodeType::CAST == node->node_type;
+			if (!chain || head == checked.heads.end() || node->children.empty()) {
+				const CheckedNode* found = found_of(node);
+				return found != nullptr ? found->type : head != checked.heads.end() ? head->second.type : nullptr;
+			}
+			const size_t start = first_step(node, head->second);
+			TypeInfo const* type = head->second.type;
+			for (size_t i = start; i < node->children.size(); ++i) {
+				ast::Node* child = node->children[i];
+				ast::Node* name = nullptr;
+				while (i + 1 < node->children.size() && !is_postfix_marker(node->children[i + 1])) {
+					++i;
+					if (name == nullptr) {
+						name = node->children[i];
+					}
+				}
+				const CheckedNode* step = found_of(ast::NodeType::DOT_ACCESS == child->node_type && name != nullptr ? name : child);
+				if (before != nullptr) {
+					*before = type;
+				}
+				if (last_member != nullptr) {
+					*last_member = ast::NodeType::DOT_ACCESS == child->node_type ? name : nullptr;
+				}
+				type = step != nullptr ? step->type : nullptr;
+			}
+			return type;
+		}
+
+		/*
+		 * What a pointer points to, of the value given an intrinsic as a mut rawptr: what it was cast from, a pointer's
+		 * base, or a view's, dynamic array's or string's elements for its data, which is typed rawptr; null when it isn't
+		 * known.
+		 */
+		TypeInfo const* pointee_of(const CheckedBody& checked, const ast::Node* argument) {
+			TypeInfo const* before = nullptr;
+			const ast::Node* member = nullptr;
+			TypeInfo const* type = base(value_type(checked, argument, &before, &member));
+			// A typed pointer's base; a rawptr's isn't known, but a view's data is its elements
+			if (type != nullptr && TypeInfoVariant::POINTER == type->variant && static_cast<TypeInfoPointer const*>(type)->base_type != nullptr) {
+				return static_cast<TypeInfoPointer const*>(type)->base_type;
+			}
+			before = base(before);
+			if (before != nullptr && TypeInfoVariant::POINTER == before->variant) {
+				before = base(static_cast<TypeInfoPointer const*>(before)->base_type);
+			}
+			if (member == nullptr || before == nullptr || !is_text(member->value.value, "data")) {
+				return nullptr;
+			}
+			if (TypeInfoVariant::ARRAY == before->variant && ArrayType::STATIC != static_cast<TypeInfoArray const*>(before)->array_type) {
+				return static_cast<TypeInfoArray const*>(before)->element_type;
+			}
+			if (TypeInfoVariant::STRING == before->variant) {
+				return builtin_type("u8");
+			}
+			return nullptr;
+		}
+
+		Effects store_effects(const CheckedBody& checked, ast::Node* target) {
+			auto found_of = [&](const ast::Node* node) -> const CheckedNode* {
+				auto iter = checked.nodes.find(node);
+				return iter == checked.nodes.end() ? nullptr : &iter->second;
+			};
+			auto head = checked.heads.find(target);
+			const CheckedNode* root = head != checked.heads.end() ? &head->second : found_of(target);
+			Effects effects;
+			if (root == nullptr) {
+				return writes_everything();
+			}
+			if (target->children.empty()) {
+				if (root->local == nullptr) {
+					store_object(effects, root->type);
+				}
+				return effects;
+			}
+			if (head == checked.heads.end() || first_step(target, head->second) >= target->children.size()) {
+				return writes_everything();
+			}
+			TypeInfo const* container = root->type;
+			// The #union members what's stored is in, in place, since the last pointer
+			std::vector<std::string> unions;
+			for (size_t i = first_step(target, head->second); i < target->children.size(); ++i) {
+				ast::Node* child = target->children[i];
+				std::vector<ast::Node*> arguments;
+				while (i + 1 < target->children.size() && !is_postfix_marker(target->children[i + 1])) {
+					arguments.push_back(target->children[++i]);
+				}
+				const bool last = i + 1 >= target->children.size();
+				const ast::NodeType type = child->node_type;
+				ast::Node* where = ast::NodeType::DOT_ACCESS == type && !arguments.empty() ? arguments[0] : child;
+				const CheckedNode* step = found_of(where);
+				if (step == nullptr || step->type == nullptr) {
+					return writes_everything();
+				}
+				// A call's result, a value of its own, not a part of what came before
+				if (ast::NodeType::DOT_ACCESS != type && ast::NodeType::ARRAY_DIMENSION != type && ast::NodeType::UNARY_OPERATOR != type) {
+					if (last) {
+						return writes_everything();
+					}
+					unions.clear();
+					container = step->type;
+					continue;
+				}
+				// What it's a part of: through a pointer, what that points to, which may be anywhere
+				TypeInfo const* holder = base(container);
+				if (holder != nullptr && TypeInfoVariant::POINTER == holder->variant
+					&& (ast::NodeType::DOT_ACCESS == type || ast::NodeType::ARRAY_DIMENSION == type)) {
+					holder = base(static_cast<TypeInfoPointer const*>(holder)->base_type);
+					unions.clear();
+				}
+				if (holder == nullptr) {
+					return writes_everything();
+				}
+				if (ast::NodeType::DOT_ACCESS == type && !arguments.empty()) {
+					Footprint member;
+					if (is_header(holder)) {
+						if (last) {
+							store_part(effects, "hdr." + text_of(arguments[0]->value.value), step->type);
+						}
+					}
+					else if (member_steps(holder, arguments[0]->value.value, member) && !member.steps.empty()) {
+						for (const std::string& key : member.steps) {
+							if (key.ends_with(".*")) {
+								unions.push_back(key);
+							}
+						}
+						if (last) {
+							store_part(effects, member.steps.back(), step->type);
+						}
+					}
+					else if (last) {
+						// A part of what isn't a struct, like a vector's lane: part of an object of its type
+						store_object(effects, holder);
+					}
+					else {
+						return writes_everything();
+					}
+				}
+				else if (ast::NodeType::ARRAY_DIMENSION == type) {
+					// A view's, a dynamic array's or a string's elements are elsewhere, through its pointer
+					if (is_header(holder)) {
+						unions.clear();
+					}
+					if (last && (TypeInfoVariant::ARRAY == holder->variant || TypeInfoVariant::STRING == holder->variant)) {
+						store_part(effects, "elem:" + type_key(step->type), step->type);
+					}
+					else if (last) {
+						// A matrix's element, in place
+						store_object(effects, holder);
+					}
+				}
+				else if (ast::NodeType::UNARY_OPERATOR == type) {
+					unions.clear();
+					if (last) {
+						store_object(effects, step->type);
+					}
+				}
+				else if (last) {
+					return writes_everything();
+				}
+				else {
+					unions.clear();
+				}
+				container = step->type;
+			}
+			effects.steps.insert(unions.begin(), unions.end());
+			return effects;
+		}
+
+		// Whether a function is one of the intrinsics package's, which has no body: the compiler's own.
+		bool is_intrinsic(const Declaration* declaration) {
+			const Declaration* written = declaration != nullptr && declaration->generic != nullptr ? declaration->generic : declaration;
+			return written != nullptr && written->package_path != nullptr && is_base_package(written->package_path)
+				&& std::string_view(*written->package_path).ends_with("intrinsics");
+		}
+
+		/*
+		 * What an intrinsic may write: what its signature lets it, an object of what each mutable pointer points to, and
+		 * the elements of each mutable view; for one given a mut rawptr, like mem_copy, what the argument's type was before
+		 * it was cast to that, and anything if that isn't known. One that switches fibers, or orders memory between
+		 * threads, may write anything.
+		 */
+		Effects intrinsic_effects(const CheckedBody& checked, const Declaration* declaration, TypeInfoFunction const* type,
+			const std::vector<ast::Node*>& arguments) {
+
+			const Declaration* written = declaration->generic != nullptr ? declaration->generic : declaration;
+			const std::string_view name = written->name != nullptr ? std::string_view(*written->name) : std::string_view();
+			if (name.starts_with("fiber_") || name.ends_with("carrier") || name == "morestack" || name.find("fence") != std::string_view::npos) {
+				return writes_everything();
+			}
+			Effects effects;
+			for (size_t k = 0; k < type->input.size(); ++k) {
+				TypeInfo const* input = base(type->input[k].type);
+				if (input == nullptr) {
+					return writes_everything();
+				}
+				if (TypeInfoVariant::POINTER == input->variant) {
+					auto pointer = static_cast<TypeInfoPointer const*>(input);
+					if (!pointer->is_mutable) {
+						continue;
+					}
+					if (pointer->base_type != nullptr) {
+						store_object(effects, pointer->base_type);
+						continue;
+					}
+					// A mut rawptr: what it was cast from, elements of what that points to
+					ast::Node* argument = k < arguments.size() ? arguments[k] : nullptr;
+					if (argument != nullptr && ast::NodeType::BINARY_OPERATOR == argument->node_type && is_assign(argument)
+						&& argument->children.size() == 2) {
+						argument = argument->children[1];
+					}
+					while (argument != nullptr && ast::NodeType::CAST == argument->node_type && argument->children.size() == 2) {
+						argument = argument->children[1];
+					}
+					TypeInfo const* pointee = argument != nullptr ? pointee_of(checked, argument) : nullptr;
+					if (pointee == nullptr) {
+						return writes_everything();
+					}
+					store_object(effects, pointee);
+					store_part(effects, "elem:" + type_key(pointee), pointee);
+				}
+				else if (TypeInfoVariant::ARRAY == input->variant
+					&& ArrayType::STATIC != static_cast<TypeInfoArray const*>(input)->array_type) {
+					auto view = static_cast<TypeInfoArray const*>(input);
+					if (view->is_mutable && view->element_type != nullptr) {
+						store_part(effects, "elem:" + type_key(view->element_type), view->element_type);
+					}
+				}
+			}
+			return effects;
+		}
+
+		/*
+		 * What a call may write (docs/types.md, What a Call Keeps): runtime.assert nothing, as it only returns when its
+		 * condition holds; one that never returns, nothing anything after it sees; a function with a checked body, what
+		 * effects says it writes, its own calls' included, once every body's checked (check_pending_bounds); an intrinsic,
+		 * what intrinsic_effects says; through a function value, what any function that may be one of its type writes
+		 * (FunctionValues); and anything else, like a foreign function, anything.
+		 */
+		Effects call_effects(const CheckedBody& checked, const CheckedNode* found, const std::vector<ast::Node*>& arguments,
+			const KnownEffects* effects) {
+
+			if (found == nullptr || found->called == nullptr) {
+				return writes_everything();
+			}
+			if (is_runtime_assert(found) || found->called->never_returns) {
+				return Effects{};
+			}
+			const Declaration* declaration = found->called_declaration;
+			// Through a function value: what any function that may be one of its type writes
+			if (declaration == nullptr) {
+				if (effects != nullptr) {
+					if (auto known = effects->values.find(function_identity(found->called)); known != effects->values.end()) {
+						return known->second;
+					}
+				}
+				return writes_everything();
+			}
+			if (effects != nullptr) {
+				if (auto known = effects->functions.find(declaration); known != effects->functions.end()) {
+					return known->second.all;
+				}
+			}
+			if (is_intrinsic(declaration)) {
+				return intrinsic_effects(checked, declaration, found->called, arguments);
+			}
+			// A #foreign function trusted to write nothing the program holds values in
+			if (declaration->writes_nothing) {
+				return Effects{};
+			}
+			return writes_everything();
+		}
+
+		/*
+		 * What a call may write, as call_effects says, with what a function with a checked body writes through its pointer
+		 * parameters kept apart (CallWrites); all of it by type for any other call.
+		 */
+		CallWrites call_writes(const CheckedBody& checked, const CheckedNode* found, const std::vector<ast::Node*>& arguments,
+			const KnownEffects* effects) {
+
+			if (effects != nullptr && found != nullptr && found->called != nullptr && found->called_declaration != nullptr
+				&& !is_runtime_assert(found) && !found->called->never_returns) {
+				if (auto known = effects->functions.find(found->called_declaration); known != effects->functions.end()) {
+					return known->second;
+				}
+			}
+			return written_by_type(call_effects(checked, found, arguments, effects));
 		}
 
 		void compare(Analysis& analysis, Facts& facts, TokenType op, const Value& left, const Value& right);
@@ -1231,8 +2131,121 @@ namespace hemera {
 					join(analysis, picked(above_low, TokenType::SYM_LT, high, value, high),
 						picked(above_low, TokenType::OPERATOR_GREATER_THAN_OR_EQUAL, high, value, value)));
 			}
+			// Whichever it picks, min is at most each value and max at least each, even beside one that isn't known
+			for (const Value& value : values) {
+				if (value.known && is_text(called->name, "min")) {
+					add(facts, result, value.term, value.offset + value.spread);
+				}
+				else if (value.known && is_text(called->name, "max")) {
+					add(facts, value.term, result, -value.offset);
+				}
+			}
 			return of_term(result);
 		}
+
+		/*
+		 * A call to one of base's functions that change a dynamic array's count by a known amount (base/runtime/array.hsc):
+		 * array_add and array_insert add one, array_remove and array_remove_fast take one away, array_reset and array_free
+		 * leave none, array_resize leaves what it's given, and array_reserve keeps it. Each still writes what its body
+		 * may (call_effects), so this says only what the count is after, as a term of the call's own, made before what the
+		 * call writes is forgotten (array_count_after). None for any other call, or an array whose count isn't a term.
+		 */
+		Chain evaluate_chain(Analysis& analysis, Facts& facts, ast::Node* node);
+
+		struct CountChange {
+			Term after;
+			Value count;
+		};
+
+		std::optional<CountChange> array_count_before(Analysis& analysis, Facts& facts, const CheckedNode* found,
+			const ast::Node* paren, const std::vector<ast::Node*>& arguments, const std::vector<Value>& values) {
+
+			const Declaration* called = found != nullptr ? found->called_declaration : nullptr;
+			if (called != nullptr && called->generic != nullptr) {
+				called = called->generic;
+			}
+			if (called == nullptr || called->package_path == nullptr || !is_base_package(called->package_path)
+				|| !std::string_view(*called->package_path).ends_with("runtime") || arguments.empty() || values.empty()) {
+				return std::nullopt;
+			}
+			for (const ast::Node* argument : arguments) {
+				if (ast::NodeType::BINARY_OPERATOR == argument->node_type && is_assign(argument)) {
+					return std::nullopt;
+				}
+			}
+			int64_t delta = 0;
+			std::optional<Value> fixed;
+			if (is_text(called->name, "array_add") || is_text(called->name, "array_insert")) {
+				delta = 1;
+			}
+			else if (is_text(called->name, "array_remove") || is_text(called->name, "array_remove_fast")) {
+				delta = -1;
+			}
+			else if (is_text(called->name, "array_reset") || is_text(called->name, "array_free")) {
+				fixed = constant(0);
+			}
+			else if (is_text(called->name, "array_resize") && values.size() >= 2) {
+				fixed = values[1];
+			}
+			else if (!is_text(called->name, "array_reserve")) {
+				return std::nullopt;
+			}
+			// The array: &array, or a pointer to one
+			Facts reading = facts;
+			ast::Node* given = arguments[0];
+			Chain array;
+			if (ast::NodeType::UNARY_OPERATOR == given->node_type && TokenType::SYM_AMPERSAND == given->value.type
+				&& given->children.size() == 1) {
+				array = evaluate_chain(analysis, reading, given->children[0]);
+			}
+			else if (ast::NodeType::IDENTIFIER == given->node_type) {
+				array = evaluate_chain(analysis, reading, given);
+				if (!is_variant(array.type, TypeInfoVariant::POINTER) || array.local == nullptr || array.pathless) {
+					return std::nullopt;
+				}
+				enter_pointee(array.footprint, array.type);
+				array.type = static_cast<TypeInfoPointer const*>(base(array.type))->base_type;
+				array.path += "^";
+			}
+			else {
+				return std::nullopt;
+			}
+			TypeInfo const* held = base(array.type);
+			if (held == nullptr || TypeInfoVariant::ARRAY != held->variant
+				|| ArrayType::DYNAMIC != static_cast<TypeInfoArray const*>(held)->array_type) {
+				return std::nullopt;
+			}
+			const Value count = count_of(analysis, array);
+			if (!count.known || 0 != count.spread || ZERO == count.term) {
+				return std::nullopt;
+			}
+			const Term after = term_for(analysis, TermKind::LOCAL, paren, "array count", true);
+			forget_local(analysis, facts, paren);
+			if (fixed.has_value()) {
+				add_value_equal(analysis, facts, after, *fixed);
+			}
+			else {
+				// after == count + delta, which for one taken away is never less than 0: it's ended the program first
+				add_equal(facts, after, count.term, count.offset + delta);
+			}
+			return CountChange{ after, count };
+		}
+
+		// And after the call, once what it writes is forgotten: the count is that term.
+		void array_count_after(Facts& facts, const CountChange& change) {
+			add_equal(facts, change.count.term, change.after, -change.count.offset);
+		}
+
+		// A count or field a call leaves (LeftBound), as the caller's term, and a term of the call's own it equals after it.
+		struct LeftChange {
+			Term term;
+			Term after;
+		};
+
+		std::vector<LeftChange> left_before(Analysis& analysis, Facts& facts, const CheckedNode* found, const ast::Node* paren,
+			const std::vector<ast::Node*>& arguments, const std::vector<Value>& values);
+		void forget_call(Analysis& analysis, Facts& facts, const CallWrites& writes, const ast::Node* paren,
+			const std::vector<ast::Node*>& arguments);
 
 		Chain evaluate_steps(Analysis& analysis, Facts& facts, ast::Node* node, size_t start, Chain current) {
 			for (size_t i = start; i < node->children.size(); ++i) {
@@ -1274,13 +2287,36 @@ namespace hemera {
 						// Through a pointer, what it points to
 						next.path = current.path + (is_variant(current.type, TypeInfoVariant::POINTER) ? "^." : ".") + member
 							+ member_bytes(current.type, arguments[0]->value.value);
+						// What it reads: through a pointer, what that points to, then the member
+						next.footprint = current.footprint;
+						TypeInfo const* holder = current.type;
+						if (is_variant(holder, TypeInfoVariant::POINTER)) {
+							enter_pointee(next.footprint, holder);
+							holder = static_cast<TypeInfoPointer const*>(base(holder))->base_type;
+						}
+						if (next.footprint.has_value()) {
+							if (is_header(holder) && found->type != nullptr) {
+								step_into(*next.footprint, "hdr." + member, found->type);
+							}
+							else if (!member_steps(holder, arguments[0]->value.value, *next.footprint)) {
+								next.footprint.reset();
+							}
+						}
 						if (member == "count" && is_indexable(current.type)) {
 							next.value = count_of(analysis, current);
 						}
+						// Through a pointer to an array, its count, the same term as indexing through the pointer uses
+						else if (member == "count" && is_variant(current.type, TypeInfoVariant::POINTER) && is_indexable(holder)) {
+							Chain pointee = current;
+							enter_pointee(pointee.footprint, current.type);
+							pointee.type = static_cast<TypeInfoPointer const*>(base(current.type))->base_type;
+							pointee.path += "^";
+							next.value = count_of(analysis, pointee);
+						}
 						// An integer field reached from a local, like text.count: a path of its own
 						else if (is_variant(found->type, TypeInfoVariant::INTEGER) && next.local != nullptr && !next.pathless) {
-							next.value = of_term(bounded_by_type(analysis, path_term(analysis, next, next.path + "#", is_unsigned(found->type)),
-								found->type));
+							next.value = of_term(bounded_by_type(analysis,
+								path_term(analysis, next, next.path + "#", is_unsigned(found->type), next.footprint), found->type));
 						}
 						// A field with #at_most is at most that wherever it's read, as every store to it is proven to keep it
 						if (is_variant(found->type, TypeInfoVariant::INTEGER)) {
@@ -1308,14 +2344,26 @@ namespace hemera {
 					else {
 						values = evaluate_arguments(analysis, facts, arguments);
 					}
-					/*
-					 * What the call may have written; runtime.assert writes nothing when it returns, nor does a function
-					 * found to write no memory but its own locals (check_pending_bounds)
-					 */
-					const bool writes_nothing = analysis.writes_nothing != nullptr && found->called_declaration != nullptr
-						&& analysis.writes_nothing->contains(found->called_declaration);
-					if (ValueKind::BUILTIN_FUNCTION != current.kind && !asserts && !writes_nothing) {
-						forget_memory(analysis, facts);
+					// What the call may have written, which is forgotten (call_effects); a builtin writes nothing
+					const CallWrites writes = ValueKind::BUILTIN_FUNCTION != current.kind
+						? call_writes(analysis.checked, found, arguments, analysis.effects) : CallWrites{};
+					const Effects& effects = writes.all;
+					// A result with a count, which what's given for it is read for as it was before the call (call_count)
+					const bool counted = analysis.summaries != nullptr && found->called_declaration != nullptr
+						&& is_counted(found->type);
+					const Facts before = counted ? facts : Facts{};
+					const std::optional<CountChange> change = ValueKind::BUILTIN_FUNCTION != current.kind
+						? array_count_before(analysis, facts, found, child, arguments, values) : std::nullopt;
+					// What the function leaves in memory it's given, as terms of the call's own (left_before)
+					const std::vector<LeftChange> left = ValueKind::BUILTIN_FUNCTION != current.kind
+						? left_before(analysis, facts, found, child, arguments, values) : std::vector<LeftChange>{};
+					forget_call(analysis, facts, writes, child, arguments);
+					for (const LeftChange& each : left) {
+						forget(facts, [&](Term term) { return term == each.term; });
+						add_equal(facts, each.term, each.after, 0);
+					}
+					if (change.has_value()) {
+						array_count_after(facts, *change);
 					}
 					next.pathless = true;
 					// view_of(pointer, count) and string_of(pointer, count) have that count
@@ -1334,7 +2382,11 @@ namespace hemera {
 					// An integer result: what the function's returns are proven to be, once every body's checked
 					else if (analysis.summaries != nullptr && found->called_declaration != nullptr
 						&& is_variant(found->type, TypeInfoVariant::INTEGER)) {
-						call_result(analysis, facts, found, child, arguments, writes_nothing, next.value);
+						call_result(analysis, facts, found, child, arguments, effects, next.value);
+					}
+					// A view, dynamic array or string result: what every return's count is
+					if (counted && !next.count.has_value()) {
+						next.count = call_count(analysis, facts, before, found, child, arguments, effects);
 					}
 					next.never_returns = (found->called != nullptr && found->called->never_returns)
 						|| (ValueKind::BUILTIN_FUNCTION == current.kind && current.never_returns);
@@ -1349,6 +2401,7 @@ namespace hemera {
 						Chain collection = current;
 						// Through a pointer to an array, the array
 						if (is_variant(collection.type, TypeInfoVariant::POINTER)) {
+							enter_pointee(collection.footprint, collection.type);
 							collection.type = static_cast<TypeInfoPointer const*>(base(collection.type))->base_type;
 							collection.path += "^";
 						}
@@ -1399,6 +2452,32 @@ namespace hemera {
 										next.path = std::format("{}{}[L{}]", collection.path, inside, at.term);
 										next.indexed_by.push_back(analysis.terms[at.term].local);
 									}
+									/*
+									 * What it reads: a fixed array's element in place; a view's or a dynamic array's
+									 * through the pointer to its elements, which may be anywhere. An index's local whose
+									 * address is taken is memory too.
+									 */
+									next.footprint = collection.footprint;
+									if (next.footprint.has_value() && found->type != nullptr) {
+										if (!inside.empty()) {
+											step_into(*next.footprint, "hdr.data", BUILTIN_rawptr);
+											enter(*next.footprint, found->type);
+										}
+										step_into(*next.footprint, "elem:" + type_key(found->type), found->type);
+										if (local_index && analysis.address_taken.contains(analysis.terms[at.term].local)) {
+											const std::optional<Footprint>& index_read = analysis.terms[at.term].footprint;
+											if (index_read.has_value() && !index_read->roots.empty()) {
+												next.footprint->roots.push_back(index_read->roots[0]);
+												next.footprint->objects.push_back(index_read->roots[0]);
+											}
+											else {
+												next.footprint.reset();
+											}
+										}
+									}
+									else {
+										next.footprint.reset();
+									}
 								}
 							}
 						}
@@ -1412,10 +2491,12 @@ namespace hemera {
 					next.local = current.local;
 					next.pathless = current.pathless;
 					next.path = current.path + "^";
+					next.footprint = current.footprint;
+					enter_pointee(next.footprint, current.type);
 					// An integer pointed to, like most^, is a path of its own, as a field reached from a local is
 					if (is_variant(found->type, TypeInfoVariant::INTEGER) && next.local != nullptr && !next.pathless) {
-						next.value = of_term(bounded_by_type(analysis, path_term(analysis, next, next.path + "#", is_unsigned(found->type)),
-							found->type));
+						next.value = of_term(bounded_by_type(analysis,
+							path_term(analysis, next, next.path + "#", is_unsigned(found->type), next.footprint), found->type));
 					}
 				}
 				// An element's array, which what's reached from it is inside too
@@ -1552,7 +2633,8 @@ namespace hemera {
 			}
 			// A term divided or shifted: what's known of its range, as a bound
 			if (left.known && ZERO != left.term && right.known && ZERO == right.term
-				&& (TokenType::OPERATOR_DIVIDE == op || TokenType::OPERATOR_RIGHT_SHIFT_LOGICAL == op)
+				&& (TokenType::OPERATOR_DIVIDE == op || TokenType::OPERATOR_RIGHT_SHIFT_LOGICAL == op
+					|| TokenType::OPERATOR_RIGHT_SHIFT_ARITHMETIC == op)
 				&& proves(analysis, facts, ZERO, left.term, left.offset)) {
 				if (auto most = upper_bound(analysis, facts, left.term)) {
 					Value bounded;
@@ -1599,6 +2681,43 @@ namespace hemera {
 				result.at_most = left.offset;
 				result.nonnegative = true;
 			}
+			/*
+			 * Bitwise, of two values from 0 to what each is at most: a & b is at most the smaller, and a | b and a ^ b at
+			 * most every bit up to the larger's highest set, like h ^ (h >> 4) for an h at most 255
+			 */
+			if (TokenType::SYM_AMPERSAND == op || TokenType::OPERATOR_BITWISE_OR == op || TokenType::OPERATOR_BITWISE_XOR == op) {
+				auto most = [&](const Value& value) -> std::optional<int64_t> {
+					if (!nonnegative(value)) {
+						return std::nullopt;
+					}
+					if (value.known && ZERO == value.term) {
+						return value.offset + value.spread;
+					}
+					if (value.known) {
+						auto upper = upper_bound(analysis, facts, value.term);
+						return upper.has_value() ? std::optional<int64_t>(*upper + value.offset + value.spread) : std::nullopt;
+					}
+					return value.at_most;
+				};
+				const std::optional<int64_t> a = most(left);
+				const std::optional<int64_t> b = most(right);
+				// a & b clears bits of each, so it's at most either one that's from 0 to a bound, whatever the other
+				if (TokenType::SYM_AMPERSAND == op && (a.has_value() != b.has_value()) && a.value_or(b.value_or(-1)) >= 0) {
+					const int64_t bound = a.value_or(b.value_or(0));
+					result.at_most = result.at_most.has_value() ? std::min(*result.at_most, bound) : bound;
+					result.nonnegative = true;
+				}
+				if (a.has_value() && b.has_value() && *a >= 0 && *b >= 0 && *a < (int64_t{ 1 } << 62) && *b < (int64_t{ 1 } << 62)) {
+					int64_t bits = std::max(*a, *b);
+					// Every bit below the highest set: 0b0101 becomes 0b0111
+					for (int shift = 1; shift < 64; shift *= 2) {
+						bits |= bits >> shift;
+					}
+					const int64_t bound = TokenType::SYM_AMPERSAND == op ? std::min(*a, *b) : bits;
+					result.at_most = result.at_most.has_value() ? std::min(*result.at_most, bound) : bound;
+					result.nonnegative = true;
+				}
+			}
 			if ((TokenType::OPERATOR_MODULUS == op || TokenType::OPERATOR_REMAINDER == op) && right.known && ZERO == right.term
 				&& right.offset > 0 && (nonnegative(left) || unsigned_operands || TokenType::OPERATOR_REMAINDER == op)) {
 				// %% is floored, so by a positive constant it's never negative, whatever the left is
@@ -1630,7 +2749,8 @@ namespace hemera {
 				result.nonnegative = true;
 			}
 			// A bounded value divided by a positive constant, or shifted right
-			if ((TokenType::OPERATOR_DIVIDE == op || TokenType::OPERATOR_RIGHT_SHIFT_LOGICAL == op) && !left.known
+			if ((TokenType::OPERATOR_DIVIDE == op || TokenType::OPERATOR_RIGHT_SHIFT_LOGICAL == op
+				|| TokenType::OPERATOR_RIGHT_SHIFT_ARITHMETIC == op) && !left.known
 				&& left.at_most.has_value() && left.nonnegative && right.known && ZERO == right.term && right.offset > 0
 				&& (TokenType::OPERATOR_DIVIDE == op || right.offset < 63)) {
 				result.at_most = TokenType::OPERATOR_DIVIDE == op ? *left.at_most / right.offset : *left.at_most >> right.offset;
@@ -1735,6 +2855,13 @@ namespace hemera {
 					Value operand = evaluate(analysis, facts, node->children[0]);
 					return operand.known && ZERO == operand.term ? constant(-operand.offset) : Value{};
 				}
+				// call()? goes on only when the call succeeded, which for one with a guard says what was given for it held
+				if (TokenType::SYM_QUESTION == node->value.type && node->children.size() == 1) {
+					if (std::optional<Facts> held = guarded(analysis, facts, node->children[0])) {
+						facts = std::move(*held);
+						return Value{};
+					}
+				}
 				for (ast::Node* child : node->children) {
 					evaluate(analysis, facts, child);
 				}
@@ -1763,7 +2890,7 @@ namespace hemera {
 					evaluate(analysis, facts, node->children[0]);
 					Chain right = evaluate_chain(analysis, facts, node->children[1]);
 					evaluate_steps(analysis, facts, node, 2, right);
-					forget_memory(analysis, facts);
+					forget_memory(analysis, facts, writes_everything());
 					return Value{};
 				}
 				if (TokenType::KEYWORD_OR_ELSE == op || TokenType::KEYWORD_OR_RETURN == op) {
@@ -1803,6 +2930,11 @@ namespace hemera {
 				chain.type = head != nullptr ? head->type : nullptr;
 				chain.pathless = true;
 				chain.value = integer ? value : Value{};
+				// From a float: what the conversion's saturating makes of a clamped one (float_cast)
+				const CheckedNode* from = found_at(analysis, node->children[value_index]);
+				if (integer && from != nullptr && is_variant(from->type, TypeInfoVariant::FLOAT)) {
+					chain.value = float_cast(analysis, node->children[value_index], head->type);
+				}
 				// A string literal's count is its length, like "abc"[1]'s
 				ast::Node* operand = node->children[value_index];
 				if (ast::NodeType::LITERAL == operand->node_type && TokenType::LITERAL_STRING == operand->value.type) {
@@ -1845,6 +2977,17 @@ namespace hemera {
 				return Value{};
 			}
 			if (ast::NodeType::ENUM_SHORTHAND == type) {
+				// A variant's value, like .Ok(items[i]): its indexes are checked like any other's
+				for (ast::Node* child : node->children) {
+					if (ast::NodeType::PAREN_GROUP == child->node_type) {
+						for (ast::Node* given : child->children) {
+							evaluate(analysis, facts, given);
+						}
+					}
+					else if (ast::NodeType::DIRECTIVE != child->node_type) {
+						evaluate(analysis, facts, child);
+					}
+				}
 				const CheckedNode* found = found_at(analysis, node);
 				if (found != nullptr) {
 					if (auto value = enum_value(found->type, node->value.value)) {
@@ -1945,6 +3088,99 @@ namespace hemera {
 		}
 
 		/*
+		 * A return, or the end of a body, while working out what a function leaves in memory it's given (LeftBound): for
+		 * each count or field it writes, the least and the most it is, and how far it is from each integer parameter's
+		 * value on entry and from its own, at most as tightly as at every return before.
+		 */
+		void record_left(Analysis& analysis, const Facts& facts) {
+			if (analysis.left_candidates.empty() || !facts.reachable) {
+				return;
+			}
+			std::vector<Term> wanted;
+			std::vector<std::optional<Term>> anchors;
+			for (size_t j = 0; j < analysis.entries.size() && j < analysis.function->input.size(); ++j) {
+				const bool integer = analysis.entries[j].has_value() && is_variant(analysis.function->input[j].type, TypeInfoVariant::INTEGER);
+				anchors.push_back(integer ? analysis.entries[j] : std::nullopt);
+				if (integer) {
+					wanted.push_back(*analysis.entries[j]);
+				}
+			}
+			for (const Analysis::LeftCandidate& candidate : analysis.left_candidates) {
+				wanted.push_back(candidate.now);
+				wanted.push_back(candidate.entry);
+			}
+			const Closure closure = close(analysis, facts, wanted);
+			if (closure.contradiction) {
+				return;
+			}
+			// b - a <= the least c known, or none
+			auto distance = [&](Term a, Term b) -> std::optional<int64_t> {
+				const int64_t c = closure.distance[closure.index.at(a)][closure.index.at(b)];
+				return c < UNBOUNDED ? std::optional<int64_t>(c) : std::nullopt;
+			};
+			auto negated = [](std::optional<int64_t> c) {
+				return c.has_value() ? std::optional<int64_t>(-*c) : std::nullopt;
+			};
+			auto looser = [](std::optional<int64_t> a, std::optional<int64_t> b, bool most) -> std::optional<int64_t> {
+				if (!a.has_value() || !b.has_value()) {
+					return std::nullopt;
+				}
+				return most ? std::max(*a, *b) : std::min(*a, *b);
+			};
+			const bool first = !analysis.left_seen;
+			analysis.left_seen = true;
+			for (size_t i = 0; i < analysis.left_candidates.size(); ++i) {
+				const Analysis::LeftCandidate& candidate = analysis.left_candidates[i];
+				LeftBound here;
+				here.parameter = candidate.parameter;
+				here.term = candidate.term;
+				here.most = distance(ZERO, candidate.now);
+				here.least = negated(distance(candidate.now, ZERO));
+				// Its own value on entry, then each integer parameter's
+				here.anchors.push_back(LeftAnchor{ std::nullopt, negated(distance(candidate.now, candidate.entry)),
+					distance(candidate.entry, candidate.now) });
+				for (size_t j = 0; j < anchors.size(); ++j) {
+					if (anchors[j].has_value()) {
+						here.anchors.push_back(LeftAnchor{ j, negated(distance(candidate.now, *anchors[j])),
+							distance(*anchors[j], candidate.now) });
+					}
+				}
+				if (first) {
+					analysis.left_bounds.push_back(std::move(here));
+					continue;
+				}
+				LeftBound& bound = analysis.left_bounds[i];
+				bound.most = looser(bound.most, here.most, true);
+				bound.least = looser(bound.least, here.least, false);
+				for (size_t k = 0; k < bound.anchors.size(); ++k) {
+					bound.anchors[k].lo = looser(bound.anchors[k].lo, here.anchors[k].lo, false);
+					bound.anchors[k].hi = looser(bound.anchors[k].hi, here.anchors[k].hi, true);
+				}
+			}
+		}
+
+		/*
+		 * Whether a body may return other than by return or its end, which what it leaves isn't worked out for: by ?,
+		 * or_return, or with a defer, which runs after what's known at a return.
+		 */
+		bool leaves_early(const ast::Node* node) {
+			if (ast::NodeType::FUNCTION == node->node_type) {
+				return false;
+			}
+			if (ast::NodeType::DEFER == node->node_type
+				|| (ast::NodeType::UNARY_OPERATOR == node->node_type && TokenType::SYM_QUESTION == node->value.type)
+				|| (ast::NodeType::BINARY_OPERATOR == node->node_type && TokenType::KEYWORD_OR_RETURN == node->value.type)) {
+				return true;
+			}
+			for (const ast::Node* child : node->children) {
+				if (leaves_early(child)) {
+					return true;
+				}
+			}
+			return false;
+		}
+
+		/*
 		 * A return, while working out the function's result's bound: the most every return so far gives, and whether each
 		 * is at most each array parameter's count, as its local's count term, which a caller knows of what it passes
 		 */
@@ -1969,15 +3205,295 @@ namespace hemera {
 			}
 		}
 
+		/*
+		 * A return of a result with a count (is_counted), while working out what that count is: the least and the most every
+		 * return's is, and whether each is exactly each parameter's value or count on entry, which a caller knows of what
+		 * it passes. A count is never less than 0.
+		 */
+		void record_count(Analysis& analysis, const Facts& facts, const Value& count) {
+			std::optional<int64_t> least = 0;
+			if (count.known && ZERO == count.term) {
+				least = count.offset;
+			}
+			else if (count.known) {
+				if (auto lower = lower_bound(analysis, facts, count.term)) {
+					least = std::max<int64_t>(*lower + count.offset, 0);
+				}
+			}
+			const std::optional<int64_t> most = most_of(analysis, facts, count);
+			const bool first = !analysis.returns_seen;
+			analysis.count_least = first ? least : std::optional<int64_t>(std::min(*analysis.count_least, *least));
+			analysis.count_most = first ? most
+				: analysis.count_most.has_value() && most.has_value() ? std::optional<int64_t>(std::max(*analysis.count_most, *most))
+				: std::nullopt;
+			analysis.returns_seen = true;
+			for (size_t k = 0; k < analysis.count_equal.size(); ++k) {
+				if (!analysis.count_equal[k]) {
+					continue;
+				}
+				bool equal = false;
+				if (k < analysis.entries.size() && analysis.entries[k].has_value() && count.known && 0 == count.spread) {
+					const Term entry = *analysis.entries[k];
+					equal = proves(analysis, facts, count.term, entry, -count.offset) && proves(analysis, facts, entry, count.term, count.offset);
+				}
+				analysis.count_equal[k] = equal;
+			}
+		}
+
 		Chain evaluate_chain(Analysis& analysis, Facts& facts, ast::Node* node);
+
+		/*
+		 * Which of a call's arguments is given for a parameter, by the parameter's place: by where the checker put each,
+		 * or in order when none's named; none when that can't be told.
+		 */
+		std::optional<size_t> given_in(const CheckedBody& checked, const ast::Node* paren, const std::vector<ast::Node*>& arguments,
+			size_t parameter) {
+
+			std::optional<size_t> given;
+			auto split = checked.argument_parameters.find(paren);
+			if (split != checked.argument_parameters.end()) {
+				for (size_t j = 0; j < split->second.size(); ++j) {
+					if (split->second[j] == parameter) {
+						given = j;
+					}
+				}
+			}
+			else if (parameter < arguments.size()) {
+				bool named = false;
+				for (const ast::Node* argument : arguments) {
+					named = named || (ast::NodeType::BINARY_OPERATOR == argument->node_type && is_assign(argument));
+				}
+				if (!named) {
+					given = parameter;
+				}
+			}
+			return given.has_value() && *given < arguments.size() ? given : std::nullopt;
+		}
+
+		std::optional<size_t> given_for(const Analysis& analysis, const ast::Node* paren, const std::vector<ast::Node*>& arguments,
+			size_t parameter) {
+
+			return given_in(analysis.checked, paren, arguments, parameter);
+		}
+
+		// What's given, without the name of a named argument.
+		ast::Node* given_value(ast::Node* argument) {
+			if (ast::NodeType::BINARY_OPERATOR == argument->node_type && is_assign(argument) && argument->children.size() == 2) {
+				return argument->children[1];
+			}
+			return argument;
+		}
+
+		/*
+		 * What a pointer given to a call points to, as a chain with a path: &x for x, or a pointer local p for p^. None for
+		 * anything else, like a pointer a call gives or one to an element at an index that isn't a constant or a local.
+		 */
+		std::optional<Chain> pointee_chain(Analysis& analysis, const Facts& facts, ast::Node* argument) {
+			argument = given_value(argument);
+			Facts reading = facts;
+			Chain chain;
+			++analysis.quiet;
+			if (ast::NodeType::UNARY_OPERATOR == argument->node_type && TokenType::SYM_AMPERSAND == argument->value.type
+				&& argument->children.size() == 1) {
+				chain = evaluate_chain(analysis, reading, argument->children[0]);
+			}
+			else if (ast::NodeType::IDENTIFIER == argument->node_type) {
+				chain = evaluate_chain(analysis, reading, argument);
+				if (is_variant(chain.type, TypeInfoVariant::POINTER) && chain.local != nullptr && !chain.pathless) {
+					enter_pointee(chain.footprint, chain.type);
+					chain.type = static_cast<TypeInfoPointer const*>(base(chain.type))->base_type;
+					chain.path += "^";
+				}
+				else {
+					chain.pathless = true;
+				}
+			}
+			else {
+				chain.pathless = true;
+			}
+			--analysis.quiet;
+			if (chain.local == nullptr || chain.pathless) {
+				return std::nullopt;
+			}
+			return chain;
+		}
+
+		/*
+		 * The caller's term for a count or field a call leaves, by its path from what a pointer it's given points to
+		 * (ParamWrite::term): a local's own count or value when the pointer is to the local itself, else a path's.
+		 */
+		Term left_term(Analysis& analysis, const Chain& pointee, const std::string& term) {
+			const bool field = term.ends_with('#');
+			// What it reads: through each member its path names, as evaluate_steps steps into them, and a count's header
+			std::optional<Footprint> footprint = pointee.footprint;
+			TypeInfo const* type = pointee.type;
+			for (size_t at = 0; at < term.size() && footprint.has_value();) {
+				if (term[at] != '.') {
+					break;
+				}
+				const size_t end = term.find_first_of("@.#", at + 1);
+				const std::string name = term.substr(at + 1, (end == std::string::npos ? term.size() : end) - at - 1);
+				at = term.find_first_of(".#", at + 1);
+				at = at == std::string::npos ? term.size() : at;
+				TypeInfo const* holder = base(type);
+				if (holder == nullptr || TypeInfoVariant::STRUCT != holder->variant) {
+					footprint.reset();
+					break;
+				}
+				auto structure = static_cast<TypeInfoStruct const*>(holder);
+				type = nullptr;
+				for (const StructMember& member : structure->members) {
+					if (!member.is_using && member.member_type != nullptr && text_of(member.name) == name) {
+						type = member.member_type;
+						step_into(*footprint, "S" + text_of(structure->name) + "." + (structure->is_union ? std::string("*") : name), type);
+						break;
+					}
+				}
+				if (type == nullptr) {
+					footprint.reset();
+				}
+			}
+			if (!field) {
+				footprint = stepped(footprint, "hdr.count", BUILTIN_usize);
+			}
+			if (pointee.path.empty() && term.empty()) {
+				const Term count = term_for(analysis, TermKind::COUNT, pointee.local, "", true);
+				if (footprint.has_value() && !analysis.terms[count].footprint.has_value()) {
+					analysis.terms[count].footprint = footprint;
+				}
+				return count;
+			}
+			if (pointee.path.empty() && term == "#") {
+				return local_term(analysis, pointee.local, pointee.type);
+			}
+			return path_term(analysis, pointee, pointee.path + term, !field, footprint);
+		}
+
+		/*
+		 * A call's writes forgotten (CallWrites): what it writes by type, and through each pointer parameter, where the
+		 * caller gave a path to a local's memory (pointee_chain), what's written there, so another part of what that
+		 * local reaches in place, like the other array of a struct both are in, is kept. A part whose path goes on
+		 * through a pointer may be anything of its type, as may what's reached from another local.
+		 */
+		void forget_call(Analysis& analysis, Facts& facts, const CallWrites& writes, const ast::Node* paren,
+			const std::vector<ast::Node*>& arguments) {
+
+			if (writes.all.empty()) {
+				return;
+			}
+			if (writes.writes_anything() || writes.through.empty()) {
+				forget_memory(analysis, facts, writes.all);
+				return;
+			}
+			struct Mapped {
+				const ParamWrite* write;
+				std::optional<Chain> pointee;
+			};
+			std::vector<Mapped> mapped;
+			for (const ParamWrite& write : writes.through) {
+				const std::optional<size_t> given = given_for(analysis, paren, arguments, write.parameter);
+				mapped.push_back(Mapped{ &write,
+					given.has_value() ? pointee_chain(analysis, facts, arguments[*given]) : std::nullopt });
+			}
+			std::function<bool(Term)> changed = [&](Term term) -> bool {
+				if (ZERO == term) {
+					return false;
+				}
+				const TermInfo& info = analysis.terms[term];
+				if (TermKind::SUM == info.kind) {
+					auto parts = analysis.sums.find(term);
+					return parts == analysis.sums.end() || changed(parts->second.first) || changed(parts->second.second);
+				}
+				if (may_change(analysis, term, writes.other)) {
+					return true;
+				}
+				for (const Mapped& each : mapped) {
+					if (each.pointee.has_value() && info.local == each.pointee->local) {
+						const std::string written = each.pointee->path + each.write->path;
+						if (TermKind::PATH == info.kind && disjoint_paths(info.path, written, true)) {
+							continue;
+						}
+						if (touches(each.write->effects, info.footprint)) {
+							return true;
+						}
+					}
+					if (may_change(analysis, term, each.write->effects)) {
+						return true;
+					}
+				}
+				return false;
+			};
+			forget(analysis, facts, changed);
+		}
+
+		/*
+		 * What a call to a function with a checked body leaves in memory it's given (LeftBound), once every body's checked:
+		 * for each count or field, through what's given for its parameter (pointee_chain), a term of the call's own,
+		 * bounded as the function's returns are, by constants, by what's given for an integer parameter, and by the
+		 * caller's term as it is before the call. After what the call writes is forgotten, the caller's term is that one.
+		 */
+		std::vector<LeftChange> left_before(Analysis& analysis, Facts& facts, const CheckedNode* found, const ast::Node* paren,
+			const std::vector<ast::Node*>& arguments, const std::vector<Value>& values) {
+
+			std::vector<LeftChange> changes;
+			if (analysis.summaries == nullptr || found == nullptr || found->called_declaration == nullptr || !facts.reachable) {
+				return changes;
+			}
+			const ResultBound bound = result_of(*analysis.summaries, found->called_declaration);
+			for (size_t i = 0; i < bound.left.size(); ++i) {
+				const LeftBound& left = bound.left[i];
+				const std::optional<size_t> given = given_for(analysis, paren, arguments, left.parameter);
+				if (!given.has_value()) {
+					continue;
+				}
+				const std::optional<Chain> pointee = pointee_chain(analysis, facts, arguments[*given]);
+				if (!pointee.has_value()) {
+					continue;
+				}
+				const Term term = left_term(analysis, *pointee, left.term);
+				const Term after = term_for(analysis, TermKind::LOCAL, paren, std::format("left {}", i), !left.term.ends_with('#'));
+				forget(facts, [&](Term each) { return each == after; });
+				if (left.most.has_value()) {
+					add(facts, after, ZERO, *left.most);
+				}
+				if (left.least.has_value()) {
+					add(facts, ZERO, after, -*left.least);
+				}
+				for (const LeftAnchor& anchor : left.anchors) {
+					// From lo to hi more than what it's about: value, from term + offset to that and spread more
+					Value about;
+					if (anchor.parameter.has_value()) {
+						const std::optional<size_t> at = given_for(analysis, paren, arguments, *anchor.parameter);
+						if (!at.has_value() || *at >= values.size()) {
+							continue;
+						}
+						about = values[*at];
+					}
+					else {
+						about = of_term(term);
+					}
+					if (!about.known) {
+						continue;
+					}
+					if (anchor.hi.has_value()) {
+						add(facts, after, about.term, about.offset + about.spread + *anchor.hi);
+					}
+					if (anchor.lo.has_value()) {
+						add(facts, about.term, after, -(about.offset + *anchor.lo));
+					}
+				}
+				changes.push_back(LeftChange{ term, after });
+			}
+			return changes;
+		}
 
 		/*
 		 * A call's integer result, from what the function's returns are proven to be (result_of): at most a constant, and
 		 * at most the count of what it's given for an array parameter, when that's a constant, a local's count, or
-		 * anything the call can't have changed, as it writes nothing.
+		 * anything the call can't have changed, by what it may write.
 		 */
 		void call_result(Analysis& analysis, const Facts& facts, const CheckedNode* found, const ast::Node* paren,
-			const std::vector<ast::Node*>& arguments, bool writes_nothing, Value& result) {
+			const std::vector<ast::Node*>& arguments, const Effects& effects, Value& result) {
 
 			const ResultBound bound = result_of(*analysis.summaries, found->called_declaration);
 			if (!bound.known) {
@@ -1987,38 +3503,16 @@ namespace hemera {
 				result.at_most = result.at_most.has_value() ? std::min(*result.at_most, *bound.most) : *bound.most;
 			}
 			if (bound.parameter.has_value()) {
-				// The argument given for it: by where the checker put each, or in order when none's named
-				std::optional<size_t> given;
-				auto split = analysis.checked.argument_parameters.find(paren);
-				if (split != analysis.checked.argument_parameters.end()) {
-					for (size_t j = 0; j < split->second.size(); ++j) {
-						if (split->second[j] == *bound.parameter) {
-							given = j;
-						}
-					}
-				}
-				else if (*bound.parameter < arguments.size()) {
-					bool named = false;
-					for (const ast::Node* argument : arguments) {
-						named = named || (ast::NodeType::BINARY_OPERATOR == argument->node_type && is_assign(argument));
-					}
-					if (!named) {
-						given = *bound.parameter;
-					}
-				}
-				if (given.has_value() && *given < arguments.size()) {
+				const std::optional<size_t> given = given_for(analysis, paren, arguments, *bound.parameter);
+				if (given.has_value()) {
 					Facts reading = facts;
 					const CheckedNode* argument = found_at(analysis, arguments[*given]);
 					const bool integer = argument != nullptr && is_variant(argument->type, TypeInfoVariant::INTEGER);
 					const Value count = integer ? evaluate(analysis, reading, arguments[*given])
 						: count_of(analysis, evaluate_chain(analysis, reading, arguments[*given]));
 					if (count.known && 0 == count.spread) {
-						// What the call can't have changed: a constant, a local's count or value, or anything, if it writes nothing
-						const TermKind kind = analysis.terms[count.term].kind;
-						const bool kept = ZERO == count.term || writes_nothing || TermKind::COUNT == kind
-							|| (TermKind::LOCAL == kind && !analysis.terms[count.term].through_pointer
-								&& (analysis.terms[count.term].local == nullptr
-									|| !analysis.address_taken.contains(analysis.terms[count.term].local)));
+						// What the call can't have changed: a constant, or what nothing it may write reaches
+						const bool kept = ZERO == count.term || !may_change(analysis, count.term, effects);
 						if (ZERO == count.term) {
 							result.at_most = result.at_most.has_value() ? std::min(*result.at_most, count.offset) : count.offset;
 						}
@@ -2033,6 +3527,56 @@ namespace hemera {
 				}
 			}
 			result.nonnegative = result.nonnegative || is_unsigned(found->type);
+		}
+
+		/*
+		 * The count of a call's result, for a view, a dynamic array or a string (is_counted), from what every return's is
+		 * proven to be (result_of): what's given for a parameter it equals, as read before the call, when the call can't
+		 * have changed that; else a term of the call's own, at least and at most what every return's is, and what that
+		 * argument was at least and at most. None when nothing's known of it.
+		 */
+		std::optional<Value> call_count(Analysis& analysis, Facts& facts, const Facts& before, const CheckedNode* found,
+			const ast::Node* paren, const std::vector<ast::Node*>& arguments, const Effects& effects) {
+
+			const ResultBound bound = result_of(*analysis.summaries, found->called_declaration);
+			if (!bound.counted) {
+				return std::nullopt;
+			}
+			std::optional<int64_t> least = bound.count_least;
+			std::optional<int64_t> most = bound.count_most;
+			if (bound.count_parameter.has_value()) {
+				if (const std::optional<size_t> given = given_for(analysis, paren, arguments, *bound.count_parameter)) {
+					Facts reading = before;
+					// An integer parameter, by the function's own type, which an untyped literal given for it has none of
+					TypeInfoFunction const* signature = found->called;
+					const bool integer = signature != nullptr && *bound.count_parameter < signature->input.size()
+						&& is_variant(signature->input[*bound.count_parameter].type, TypeInfoVariant::INTEGER);
+					const Value count = integer ? evaluate(analysis, reading, arguments[*given])
+						: count_of(analysis, evaluate_chain(analysis, reading, arguments[*given]));
+					if (count.known && 0 == count.spread && (ZERO == count.term || !may_change(analysis, count.term, effects))) {
+						return count;
+					}
+					// What it may have changed: what it was at least and at most, as it was read for the call
+					if (count.known && 0 == count.spread) {
+						if (auto lower = lower_bound(analysis, reading, count.term)) {
+							least = std::max(least.value_or(0), *lower + count.offset);
+						}
+					}
+					if (auto upper = most_of(analysis, reading, count)) {
+						most = most.has_value() ? std::min(*most, *upper) : *upper;
+					}
+				}
+			}
+			if (!most.has_value() && least.value_or(0) <= 0) {
+				return std::nullopt;
+			}
+			const Term result = term_for(analysis, TermKind::LOCAL, paren, "count", true);
+			forget_local(analysis, facts, paren);
+			add(facts, ZERO, result, -least.value_or(0));
+			if (most.has_value()) {
+				add(facts, result, ZERO, *most);
+			}
+			return of_term(result);
 		}
 
 		// Whether a value is proven at most a constant, as a store to a field with #at_most needs.
@@ -2227,6 +3771,140 @@ namespace hemera {
 		}
 
 		// What's known where a condition is true, and where it's false.
+		// A chain whose last step is a call, like expect(t, i < n, ""): what it calls, and the arguments it's given.
+		struct FinalCall {
+			const CheckedNode* found;
+			ast::Node* paren;
+			std::vector<ast::Node*> arguments;
+		};
+
+		std::optional<FinalCall> final_call(const Analysis& analysis, ast::Node* node) {
+			if (ast::NodeType::IDENTIFIER != node->node_type || node->children.empty()) {
+				return std::nullopt;
+			}
+			const CheckedNode* head = head_of(analysis, node);
+			if (head == nullptr) {
+				return std::nullopt;
+			}
+			std::optional<FinalCall> last;
+			for (size_t i = head->next; i < node->children.size(); ++i) {
+				ast::Node* child = node->children[i];
+				std::vector<ast::Node*> arguments;
+				while (i + 1 < node->children.size() && !is_postfix_marker(node->children[i + 1])) {
+					arguments.push_back(node->children[++i]);
+				}
+				last.reset();
+				if (ast::NodeType::PAREN_GROUP == child->node_type) {
+					if (arguments.empty() && !child->children.empty()) {
+						arguments.assign(child->children.begin(), child->children.end());
+					}
+					const CheckedNode* found = found_at(analysis, child);
+					if (found != nullptr && found->called != nullptr && found->called_declaration != nullptr) {
+						last = FinalCall{ found, child, std::move(arguments) };
+					}
+				}
+			}
+			return last;
+		}
+
+		/*
+		 * What's known once a call to a function with a guard (ResultBound::guard) has succeeded: what was given for that
+		 * parameter was true when it was called, and then what the call writes is forgotten. None for any other.
+		 */
+		std::optional<Facts> guarded(Analysis& analysis, const Facts& facts, ast::Node* node) {
+			if (analysis.summaries == nullptr) {
+				return std::nullopt;
+			}
+			const std::optional<FinalCall> call = final_call(analysis, node);
+			if (!call.has_value()) {
+				return std::nullopt;
+			}
+			const ResultBound bound = result_of(*analysis.summaries, call->found->called_declaration);
+			if (!bound.guard.has_value()) {
+				return std::nullopt;
+			}
+			const std::optional<size_t> given = given_for(analysis, call->paren, call->arguments, *bound.guard);
+			if (!given.has_value()) {
+				return std::nullopt;
+			}
+			Facts held = condition(analysis, facts, call->arguments[*given]).first;
+			evaluate(analysis, held, node);
+			return held;
+		}
+
+		// A float literal's value, or an integer literal's, either maybe negated, like -0.5; none for anything else.
+		std::optional<double> float_literal(const ast::Node* node) {
+			bool negated = false;
+			if (ast::NodeType::UNARY_OPERATOR == node->node_type && TokenType::OPERATOR_MINUS == node->value.type
+				&& node->children.size() == 1) {
+				negated = true;
+				node = node->children[0];
+			}
+			if (ast::NodeType::LITERAL != node->node_type) {
+				return std::nullopt;
+			}
+			std::string text(std::string_view(*node->value.value));
+			std::erase(text, '_');
+			double value = 0;
+			if (TokenType::LITERAL_FLOATING_POINT == node->value.type) {
+				char* end = nullptr;
+				value = std::strtod(text.c_str(), &end);
+				if (end == text.c_str() || *end != '\0' || !std::isfinite(value)) {
+					return std::nullopt;
+				}
+			}
+			else if (int64_t whole = 0; TokenType::LITERAL_INTEGER == node->value.type && parse_integer(text, whole)) {
+				value = static_cast<double>(whole);
+			}
+			else {
+				return std::nullopt;
+			}
+			return negated ? -value : value;
+		}
+
+		/*
+		 * A float converted to an integer, which saturates and makes NaN 0 (llvm.fptosi.sat and fptoui.sat), towards 0:
+		 * from base's clamp(x, low, high) or min(x, high) with literal bounds, at most high, and from clamp with a low
+		 * above -1, or into an unsigned type, at least 0. Unknown for anything else.
+		 */
+		Value float_cast(const Analysis& analysis, ast::Node* operand, TypeInfo const* target) {
+			Value result;
+			result.nonnegative = is_unsigned(target);
+			const std::optional<FinalCall> call = final_call(analysis, operand);
+			const Declaration* called = call.has_value() ? call->found->called_declaration : nullptr;
+			if (called != nullptr && called->generic != nullptr) {
+				called = called->generic;
+			}
+			if (called == nullptr || called->package_path != builtin_package()) {
+				return result;
+			}
+			for (const ast::Node* argument : call->arguments) {
+				if (ast::NodeType::BINARY_OPERATOR == argument->node_type && is_assign(argument)) {
+					return result;
+				}
+			}
+			std::optional<double> low;
+			std::optional<double> high;
+			if (is_text(called->name, "clamp") && call->arguments.size() == 3) {
+				low = float_literal(call->arguments[1]);
+				high = float_literal(call->arguments[2]);
+			}
+			else if (is_text(called->name, "min") && call->arguments.size() == 2) {
+				high = float_literal(call->arguments[1]);
+				if (!high.has_value()) {
+					high = float_literal(call->arguments[0]);
+				}
+			}
+			if (low.has_value() && *low > -1.0) {
+				result.nonnegative = true;
+			}
+			// Towards 0, so 255.9 is 255; one below 0 only bounds an unsigned result, which is then 0
+			if (high.has_value() && *high < 4.0e18 && (*high >= 0.0 || result.nonnegative)) {
+				result.at_most = *high >= 0.0 ? static_cast<int64_t>(*high) : 0;
+			}
+			return result;
+		}
+
 		std::pair<Facts, Facts> condition(Analysis& analysis, const Facts& facts, ast::Node* node) {
 			if (ast::NodeType::PAREN_GROUP == node->node_type && node->children.size() == 1) {
 				return condition(analysis, facts, node->children[0]);
@@ -2234,6 +3912,31 @@ namespace hemera {
 			if (ast::NodeType::UNARY_OPERATOR == node->node_type && TokenType::OPERATOR_NOT == node->value.type && !node->children.empty()) {
 				auto [when_true, when_false] = condition(analysis, facts, node->children[0]);
 				return { when_false, when_true };
+			}
+			if (node->children.empty() && TokenType::KEYWORD_TRUE == node->value.type) {
+				return { facts, unreachable() };
+			}
+			if (node->children.empty() && TokenType::KEYWORD_FALSE == node->value.type) {
+				return { unreachable(), facts };
+			}
+			// A bool local, as a term: 1 when it's true, 0 when it's false
+			if (ast::NodeType::IDENTIFIER == node->node_type && node->children.empty()) {
+				const CheckedNode* head = head_of(analysis, node);
+				const CheckedNode* found = head != nullptr ? head : found_at(analysis, node);
+				if (found != nullptr && found->local != nullptr && is_variant(found->type, TypeInfoVariant::BOOLEAN)) {
+					const Term term = local_term(analysis, found->local, found->type);
+					Facts when_true = facts;
+					Facts when_false = facts;
+					add(when_true, ZERO, term, -1);
+					add(when_false, term, ZERO, 0);
+					return { when_true, when_false };
+				}
+			}
+			// A call that gives true only when what it's given for a parameter was, like expect(t, i < n, "")
+			if (std::optional<Facts> held = guarded(analysis, facts, node)) {
+				Facts otherwise = facts;
+				evaluate(analysis, otherwise, node);
+				return { *held, otherwise };
 			}
 			if (ast::NodeType::BINARY_OPERATOR == node->node_type && node->children.size() == 2) {
 				const TokenType op = node->value.type;
@@ -2266,17 +3969,44 @@ namespace hemera {
 			return { after, after };
 		}
 
+		/*
+		 * A return, while working out whether the function's result has a guard: whether each bool parameter was true on
+		 * entry wherever this succeeds. A bool succeeds when it's true; an optional or a result unless it's null or
+		 * .Error(...), and a call with a guard only when that held.
+		 */
+		void record_guard(Analysis& analysis, const Facts& facts, ast::Node* value) {
+			Facts success;
+			if (!is_fallible(analysis.function->output[0].type)) {
+				success = condition(analysis, facts, value).first;
+			}
+			else if ((ast::NodeType::ENUM_SHORTHAND == value->node_type && is_text(value->value.value, "Error"))
+				|| (value->children.empty() && TokenType::KEYWORD_NULL == value->value.type)) {
+				success = unreachable();
+			}
+			else if (std::optional<Facts> held = guarded(analysis, facts, value)) {
+				success = *held;
+			}
+			else {
+				success = facts;
+			}
+			for (size_t k = 0; k < analysis.guard_holds.size(); ++k) {
+				if (analysis.guard_holds[k]) {
+					analysis.guard_holds[k] = !success.reachable
+						|| (analysis.flags[k].has_value() && proves(analysis, success, ZERO, *analysis.flags[k], -1));
+				}
+			}
+		}
+
 		// ---------------------------------------------------------------------------------------------
 		// Statements
 
-		// The locals a statement assigns anywhere in it, and whether it writes memory or calls.
-		// What a loop's body may change.
+		// What a loop's body may change: the locals it assigns anywhere in it, and what it writes or calls may write.
 		struct Changes {
 			std::unordered_set<const void*> locals;
-			bool writes_memory = false;
+			Effects effects;
 		};
 
-		// The locals a statement assigns anywhere in it, and whether it writes memory or calls.
+		// The locals a statement assigns anywhere in it, and what it may write, by its stores and calls.
 		void assigned_in(Analysis& analysis, ast::Node* node, Changes& changed) {
 			if (is_assignment(node)) {
 				std::vector<ast::Node*> targets;
@@ -2298,7 +4028,7 @@ namespace hemera {
 						changed.locals.insert(found->local);
 					}
 					if (!target->children.empty()) {
-						changed.writes_memory = true;
+						changed.effects.merge(store_effects(analysis.checked, target));
 					}
 				}
 			}
@@ -2306,7 +4036,8 @@ namespace hemera {
 			if (ast::NodeType::PAREN_GROUP == node->node_type) {
 				const CheckedNode* found = found_at(analysis, node);
 				if (found != nullptr && found->called != nullptr) {
-					changed.writes_memory = true;
+					const std::vector<ast::Node*> arguments(node->children.begin(), node->children.end());
+					changed.effects.merge(call_effects(analysis.checked, found, arguments, analysis.effects));
 				}
 			}
 			for (ast::Node* child : node->children) {
@@ -2315,12 +4046,16 @@ namespace hemera {
 		}
 
 		bool changes(const Analysis& analysis, const Changes& changed, Term term) {
-			const TermInfo& info = analysis.terms[term];
 			if (ZERO == term) {
 				return false;
 			}
-			return changed.locals.contains(info.local)
-				|| (changed.writes_memory && (info.through_pointer || analysis.address_taken.contains(info.local)));
+			const TermInfo& info = analysis.terms[term];
+			if (TermKind::SUM == info.kind) {
+				auto parts = analysis.sums.find(term);
+				return parts == analysis.sums.end() || changes(analysis, changed, parts->second.first)
+					|| changes(analysis, changed, parts->second.second);
+			}
+			return changed.locals.contains(info.local) || may_change(analysis, term, changed.effects);
 		}
 
 		/*
@@ -2530,6 +4265,8 @@ namespace hemera {
 							"it's #at_most({}), and what it becomes isn't proven to be: check it against that first",
 							*chain.at_most), ErrorCode::E4048);
 					}
+					// What it writes, by its last step (store_effects)
+					const Effects written = store_effects(analysis.checked, target);
 					auto changed = [&](Term term) {
 						if (moved && term == stored) {
 							return false;
@@ -2537,13 +4274,15 @@ namespace hemera {
 						const TermInfo& info = analysis.terms[term];
 						/*
 						 * Another field of what the same local reaches, whose bytes the store's can't be, its index
-						 * proven, like holder.count across holder.name[i] = byte
+						 * proven, like holder.count across holder.name[i] = byte; not one that goes on through a
+						 * pointer from where they part, which may lead back to what's stored, as a struct's pointer
+						 * to itself does
 						 */
 						const bool pathed = chain.local != nullptr && !chain.pathless;
 						const void* store_local = pathed ? chain.local : chain.within_local;
 						const std::string& store_path = pathed ? chain.path : chain.within;
 						if (TermKind::PATH == info.kind && term != stored && store_local != nullptr && !store_path.empty()
-							&& info.local == store_local && disjoint_paths(info.path, store_path)) {
+							&& info.local == store_local && disjoint_paths(info.path, store_path, true)) {
 							return false;
 						}
 						/*
@@ -2555,8 +4294,14 @@ namespace hemera {
 						if (in_place && info.local != store_local) {
 							return false;
 						}
-						return (found != nullptr && found->local != nullptr && TermKind::PATH == info.kind && info.local == found->local)
-							|| info.through_pointer || (info.local != nullptr && analysis.address_taken.contains(info.local));
+						/*
+						 * Otherwise, a path through the same local where it reads what's written, and anything memory can
+						 * change (may_change) where what it reads may be what's written: only what the store's type says
+						 * may overlap it, like nothing but elements of its type for an element
+						 */
+						const bool same_local = found != nullptr && found->local != nullptr && TermKind::PATH == info.kind
+							&& info.local == found->local;
+						return (same_local && touches(written, info.footprint)) || may_change(analysis, term, written);
 					};
 					forget(analysis, facts, changed);
 					// The value it's given, when that's a constant or a local, which the store didn't change
@@ -2627,6 +4372,7 @@ namespace hemera {
 					collection.pathless = true;
 				}
 				if (is_variant(collection.type, TypeInfoVariant::POINTER)) {
+					enter_pointee(collection.footprint, collection.type);
 					collection.type = static_cast<TypeInfoPointer const*>(base(collection.type))->base_type;
 					collection.path += "^";
 				}
@@ -2875,25 +4621,48 @@ namespace hemera {
 				walk_assignment(analysis, facts, statement);
 			}
 			else if (ast::NodeType::RETURN == type) {
+				/*
+				 * The values it gives; for a result with a count (is_counted), while working out what that is, the first
+				 * one's count, as its chain has it
+				 */
+				const bool counting = analysis.collecting && analysis.function != nullptr && analysis.function->output.size() == 1
+					&& is_counted(analysis.function->output[0].type);
+				const Facts at_return = facts;
 				std::optional<Value> first;
+				std::optional<Value> count;
+				std::vector<ast::Node*> given;
 				for (ast::Node* child : statement->children) {
 					if (ast::NodeType::LIST == child->node_type) {
-						for (ast::Node* each : child->children) {
-							const Value value = evaluate(analysis, facts, each);
-							if (!first.has_value()) {
-								first = value;
-							}
-						}
+						given.insert(given.end(), child->children.begin(), child->children.end());
 					}
 					else {
-						const Value value = evaluate(analysis, facts, child);
-						if (!first.has_value()) {
-							first = value;
-						}
+						given.push_back(child);
 					}
 				}
-				if (analysis.collecting && facts.reachable) {
+				for (ast::Node* each : given) {
+					if (counting && !first.has_value() && ast::NodeType::IDENTIFIER == each->node_type) {
+						const Chain chain = evaluate_chain(analysis, facts, each);
+						count = count_of(analysis, chain);
+						first = chain.value;
+						continue;
+					}
+					const Value value = evaluate(analysis, facts, each);
+					if (!first.has_value()) {
+						first = value;
+					}
+				}
+				if (analysis.collecting && facts.reachable && given.size() == 1 && analysis.function->output.size() == 1
+					&& is_guarding(analysis.function->output[0].type)) {
+					record_guard(analysis, at_return, given[0]);
+				}
+				if (counting && facts.reachable) {
+					record_count(analysis, facts, count.value_or(Value{}));
+				}
+				else if (analysis.collecting && facts.reachable) {
 					record_return(analysis, facts, first.value_or(Value{}));
+				}
+				if (analysis.collecting && facts.reachable) {
+					record_left(analysis, facts);
 				}
 				facts = unreachable();
 			}
@@ -3056,11 +4825,9 @@ namespace hemera {
 	}
 
 	bool check_bounds(const CheckedBody& checked, ast::Node* body, TypeInfoFunction const* type, const std::string& file_path,
-		const std::unordered_set<const Declaration*>* writes_nothing, bool reporting,
-		std::unordered_map<const ast::Node*, bool>* nonzero_divisors) {
+		bool reporting, std::unordered_map<const ast::Node*, bool>* nonzero_divisors) {
 
 		Analysis analysis{ checked, type, file_path, { TermInfo{} }, {}, {}, {}, 0, {}, 0, {}, {} };
-		analysis.writes_nothing = writes_nothing;
 		analysis.silent = !reporting;
 		std::unordered_map<const ast::Node*, int> divisors;
 		analysis.divisors = nonzero_divisors != nullptr ? &divisors : nullptr;
@@ -3081,11 +4848,11 @@ namespace hemera {
 	namespace {
 
 		/*
-		 * What's known of other functions once every body is checked (check_pending_bounds): which write nothing, and what
+		 * What's known of other functions once every body is checked (check_pending_bounds): what each may write, and what
 		 * each's integer result is proven to be, worked out from its body when a call to it is first met, and kept
 		 */
 		struct Summaries {
-			const std::unordered_set<const Declaration*>* writes_nothing = nullptr;
+			const KnownEffects* effects = nullptr;
 			std::unordered_map<const Declaration*, const StackCheck*> bodies;
 			std::unordered_map<const Declaration*, ResultBound> results;
 			/*
@@ -3102,7 +4869,7 @@ namespace hemera {
 		 */
 		bool prove(const StackCheck& function, Summaries* summaries, bool reporting, ResultBound* result) {
 			Analysis analysis{ *function.checked, function.type, function.file_path, { TermInfo{} }, {}, {}, {}, 0, {}, 0, {}, {} };
-			analysis.writes_nothing = summaries != nullptr ? summaries->writes_nothing : nullptr;
+			analysis.effects = summaries != nullptr ? summaries->effects : nullptr;
 			analysis.summaries = summaries;
 			analysis.silent = !reporting;
 			Facts facts;
@@ -3110,7 +4877,10 @@ namespace hemera {
 				analysis.collecting = true;
 				const std::vector<const void*>& parameters = function.checked->parameters;
 				analysis.return_within.assign(parameters.size(), true);
+				analysis.count_equal.assign(parameters.size(), true);
 				analysis.entries.assign(parameters.size(), std::nullopt);
+				analysis.flags.assign(parameters.size(), std::nullopt);
+				analysis.guard_holds.assign(parameters.size(), false);
 				for (size_t k = 0; k < parameters.size() && k < function.type->input.size(); ++k) {
 					TypeInfo* type = function.type->input[k].type;
 					// Keyed by the parameter's place in the list, which no local is, so nothing the body does forgets it
@@ -3125,18 +4895,89 @@ namespace hemera {
 						add_equal(facts, entry, term_for(analysis, TermKind::COUNT, parameters[k], "", true), 0);
 						analysis.entries[k] = entry;
 					}
+					// A bool, 1 for true and 0 for false
+					else if (is_variant(type, TypeInfoVariant::BOOLEAN)) {
+						const Term flag = term_for(analysis, TermKind::LOCAL, place, "flag", true);
+						add(facts, flag, ZERO, 1);
+						add_equal(facts, flag, local_term(analysis, parameters[k], type), 0);
+						analysis.flags[k] = flag;
+						analysis.guard_holds[k] = is_guarding(function.type->output.size() == 1 ? function.type->output[0].type : nullptr);
+					}
+				}
+			}
+			// What it writes through its pointer parameters, which it may leave known (LeftBound)
+			if (result != nullptr && summaries != nullptr && summaries->effects != nullptr && function.declaration != nullptr
+				&& !leaves_early(function.body)) {
+				auto known = summaries->effects->functions.find(function.declaration);
+				const std::vector<const void*>& parameters = function.checked->parameters;
+				if (known != summaries->effects->functions.end() && !known->second.writes_anything()) {
+					for (const ParamWrite& write : known->second.through) {
+						if (!write.term.has_value() || write.parameter >= parameters.size() || parameters[write.parameter] == nullptr) {
+							continue;
+						}
+						bool seen = false;
+						for (const Analysis::LeftCandidate& each : analysis.left_candidates) {
+							seen = seen || (each.parameter == write.parameter && each.term == *write.term);
+						}
+						if (seen || analysis.left_candidates.size() >= 32) {
+							continue;
+						}
+						Chain pointee;
+						pointee.local = parameters[write.parameter];
+						pointee.path = "^";
+						pointee.type = function.type->input[write.parameter].type;
+						pointee.footprint = Footprint{};
+						enter_pointee(pointee.footprint, pointee.type);
+						if (is_variant(pointee.type, TypeInfoVariant::POINTER)) {
+							pointee.type = static_cast<TypeInfoPointer const*>(base(pointee.type))->base_type;
+						}
+						const Term now = left_term(analysis, pointee, *write.term);
+						const Term entry = term_for(analysis, TermKind::LOCAL, &parameters[write.parameter], "left " + *write.term,
+							!write.term->ends_with('#'));
+						add_equal(facts, entry, now, 0);
+						analysis.left_candidates.push_back(Analysis::LeftCandidate{ write.parameter, *write.term, now, entry });
+					}
 				}
 			}
 			find_address_taken(analysis, function.body);
 			find_deferred_writes(analysis, function.body, false);
 			walk_block(analysis, facts, function.body);
 			if (result != nullptr) {
+				// Its end, reached without a return
+				record_left(analysis, facts);
+				for (const LeftBound& bound : analysis.left_bounds) {
+					bool any = bound.least.has_value() || bound.most.has_value();
+					for (const LeftAnchor& anchor : bound.anchors) {
+						any = any || anchor.lo.has_value() || anchor.hi.has_value();
+					}
+					if (any) {
+						result->left.push_back(bound);
+					}
+				}
 				result->known = analysis.returns_seen;
 				result->most = analysis.return_most;
 				for (size_t k = 0; k < analysis.return_within.size(); ++k) {
 					if (analysis.return_within[k]) {
 						result->parameter = k;
 						break;
+					}
+				}
+				for (size_t k = 0; k < analysis.guard_holds.size(); ++k) {
+					if (analysis.guard_holds[k] && analysis.returns_seen) {
+						result->guard = k;
+						break;
+					}
+				}
+				if (is_counted(function.type->output.size() == 1 ? function.type->output[0].type : nullptr)) {
+					result->known = false;
+					result->counted = analysis.returns_seen;
+					result->count_least = analysis.count_least;
+					result->count_most = analysis.count_most;
+					for (size_t k = 0; k < analysis.count_equal.size(); ++k) {
+						if (analysis.count_equal[k]) {
+							result->count_parameter = k;
+							break;
+						}
 					}
 				}
 			}
@@ -3157,7 +4998,18 @@ namespace hemera {
 				return ResultBound{};
 			}
 			const StackCheck& function = *body->second;
-			if (function.type->output.empty() || !is_variant(function.type->output[0].type, TypeInfoVariant::INTEGER)) {
+			const bool resulting = function.type->output.size() == 1 && (is_variant(function.type->output[0].type, TypeInfoVariant::INTEGER)
+				|| is_counted(function.type->output[0].type) || is_guarding(function.type->output[0].type));
+			// Or what it leaves in memory it's given: a count or field it writes through a pointer parameter (LeftBound)
+			bool leaving = false;
+			if (summaries.effects != nullptr) {
+				if (auto known = summaries.effects->functions.find(declaration); known != summaries.effects->functions.end()) {
+					for (const ParamWrite& write : known->second.through) {
+						leaving = leaving || write.term.has_value();
+					}
+				}
+			}
+			if (!resulting && !leaving) {
 				summaries.results[declaration] = ResultBound{};
 				return ResultBound{};
 			}
@@ -3172,11 +5024,271 @@ namespace hemera {
 			return bound;
 		}
 
-		// What a body may write, as check_pending_bounds needs it: whether it stores outside its own locals, and what it calls.
-		struct Writes {
-			bool stores = false;
-			std::vector<const Declaration*> calls;
+		// A pointer a body was given, by the parameter's place, and a path in place from what it points to (ParamWrite).
+		struct Rooted {
+			size_t parameter = 0;
+			std::string path;
 		};
+
+		// A call to a function with a checked body, and for each of its parameters, what's given when it's Rooted.
+		struct CallSite {
+			const Declaration* called = nullptr;
+			std::vector<std::optional<Rooted>> given;
+		};
+
+		// What a body may write, as check_pending_bounds needs it: what it stores outside its own locals, and what it calls.
+		struct Writes {
+			// Calls in chains, done with their arguments there, which aren't the call's own children
+			std::unordered_set<const ast::Node*> chained;
+			CallWrites direct;
+			std::vector<CallSite> calls;
+			// Calls through a function value, by the function's type
+			std::vector<std::string> through_values;
+			/*
+			 * The locals that are a pointer it was given, by the parameter's place: each pointer parameter that's never
+			 * assigned nor has its address taken, and each local like it defined as one, through casts or a function that
+			 * gives back what it's given (passes), as runtime's resizable(array) does
+			 */
+			std::unordered_map<const void*, size_t> pointers;
+		};
+
+		// The local a name is, as the checker has it, or null.
+		const void* local_at(const CheckedBody& checked, const ast::Node* node) {
+			if (auto head = checked.heads.find(node); head != checked.heads.end()) {
+				return head->second.local;
+			}
+			auto found = checked.nodes.find(node);
+			return found != checked.nodes.end() ? found->second.local : nullptr;
+		}
+
+		// What a cast converts, through casts that change nothing but the type.
+		const ast::Node* through_casts(const ast::Node* node) {
+			while (node != nullptr && ast::NodeType::CAST == node->node_type) {
+				const bool automatic = TokenType::KEYWORD_AUTO_CAST == node->value.type || TokenType::SYM_LPAREN == node->value.type;
+				if (automatic && node->children.size() == 1) {
+					node = node->children[0];
+				}
+				else if (!automatic && node->children.size() == 2) {
+					node = node->children[1];
+				}
+				else {
+					return node;
+				}
+			}
+			return node;
+		}
+
+		// The locals a body assigns as a whole or takes the address of, which then may not be what they were given.
+		void find_rebound(const CheckedBody& checked, const ast::Node* node, std::unordered_set<const void*>& rebound) {
+			if (ast::NodeType::FUNCTION == node->node_type) {
+				return;
+			}
+			if (is_assignment(node) && !node->children.empty()) {
+				const ast::Node* left = node->children[0];
+				std::vector<const ast::Node*> targets;
+				if (ast::NodeType::LIST == left->node_type) {
+					targets.assign(left->children.begin(), left->children.end());
+				}
+				else {
+					targets.push_back(left);
+				}
+				for (const ast::Node* target : targets) {
+					if (target->children.empty()) {
+						rebound.insert(local_at(checked, target));
+					}
+				}
+			}
+			if (ast::NodeType::UNARY_OPERATOR == node->node_type && TokenType::SYM_AMPERSAND == node->value.type
+				&& node->children.size() == 1 && node->children[0]->children.empty()) {
+				rebound.insert(local_at(checked, node->children[0]));
+			}
+			for (const ast::Node* child : node->children) {
+				find_rebound(checked, child, rebound);
+			}
+		}
+
+		/*
+		 * A store target's or an argument's place, when it's in place from what a pointer the body was given points to
+		 * (Writes::pointers): the parameter, the path, as Chain paths spell it after the pointer's ^, and the count or
+		 * integer field it changes, when it's one (ParamWrite::term). None through another pointer, an element, or a call.
+		 */
+		struct RootedPlace {
+			Rooted rooted;
+			std::optional<std::string> term;
+		};
+
+		std::optional<RootedPlace> rooted_place(const CheckedBody& checked, const Writes& writes, const ast::Node* target) {
+			auto head = checked.heads.find(target);
+			if (head == checked.heads.end() || target->children.empty() || ast::NodeType::IDENTIFIER != target->node_type) {
+				return std::nullopt;
+			}
+			auto pointer = writes.pointers.find(head->second.local);
+			if (pointer == writes.pointers.end() || !is_variant(head->second.type, TypeInfoVariant::POINTER)) {
+				return std::nullopt;
+			}
+			RootedPlace place;
+			place.rooted.parameter = pointer->second;
+			TypeInfo const* container = head->second.type;
+			// Before the last step, and what it was taken from and its member's name, for the term
+			std::string before;
+			TypeInfo const* holder = nullptr;
+			std::string member;
+			bool first = true;
+			for (size_t i = head->second.next; i < target->children.size(); ++i) {
+				const ast::Node* child = target->children[i];
+				std::vector<const ast::Node*> arguments;
+				while (i + 1 < target->children.size() && !is_postfix_marker(target->children[i + 1])) {
+					arguments.push_back(target->children[++i]);
+				}
+				const bool through = is_variant(container, TypeInfoVariant::POINTER);
+				// Only the first step goes through the pointer given; every other is in place
+				if (through != first) {
+					return std::nullopt;
+				}
+				TypeInfo const* inside = through ? static_cast<TypeInfoPointer const*>(base(container))->base_type : container;
+				if (inside == nullptr) {
+					return std::nullopt;
+				}
+				before = place.rooted.path;
+				if (ast::NodeType::DOT_ACCESS == child->node_type && !arguments.empty()) {
+					auto step = checked.nodes.find(arguments[0]);
+					if (step == checked.nodes.end() || step->second.type == nullptr) {
+						return std::nullopt;
+					}
+					member = text_of(arguments[0]->value.value);
+					place.rooted.path += "." + member + member_bytes(container, arguments[0]->value.value);
+					holder = inside;
+					container = step->second.type;
+				}
+				else if (ast::NodeType::UNARY_OPERATOR == child->node_type && through) {
+					member.clear();
+					holder = nullptr;
+					container = inside;
+				}
+				else {
+					return std::nullopt;
+				}
+				first = false;
+			}
+			if (first) {
+				return std::nullopt;
+			}
+			// A header's count is its array's; an integer is a field of its own; a header written whole changes its count
+			if (holder != nullptr && is_header(holder)) {
+				if (member == "count") {
+					place.term = before;
+				}
+			}
+			else if (is_variant(container, TypeInfoVariant::INTEGER)) {
+				place.term = place.rooted.path + "#";
+			}
+			else if (is_header(container)) {
+				place.term = place.rooted.path;
+			}
+			return place;
+		}
+
+		// What's given for a pointer parameter, when it's Rooted: a pointer the body was given, or &x for x in place from one.
+		std::optional<Rooted> rooted_argument(const CheckedBody& checked, const Writes& writes, ast::Node* argument) {
+			argument = given_value(argument);
+			if (ast::NodeType::IDENTIFIER == argument->node_type && argument->children.empty()) {
+				auto pointer = writes.pointers.find(local_at(checked, argument));
+				if (pointer != writes.pointers.end()) {
+					return Rooted{ pointer->second, "" };
+				}
+				return std::nullopt;
+			}
+			if (ast::NodeType::UNARY_OPERATOR == argument->node_type && TokenType::SYM_AMPERSAND == argument->value.type
+				&& argument->children.size() == 1) {
+				if (std::optional<RootedPlace> place = rooted_place(checked, writes, argument->children[0])) {
+					return place->rooted;
+				}
+			}
+			return std::nullopt;
+		}
+
+		/*
+		 * The pointers a body was given (Writes::pointers): its pointer parameters, and locals defined as one of them,
+		 * through casts or a call to a function that gives back a parameter (passes), in the order they're defined.
+		 */
+		void find_pointers(const CheckedBody& checked, const ast::Node* node, const std::unordered_set<const void*>& rebound,
+			const std::unordered_map<const Declaration*, size_t>& passes, Writes& writes) {
+
+			if (ast::NodeType::FUNCTION == node->node_type) {
+				return;
+			}
+			if (ast::NodeType::DEFINITION == node->node_type && !node->children.empty()
+				&& ast::NodeType::LIST != node->children[0]->node_type && !is_wildcard(node->children[0])) {
+				const ast::Node* name = node->children[0];
+				const void* local = local_at(checked, name);
+				auto found = checked.nodes.find(name);
+				const ast::Node* value = through_casts(definition_value(const_cast<ast::Node*>(node)));
+				if (local != nullptr && !rebound.contains(local) && found != checked.nodes.end()
+					&& is_variant(found->second.type, TypeInfoVariant::POINTER) && value != nullptr
+					&& ast::NodeType::IDENTIFIER == value->node_type) {
+					std::optional<size_t> parameter;
+					if (value->children.empty()) {
+						if (auto pointer = writes.pointers.find(local_at(checked, value)); pointer != writes.pointers.end()) {
+							parameter = pointer->second;
+						}
+					}
+					// f(p), the only step, for f that gives back what it's given for one parameter
+					else if (auto head = checked.heads.find(value); head != checked.heads.end() && head->second.next < value->children.size()) {
+						const ast::Node* paren = value->children[head->second.next];
+						std::vector<ast::Node*> arguments(value->children.begin() + static_cast<std::ptrdiff_t>(head->second.next) + 1,
+							value->children.end());
+						bool single = ast::NodeType::PAREN_GROUP == paren->node_type;
+						for (const ast::Node* argument : arguments) {
+							single = single && !is_postfix_marker(argument);
+						}
+						auto call = checked.nodes.find(paren);
+						if (single && call != checked.nodes.end() && call->second.called_declaration != nullptr) {
+							auto passed = passes.find(call->second.called_declaration);
+							const std::optional<size_t> given = passed != passes.end()
+								? given_in(checked, paren, arguments, passed->second) : std::nullopt;
+							if (given.has_value()) {
+								const std::optional<Rooted> rooted = rooted_argument(checked, writes, arguments[*given]);
+								if (rooted.has_value() && rooted->path.empty()) {
+									parameter = rooted->parameter;
+								}
+							}
+						}
+					}
+					if (parameter.has_value()) {
+						writes.pointers[local] = *parameter;
+					}
+				}
+			}
+			for (const ast::Node* child : node->children) {
+				find_pointers(checked, child, rebound, passes, writes);
+			}
+		}
+
+		/*
+		 * Which parameter a function gives back, when its body is only return of one, through casts, as runtime's
+		 * resizable(array) is: a local defined as a call to it is that pointer (find_pointers).
+		 */
+		std::optional<size_t> passed_through(const StackCheck& function) {
+			if (function.body == nullptr || function.checked == nullptr || function.body->children.size() != 1) {
+				return std::nullopt;
+			}
+			const ast::Node* statement = function.body->children[0];
+			if (ast::NodeType::RETURN != statement->node_type || statement->children.size() != 1) {
+				return std::nullopt;
+			}
+			const ast::Node* value = through_casts(statement->children[0]);
+			if (value == nullptr || ast::NodeType::IDENTIFIER != value->node_type || !value->children.empty()) {
+				return std::nullopt;
+			}
+			const void* local = local_at(*function.checked, value);
+			const std::vector<const void*>& parameters = function.checked->parameters;
+			for (size_t k = 0; k < parameters.size(); ++k) {
+				if (parameters[k] == local && local != nullptr) {
+					return k;
+				}
+			}
+			return std::nullopt;
+		}
 
 		/*
 		 * Whether an assignment's target is in the function's own locals: a local, or a field or a fixed array's element of
@@ -3227,9 +5339,29 @@ namespace hemera {
 			return true;
 		}
 
+		void scan_call(const CheckedBody& checked, ast::Node* node, const std::vector<ast::Node*>& arguments, Writes& writes);
+
 		void scan_writes(const CheckedBody& checked, ast::Node* node, Writes& writes) {
 			if (ast::NodeType::FUNCTION == node->node_type) {
 				// A function declared inside is one of its own
+				return;
+			}
+			if (ast::NodeType::STRUCT_LITERAL == node->node_type) {
+				/*
+				 * A field given by name, T.{field = value}, is written as an assignment but stores nothing: the value
+				 * goes into the literal. Only the values, and the type before the list, can write.
+				 */
+				for (ast::Node* child : node->children) {
+					if (ast::NodeType::LIST != child->node_type) {
+						scan_writes(checked, child, writes);
+						continue;
+					}
+					for (ast::Node* element : child->children) {
+						const bool named = ast::NodeType::BINARY_OPERATOR == element->node_type && is_assign(element)
+							&& element->children.size() == 2;
+						scan_writes(checked, named ? element->children[1] : element, writes);
+					}
+				}
 				return;
 			}
 			if (is_assignment(node) && !node->children.empty()) {
@@ -3242,73 +5374,420 @@ namespace hemera {
 					targets.push_back(left);
 				}
 				for (ast::Node* target : targets) {
-					if (!is_wildcard(target) && !stores_locally(checked, target)) {
-						writes.stores = true;
+					if (is_wildcard(target) || stores_locally(checked, target)) {
+						continue;
+					}
+					// Through a pointer it was given, in place, which a caller keeps apart from the rest (CallWrites)
+					if (std::optional<RootedPlace> place = rooted_place(checked, writes, target)) {
+						writes.direct.add_through(place->rooted.parameter, place->rooted.path, place->term, store_effects(checked, target));
+					}
+					else {
+						writes.direct.add_other(store_effects(checked, target));
 					}
 				}
 			}
-			if (ast::NodeType::PAREN_GROUP == node->node_type) {
-				auto iter = checked.nodes.find(node);
-				const CheckedNode* found = iter == checked.nodes.end() ? nullptr : &iter->second;
-				// A call: of a declared function, or through a value, which may be anything
-				if (found != nullptr && found->called != nullptr && !is_runtime_assert(found)) {
-					if (found->called_declaration != nullptr) {
-						writes.calls.push_back(found->called_declaration);
+			// A chain's calls, each given what follows its ( up to the next step
+			if ((ast::NodeType::IDENTIFIER == node->node_type || ast::NodeType::CAST == node->node_type) && !node->children.empty()) {
+				for (size_t i = 0; i < node->children.size(); ++i) {
+					ast::Node* child = node->children[i];
+					if (ast::NodeType::PAREN_GROUP != child->node_type || !is_postfix_marker(child)) {
+						continue;
 					}
-					else {
-						writes.stores = true;
+					std::vector<ast::Node*> arguments;
+					while (i + 1 < node->children.size() && !is_postfix_marker(node->children[i + 1])) {
+						arguments.push_back(node->children[++i]);
 					}
+					scan_call(checked, child, arguments, writes);
+					writes.chained.insert(child);
 				}
+			}
+			if (ast::NodeType::PAREN_GROUP == node->node_type && !writes.chained.contains(node)) {
+				const std::vector<ast::Node*> arguments(node->children.begin(), node->children.end());
+				scan_call(checked, node, arguments, writes);
 			}
 			for (ast::Node* child : node->children) {
 				scan_writes(checked, child, writes);
 			}
 		}
 
+		// A call's writes, given what it's called with.
+		void scan_call(const CheckedBody& checked, ast::Node* node, const std::vector<ast::Node*>& arguments, Writes& writes) {
+			{
+				auto iter = checked.nodes.find(node);
+				const CheckedNode* found = iter == checked.nodes.end() ? nullptr : &iter->second;
+				/*
+				 * A call: of a function with a body, whose writes are worked out with this one's; or of an intrinsic, a
+				 * foreign function (call_effects); or through a value, by its type (FunctionValues)
+				 */
+				// A #foreign function trusted to write nothing the program holds values in, which writes nothing here
+				const bool trusted = found != nullptr && found->called_declaration != nullptr && found->called_declaration->writes_nothing;
+				if (found != nullptr && found->called != nullptr && !trusted) {
+					const Declaration* called = found->called_declaration;
+					if (called != nullptr && !is_intrinsic(called) && !is_runtime_assert(found) && !found->called->never_returns) {
+						// With what's given for each parameter, for what it writes through that
+						CallSite site{ called, {} };
+						for (size_t k = 0; k < found->called->input.size(); ++k) {
+							const std::optional<size_t> given = given_in(checked, node, arguments, k);
+							site.given.push_back(given.has_value() ? rooted_argument(checked, writes, arguments[*given]) : std::nullopt);
+						}
+						writes.calls.push_back(std::move(site));
+					}
+					else if (called == nullptr && !found->called->never_returns) {
+						writes.through_values.push_back(function_identity(found->called));
+					}
+					else {
+						writes.direct.add_other(call_effects(checked, found, arguments, nullptr));
+					}
+				}
+			}
+		}
+
+
+		/*
+		 * Where a call through a function value may go (docs/types.md, What a Call Keeps): by function type, each function
+		 * named as a value of it anywhere, rather than called where it's named; and the types whose values may come from
+		 * outside what's checked, so may be anything: one a cast makes, or one reached by what a function without a checked
+		 * body gives, or is given, like a foreign function's callback or a struct of them it fills in.
+		 */
+		struct FunctionValues {
+			std::unordered_map<std::string, std::unordered_set<const Declaration*>> named;
+			std::unordered_set<std::string> open;
+			// What's been looked through: constants' and defaults' checked values, and types for their fields' defaults
+			std::unordered_set<const void*> seen;
+			std::unordered_set<TypeInfo const*> types_seen;
+			std::unordered_set<TypeInfo const*> reached;
+		};
+
+		// Whether a checked node is a function named as a value, like heap_function in Allocator.{heap_function, null}.
+		bool names_function(const CheckedNode* node) {
+			return node != nullptr && ValueKind::VALUE == node->kind && node->declaration != nullptr
+				&& DeclarationKind::FUNCTION == node->declaration->kind && is_variant(node->type, TypeInfoVariant::FUNCTION);
+		}
+
+		/*
+		 * Every function type a type reaches, through arrays, structs and unions, and its own parameters' and results'; and
+		 * with through_pointers, through pointers too, as memory something outside fills in.
+		 */
+		void open_reached(FunctionValues& values, TypeInfo const* type, bool through_pointers = true) {
+			type = base(type);
+			if (type == nullptr || (through_pointers && !values.reached.insert(type).second)) {
+				return;
+			}
+			const TypeInfoVariant variant = type->variant;
+			if (TypeInfoVariant::FUNCTION == variant) {
+				values.open.insert(identity_of(type));
+				auto function = static_cast<TypeInfoFunction const*>(type);
+				for (const FunctionInput& input : function->input) {
+					open_reached(values, input.type);
+				}
+				for (const FunctionOutput& output : function->output) {
+					open_reached(values, output.type);
+				}
+			}
+			else if (TypeInfoVariant::POINTER == variant) {
+				if (through_pointers) {
+					open_reached(values, static_cast<TypeInfoPointer const*>(type)->base_type);
+				}
+			}
+			else if (TypeInfoVariant::ARRAY == variant) {
+				// A view's or a dynamic array's elements are elsewhere, as a pointer's are
+				auto array = static_cast<TypeInfoArray const*>(type);
+				if (through_pointers || ArrayType::STATIC == array->array_type) {
+					open_reached(values, array->element_type, through_pointers);
+				}
+			}
+			else if (TypeInfoVariant::STRUCT == variant) {
+				for (const StructMember& member : static_cast<TypeInfoStruct const*>(type)->members) {
+					open_reached(values, member.member_type, through_pointers);
+				}
+			}
+			else if (TypeInfoVariant::UNION == variant) {
+				for (const UnionVariant& each : static_cast<TypeInfoUnion const*>(type)->variants) {
+					for (TypeInfo* held : each.types) {
+						open_reached(values, held, through_pointers);
+					}
+				}
+			}
+		}
+
+		void collect_values(FunctionValues& values, const CheckedBody& checked, ast::Node* node,
+			const std::unordered_map<const Declaration*, const StackCheck*>& bodies);
+
+		/*
+		 * A call of a function without a checked body: the function types what it gives reaches, and for one that isn't an
+		 * intrinsic, what it's given, which it may fill in, may be anything. An intrinsic makes only what it gives in place,
+		 * like a bit_cast's value: what a pointer it gives points to, like carrier's block, was stored as its type says.
+		 */
+		void collect_values_call(FunctionValues& values, const CheckedBody& checked, const ast::Node* node,
+			const std::unordered_map<const Declaration*, const StackCheck*>& bodies) {
+
+			if (ast::NodeType::PAREN_GROUP != node->node_type) {
+				return;
+			}
+			auto iter = checked.nodes.find(node);
+			const CheckedNode* call = iter == checked.nodes.end() ? nullptr : &iter->second;
+			const Declaration* called = call != nullptr ? call->called_declaration : nullptr;
+			if (called == nullptr || call->called == nullptr || bodies.contains(called)) {
+				return;
+			}
+			// One that writes nothing stores no function through what it's given; what it gives is still from outside
+			const bool given_too = !called->writes_nothing;
+			const bool intrinsic = is_intrinsic(called);
+			for (const FunctionOutput& output : call->called->output) {
+				open_reached(values, output.type, !intrinsic);
+			}
+			if (!intrinsic && given_too) {
+				for (const FunctionInput& input : call->called->input) {
+					open_reached(values, input.type);
+				}
+			}
+		}
+
+		// A package's constant or variable, by its checked value: what that names.
+		void collect_declaration(FunctionValues& values, const Declaration* declaration,
+			const std::unordered_map<const Declaration*, const StackCheck*>& bodies) {
+
+			if (declaration == nullptr || DeclarationKind::VALUE != declaration->kind || declaration->checked == nullptr
+				|| declaration->node == nullptr || !values.seen.insert(declaration).second) {
+				return;
+			}
+			if (ast::Node* value = definition_value(declaration->node)) {
+				collect_values(values, *declaration->checked, value, bodies);
+			}
+		}
+
+		// A struct's fields' defaults, which a literal or a variable that doesn't give them has: what they name.
+		void collect_defaults(FunctionValues& values, TypeInfo const* type,
+			const std::unordered_map<const Declaration*, const StackCheck*>& bodies) {
+
+			type = base(type);
+			if (type == nullptr || !values.types_seen.insert(type).second) {
+				return;
+			}
+			const TypeInfoVariant variant = type->variant;
+			if (TypeInfoVariant::POINTER == variant) {
+				collect_defaults(values, static_cast<TypeInfoPointer const*>(type)->base_type, bodies);
+			}
+			else if (TypeInfoVariant::ARRAY == variant) {
+				collect_defaults(values, static_cast<TypeInfoArray const*>(type)->element_type, bodies);
+			}
+			else if (TypeInfoVariant::UNION == variant) {
+				for (const UnionVariant& each : static_cast<TypeInfoUnion const*>(type)->variants) {
+					for (TypeInfo* held : each.types) {
+						collect_defaults(values, held, bodies);
+					}
+				}
+			}
+			else if (TypeInfoVariant::STRUCT == variant) {
+				for (const StructMember& member : static_cast<TypeInfoStruct const*>(type)->members) {
+					collect_defaults(values, member.member_type, bodies);
+					if (!member.has_value) {
+						continue;
+					}
+					const Declaration* named = member.default_declaration;
+					if (StructMember::Default::DECLARATION == member.default_kind && named != nullptr) {
+						if (DeclarationKind::FUNCTION == named->kind && is_variant(named->value_type, TypeInfoVariant::FUNCTION)) {
+							values.named[identity_of(named->value_type)].insert(named);
+						}
+						collect_declaration(values, named, bodies);
+					}
+					if (StructMember::Default::EXPRESSION == member.default_kind && member.default_checked != nullptr
+						&& member.default_expression != nullptr && values.seen.insert(member.default_checked.get()).second) {
+						collect_values(values, *member.default_checked, member.default_expression, bodies);
+					}
+				}
+			}
+		}
+
+		void collect_values(FunctionValues& values, const CheckedBody& checked, ast::Node* node,
+			const std::unordered_map<const Declaration*, const StackCheck*>& bodies) {
+
+			if (ast::NodeType::FUNCTION == node->node_type) {
+				// A function declared inside, collected from its own checked body
+				return;
+			}
+			auto found_of = [&](const auto& map, const ast::Node* key) -> const CheckedNode* {
+				auto iter = map.find(key);
+				return iter == map.end() ? nullptr : &iter->second;
+			};
+			// A function named, a constant it may name, and the type, whose fields' defaults it may have
+			auto note = [&](const CheckedNode* found, bool called) {
+				if (found == nullptr) {
+					return;
+				}
+				if (!called && names_function(found)) {
+					values.named[identity_of(found->type)].insert(found->declaration);
+				}
+				collect_declaration(values, found->declaration, bodies);
+				collect_defaults(values, found->type, bodies);
+			};
+			const CheckedNode* head = found_of(checked.heads, node);
+			if (ast::NodeType::IDENTIFIER == node->node_type && head != nullptr && !node->children.empty()) {
+				// A chain: each value in it, a function among them unless the next step calls it
+				const CheckedNode* previous = head;
+				for (size_t i = head->next; i < node->children.size(); ++i) {
+					ast::Node* child = node->children[i];
+					std::vector<ast::Node*> arguments;
+					while (i + 1 < node->children.size() && !is_postfix_marker(node->children[i + 1])) {
+						arguments.push_back(node->children[++i]);
+					}
+					const CheckedNode* step = found_of(checked.nodes, child);
+					const bool calls_it = ast::NodeType::PAREN_GROUP == child->node_type && step != nullptr && previous != nullptr
+						&& step->called_declaration != nullptr && step->called_declaration == previous->declaration;
+					note(previous, calls_it);
+					ast::Node* where = ast::NodeType::DOT_ACCESS == child->node_type && !arguments.empty() ? arguments[0] : child;
+					previous = found_of(checked.nodes, where);
+					// What a call or an index is given, expressions of their own; a member's name isn't one
+					if (ast::NodeType::DOT_ACCESS != child->node_type) {
+						for (ast::Node* argument : arguments) {
+							collect_values(values, checked, argument, bodies);
+						}
+						for (ast::Node* argument : child->children) {
+							collect_values(values, checked, argument, bodies);
+						}
+					}
+					collect_values_call(values, checked, child, bodies);
+				}
+				note(previous, false);
+				return;
+			}
+			else if (ast::NodeType::CAST == node->node_type) {
+				// A cast to a function type, from anything but one of that type, makes a value of it from outside
+				const bool automatic = TokenType::KEYWORD_AUTO_CAST == node->value.type || TokenType::SYM_LPAREN == node->value.type;
+				const size_t value_index = automatic ? 0 : 1;
+				const CheckedNode* target = head != nullptr ? head : found_of(checked.nodes, node);
+				const CheckedNode* from = node->children.size() > value_index ? found_of(checked.nodes, node->children[value_index]) : nullptr;
+				const std::string made = target != nullptr ? function_identity(target->type) : std::string();
+				if (!made.empty() && (from == nullptr || function_identity(from->type) != made)) {
+					open_reached(values, target->type);
+				}
+				note(head, false);
+				note(found_of(checked.nodes, node), false);
+			}
+			else {
+				note(head, false);
+				note(found_of(checked.nodes, node), false);
+			}
+			collect_values_call(values, checked, node, bodies);
+			for (ast::Node* child : node->children) {
+				collect_values(values, checked, child, bodies);
+			}
+		}
 	}
 
 	bool check_pending_bounds(const std::vector<StackCheck>& functions) {
 		/*
-		 * Which functions write no memory but their own locals: each whose body stores nowhere else, and calls only
-		 * functions that don't either. All are taken to, then those that store or call what may are taken out until
-		 * nothing changes, so functions that call each other and store nowhere stay. One without a checked body, a
-		 * foreign function, an intrinsic or a call through a value, may write anything.
+		 * What each function may write (docs/types.md, What a Call Keeps): what its body stores outside its own locals,
+		 * and what each function it calls may write, worked out together until nothing more is added, so functions that
+		 * call each other share what they write. A call through a value calls each function that may be one of its type
+		 * (FunctionValues), or anything when one may come from outside; a call to one without a checked body, like a
+		 * foreign function, may write anything; an intrinsic what its signature lets it (call_effects).
 		 */
-		std::unordered_map<const Declaration*, Writes> scanned;
-		std::unordered_set<const Declaration*> writes_nothing;
-		for (const StackCheck& function : functions) {
-			if (function.failed || function.checked == nullptr || function.declaration == nullptr) {
-				continue;
-			}
-			Writes writes;
-			scan_writes(*function.checked, function.body, writes);
-			scanned[function.declaration] = std::move(writes);
-			writes_nothing.insert(function.declaration);
-		}
-		bool changed = true;
-		while (changed) {
-			changed = false;
-			for (const auto& [declaration, writes] : scanned) {
-				if (!writes_nothing.contains(declaration)) {
-					continue;
-				}
-				bool writes_somewhere = writes.stores;
-				for (const Declaration* called : writes.calls) {
-					writes_somewhere = writes_somewhere || !writes_nothing.contains(called);
-				}
-				if (writes_somewhere) {
-					writes_nothing.erase(declaration);
-					changed = true;
-				}
-			}
-		}
 		Summaries summaries;
-		summaries.writes_nothing = &writes_nothing;
 		for (const StackCheck& function : functions) {
 			if (!function.failed && function.checked != nullptr && function.declaration != nullptr) {
 				summaries.bodies[function.declaration] = &function;
 			}
 		}
+		// Which functions a call through a value of each type may go to (FunctionValues)
+		FunctionValues values;
+		for (const StackCheck& function : functions) {
+			if (!function.failed && function.checked != nullptr) {
+				collect_values(values, *function.checked, function.body, summaries.bodies);
+			}
+		}
+		// Functions that give back a pointer they're given, which a local defined as a call to one is (find_pointers)
+		std::unordered_map<const Declaration*, size_t> passes;
+		for (const auto& [declaration, function] : summaries.bodies) {
+			if (std::optional<size_t> parameter = passed_through(*function)) {
+				passes[declaration] = *parameter;
+			}
+		}
+		std::unordered_map<const Declaration*, Writes> scanned;
+		KnownEffects effects;
+		for (const StackCheck& function : functions) {
+			if (function.failed || function.checked == nullptr || function.declaration == nullptr) {
+				continue;
+			}
+			Writes writes;
+			// The pointers it was given, which what it writes through in place is kept apart for (CallWrites)
+			std::unordered_set<const void*> rebound;
+			find_rebound(*function.checked, function.body, rebound);
+			const std::vector<const void*>& parameters = function.checked->parameters;
+			for (size_t k = 0; k < parameters.size() && k < function.type->input.size(); ++k) {
+				if (parameters[k] != nullptr && !rebound.contains(parameters[k])
+					&& is_variant(function.type->input[k].type, TypeInfoVariant::POINTER)) {
+					writes.pointers[parameters[k]] = k;
+				}
+			}
+			find_pointers(*function.checked, function.body, rebound, passes, writes);
+			scan_writes(*function.checked, function.body, writes);
+			// A call through a value: a call to each function that may be one of its type, or anything when that's open
+			for (const std::string& type : writes.through_values) {
+				auto named = values.named.find(type);
+				if (values.open.contains(type) || named == values.named.end()) {
+					writes.direct.add_other(writes_everything());
+					continue;
+				}
+				for (const Declaration* each : named->second) {
+					writes.calls.push_back(CallSite{ each, {} });
+				}
+			}
+			effects.functions[function.declaration] = writes.direct;
+			scanned[function.declaration] = std::move(writes);
+		}
+		/*
+		 * What a call writes through a pointer parameter is the caller's through its own, when what it gives is one, in
+		 * place, with the paths joined; by type otherwise
+		 */
+		bool changed = true;
+		while (changed) {
+			changed = false;
+			for (const auto& [declaration, writes] : scanned) {
+				CallWrites& own = effects.functions.at(declaration);
+				for (const CallSite& site : writes.calls) {
+					if (own.writes_anything()) {
+						break;
+					}
+					auto known = effects.functions.find(site.called);
+					if (known == effects.functions.end()) {
+						changed = own.add_other(writes_everything()) || changed;
+						continue;
+					}
+					// A copy when it's this one, which adding to changes
+					const CallWrites copy = site.called == declaration ? known->second : CallWrites{};
+					const CallWrites& callee = site.called == declaration ? copy : known->second;
+					changed = own.add_other(callee.other) || changed;
+					for (const ParamWrite& write : callee.through) {
+						const std::optional<Rooted>& given = write.parameter < site.given.size() ? site.given[write.parameter] : std::nullopt;
+						if (given.has_value()) {
+							const std::optional<std::string> term = write.term.has_value()
+								? std::optional<std::string>(given->path + *write.term) : std::nullopt;
+							changed = own.add_through(given->parameter, given->path + write.path, term, write.effects) || changed;
+						}
+						else {
+							changed = own.add_other(write.effects) || changed;
+						}
+					}
+				}
+			}
+		}
+		// And what a call through a value of each type may write, which a body's proof forgets at one
+		for (const auto& [type, named] : values.named) {
+			Effects& through = effects.values[type];
+			if (values.open.contains(type)) {
+				through = writes_everything();
+				continue;
+			}
+			for (const Declaration* each : named) {
+				auto known = effects.functions.find(each);
+				through.merge(known != effects.functions.end() ? known->second.all : writes_everything());
+				if (through.everything) {
+					break;
+				}
+			}
+		}
+		summaries.effects = &effects;
 		bool clean = true;
 		for (const StackCheck& function : functions) {
 			if (function.bounds_pending && !function.failed && function.checked != nullptr) {

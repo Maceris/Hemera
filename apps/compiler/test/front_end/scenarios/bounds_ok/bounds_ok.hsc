@@ -5,6 +5,7 @@ package bounds_ok
  */
 
 import runtime from "base:runtime"
+import intrinsics from "base:intrinsics"
 import bounds_constants from "../bounds_constants"
 
 Event :: enum { Nmi, DoubleFault, MachineCheck }
@@ -321,6 +322,108 @@ kept_across_calls :: fn(counted: ptr[Counted], values: int[]) -> int {
     return counted.items[counted.count] + total
 }
 
+/*
+ * A struct literal's fields given by name are values, not stores, so functions that build one write nothing: calls to
+ * them, in a loop over a count read through a pointer, keep that count known
+ */
+Span :: struct {
+    low : int,
+    high : int,
+}
+
+span_of :: fn(low: int, high: int) -> Span {
+    return Span.{low = low, high = high}
+}
+
+wider :: fn(span: Span) -> int {
+    made :: Span.{high = span.high + 1, low = span.low}
+    return made.high - made.low
+}
+
+Spans :: struct {
+    items : Span[..],
+}
+
+kept_across_literals :: fn(spans: ptr[Spans]) -> int {
+    total := 0
+    for i in 0..<spans.items.count #reverse {
+        total += wider(span_of(spans.items[i].low, spans.items[i].high))
+    }
+    return total
+}
+
+/*
+ * What a call or a store keeps: only what it may write, by type, is forgotten (docs/types.md, What a Call Keeps).
+ * Storing a dynamic array's element keeps its count; calls that write only another struct's fields, or another array's
+ * count through runtime's ResizableArray, keep the rest.
+ */
+Pane :: struct {
+    width : int,
+    hidden : bool,
+}
+
+Desk :: struct {
+    panes : ptr[mut Pane][..],
+    frame : usize,
+    marks : u8[16],
+    mark_count : usize,
+}
+
+hide :: fn(pane: ptr[mut Pane]) {
+    pane.hidden = true
+}
+
+raise :: fn(desk: ptr[mut Desk], pane #escaping : ptr[mut Pane]) {
+    for i in 0..<desk.panes.count {
+        if desk.panes[i] == pane {
+            at := i
+            loop {
+                if at + 1 < desk.panes.count {
+                    desk.panes[at] = desk.panes[at + 1]
+                }
+                at += 1
+            }
+            while at + 1 < desk.panes.count
+            desk.panes[desk.panes.count - 1] = pane
+            return void
+        }
+    }
+}
+
+hide_all :: fn(desk: ptr[mut Desk]) {
+    for i in 0..<desk.panes.count {
+        hide(desk.panes[i])
+        desk.frame += 1
+    }
+}
+
+mark_after_reset :: fn(desk: ptr[mut Desk], list: ptr[mut int[..]]) -> u8 {
+    if desk.mark_count >= desk.marks.count {
+        return 0
+    }
+    array_reset(list)
+    return desk.marks[desk.mark_count]
+}
+
+Overlay :: struct {
+    header : u32,
+    body : u8[12],
+}
+
+// Through a generic call's result, as runtime.resizable's: what's stored is still known by its type
+cleared :: fn(list: ptr[mut int[..]]) {
+    runtime.resizable(list).count = 0
+}
+
+mark_after_cleared :: fn(desk: ptr[mut Desk], list: ptr[mut int[..]], overlay: ptr[mut Overlay]) -> u8 {
+    if desk.mark_count >= desk.marks.count {
+        return 0
+    }
+    cleared(list)
+    overlay.body[3] = 1
+    return desk.marks[desk.mark_count]
+}
+
 // A count kept beside its fixed array, declared at most its count: known wherever it's read
 Kept :: struct {
     name : u8[32],
@@ -480,4 +583,274 @@ REGISTERS :: bounds_constants.REGISTER_COUNT
 
 registers :: fn(saved : u64[17], more : u64[REGISTERS]) -> u64 {
     return saved[PC_REGISTER] + more[PC_REGISTER] + saved[bounds_constants.REGISTER_PC]
+}
+
+// An intrinsic writes only what its signature lets it: count_ones, given no pointer, nothing
+marks_after_ones :: fn(desk: ptr[mut Desk], bits: u64) -> u8 {
+    if desk.mark_count >= desk.marks.count {
+        return 0
+    }
+    ones :: intrinsics.count_ones(bits)
+    return desk.marks[desk.mark_count] + cast[u8](ones & 1)
+}
+
+/*
+ * A function's view, dynamic array or string result has the count every return gives it: an integer parameter's value
+ * or an array parameter's count, as given, or a constant
+ */
+first_of :: fn(items: int[], n: usize) -> int[] {
+    if n > items.count {
+        todo()
+    }
+    return items[0..<n]
+}
+
+quad_at :: fn(items: int[], at: usize) -> int[] {
+    if at > items.count || items.count - at < 4 {
+        todo()
+    }
+    return items[at..<at + 4]
+}
+
+same_view :: fn(items: int[]) -> int[] {
+    return items
+}
+
+counted_results :: fn(items: int[], i: usize) -> int {
+    if items.count < 8 || i >= items.count {
+        return 0
+    }
+    head := first_of(items, 3)
+    four := quad_at(items, 2)
+    return head[2] + four[3] + same_view(items)[i]
+}
+
+// Base's array functions change the count by what they're known to: one more, one less, none, or what's given
+Stack :: struct {
+    items : int[..],
+}
+
+pushed_at :: fn(stack: ptr[mut Stack], value: int) -> int {
+    at :: stack.items.count
+    array_add(&stack.items, value)
+    return stack.items[at]
+}
+
+pushed_through :: fn(items: ptr[mut int[..]], value: int) -> int {
+    at :: items.count
+    array_insert(items, 0, value)
+    return items[at]
+}
+
+removed_last :: fn(stack: ptr[mut Stack]) -> int {
+    if stack.items.count < 2 {
+        return 0
+    }
+    array_remove(&stack.items, 0)
+    return stack.items[stack.items.count - 1]
+}
+
+resized_to :: fn(stack: ptr[mut Stack], i: usize) -> int {
+    if i >= stack.items.count {
+        return 0
+    }
+    array_reserve(&stack.items, 64)
+    first := stack.items[i]
+    array_resize(&stack.items, 4)
+    return first + stack.items[3]
+}
+
+/*
+ * A bool, optional or result that succeeds only when a bool parameter was true: what's given for it holds once the call
+ * has, like expect(t, i < n, "") and require(t, i < n, "")?
+ */
+holds :: fn(ok: bool) -> bool {
+    if !ok {
+        return false
+    }
+    return ok
+}
+
+outcome_of_held :: fn(held: bool) -> Result[void, int] {
+    if held {
+        return .Ok
+    }
+    return .Error(1)
+}
+
+required :: fn(held: bool) -> Result[void, int] {
+    return outcome_of_held(holds(held))
+}
+
+read_if_held :: fn(items: int[], i: usize) -> int {
+    if holds(i < items.count) {
+        return items[i]
+    }
+    return 0
+}
+
+read_required :: fn(items: int[], i: usize) -> Result[int, int] {
+    required(i < items.count)?
+    return .Ok(items[i])
+}
+
+// Bitwise, of bounded values: & at most the smaller, | and ~ every bit up to the larger's highest
+Tables :: struct {
+    table : u8[256],
+    small : u8[16],
+}
+
+mixed_bits :: fn(t: ptr[Tables], h: u8, k: usize) -> u8 {
+    a :: cast[usize](h)
+    return t.table[a ~ (a >> 4)] + t.table[a | (k & 0xF)] + t.small[(k & 7) | (k & 8)] + t.table[a & k]
+}
+
+// A float clamped, converted to an integer, which saturates and makes NaN 0
+level_of :: fn(t: ptr[Tables], x: f32) -> u8 {
+    return t.table[cast[usize](clamp(x, 0.0, 255.0))] + t.table[cast[u32](min(x, 255.9))]
+}
+
+// min is at most what it's given, even beside a value that isn't known
+within_min :: fn(items: int[], n: usize, m: usize) -> int[] {
+    return items[0..<min(n * m, items.count)]
+}
+
+/*
+ * A call through a function value writes what any function named as a value of its type writes: here only
+ * widen_pane, which writes a Pane's width, so what's known of a Desk's marks is kept
+ */
+PaneHandler :: fn(pane: ptr[mut Pane])
+
+widen_pane :: fn(pane: ptr[mut Pane]) {
+    pane.width += 1
+}
+
+mark_after_handler :: fn(desk: ptr[mut Desk], pane: ptr[mut Pane], handler: PaneHandler) -> u8 {
+    if desk.mark_count >= desk.marks.count {
+        return 0
+    }
+    handler(pane)
+    return desk.marks[desk.mark_count]
+}
+
+handled_desk :: fn(desk: ptr[mut Desk], pane: ptr[mut Pane]) -> u8 {
+    return mark_after_handler(desk, pane, widen_pane)
+}
+
+KERNEL32 :: #library("kernel32")
+
+// Trusted to write no memory the program holds values in, so a call to it keeps what's known
+GetTickCount #foreign(KERNEL32) #writes_nothing : fn() -> u32 : ---
+
+mark_after_tick :: fn(desk : ptr[mut Desk]) -> u8 {
+    if desk.mark_count >= desk.marks.count {
+        return 0
+    }
+    _ = GetTickCount()
+    return desk.marks[desk.mark_count]
+}
+
+/*
+ * Growing a dynamic array of structs calls the allocator through its function, whose candidates write their own blocks'
+ * bytes and headers, and a Pane: what's known of a Desk's marks is kept
+ */
+Shelf :: struct {
+    panes : Pane[..],
+    marks : u8[16],
+    mark_count : usize,
+}
+
+mark_after_shelved :: fn(shelf : ptr[mut Shelf], pane : Pane) -> u8 {
+    if shelf.mark_count >= shelf.marks.count {
+        return 0
+    }
+    array_add(&shelf.panes, pane)
+    return shelf.marks[shelf.mark_count]
+}
+
+/*
+ * What a call leaves in memory it's given: what its returns prove of counts and fields through its pointer
+ * parameters, and that what it writes through one leaves the rest of what the caller's local reaches.
+ */
+Buffers :: struct {
+    normals : f32[..],
+    lengths : f32[..],
+}
+
+grow_to :: fn[T](array : ptr[mut T[..]], count : usize) {
+    if count > array.capacity {
+        array_reserve(array, max(count, array.capacity * 2))
+    }
+    array_resize(array, count)
+}
+
+// Resizing one array keeps what's known of the other's count
+resized_beside :: fn(buffers : ptr[mut Buffers], n : usize) -> f32 {
+    if n == 0 || buffers.normals.count < n {
+        return 0
+    }
+    grow_to(&buffers.lengths, 5)
+    return buffers.normals[n - 1]
+}
+
+// grow_to leaves the count it's given
+grown :: fn(buffers : ptr[mut Buffers], n : usize) -> f32 {
+    if n == 0 {
+        return 0
+    }
+    grow_to(&buffers.normals, n)
+    return buffers.normals[n - 1]
+}
+
+size_both :: fn(buffers : ptr[mut Buffers], n : usize) {
+    grow_to(&buffers.normals, n)
+    grow_to(&buffers.lengths, n)
+}
+
+// Through a function that sizes both, given the struct's pointer
+both_sized :: fn(buffers : ptr[mut Buffers], n : usize) -> f32 {
+    if n == 0 {
+        return 0
+    }
+    size_both(buffers, n)
+    return buffers.normals[n - 1] + buffers.lengths[n - 1]
+}
+
+// A local array, given by its address
+grown_local :: fn(n : usize) -> f32 {
+    items : f32[..]
+    if n == 0 {
+        return 0
+    }
+    grow_to(&items, n)
+    return items[n - 1]
+}
+
+push_one :: fn(list : ptr[mut int[..]], value : int) {
+    array_add(list, value)
+}
+
+// One more than it was, through a function that adds
+pushed_wrapped :: fn(list : ptr[mut int[..]]) -> int {
+    at :: list.count
+    push_one(list, 3)
+    return list[at]
+}
+
+Tally :: struct {
+    used : usize,
+    marks : u8[4],
+}
+
+set_used :: fn(tally : ptr[mut Tally], n : usize) {
+    tally.used = n
+}
+
+// An integer field it's left
+field_set :: fn(tally : ptr[mut Tally], n : usize) -> u8 {
+    if n >= tally.marks.count {
+        return 0
+    }
+    set_used(tally, n)
+    return tally.marks[tally.used]
 }
