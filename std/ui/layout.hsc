@@ -15,7 +15,7 @@ import fonts from "std:fonts"
 /** The most lines one text has; past them, the rest isn't laid out. */
 MAX_LINES :: 4096
 
-/** The faces a frame's text is in, opened once for its layout and drawing. */
+/** The faces a frame's text is in, for its layout and drawing. */
 Faces :: struct #scoped {
     /** The proportional face. */
     sans : fonts.Font,
@@ -23,9 +23,9 @@ Faces :: struct #scoped {
     mono : fonts.Font,
 }
 
-/** Open a UI's faces; a face that doesn't open is empty, its text measured as nothing. */
+/** A UI's faces, as make read them; a face whose bytes weren't a font is empty, its text measured as nothing. */
 faces_of :: fn(ui : ptr[Ui]) -> Faces {
-    return Faces.{sans = fonts.open(ui.sans) or_else fonts.Font.{}, mono = fonts.open(ui.mono) or_else fonts.Font.{}}
+    return Faces.{sans = fonts.font_of(&ui.sans), mono = fonts.font_of(&ui.mono)}
 }
 
 /** The face a style's in. */

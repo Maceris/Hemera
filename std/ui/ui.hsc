@@ -476,13 +476,13 @@ Frame :: struct {
 /**
  * A UI: its frame's tree, what's kept between frames, and the input being read.
  *
- * Its typefaces are bytes it's given, which have to outlive it.
+ * Its typefaces are bytes it's given, which have to outlive it, read once when it's made.
  */
 Ui :: struct {
-    /** The proportional typeface's TrueType bytes. */
-    sans : u8[],
-    /** The monospaced typeface's TrueType bytes. */
-    mono : u8[],
+    /** The proportional typeface, read from its bytes; empty (units_per_em 0) if they aren't a font. */
+    sans : fonts.KeptFont,
+    /** The monospaced typeface, as sans. */
+    mono : fonts.KeptFont,
     /** The theme. */
     theme : Theme,
     /** The frame's nodes, the root first. */
@@ -542,12 +542,19 @@ Ui :: struct {
 /**
  * Make a UI.
  *
- * @param sans The proportional typeface's TrueType bytes, kept, not copied: they have to outlive the UI.
+ * @param sans The proportional typeface's TrueType bytes, kept, not copied: they have to outlive the UI, so they can't
+ * be on the stack. Bytes that aren't a font give an empty face: its text is measured as nothing, its lines 1.4 times
+ * the size.
  * @param mono The monospaced typeface's, as sans; the same bytes are fine.
  * @return The UI, before its first frame; give it back with free_ui.
  */
-make :: fn(sans : u8[], mono : u8[]) -> Ui {
-    return Ui.{sans = sans, mono = mono, open = NO_NODE, theme = default_theme()}
+make :: fn(sans #escaping : u8[], mono #escaping : u8[]) -> Ui {
+    return Ui.{
+        sans = fonts.open_kept(sans) or_else fonts.KeptFont.{},
+        mono = fonts.open_kept(mono) or_else fonts.KeptFont.{},
+        open = NO_NODE,
+        theme = default_theme(),
+    }
 }
 
 /** Give back a UI's arrays. */
@@ -1066,6 +1073,6 @@ swap_lists :: fn(ui : ptr[mut Ui]) {
 
 /** The line height of a size of the proportional face. */
 line_height :: fn(ui : ptr[Ui], size : f32) -> f32 {
-    font :: fonts.open(ui.sans) or_else fonts.Font.{}
+    font :: fonts.font_of(&ui.sans)
     return if font.units_per_em == 0 { size * 1.4 } else { fonts.line_height(&font, size) }
 }

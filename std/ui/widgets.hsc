@@ -347,7 +347,7 @@ text_field :: fn(
 /** Where in text a point across a field falls, by the field's place last frame: the nearest gap between characters. */
 offset_at :: fn(ui : ptr[Ui], id : ID, text : u8[], x : f32) -> usize {
     place :: kept_of(ui, id)
-    font :: fonts.open(ui.sans) or_else fonts.Font.{}
+    font :: fonts.font_of(&ui.sans)
     across :: x - place.x - ui.theme.padding_x / 2
     best := cast[usize](0)
     best_distance := cast[f32](1.0e9)
