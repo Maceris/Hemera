@@ -2,59 +2,18 @@ package imgui
 
 import intrinsics from "base:intrinsics"
 import runtime from "base:runtime"
-import canvas from "std:canvas"
-import fonts from "std:fonts"
-import math from "std:math"
-import unicode from "std:unicode"
 
 /*
  * Ported from Dear ImGui's imgui_draw.cpp, Copyright (c) 2014-2026 Omar Cornut, under the MIT license in LICENSE.txt.
  *
- * imgui_draw.cpp, the parts a window, Text and Button draw with: ImDrawList's commands and clip rectangles, the
- * primitive writers, anti-aliased polylines and convex fills as upstream tessellates them, the fast arc table, and
- * rectangles; and ImFontAtlas and ImFont, cut down to one font at one size.
- *
- * Upstream writes through raw cursors (_VtxWritePtr, _IdxWritePtr) into memory PrimReserve made; here the cursors are
- * indexes, and each write is bounds checked (put_vtx, put_tri), since the compiler can't see that PrimReserve reserved
- * enough. The atlas holds the printable ASCII glyphs, baked once into an alpha8 texture with the white pixel and the
- * line texture _AddPolyline samples: upstream rasterizes with stb_truetype or FreeType and grows its atlas as glyphs
- * are asked for; here std/fonts reads the outlines and std/canvas rasterizes them, so far all up front. Growing as
- * upstream does will keep a std/fonts KeptFont in the atlas to bake from later.
+ * imgui_draw.cpp's section ImDrawList
+ * : its functions, stubs until they're ported.
  */
 
-// [SECTION] Style functions
-
-/** StyleColorsDark, for the colours the spike uses. */
-style_colors_dark :: fn(style : ptr[mut ImGuiStyle]) {
-    style.colors[cast[usize](ImGuiCol.Text)] = f32.[1.00, 1.00, 1.00, 1.00]
-    style.colors[cast[usize](ImGuiCol.WindowBg)] = f32.[0.15, 0.15, 0.15, 1.00]
-    style.colors[cast[usize](ImGuiCol.Border)] = f32.[0.43, 0.43, 0.50, 0.50]
-    style.colors[cast[usize](ImGuiCol.BorderShadow)] = f32.[0.00, 0.00, 0.00, 0.00]
-    style.colors[cast[usize](ImGuiCol.TitleBg)] = f32.[0.04, 0.04, 0.04, 1.00]
-    style.colors[cast[usize](ImGuiCol.TitleBgActive)] = f32.[0.16, 0.29, 0.48, 1.00]
-    style.colors[cast[usize](ImGuiCol.TitleBgCollapsed)] = f32.[0.00, 0.00, 0.00, 0.51]
-    style.colors[cast[usize](ImGuiCol.Button)] = f32.[0.26, 0.59, 0.98, 0.40]
-    style.colors[cast[usize](ImGuiCol.ButtonHovered)] = f32.[0.26, 0.59, 0.98, 1.00]
-    style.colors[cast[usize](ImGuiCol.ButtonActive)] = f32.[0.06, 0.53, 0.98, 1.00]
-}
+/** Whether all of this section is ported, so the suite's tests that need it run. */
+DRAW_DRAW_LIST_PORTED :: false
 
 // [SECTION] ImDrawList
-
-/** ImDrawListSharedData(): the arc table. */
-make_draw_list_shared_data :: fn() -> ImDrawListSharedData {
-    data := ImDrawListSharedData.{}
-    for i in 0..<IM_DRAWLIST_ARCFAST_TABLE_SIZE {
-        a :: (cast[f32](i) * 2 * IM_PI) / cast[f32](IM_DRAWLIST_ARCFAST_TABLE_SIZE)
-        data.arc_fast_vtx[i] = f32.[math.cos(a), math.sin(a)]
-    }
-    return data
-}
-
-/** Give back a shared data's scratch. */
-free_draw_list_shared_data :: fn(data : ptr[mut ImDrawListSharedData]) {
-    array_free(&data.temp_normals)
-    array_free(&data.temp_lengths)
-}
 
 /** ImDrawListSharedData::SetCircleTessellationMaxError. */
 draw_list_shared_data_set_circle_tessellation_max_error :: fn(data : ptr[mut ImDrawListSharedData], max_error : f32) {
@@ -77,6 +36,14 @@ draw_list_shared_data_set_circle_tessellation_max_error :: fn(data : ptr[mut ImD
     )
 }
 
+draw_list_set_draw_list_shared_data :: fn(draw_list : ptr[mut ImDrawList], data : ptr[mut ImDrawListSharedData]) {
+    not_ported("ImDrawList::_SetDrawListSharedData isn't ported")
+}
+
+/*
+ * Initialize before use in a new frame. We always have a command ready in the buffer.
+ * In the majority of cases, you would want to call PushClipRect() and PushTexture() after this.
+ */
 /** _ResetForNewFrame: empty, keeping memory, with one command ready. */
 draw_list_reset_for_new_frame :: fn(dl : ptr[mut ImDrawList]) {
     array_reset(&dl.cmd_buffer)
@@ -93,14 +60,18 @@ draw_list_reset_for_new_frame :: fn(dl : ptr[mut ImDrawList]) {
     array_add(&dl.cmd_buffer, ImDrawCmd.{})
 }
 
-/** Give back a draw list's buffers. */
-free_draw_list :: fn(dl : ptr[mut ImDrawList]) {
-    array_free(&dl.cmd_buffer)
-    array_free(&dl.idx_buffer)
-    array_free(&dl.vtx_buffer)
-    array_free(&dl.clip_rect_stack)
-    array_free(&dl.texture_stack)
-    array_free(&dl.path)
+draw_list_clear_free_memory :: fn(draw_list : ptr[mut ImDrawList]) {
+    not_ported("ImDrawList::_ClearFreeMemory isn't ported")
+}
+
+/*
+ * Note: For multi-threaded rendering, consider using `imgui_threaded_rendering` from https://github.com/ocornut/imgui_club
+ */
+/**
+ * Create a clone of the CmdBuffer/IdxBuffer/VtxBuffer. For multi-threaded rendering, consider using `imgui_threaded_rendering` from https://github.com/ocornut/imgui_club instead.
+ */
+draw_list_clone_output :: fn(g : ptr[mut ImGuiContext], draw_list : ptr[ImDrawList]) -> ptr[mut ImDrawList]? {
+    not_ported("ImDrawList::CloneOutput isn't ported")
 }
 
 /** AddDrawCmd. */
@@ -118,28 +89,11 @@ draw_list_add_draw_cmd :: fn(dl : ptr[mut ImDrawList]) {
     array_add(&dl.cmd_buffer, cmd)
 }
 
-/**
- * The last command, which shapes are added to.
- *
- * Upstream reads CmdBuffer.Data[CmdBuffer.Size - 1] and relies on there always being one; that's an invariant of the
- * list, which the bounds prover can't see, so it's asserted.
+/*
+ * Pop trailing draw command (used before merging or presenting to user)
+ * Note that this leaves the ImDrawList in a state unfit for further commands, as most code assume that CmdBuffer.Size >
+ * 0 && CmdBuffer.back().UserCallback == NULL
  */
-current_cmd :: fn(dl : ptr[mut ImDrawList]) -> ptr[mut ImDrawCmd] {
-    count :: dl.cmd_buffer.count
-    // Bounds: a draw list always has a command, which is the list's invariant, not something the checks can see
-    assert(count > 0, "a draw list always has a command")
-    return &dl.cmd_buffer[count - 1]
-}
-
-/** The command before the last, when there is one. */
-previous_cmd :: fn(dl : ptr[mut ImDrawList]) -> ptr[mut ImDrawCmd]? {
-    count :: dl.cmd_buffer.count
-    if count < 2 {
-        return null
-    }
-    return &dl.cmd_buffer[count - 2]
-}
-
 /** _PopUnusedDrawCmd: drop empty commands at the end, before rendering. */
 draw_list_pop_unused_draw_cmd :: fn(dl : ptr[mut ImDrawList]) {
     loop {
@@ -151,11 +105,25 @@ draw_list_pop_unused_draw_cmd :: fn(dl : ptr[mut ImDrawList]) {
     while dl.cmd_buffer.count > 0
 }
 
-/** ImDrawCmd_HeaderCompare == 0: the same clip rectangle, texture and vertex offset. */
-same_header :: fn(a : ImDrawCmd, b : ImDrawCmd) -> bool {
-    return a.clip_rect == b.clip_rect && a.texture == b.texture && a.vtx_offset == b.vtx_offset
+draw_list_add_callback :: fn(
+    draw_list : ptr[mut ImDrawList],
+    callback : ImDrawCallback,
+    userdata : rawptr = null,
+    userdata_size : usize = 0
+) {
+    not_ported("ImDrawList::AddCallback isn't ported")
 }
 
+// Try to merge two last draw commands
+draw_list_try_merge_draw_cmds :: fn(draw_list : ptr[mut ImDrawList]) {
+    not_ported("ImDrawList::_TryMergeDrawCmds isn't ported")
+}
+
+/*
+ * Our scheme may appears a bit unusual, basically we want the most-common calls AddLine AddRect etc. to not have to
+ * perform any check so we always have a command ready in the stack. The cost of figuring out if a new command has to be
+ * added or if we can merge is paid in those Update** functions only.
+ */
 /** _OnChangedClipRect. */
 draw_list_on_changed_clip_rect :: fn(dl : ptr[mut ImDrawList]) {
     curr :: current_cmd(dl)
@@ -198,6 +166,10 @@ draw_list_on_changed_texture :: fn(dl : ptr[mut ImDrawList]) {
     curr.texture = dl.cmd_header.texture
 }
 
+draw_list_on_changed_vtx_offset :: fn(draw_list : ptr[mut ImDrawList]) {
+    not_ported("ImDrawList::_OnChangedVtxOffset isn't ported")
+}
+
 /** _CalcCircleAutoSegmentCount. */
 draw_list_calc_circle_auto_segment_count :: fn(dl : ptr[ImDrawList], radius_in : f32) -> i32 {
     radius :: radius_in * dl.inv_fringe_scale
@@ -209,6 +181,10 @@ draw_list_calc_circle_auto_segment_count :: fn(dl : ptr[ImDrawList], radius_in :
     return im_drawlist_circle_auto_segment_calc(radius, dl.data.circle_tessellation_max_error)
 }
 
+/*
+ * Render-level scissoring. This is passed down to your render function but not used for CPU-side coarse clipping.
+ * Prefer using higher-level ImGui::PushClipRect() to affect logic (hit-testing and widget culling)
+ */
 /** PushClipRect: clip what's drawn to a rectangle, within the one in force when intersecting. */
 draw_list_push_clip_rect :: fn(
     dl : ptr[mut ImDrawList],
@@ -268,18 +244,38 @@ draw_list_pop_texture :: fn(dl : ptr[mut ImDrawList]) {
     draw_list_on_changed_texture(dl)
 }
 
-/**
- * Grow an array to a count, doubling its capacity when it has to grow, as ImVector::resize does through
- * _grow_capacity. array_resize alone grows to exactly what's asked, which would copy the whole buffer on every
- * shape.
- */
-grow_to :: fn[T](array : ptr[mut T[..]], count : usize) {
-    if count > array.capacity {
-        array_reserve(array, max(count, array.capacity * 2))
-    }
-    array_resize(array, count)
+// IMPORTANT: currently limited to 3 deep
+/** [BETA] Please notify me if you are using this. */
+draw_list_push_draw_flag :: fn(
+    g : ptr[mut ImGuiContext],
+    draw_list : ptr[mut ImDrawList],
+    flags : ImDrawFlags,
+    enabled : bool
+) {
+    not_ported("ImDrawList::PushDrawFlag isn't ported")
 }
 
+draw_list_pop_draw_flag :: fn(g : ptr[mut ImGuiContext], draw_list : ptr[mut ImDrawList]) {
+    not_ported("ImDrawList::PopDrawFlag isn't ported")
+}
+
+/*
+ * This is used by ImGui::PushFont()/PopFont(). It works because we never use _TextureIdStack[] elsewhere than in
+ * PushTexture()/PopTexture().
+ */
+draw_list_set_texture :: fn(draw_list : ptr[mut ImDrawList], tex_ref : ImTextureRef) {
+    not_ported("ImDrawList::_SetTexture isn't ported")
+}
+
+draw_list_set_pixel_density :: fn(draw_list : ptr[mut ImDrawList], pixel_density : f32) {
+    not_ported("ImDrawList::_SetPixelDensity isn't ported")
+}
+
+/*
+ * Reserve space for a number of vertices and indices.
+ * You must finish filling your reserved data before calling PrimReserve() again, as it may reallocate or
+ * submit the intermediate results. PrimUnreserve() can be used to release unused allocations.
+ */
 /** PrimReserve: room for idx_count indexes and vtx_count vertices, counted into the last command. */
 draw_list_prim_reserve :: fn(dl : ptr[mut ImDrawList], idx_count : usize, vtx_count : usize) {
     current_cmd(dl).elem_count += cast[u32](idx_count)
@@ -291,6 +287,7 @@ draw_list_prim_reserve :: fn(dl : ptr[mut ImDrawList], idx_count : usize, vtx_co
     dl.idx_write_ptr = idx_old
 }
 
+// Release the number of reserved vertices/indices from the end of the last reservation made with PrimReserve().
 /** PrimUnreserve: give back what the last PrimReserve didn't use. */
 draw_list_prim_unreserve :: fn(dl : ptr[mut ImDrawList], idx_count : usize, vtx_count : usize) {
     current_cmd(dl).elem_count -= cast[u32](idx_count)
@@ -298,33 +295,7 @@ draw_list_prim_unreserve :: fn(dl : ptr[mut ImDrawList], idx_count : usize, vtx_
     array_resize(&dl.idx_buffer, dl.idx_buffer.count - idx_count)
 }
 
-/**
- * IM_APPEND_VTX. Upstream writes through _VtxWritePtr with no check, trusting PrimReserve's count; the compiler can't
- * prove that, so the write is checked, and one past what was reserved is dropped rather than written.
- */
-put_vtx :: fn(dl : ptr[mut ImDrawList], x : f32, y : f32, uv : ImVec2, col : u32) {
-    at :: dl.vtx_write_ptr
-    // Bounds: PrimReserve reserved it, which its caller knows but this function can't be told
-    if at < dl.vtx_buffer.count {
-        dl.vtx_buffer[at] = ImDrawVert.{pos = f32.[x, y], uv = uv, col = col}
-    }
-    dl.vtx_write_ptr = at + 1
-    dl.vtx_current_idx += 1
-}
-
-/** IM_APPEND_TRI, checked as put_vtx is. */
-put_tri :: fn(dl : ptr[mut ImDrawList], a : u32, b : u32, c : u32) {
-    at :: dl.idx_write_ptr
-    indexes : mut ImDrawIdx[] = dl.idx_buffer
-    // Bounds: PrimReserve reserved them, as put_vtx's vertex
-    if at < indexes.count && at + 2 < indexes.count {
-        indexes[at] = cast[ImDrawIdx](a)
-        indexes[at + 1] = cast[ImDrawIdx](b)
-        indexes[at + 2] = cast[ImDrawIdx](c)
-    }
-    dl.idx_write_ptr = at + 3
-}
-
+// Fully unrolled with inline call to keep our debug builds decently fast.
 /** PrimRect: an axis-aligned rectangle, after PrimReserve(6, 4). */
 draw_list_prim_rect :: fn(dl : ptr[mut ImDrawList], a : ImVec2, c : ImVec2, col : u32) {
     uv :: dl.data.tex_uv_white_pixel
@@ -355,6 +326,21 @@ draw_list_prim_rect_uv :: fn(
     put_vtx(dl, a.x, c.y, f32.[uv_a.x, uv_c.y], col)
 }
 
+draw_list_prim_quad_uv :: fn(
+    draw_list : ptr[mut ImDrawList],
+    a : ImVec2,
+    b : ImVec2,
+    c : ImVec2,
+    d : ImVec2,
+    uv_a : ImVec2,
+    uv_b : ImVec2,
+    uv_c : ImVec2,
+    uv_d : ImVec2,
+    col : u32
+) {
+    not_ported("ImDrawList::PrimQuadUV isn't ported")
+}
+
 /** _CalculateCenterBiasedOffset. */
 draw_list_calculate_center_biased_offset :: fn(dl : ptr[ImDrawList], thickness : f32) -> f32 {
     screen_thickness :: thickness * dl.inv_fringe_scale
@@ -363,28 +349,13 @@ draw_list_calculate_center_biased_offset :: fn(dl : ptr[ImDrawList], thickness :
         * dl.fringe_scale
 }
 
-/** IM_HAS_ROUNDING: whether a radius is worth rounding with. */
-im_has_rounding :: fn(dl : ptr[ImDrawList], radius : f32) -> bool {
-    return radius >= 0.25 * dl.fringe_scale
-}
-
-IM_POLYLINE_MITER_ANGLE_LIMIT : f32 : -0.9999619
-IM_POLYLINE_MITER_LIMIT : f32 : 4.0
-IM_POLYLINE_CONVEX_POLY_MAX_BEVELS :: 2
-
 /** ImAlphaMultiply: a colour with its alpha scaled, alpha_mul from 0 to 1. */
 im_alpha_multiply :: fn(col : u32, alpha_mul : f32) -> u32 {
     a :: cast[u32](cast[f32]((col & IM_COL32_A_MASK) >> 24) * alpha_mul)
     return (col & ~IM_COL32_A_MASK) | (a << 24)
 }
 
-/** What _SelectLineTexture gives. */
-LineTexture :: struct {
-    uv0 : ImVec2,
-    uv1 : ImVec2,
-    fringe : f32,
-}
-
+// Select texture and adjust fringe size for specified line thickness.
 /**
  * _SelectLineTexture: the baked line texture for a thickness, and the fringe that scales it to the line.
  *
@@ -413,18 +384,6 @@ draw_list_select_line_texture :: fn(dl : ptr[ImDrawList], screen_thickness : f32
         uv1 = f32.[tex_uvs.y, tex_uvs.z],
         fringe = dl.fringe_scale * screen_thickness * tex_uvs.w,
     }
-}
-
-/** _GetStrokePos: the stroke position in flags, or a default when they have none. */
-get_stroke_pos :: fn(flags : ImDrawFlags, default : ImDrawFlags) -> ImDrawFlags {
-    stroke :: flags & ImDrawFlags_StrokeMask_
-    return if stroke != 0 { stroke } else { default }
-}
-
-/** Scratch of normals and squared lengths for n points: leaves both of the shared data's arrays n long. */
-temp_buffers :: fn(data : ptr[mut ImDrawListSharedData], n : usize) {
-    grow_to(&data.temp_normals, n)
-    grow_to(&data.temp_lengths, n)
 }
 
 /**
@@ -733,6 +692,12 @@ draw_list_add_polyline_internal :: fn(
     )
 }
 
+/*
+ * - We intentionally avoid using ImVec2 and its math operators here to reduce cost to a minimum for debug/non-inlined
+ *   builds.
+ * - Filled shapes must always use clockwise winding order. The anti-aliasing fringe depends on it. Counter-clockwise
+ *   shapes will have "inward" anti-aliasing.
+ */
 /**
  * AddConvexPolyFilled: a convex polygon, clockwise, filled, with an anti-aliased fringe when AAFill is on.
  *
@@ -881,12 +846,6 @@ calc_corner_arc_step_and_count :: fn(segment_count : i32) -> (arc_step : i32, ar
     return step, count
 }
 
-/** A sample of the arc table, its index wrapped into the table. */
-arc_fast_sample :: fn(data : ptr[ImDrawListSharedData], index : i32) -> ImVec2 {
-    wrapped :: index %% IM_DRAWLIST_ARCFAST_SAMPLE_MAX
-    return data.arc_fast_vtx[cast[usize](wrapped)]
-}
-
 /** _PathArcToFastEx: an arc from the table, from sample a_min_sample to a_max_sample. */
 draw_list_path_arc_to_fast_ex :: fn(
     dl : ptr[mut ImDrawList],
@@ -950,6 +909,18 @@ draw_list_path_arc_to_fast_ex :: fn(
     }
 }
 
+draw_list_path_arc_to_n :: fn(
+    draw_list : ptr[mut ImDrawList],
+    center : ImVec2,
+    radius : f32,
+    a_min : f32,
+    a_max : f32,
+    num_segments : i32
+) {
+    not_ported("ImDrawList::_PathArcToN isn't ported")
+}
+
+// 0: East, 3: South, 6: West, 9: North, 12: East
 /** PathArcToFast: an arc in twelfths of a circle, 0 east, 3 south, 6 west, 9 north. */
 draw_list_path_arc_to_fast :: fn(
     dl : ptr[mut ImDrawList],
@@ -972,15 +943,88 @@ draw_list_path_arc_to_fast :: fn(
     )
 }
 
-/** The rounding a rectangle's corners can have, at most half its side where two corners share it. */
-constrain_rounding :: fn(rounding : f32, width : f32, height : f32, flags : ImDrawFlags) -> f32 {
-    across_top_or_bottom :: (flags & ImDrawFlags_RoundTop) == ImDrawFlags_RoundTop
-        || (flags & ImDrawFlags_RoundBottom) == ImDrawFlags_RoundBottom
-    across_left_or_right :: (flags & ImDrawFlags_RoundLeft) == ImDrawFlags_RoundLeft
-        || (flags & ImDrawFlags_RoundRight) == ImDrawFlags_RoundRight
-    r := min(rounding, abs(width) * (if across_top_or_bottom { 0.5 } else { 1.0 }) - 1)
-    r = min(r, abs(height) * (if across_left_or_right { 0.5 } else { 1.0 }) - 1)
-    return r
+draw_list_path_arc_to :: fn(
+    draw_list : ptr[mut ImDrawList],
+    center : ImVec2,
+    radius : f32,
+    a_min : f32,
+    a_max : f32,
+    num_segments : i32 = 0
+) {
+    not_ported("ImDrawList::PathArcTo isn't ported")
+}
+
+/** Ellipse */
+draw_list_path_elliptical_arc_to :: fn(
+    draw_list : ptr[mut ImDrawList],
+    center : ImVec2,
+    radius : ImVec2,
+    rot : f32,
+    a_min : f32,
+    a_max : f32,
+    num_segments : i32 = 0
+) {
+    not_ported("ImDrawList::PathEllipticalArcTo isn't ported")
+}
+
+im_bezier_cubic_calc :: fn(p1 : ImVec2, p2 : ImVec2, p3 : ImVec2, p4 : ImVec2, t : f32) -> ImVec2 {
+    not_ported("ImBezierCubicCalc isn't ported")
+}
+
+im_bezier_quadratic_calc :: fn(p1 : ImVec2, p2 : ImVec2, p3 : ImVec2, t : f32) -> ImVec2 {
+    not_ported("ImBezierQuadraticCalc isn't ported")
+}
+
+// Closely mimics ImBezierCubicClosestPointCasteljau() in imgui.cpp
+path_bezier_cubic_curve_to_casteljau :: fn(
+    path : ptr[mut ImVec2[..]],
+    x1 : f32,
+    y1 : f32,
+    x2 : f32,
+    y2 : f32,
+    x3 : f32,
+    y3 : f32,
+    x4 : f32,
+    y4 : f32,
+    max_error_sqr : f32,
+    level : i32
+) {
+    not_ported("PathBezierCubicCurveToCasteljau isn't ported")
+}
+
+path_bezier_quadratic_curve_to_casteljau :: fn(
+    path : ptr[mut ImVec2[..]],
+    x1 : f32,
+    y1 : f32,
+    x2 : f32,
+    y2 : f32,
+    x3 : f32,
+    y3 : f32,
+    max_error_sqr : f32,
+    level : i32
+) {
+    not_ported("PathBezierQuadraticCurveToCasteljau isn't ported")
+}
+
+/** Cubic Bezier (4 control points) */
+draw_list_path_bezier_cubic_curve_to :: fn(
+    draw_list : ptr[mut ImDrawList],
+    p2 : ImVec2,
+    p3 : ImVec2,
+    p4 : ImVec2,
+    num_segments : i32 = 0
+) {
+    not_ported("ImDrawList::PathBezierCubicCurveTo isn't ported")
+}
+
+/** Quadratic Bezier (3 control points) */
+draw_list_path_bezier_quadratic_curve_to :: fn(
+    draw_list : ptr[mut ImDrawList],
+    p2 : ImVec2,
+    p3 : ImVec2,
+    num_segments : i32 = 0
+) {
+    not_ported("ImDrawList::PathBezierQuadraticCurveTo isn't ported")
 }
 
 /** PathRect: a rectangle's outline into the path, its corners rounded as flags say. */
@@ -1131,6 +1175,70 @@ draw_list_add_line :: fn(
     draw_list_add_line_internal(dl, p1, p2, col, thickness, flags)
 }
 
+/*
+ * AddLineH(10, 20, 5, col, 1.0f) == AddLine( {10,5.5}, {20,5.5}, col, 1.0f)
+ * == AddLine( {10,5}, {20,5}, col, 1.0f, ImDrawFlags_StrokeLegacy); // or before 1.93.0
+ * Thickness extend inside/bottom by default. Faster than equivalent AddLine() call.
+ */
+draw_list_add_line_h :: fn(
+    draw_list : ptr[mut ImDrawList],
+    min_x : f32,
+    max_x : f32,
+    y : f32,
+    col : u32,
+    thickness : f32 = 1.0,
+    flags : ImDrawFlags = ImDrawFlags_None
+) {
+    not_ported("ImDrawList::AddLineH isn't ported")
+}
+
+/*
+ * AddLineV(5, 10, 20, col, 1.0f) == AddLine( {5.5,10}, {5.5,20}, col, 1.0f)
+ * == AddLine( {5,10}, {5,20}, col, 1.0f, ImDrawFlags_StrokeLegacy); // or before 1.93.0
+ * Thickness extend inside/right by default. Faster than equivalent AddLine() call.
+ */
+draw_list_add_line_v :: fn(
+    draw_list : ptr[mut ImDrawList],
+    x : f32,
+    min_y : f32,
+    max_y : f32,
+    col : u32,
+    thickness : f32 = 1.0,
+    flags : ImDrawFlags = ImDrawFlags_None
+) {
+    not_ported("ImDrawList::AddLineV isn't ported")
+}
+
+draw_list_add_rect_baked :: fn(
+    draw_list : ptr[mut ImDrawList],
+    p_min : ImVec2,
+    p_max : ImVec2,
+    col : u32,
+    r : f32,
+    t : f32,
+    tex_uvs : ImVec4,
+    flags : ImDrawFlags
+) {
+    not_ported("ImDrawList::_AddRectBaked isn't ported")
+}
+
+/*
+ * Draws rounded rectangle where thickness > rounding. If rendered using the regular polyline, the stroke will fold and
+ * leave artifacts on the corners if rendered with transparency. The stroke is positioned inside the rectangle.
+ */
+draw_list_add_rect_tiny_rounding :: fn(
+    draw_list : ptr[mut ImDrawList],
+    p_min : ImVec2,
+    p_max : ImVec2,
+    col : u32,
+    rounding : f32,
+    thickness : f32,
+    flags : ImDrawFlags
+) {
+    not_ported("ImDrawList::_AddRectTinyRounding isn't ported")
+}
+
+// p_min = upper-left, p_max = lower-right
 /**
  * AddRect: a rectangle's border, inside its edges by default.
  *
@@ -1262,6 +1370,18 @@ draw_list_add_rect :: fn(
     array_reset(&dl.path)
 }
 
+draw_list_add_rect_filled_baked :: fn(
+    draw_list : ptr[mut ImDrawList],
+    p_min : ImVec2,
+    p_max : ImVec2,
+    col : u32,
+    r : f32,
+    tex_uvs : ImVec4,
+    flags : ImDrawFlags
+) {
+    not_ported("ImDrawList::_AddRectFilledBaked isn't ported")
+}
+
 /**
  * AddRectFilled: a filled rectangle, its corners rounded as flags say.
  *
@@ -1342,6 +1462,60 @@ draw_list_add_rect_filled :: fn(
     draw_list_path_fill_convex(dl, col, ImDrawFlags_JoinMiter)
 }
 
+/*
+ * p_min = upper-left, p_max = lower-right
+ * Note: this does not support anti-aliasing when provided non-integer vertices.
+ */
+draw_list_add_rect_filled_multi_color :: fn(
+    draw_list : ptr[mut ImDrawList],
+    p_min : ImVec2,
+    p_max : ImVec2,
+    col_upr_left : u32,
+    col_upr_right : u32,
+    col_bot_right : u32,
+    col_bot_left : u32
+) {
+    not_ported("ImDrawList::AddRectFilledMultiColor isn't ported")
+}
+
+draw_list_add_quad :: fn(
+    g : ptr[mut ImGuiContext],
+    draw_list : ptr[mut ImDrawList],
+    p1 : ImVec2,
+    p2 : ImVec2,
+    p3 : ImVec2,
+    p4 : ImVec2,
+    col : u32,
+    thickness : f32 = 1.0,
+    flags : ImDrawFlags = ImDrawFlags_None
+) {
+    not_ported("ImDrawList::AddQuad isn't ported")
+}
+
+draw_list_add_quad_filled :: fn(
+    draw_list : ptr[mut ImDrawList],
+    p1 : ImVec2,
+    p2 : ImVec2,
+    p3 : ImVec2,
+    p4 : ImVec2,
+    col : u32
+) {
+    not_ported("ImDrawList::AddQuadFilled isn't ported")
+}
+
+draw_list_add_triangle :: fn(
+    g : ptr[mut ImGuiContext],
+    draw_list : ptr[mut ImDrawList],
+    p1 : ImVec2,
+    p2 : ImVec2,
+    p3 : ImVec2,
+    col : u32,
+    thickness : f32 = 1.0,
+    flags : ImDrawFlags = ImDrawFlags_None
+) {
+    not_ported("ImDrawList::AddTriangle isn't ported")
+}
+
 /** AddTriangleFilled. */
 draw_list_add_triangle_filled :: fn(dl : ptr[mut ImDrawList], p1 : ImVec2, p2 : ImVec2, p3 : ImVec2, col : u32) {
     if (col & IM_COL32_A_MASK) == 0 {
@@ -1351,6 +1525,115 @@ draw_list_add_triangle_filled :: fn(dl : ptr[mut ImDrawList], p1 : ImVec2, p2 : 
     draw_list_path_line_to(dl, p2)
     draw_list_path_line_to(dl, p3)
     draw_list_path_fill_convex(dl, col)
+}
+
+approx_apothem :: fn(num_segments : i32) -> f32 {
+    not_ported("ApproxApothem isn't ported")
+}
+
+draw_list_add_circle :: fn(
+    g : ptr[mut ImGuiContext],
+    draw_list : ptr[mut ImDrawList],
+    center : ImVec2,
+    radius : f32,
+    col : u32,
+    num_segments : i32 = 0,
+    thickness : f32 = 1.0,
+    flags : ImDrawFlags = ImDrawFlags_None
+) {
+    not_ported("ImDrawList::AddCircle isn't ported")
+}
+
+draw_list_add_circle_filled :: fn(
+    draw_list : ptr[mut ImDrawList],
+    center : ImVec2,
+    radius : f32,
+    col : u32,
+    num_segments : i32 = 0
+) {
+    not_ported("ImDrawList::AddCircleFilled isn't ported")
+}
+
+// Guaranteed to honor 'num_segments'
+draw_list_add_ngon :: fn(
+    g : ptr[mut ImGuiContext],
+    draw_list : ptr[mut ImDrawList],
+    center : ImVec2,
+    radius : f32,
+    col : u32,
+    num_segments : i32,
+    thickness : f32 = 1.0,
+    flags : ImDrawFlags = ImDrawFlags_None
+) {
+    not_ported("ImDrawList::AddNgon isn't ported")
+}
+
+// Guaranteed to honor 'num_segments'
+draw_list_add_ngon_filled :: fn(
+    draw_list : ptr[mut ImDrawList],
+    center : ImVec2,
+    radius : f32,
+    col : u32,
+    num_segments : i32
+) {
+    not_ported("ImDrawList::AddNgonFilled isn't ported")
+}
+
+// Ellipse
+draw_list_add_ellipse :: fn(
+    g : ptr[mut ImGuiContext],
+    draw_list : ptr[mut ImDrawList],
+    center : ImVec2,
+    radius : ImVec2,
+    col : u32,
+    rot : f32 = 0.0,
+    num_segments : i32 = 0,
+    thickness : f32 = 1.0,
+    flags : ImDrawFlags = ImDrawFlags_None
+) {
+    not_ported("ImDrawList::AddEllipse isn't ported")
+}
+
+draw_list_add_ellipse_filled :: fn(
+    draw_list : ptr[mut ImDrawList],
+    center : ImVec2,
+    radius : ImVec2,
+    col : u32,
+    rot : f32 = 0.0,
+    num_segments : i32 = 0
+) {
+    not_ported("ImDrawList::AddEllipseFilled isn't ported")
+}
+
+// Cubic Bezier takes 4 controls points
+/** Cubic Bezier (4 control points) */
+draw_list_add_bezier_cubic :: fn(
+    draw_list : ptr[mut ImDrawList],
+    p1 : ImVec2,
+    p2 : ImVec2,
+    p3 : ImVec2,
+    p4 : ImVec2,
+    col : u32,
+    thickness : f32,
+    num_segments : i32 = 0,
+    flags : ImDrawFlags = ImDrawFlags_None
+) {
+    not_ported("ImDrawList::AddBezierCubic isn't ported")
+}
+
+// Quadratic Bezier takes 3 controls points
+/** Quadratic Bezier (3 control points) */
+draw_list_add_bezier_quadratic :: fn(
+    draw_list : ptr[mut ImDrawList],
+    p1 : ImVec2,
+    p2 : ImVec2,
+    p3 : ImVec2,
+    col : u32,
+    thickness : f32,
+    num_segments : i32 = 0,
+    flags : ImDrawFlags = ImDrawFlags_None
+) {
+    not_ported("ImDrawList::AddBezierQuadratic isn't ported")
 }
 
 /** AddText: text in the atlas's font at a size, its top left at a point, clipped to the list's clip rectangle. */
@@ -1368,398 +1651,205 @@ draw_list_add_text_font :: fn(
     font_render_text(dl, atlas, size, pos, col, dl.cmd_header.clip_rect, text, false)
 }
 
-// [SECTION] ImFontAtlas, ImFontAtlasBuilder
-
-/** Give back an atlas's texture. */
-free_font_atlas :: fn(atlas : ptr[mut ImFontAtlas]) {
-    runtime.array_free(&atlas.pixels)
+draw_list_add_text :: fn(draw_list : ptr[mut ImDrawList], pos : ImVec2, col : u32, text : string) {
+    not_ported("ImDrawList::AddText isn't ported")
 }
 
-/** ImFontAtlasBuildUpdateLinesTexData: each width's row of the line texture, and its UVs. */
-im_font_atlas_build_update_tex_data_lines :: fn(atlas : ptr[mut ImFontAtlas], r : PackRect, uv_scale : ImVec2) {
-    // Rows 0 to WIDTH_MAX: a line of n solid texels between empty ones
-    for n in cast[usize](0)..<(IM_DRAWLIST_TEX_LINES_WIDTH_MAX + 1) {
-        y :: n
-        line_width :: n
-        pad_left :: (r.w - line_width) / 2
-        for i in 0..<r.w {
-            set_texel(atlas, r.x + i, r.y + y, if i >= pad_left && i < pad_left + line_width { 0xFF } else { 0x00 })
-        }
-        uv0 :: f32.[cast[f32](r.x + pad_left) - 0.5, cast[f32](r.y + y)] * uv_scale
-        uv1 :: f32.[cast[f32](r.x + pad_left + line_width) + 0.5, cast[f32](r.y + y + 1)] * uv_scale
-        half_v :: (uv0.y + uv1.y) * 0.5
-        inv_line_width :: if line_width > 0 { 1.0 / cast[f32](line_width) } else { cast[f32](0) }
-        atlas.tex_uv_lines[n] = f32.[uv0.x, uv1.x, half_v, inv_line_width]
-    }
-    // The detailed rows: thin widths super sampled, a ramp either side
-    ramp : u8[IM_DRAWLIST_TEX_LINES_SAMPLE_COUNT]
-    for n in cast[usize](0)..<IM_DRAWLIST_TEX_LINES_SAMPLE_COUNT {
-        ramp[n] = cast[u8]((cast[f32](n) / cast[f32](IM_DRAWLIST_TEX_LINES_SAMPLE_COUNT)) * 255.0)
-    }
-    for n in cast[usize](0)..<IM_DRAWLIST_TEX_LINES_DETAILED_WIDTH_COUNT {
-        y :: IM_DRAWLIST_TEX_LINES_WIDTH_MAX + 1 + n
-        line_width :: 1 + n
-        idx := cast[usize](0)
-        for i in 0..<IM_DRAWLIST_TEX_LINES_SAMPLE_COUNT {
-            set_texel(atlas, r.x + idx, r.y + y, ramp[i])
-            idx += 1
-        }
-        for solid in 0..<line_width {
-            set_texel(atlas, r.x + idx, r.y + y, 0xFF)
-            idx += 1
-        }
-        for i in 0..<IM_DRAWLIST_TEX_LINES_SAMPLE_COUNT #reverse {
-            set_texel(atlas, r.x + idx, r.y + y, ramp[i])
-            idx += 1
-        }
-        loop {
-            set_texel(atlas, r.x + idx, r.y + y, 0)
-            idx += 1
-        }
-        while idx < r.w
-        uv0 :: f32.[cast[f32](r.x) + 0.5, cast[f32](r.y + y)] * uv_scale
-        uv1 :: f32.[cast[f32](r.x + IM_DRAWLIST_TEX_LINES_SAMPLE_COUNT * 2 + line_width) - 0.5, cast[f32](r.y + y + 1)]
-            * uv_scale
-        half_v :: (uv0.y + uv1.y) * 0.5
-        inv_line_width :: 1.0 / (1.0 + cast[f32](n) / cast[f32](IM_DRAWLIST_TEX_LINES_SAMPLE_COUNT))
-        atlas.tex_uv_lines[IM_DRAWLIST_TEX_LINES_WIDTH_MAX + 1 + n] = f32.[uv0.x, uv1.x, half_v, inv_line_width]
-    }
-}
-
-/** The first and last character baked: printable ASCII. */
-FIRST_CHAR : u32 : 32
-LAST_CHAR : u32 : 126
-GLYPH_COUNT :: LAST_CHAR - FIRST_CHAR + 1
-
-/** The character drawn for any not baked. */
-FALLBACK_CHAR : u32 : 0x3F
-
-/** The atlas's width, in pixels; its height is what the glyphs need. */
-ATLAS_WIDTH :: 512
-
-/** Empty pixels around each glyph, so bilinear sampling doesn't bleed. */
-GLYPH_PADDING :: 1
-
-/** A rectangle the atlas packs: the line texture, the white pixel. */
-PackRect :: struct {
-    x : usize,
-    y : usize,
-    w : usize,
-    h : usize,
-}
-
-/** The rows a shelf packer has filled, and where the next rectangle goes. */
-Packer :: struct {
-    x : usize,
-    y : usize,
-    row_height : usize,
-}
-
-/** Place a rectangle: on the current row if it fits, else on a new one. */
-pack :: fn(packer : ptr[mut Packer], w : usize, h : usize) -> PackRect {
-    if packer.x + w > ATLAS_WIDTH {
-        packer.x = 0
-        packer.y += packer.row_height + 1
-        packer.row_height = 0
-    }
-    placed :: PackRect.{x = packer.x, y = packer.y, w = w, h = h}
-    packer.x += w + 1
-    packer.row_height = max(packer.row_height, h)
-    return placed
-}
-
-/**
- * Bake a font into an atlas: its printable ASCII glyphs at a size, the white pixel and the line texture.
- *
- * @param atlas Filled in; its texture's on the context allocator, free_font_atlas gives it back.
- * @param font_data A TrueType font's bytes, read only while baking.
- * @param size A line's height in pixels, as upstream's font size: the font's ascender to descender, scaled to it.
- * @return False when the bytes aren't a font std/fonts reads, or the size isn't from 1 to 256.
- */
-font_atlas_build :: fn(atlas : ptr[mut ImFontAtlas], font_data : u8[], size : f32) -> bool {
-    if !(size >= 1 && size <= 256) {
-        return false
-    }
-    font :: fonts.open(font_data) or_else compute[fonts.Font] {
-            return false
-        }
-    // As stb_truetype's ScaleForPixelHeight, as upstream sizes fonts
-    units_tall :: font.ascender - font.descender
-    if units_tall <= 0 {
-        return false
-    }
-    scale :: size / cast[f32](units_tall)
-    atlas.font_size = size
-    atlas.ascent = intrinsics.ceil(cast[f32](font.ascender) * scale)
-    atlas.descent = intrinsics.floor(cast[f32](font.descender) * scale)
-
-    // Pack: the line texture, the white pixel, then each glyph by its outline's bounds
-    packer := Packer.{}
-    lines :: pack(
-        &packer,
-        IM_DRAWLIST_TEX_LINES_WIDTH_MAX + 2,
-        IM_DRAWLIST_TEX_LINES_WIDTH_MAX + 1 + IM_DRAWLIST_TEX_LINES_DETAILED_WIDTH_COUNT
-    )
-    white :: pack(&packer, 2, 2)
-    outline := fonts.Outline.{}
-    defer fonts.free_outline(&outline)
-    for i in 0..<GLYPH_COUNT {
-        glyph :: &atlas.glyphs[i]
-        index :: fonts.glyph_index(&font, cast[u32](FIRST_CHAR + i))
-        glyph^ = ImFontGlyph.{advance_x = cast[f32](fonts.advance(&font, index)) * scale}
-        fonts.clear(&outline)
-        if !fonts.glyph_outline(&font, index, &outline) || outline.points.count == 0 {
-            continue
-        }
-        // The outline's bounds in pixels, y down from the baseline; its control points bound its curves
-        x_min := FLT_MAX
-        y_min := FLT_MAX
-        x_max := -FLT_MAX
-        y_max := -FLT_MAX
-        for point in outline.points {
-            x_min = min(x_min, point.x * scale)
-            x_max = max(x_max, point.x * scale)
-            y_min = min(y_min, -point.y * scale)
-            y_max = max(y_max, -point.y * scale)
-        }
-        left :: intrinsics.floor(x_min) - GLYPH_PADDING
-        top :: intrinsics.floor(y_min) - GLYPH_PADDING
-        w :: cast[usize](intrinsics.ceil(x_max) + GLYPH_PADDING - left)
-        h :: cast[usize](intrinsics.ceil(y_max) + GLYPH_PADDING - top)
-        if w > ATLAS_WIDTH {
-            continue
-        }
-        placed :: pack(&packer, w, h)
-        glyph.visible = true
-        glyph.x0 = left
-        glyph.y0 = top + atlas.ascent
-        glyph.x1 = left + cast[f32](w)
-        glyph.y1 = top + atlas.ascent + cast[f32](h)
-        glyph.pack_x = placed.x
-        glyph.pack_y = placed.y
-        glyph.pack_w = w
-        glyph.pack_h = h
-    }
-    atlas.width = ATLAS_WIDTH
-    atlas.height = packer.y + packer.row_height
-    uv_scale :: f32.[1.0 / cast[f32](atlas.width), 1.0 / cast[f32](atlas.height)]
-
-    // Rasterize: each glyph filled white into a BGRA image, its alpha kept
-    texels :: atlas.width * atlas.height
-    bgra : u8[..]
-    defer runtime.array_free(&bgra)
-    runtime.array_resize(&bgra, texels * 4)
-    painter :: new(canvas.Canvas)
-    defer {
-        canvas.free_canvas(painter)
-        free(painter)
-    }
-    painter^ = canvas.make(
-        canvas.Image.{
-            pixels = bgra[0..<bgra.count],
-            width = atlas.width,
-            height = atlas.height,
-            stride = atlas.width * 4,
-        }
-    )
-    // Color.{} is opaque black: alpha defaults to 1
-    canvas.clear(painter, canvas.Color.{a = 0})
-    path := canvas.Path.{}
-    defer canvas.free_path(&path)
-    for i in 0..<GLYPH_COUNT {
-        glyph :: &atlas.glyphs[i]
-        if !glyph.visible {
-            continue
-        }
-        index :: fonts.glyph_index(&font, cast[u32](FIRST_CHAR + i))
-        fonts.clear(&outline)
-        _ = fonts.glyph_outline(&font, index, &outline)
-        canvas.reset(&path)
-        // The pen where the glyph's left and top land in its place
-        pen_x :: cast[f32](glyph.pack_x) - glyph.x0
-        baseline :: cast[f32](glyph.pack_y) - (glyph.y0 - atlas.ascent)
-        canvas.add_outline(&path, &outline, scale, pen_x, baseline)
-        canvas.fill(painter, &path, canvas.Paint.Solid(canvas.Color.{r = 1, g = 1, b = 1, a = 1}))
-        glyph.u0 = cast[f32](glyph.pack_x) * uv_scale.x
-        glyph.v0 = cast[f32](glyph.pack_y) * uv_scale.y
-        glyph.u1 = cast[f32](glyph.pack_x + glyph.pack_w) * uv_scale.x
-        glyph.v1 = cast[f32](glyph.pack_y + glyph.pack_h) * uv_scale.y
-    }
-    runtime.array_reset(&atlas.pixels)
-    runtime.array_resize(&atlas.pixels, texels)
-    for at in 0..<texels {
-        alpha :: at * 4 + 3
-        if alpha < bgra.count && at < atlas.pixels.count {
-            atlas.pixels[at] = bgra[alpha]
-        }
-    }
-
-    // The white pixel: a 2x2 block, sampled in its middle
-    for y in cast[usize](0)..<2 {
-        for x in cast[usize](0)..<2 {
-            set_texel(atlas, white.x + x, white.y + y, 0xFF)
-        }
-    }
-    atlas.tex_uv_white_pixel = f32.[(cast[f32](white.x) + 0.5) * uv_scale.x, (cast[f32](white.y) + 0.5) * uv_scale.y]
-
-    im_font_atlas_build_update_tex_data_lines(atlas, lines, uv_scale)
-
-    // The fallback's advance, as FindGlyph falls back
-    fallback :: atlas.glyphs[FALLBACK_CHAR - FIRST_CHAR]
-    atlas.fallback_advance_x = fallback.advance_x
-    return true
-}
-
-/** One texel, when it's in the texture. */
-set_texel :: fn(atlas : ptr[mut ImFontAtlas], x : usize, y : usize, value : u8) {
-    at :: y * atlas.width + x
-    if x < atlas.width && at < atlas.pixels.count {
-        atlas.pixels[at] = value
-    }
-}
-
-// [SECTION] ImFontBaked, ImFont
-
-/** ImFontBaked::FindGlyph: a character's glyph, or the fallback's. */
-font_baked_find_glyph :: fn(atlas : ptr[ImFontAtlas], c : u32) -> ptr[ImFontGlyph] {
-    if c >= FIRST_CHAR && c <= LAST_CHAR {
-        return &atlas.glyphs[c - FIRST_CHAR]
-    }
-    return &atlas.glyphs[FALLBACK_CHAR - FIRST_CHAR]
-}
-
-/**
- * ImFont::CalcTextSizeA without wrapping: how big text is, at a size.
- *
- * @param size The size drawn at, in pixels; the atlas's glyphs are scaled to it.
- * @param text UTF-8; a line break starts a new line.
- * @return The widest line's width, and the lines' height.
- */
-font_calc_text_size_a :: fn(atlas : ptr[ImFontAtlas], size : f32, text : u8[]) -> ImVec2 {
-    scale :: size / atlas.font_size
-    line_height :: size
-    width := cast[f32](0)
-    line_width := cast[f32](0)
-    height := line_height
-    at := cast[usize](0)
-    loop {
-        c, length :: unicode.decode(text, at)
-        at += if length > 0 { length } else { cast[usize](1) }
-        if c == 0x0A {
-            width = max(width, line_width)
-            line_width = 0
-            height += line_height
-            continue
-        }
-        if c == 0x0D {
-            continue
-        }
-        line_width += font_baked_find_glyph(atlas, c).advance_x * scale
-    }
-    while at < text.count
-    width = max(width, line_width)
-    return f32.[width, height]
-}
-
-/**
- * ImFont::RenderText without wrapping: text's glyphs as textured quads, clipped to a rectangle.
- *
- * @param pos The first line's top left, in pixels; snapped to whole pixels unless the list says not to.
- * @param clip_rect x1, y1, x2, y2: glyphs wholly outside it are skipped; with cpu_fine_clip, those across it cut.
- */
-font_render_text :: fn(
-    dl : ptr[mut ImDrawList],
-    atlas : ptr[ImFontAtlas],
-    size : f32,
-    pos : ImVec2,
-    col : u32,
-    clip_rect : ImVec4,
-    text : u8[],
-    cpu_fine_clip : bool
+draw_list_add_image :: fn(
+    draw_list : ptr[mut ImDrawList],
+    tex_ref : ImTextureRef,
+    p_min : ImVec2,
+    p_max : ImVec2,
+    uv_min : ImVec2 = f32.[0, 0],
+    uv_max : ImVec2 = f32.[1, 1],
+    col : u32 = IM_COL32_WHITE
 ) {
-    x := pos.x
-    y := pos.y
-    if y > clip_rect.w || text.count == 0 {
-        return void
-    }
-    if (dl.flags & ImDrawFlags_TextNoPixelSnap) == 0 {
-        x = im_trunc(x)
-        y = im_trunc(y)
-    }
-    line_height :: size
-    scale :: size / atlas.font_size
-    origin_x :: x
+    not_ported("ImDrawList::AddImage isn't ported")
+}
 
-    // The worst case reserved; what isn't used is given back
-    vtx_count_max :: text.count * 4
-    idx_count_max :: text.count * 6
-    draw_list_prim_reserve(dl, idx_count_max, vtx_count_max)
-    start_vtx :: dl.vtx_write_ptr
-    start_idx :: dl.idx_write_ptr
+draw_list_add_image_quad :: fn(
+    draw_list : ptr[mut ImDrawList],
+    tex_ref : ImTextureRef,
+    p1 : ImVec2,
+    p2 : ImVec2,
+    p3 : ImVec2,
+    p4 : ImVec2,
+    uv1 : ImVec2 = f32.[0, 0],
+    uv2 : ImVec2 = f32.[1, 0],
+    uv3 : ImVec2 = f32.[1, 1],
+    uv4 : ImVec2 = f32.[0, 1],
+    col : u32 = IM_COL32_WHITE
+) {
+    not_ported("ImDrawList::AddImageQuad isn't ported")
+}
 
-    at := cast[usize](0)
-    loop {
-        c, length :: unicode.decode(text, at)
-        at += if length > 0 { length } else { cast[usize](1) }
-        if c < 32 {
-            if c == 0x0A {
-                x = origin_x
-                y += line_height
-                if y > clip_rect.w {
-                    break
-                }
-                continue
-            }
-            if c == 0x0D {
-                continue
-            }
-        }
-        glyph :: font_baked_find_glyph(atlas, c)
-        char_width :: glyph.advance_x * scale
-        if glyph.visible {
-            x1 := x + glyph.x0 * scale
-            x2 := x + glyph.x1 * scale
-            y1 := y + glyph.y0 * scale
-            y2 := y + glyph.y1 * scale
-            if x1 <= clip_rect.z && x2 >= clip_rect.x {
-                u1 := glyph.u0
-                v1 := glyph.v0
-                u2 := glyph.u1
-                v2 := glyph.v1
-                if cpu_fine_clip {
-                    if x1 < clip_rect.x {
-                        u1 = u1 + (1.0 - (x2 - clip_rect.x) / (x2 - x1)) * (u2 - u1)
-                        x1 = clip_rect.x
-                    }
-                    if y1 < clip_rect.y {
-                        v1 = v1 + (1.0 - (y2 - clip_rect.y) / (y2 - y1)) * (v2 - v1)
-                        y1 = clip_rect.y
-                    }
-                    if x2 > clip_rect.z {
-                        u2 = u1 + ((clip_rect.z - x1) / (x2 - x1)) * (u2 - u1)
-                        x2 = clip_rect.z
-                    }
-                    if y2 > clip_rect.w {
-                        v2 = v1 + ((clip_rect.w - y1) / (y2 - y1)) * (v2 - v1)
-                        y2 = clip_rect.w
-                    }
-                    if y1 >= y2 {
-                        x += char_width
-                        continue
-                    }
-                }
-                draw_list_prim_rect_uv(dl, f32.[x1, y1], f32.[x2, y2], f32.[u1, v1], f32.[u2, v2], col)
-            }
-        }
-        x += char_width
+draw_list_add_image_rounded :: fn(
+    draw_list : ptr[mut ImDrawList],
+    tex_ref : ImTextureRef,
+    p_min : ImVec2,
+    p_max : ImVec2,
+    uv_min : ImVec2,
+    uv_max : ImVec2,
+    col : u32,
+    rounding : f32,
+    flags : ImDrawFlags = ImDrawFlags_None
+) {
+    not_ported("ImDrawList::AddImageRounded isn't ported")
+}
+
+/** Give back a shared data's scratch. */
+free_draw_list_shared_data :: fn(data : ptr[mut ImDrawListSharedData]) {
+    array_free(&data.temp_normals)
+    array_free(&data.temp_lengths)
+}
+
+/** Give back a draw list's buffers. */
+free_draw_list :: fn(dl : ptr[mut ImDrawList]) {
+    array_free(&dl.cmd_buffer)
+    array_free(&dl.idx_buffer)
+    array_free(&dl.vtx_buffer)
+    array_free(&dl.clip_rect_stack)
+    array_free(&dl.texture_stack)
+    array_free(&dl.path)
+}
+
+/**
+ * The last command, which shapes are added to.
+ *
+ * Upstream reads CmdBuffer.Data[CmdBuffer.Size - 1] and relies on there always being one; that's an invariant of the
+ * list, which the bounds prover can't see, so it's asserted.
+ */
+current_cmd :: fn(dl : ptr[mut ImDrawList]) -> ptr[mut ImDrawCmd] {
+    count :: dl.cmd_buffer.count
+    // Bounds: a draw list always has a command, which is the list's invariant, not something the checks can see
+    assert(count > 0, "a draw list always has a command")
+    return &dl.cmd_buffer[count - 1]
+}
+
+/** The command before the last, when there is one. */
+previous_cmd :: fn(dl : ptr[mut ImDrawList]) -> ptr[mut ImDrawCmd]? {
+    count :: dl.cmd_buffer.count
+    if count < 2 {
+        return null
     }
-    while at < text.count
+    return &dl.cmd_buffer[count - 2]
+}
 
-    idx_used :: dl.idx_write_ptr - start_idx
-    vtx_used :: dl.vtx_write_ptr - start_vtx
-    draw_list_prim_unreserve(
-        dl,
-        idx_count_max - min(idx_used, idx_count_max),
-        vtx_count_max - min(vtx_used, vtx_count_max)
-    )
+/** ImDrawCmd_HeaderCompare == 0: the same clip rectangle, texture and vertex offset. */
+same_header :: fn(a : ImDrawCmd, b : ImDrawCmd) -> bool {
+    return a.clip_rect == b.clip_rect && a.texture == b.texture && a.vtx_offset == b.vtx_offset
+}
+
+/**
+ * Grow an array to a count, doubling its capacity when it has to grow, as ImVector::resize does through
+ * _grow_capacity. array_resize alone grows to exactly what's asked, which would copy the whole buffer on every
+ * shape.
+ */
+grow_to :: fn[T](array : ptr[mut T[..]], count : usize) {
+    if count > array.capacity {
+        array_reserve(array, max(count, array.capacity * 2))
+    }
+    array_resize(array, count)
+}
+
+/**
+ * IM_APPEND_VTX. Upstream writes through _VtxWritePtr with no check, trusting PrimReserve's count; the compiler can't
+ * prove that, so the write is checked, and one past what was reserved is dropped rather than written.
+ */
+put_vtx :: fn(dl : ptr[mut ImDrawList], x : f32, y : f32, uv : ImVec2, col : u32) {
+    at :: dl.vtx_write_ptr
+    // Bounds: PrimReserve reserved it, which its caller knows but this function can't be told
+    if at < dl.vtx_buffer.count {
+        dl.vtx_buffer[at] = ImDrawVert.{pos = f32.[x, y], uv = uv, col = col}
+    }
+    dl.vtx_write_ptr = at + 1
+    dl.vtx_current_idx += 1
+}
+
+/** IM_APPEND_TRI, checked as put_vtx is. */
+put_tri :: fn(dl : ptr[mut ImDrawList], a : u32, b : u32, c : u32) {
+    at :: dl.idx_write_ptr
+    indexes : mut ImDrawIdx[] = dl.idx_buffer
+    // Bounds: PrimReserve reserved them, as put_vtx's vertex
+    if at < indexes.count && at + 2 < indexes.count {
+        indexes[at] = cast[ImDrawIdx](a)
+        indexes[at + 1] = cast[ImDrawIdx](b)
+        indexes[at + 2] = cast[ImDrawIdx](c)
+    }
+    dl.idx_write_ptr = at + 3
+}
+
+/** IM_HAS_ROUNDING: whether a radius is worth rounding with. */
+im_has_rounding :: fn(dl : ptr[ImDrawList], radius : f32) -> bool {
+    return radius >= 0.25 * dl.fringe_scale
+}
+
+IM_POLYLINE_MITER_ANGLE_LIMIT : f32 : -0.9999619
+
+IM_POLYLINE_MITER_LIMIT : f32 : 4.0
+
+IM_POLYLINE_CONVEX_POLY_MAX_BEVELS :: 2
+
+/** What _SelectLineTexture gives. */
+LineTexture :: struct {
+    uv0 : ImVec2,
+    uv1 : ImVec2,
+    fringe : f32,
+}
+
+/** _GetStrokePos: the stroke position in flags, or a default when they have none. */
+get_stroke_pos :: fn(flags : ImDrawFlags, default : ImDrawFlags) -> ImDrawFlags {
+    stroke :: flags & ImDrawFlags_StrokeMask_
+    return if stroke != 0 { stroke } else { default }
+}
+
+/** Scratch of normals and squared lengths for n points: leaves both of the shared data's arrays n long. */
+temp_buffers :: fn(data : ptr[mut ImDrawListSharedData], n : usize) {
+    grow_to(&data.temp_normals, n)
+    grow_to(&data.temp_lengths, n)
+}
+
+/** A sample of the arc table, its index wrapped into the table. */
+arc_fast_sample :: fn(data : ptr[ImDrawListSharedData], index : i32) -> ImVec2 {
+    wrapped :: index %% IM_DRAWLIST_ARCFAST_SAMPLE_MAX
+    return data.arc_fast_vtx[cast[usize](wrapped)]
+}
+
+/** The rounding a rectangle's corners can have, at most half its side where two corners share it. */
+constrain_rounding :: fn(rounding : f32, width : f32, height : f32, flags : ImDrawFlags) -> f32 {
+    across_top_or_bottom :: (flags & ImDrawFlags_RoundTop) == ImDrawFlags_RoundTop
+        || (flags & ImDrawFlags_RoundBottom) == ImDrawFlags_RoundBottom
+    across_left_or_right :: (flags & ImDrawFlags_RoundLeft) == ImDrawFlags_RoundLeft
+        || (flags & ImDrawFlags_RoundRight) == ImDrawFlags_RoundRight
+    r := min(rounding, abs(width) * (if across_top_or_bottom { 0.5 } else { 1.0 }) - 1)
+    r = min(r, abs(height) * (if across_left_or_right { 0.5 } else { 1.0 }) - 1)
+    return r
+}
+
+// [SECTION] ImTriangulator, ImDrawList concave polygon fill
+
+// [SECTION] ImDrawListSplitter
+
+draw_list_splitter_clear_free_memory :: fn(draw_list_splitter : ptr[mut ImDrawListSplitter]) {
+    not_ported("ImDrawListSplitter::ClearFreeMemory isn't ported")
+}
+
+draw_list_splitter_split :: fn(
+    draw_list_splitter : ptr[mut ImDrawListSplitter],
+    draw_list : ptr[mut ImDrawList],
+    count : i32
+) {
+    not_ported("ImDrawListSplitter::Split isn't ported")
+}
+
+draw_list_splitter_merge :: fn(draw_list_splitter : ptr[mut ImDrawListSplitter], draw_list : ptr[mut ImDrawList]) {
+    not_ported("ImDrawListSplitter::Merge isn't ported")
+}
+
+draw_list_splitter_set_current_channel :: fn(
+    draw_list_splitter : ptr[mut ImDrawListSplitter],
+    draw_list : ptr[mut ImDrawList],
+    channel_idx : i32
+) {
+    not_ported("ImDrawListSplitter::SetCurrentChannel isn't ported")
 }

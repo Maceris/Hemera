@@ -1,0 +1,311 @@
+package imgui
+
+/*
+ * Ported from Dear ImGui's imgui_widgets.cpp, Copyright (c) 2014-2026 Omar Cornut, under the MIT license in
+ * LICENSE.txt.
+ *
+ * imgui_widgets.cpp's section Widgets: Main
+ * : its functions, stubs until they're ported.
+ */
+
+/** Whether all of this section is ported, so the suite's tests that need it run. */
+WIDGETS_MAIN_PORTED :: false
+
+// [SECTION] Widgets: Main
+
+/*
+ * - FIXME: For refactor we could output flags, incl mouse hovered vs nav keyboard vs nav triggered etc.
+ * And better standardize how widgets use 'GetColor32((held && hovered) ? ... : hovered ? ...)' vs 'GetColor32(held ?
+ * ... : hovered ? ...);' For mouse feedback we typically prefer the 'held && hovered' test, but for nav feedback not
+ * always. Outputting hovered=true on Activation may be misleading.
+ * - Since v1.91.2 (Sept 2024) we included io.ConfigDebugHighlightIdConflicts feature.
+ * One idiom which was previously valid which will now emit a warning is when using multiple overlaid ButtonBehavior()
+ * with the same ID and different MouseButton values (see #8030). You can fix it by:
+ * (1) switching to use a single ButtonBehavior() with multiple _MouseButton flags.
+ * or (2) surrounding those calls with PushItemFlag(ImGuiItemFlags_AllowDuplicateId, true); ... PopItemFlag()
+ */
+/**
+ * ButtonBehavior, for the left mouse button and its default, ImGuiButtonFlags_PressedOnClickRelease: held from a
+ * click on it, pressed when let go over it.
+ *
+ * Upstream gives hovered and held through out-pointers; a struct does here.
+ */
+button_behavior :: fn(g : ptr[mut ImGuiContext], bb : ImRect, id : ImGuiID) -> ButtonState {
+    window :: get_current_window(g)
+    state := ButtonState.{hovered = item_hoverable(g, bb, id)}
+    if state.hovered && g.io.mouse_clicked[0] {
+        set_active_id(g, id, window)
+        focus_window(g, window)
+    }
+    if g.active_id == id {
+        if g.io.mouse_down[0] {
+            state.held = true
+        }
+        else {
+            if state.hovered && g.io.mouse_released[0] {
+                state.pressed = true
+            }
+            clear_active_id(g)
+        }
+    }
+    return state
+}
+
+button_ex :: fn(g : ptr[mut ImGuiContext], label : string, size_arg : ImVec2, flags : ImGuiButtonFlags) -> bool {
+    not_ported("ButtonEx isn't ported")
+}
+
+/**
+ * Button: a framed label that's pressed by a click let go over it.
+ *
+ * @param label Shown, up to any "##", and its ID within the window.
+ * @param size_arg 0 for each side to fit the label, below 0 for that far from the window's right or bottom.
+ * @return Whether it was pressed this frame.
+ */
+button :: fn(g : ptr[mut ImGuiContext], label : string, size_arg : ImVec2 = f32.[0, 0]) -> bool {
+    window :: get_current_window(g)
+    if window.skip_items {
+        return false
+    }
+    style :: &g.style
+    id :: window_get_id(window, label)
+    label_size :: calc_text_size(g, label, true)
+    pos := window.dc.cursor_pos
+    if window.dc.curr_line_text_base_offset > style.frame_padding.y {
+        pos.y += window.dc.curr_line_text_base_offset - style.frame_padding.y
+    }
+    size :: calc_item_size(
+        g,
+        size_arg,
+        label_size.x + style.frame_padding.x * 2,
+        label_size.y + style.frame_padding.y * 2
+    )
+    bb :: ImRect.{pos, pos + size}
+    item_size(g, size, style.frame_padding.y)
+    if !item_add(g, bb, id) {
+        return false
+    }
+    state :: button_behavior(g, bb, id)
+    col :: get_color_u32(
+        g,
+        if state.held && state.hovered {
+            ImGuiCol.ButtonActive
+        }
+        else if state.hovered {
+            ImGuiCol.ButtonHovered
+        }
+        else {
+            ImGuiCol.Button
+        }
+    )
+    render_frame(g, bb.min, bb.max, col, true, style.frame_rounding)
+    render_text_clipped(
+        g,
+        bb.min + style.frame_padding,
+        bb.max - style.frame_padding,
+        label,
+        style.button_text_align,
+        bb
+    )
+    return state.pressed
+}
+
+// Small buttons fits within text without additional vertical spacing.
+small_button :: fn(g : ptr[mut ImGuiContext], label : string) -> bool {
+    not_ported("SmallButton isn't ported")
+}
+
+/*
+ * Tip: use ImGui::PushID()/PopID() to push indices or pointers in the ID stack.
+ * Then you can keep 'str_id' empty or the same for all your buttons (instead of creating a string based on a non-string
+ * id)
+ */
+invisible_button :: fn(
+    g : ptr[mut ImGuiContext],
+    str_id : string,
+    size_arg : ImVec2,
+    flags : ImGuiButtonFlags
+) -> bool {
+    not_ported("InvisibleButton isn't ported")
+}
+
+arrow_button_ex :: fn(
+    g : ptr[mut ImGuiContext],
+    str_id : string,
+    dir : ImGuiDir,
+    size : ImVec2,
+    flags : ImGuiButtonFlags
+) -> bool {
+    not_ported("ArrowButtonEx isn't ported")
+}
+
+arrow_button :: fn(g : ptr[mut ImGuiContext], str_id : string, dir : ImGuiDir) -> bool {
+    not_ported("ArrowButton isn't ported")
+}
+
+// Button to close a window
+close_button :: fn(g : ptr[mut ImGuiContext], id : ImGuiID, pos : ImVec2) -> bool {
+    not_ported("CloseButton isn't ported")
+}
+
+// The Collapse button also functions as a Dock Menu button.
+collapse_button :: fn(
+    g : ptr[mut ImGuiContext],
+    id : ImGuiID,
+    pos : ImVec2,
+    dock_node : ptr[mut ImGuiDockNode]
+) -> bool {
+    not_ported("CollapseButton isn't ported")
+}
+
+get_window_scrollbar_id :: fn(window : ptr[mut ImGuiWindow], axis : ImGuiAxis) -> ImGuiID {
+    not_ported("GetWindowScrollbarID isn't ported")
+}
+
+// Return scrollbar rectangle, must only be called for corresponding axis if window->ScrollbarX/Y is set.
+get_window_scrollbar_rect :: fn(g : ptr[mut ImGuiContext], window : ptr[mut ImGuiWindow], axis : ImGuiAxis) -> ImRect {
+    not_ported("GetWindowScrollbarRect isn't ported")
+}
+
+extend_hit_box_when_near_viewport_edge :: fn(
+    window : ptr[mut ImGuiWindow],
+    bb : ptr[mut ImRect],
+    threshold : f32,
+    axis : ImGuiAxis
+) {
+    not_ported("ExtendHitBoxWhenNearViewportEdge isn't ported")
+}
+
+scrollbar :: fn(g : ptr[mut ImGuiContext], axis : ImGuiAxis) {
+    not_ported("Scrollbar isn't ported")
+}
+
+/*
+ * Vertical/Horizontal scrollbar
+ * The entire piece of code below is rather confusing because:
+ * - We handle absolute seeking (when first clicking outside the grab) and relative manipulation (afterward or when
+ *   clicking inside the grab)
+ * - We store values as normalized ratios and in a form that allows the window content to change while we are holding
+ *   onto a scrollbar
+ * - We handle both horizontal and vertical scrollbars, which makes the terminology not ideal.
+ * Still, the code should probably be made simpler.
+ */
+scrollbar_ex :: fn(
+    g : ptr[mut ImGuiContext],
+    bb_frame : ImRect,
+    id : ImGuiID,
+    axis : ImGuiAxis,
+    p_scroll_v : ptr[mut i64],
+    size_visible_v : i64,
+    size_contents_v : i64,
+    draw_rounding_flags : ImDrawFlags
+) -> bool {
+    not_ported("ScrollbarEx isn't ported")
+}
+
+/*
+ * - Read about ImTextureID/ImTextureRef here: https://github.com/ocornut/imgui/wiki/Image-Loading-and-Displaying-Examples
+ * - 'uv0' and 'uv1' are texture coordinates. Read about them from the same link above.
+ */
+im_age_with_bg :: fn(
+    g : ptr[mut ImGuiContext],
+    tex_ref : ImTextureRef,
+    image_size : ImVec2,
+    uv0 : ImVec2,
+    uv1 : ImVec2,
+    bg_col : ImVec4,
+    tint_col : ImVec4
+) {
+    not_ported("ImageWithBg isn't ported")
+}
+
+im_age :: fn(g : ptr[mut ImGuiContext], tex_ref : ImTextureRef, image_size : ImVec2, uv0 : ImVec2, uv1 : ImVec2) {
+    not_ported("Image isn't ported")
+}
+
+im_age_button_ex :: fn(
+    g : ptr[mut ImGuiContext],
+    id : ImGuiID,
+    tex_ref : ImTextureRef,
+    image_size : ImVec2,
+    uv0 : ImVec2,
+    uv1 : ImVec2,
+    bg_col : ImVec4,
+    tint_col : ImVec4,
+    flags : ImGuiButtonFlags
+) -> bool {
+    not_ported("ImageButtonEx isn't ported")
+}
+
+/*
+ * - ImageButton() adds style.FramePadding*2.0f to provided size. This is in order to facilitate fitting an image in a
+ *   button.
+ * - ImageButton() draws a background based on regular Button() color + optionally an inner background if specified.
+ *   (#8165) // FIXME: Maybe that's not the best design?
+ */
+im_age_button :: fn(
+    g : ptr[mut ImGuiContext],
+    str_id : string,
+    tex_ref : ImTextureRef,
+    image_size : ImVec2,
+    uv0 : ImVec2,
+    uv1 : ImVec2,
+    bg_col : ImVec4,
+    tint_col : ImVec4
+) -> bool {
+    not_ported("ImageButton isn't ported")
+}
+
+checkbox :: fn(g : ptr[mut ImGuiContext], label : string, v : ptr[mut bool]) -> bool {
+    not_ported("Checkbox isn't ported")
+}
+
+checkbox_flags_t :: fn[T](g : ptr[mut ImGuiContext], label : string, flags : ptr[mut T], flags_value : T) -> bool {
+    not_ported("CheckboxFlagsT isn't ported")
+}
+
+checkbox_flags :: fn(label : string, flags : ptr[mut i32], flags_value : i32) -> bool {
+    not_ported("CheckboxFlags isn't ported")
+}
+
+radio_button_bool :: fn(g : ptr[mut ImGuiContext], label : string, active : bool) -> bool {
+    not_ported("RadioButton isn't ported")
+}
+
+/*
+ * FIXME: This would work nicely if it was a public template, e.g. 'template<T> RadioButton(const char* label, T* v, T
+ * v_button)', but I'm not sure how we would expose it..
+ */
+radio_button :: fn(g : ptr[mut ImGuiContext], label : string, v : ptr[mut i32], v_button : i32) -> bool {
+    not_ported("RadioButton isn't ported")
+}
+
+// size_arg (for each axis) < 0.0f: align to end, 0.0f: auto, > 0.0f: specified size
+progress_bar :: fn(g : ptr[mut ImGuiContext], fraction : f32, size_arg : ImVec2, overlay : string) {
+    not_ported("ProgressBar isn't ported")
+}
+
+bullet :: fn(g : ptr[mut ImGuiContext]) {
+    not_ported("Bullet isn't ported")
+}
+
+/*
+ * This is provided as a convenience for being an often requested feature.
+ * FIXME-STYLE: we delayed adding as there is a larger plan to revamp the styling system.
+ * Because of this we currently don't provide many styling options for this widget
+ * (e.g. hovered/active colors are automatically inferred from a single color).
+ */
+text_link :: fn(g : ptr[mut ImGuiContext], label : string) -> bool {
+    not_ported("TextLink isn't ported")
+}
+
+text_link_open_url :: fn(g : ptr[mut ImGuiContext], label : string, url : string) -> bool {
+    not_ported("TextLinkOpenURL isn't ported")
+}
+
+/** What ButtonBehavior says. */
+ButtonState :: struct {
+    pressed : bool,
+    hovered : bool,
+    held : bool,
+}

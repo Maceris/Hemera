@@ -23,23 +23,27 @@ Update these and this table together whenever a sync lands, so the next one know
 | --- | --- | --- |
 | `api.hsc` | `imgui` | The types, enums, flags, macros and inline functions of `imgui.h` |
 | `internal.hsc` | `imgui` | The types, enums, flags, macros and inline functions of `imgui_internal.h` |
-| `imgui.hsc` | `imgui` | `imgui.cpp` |
-| `widgets.hsc` | `imgui` | `imgui_widgets.cpp` |
-| `tables.hsc` | `imgui` | `imgui_tables.cpp` |
-| `draw.hsc` | `imgui` | `imgui_draw.cpp` |
+| `imgui_*.hsc` | `imgui` | `imgui.cpp`, a file to each section: `imgui_main.hsc`, `imgui_popups.hsc` |
+| `widgets_*.hsc` | `imgui` | `imgui_widgets.cpp`, a file to each section: `widgets_combo.hsc`, `widgets_input_text.hsc` |
+| `tables_*.hsc` | `imgui` | `imgui_tables.cpp`, a file to each section: `tables_main.hsc`, `tables_legacy_columns.hsc` |
+| `draw_*.hsc` | `imgui` | `imgui_draw.cpp`, a file to each section: `draw_draw_list.hsc`, `draw_font_atlas.hsc` |
+| `stb_textedit.hsc` | `imgui` | `imstb_textedit.h`, the text editing InputText does |
 | `draw_default_font_data.hsc` | `imgui` | `imgui_draw.cpp`'s Default font data sections, the fonts embedded from `fonts/` |
 | `fonts` | | The two default fonts, decoded from upstream's arrays, and their `LICENSE.txt` |
 | `package_info.hsc` | `imgui` | The commit and version followed |
 | `tests.hsc` | `imgui` | The port's own tests, run with `hemera --test` |
 | `backends/cpu` | `imgui_impl_cpu`, imported from `vendor:imgui/backends/cpu` | A renderer that draws `ImDrawData` into BGRA pixels, with no GPU (the port's own; upstream has none) |
-| `examples/spike` | `spike` | A program that draws two windows through the CPU backend |
-| `tools` | | Scripts for syncs (below) |
+| `examples/spike` | `spike` | A program that draws two windows through the CPU backend into an image |
+| `examples/window` | `imgui_window` | The same, in a window, shown with std/window's `present` |
+| `tools` | | Scripts for the skeleton and for syncs (below) |
 | `LICENSE.txt` | | Upstream's MIT license, which the port is under too |
 
-Planned: `stb_textedit.hsc` from `imstb_textedit.h`, for InputText; `backends/window` (over std/window) and
-`backends/vulkan` (over `vendor:vulkan`); `demo`, from `imgui_demo.cpp`; and `test_suite`, from the test engine's
-`imgui_test_suite` (MIT), with its own small driver, since the engine itself is under a different license and isn't
-copied or translated.
+Every function upstream has is here from the start, most as a stub (Writing the Code), so code can call what isn't
+ported yet. Each section's file has a constant named for the file, `IMGUI_POPUPS_PORTED`, false until all of it is.
+
+Planned: `backends/window` (std/window's input into ImGuiIO's queue) and `backends/vulkan` (over `vendor:vulkan`);
+`demo`, from `imgui_demo.cpp`; and `test_suite`, from the test engine's `imgui_test_suite` (MIT), with its own small
+driver, since the engine itself is under a different license and isn't copied or translated.
 
 Within a file, everything is in upstream's order, under upstream's `[SECTION]` titles, each as one line
 (`// [SECTION] ImDrawList`), so a hunk of an upstream diff has an obvious place to go. A helper of the port's own goes
@@ -48,7 +52,11 @@ next to what uses it.
 The `.cpp` files are split at their sections, one file each, named for the upstream file and the section in snake
 case: `imgui_main.hsc` (MAIN CODE), `imgui_inputs.hsc`, `widgets_combo.hsc`, `draw_font_atlas.hsc`. Never by some
 other grouping: a section's file is where its diffs go, and several people can work on different sections at once.
-The headers' types stay in `api.hsc` and `internal.hsc`. The spike's files are split this way as the port grows.
+The headers' types stay in `api.hsc` and `internal.hsc`.
+
+Some structs end with a block of the spike's own fields, and some of their fields have the spike's types, marked
+`// Upstream: <its type>; the spike's, until this is ported`: the spike's code, which draws what the port does so far,
+uses them. They go as the code using them is ported as upstream's.
 
 ## Bringing Later Upstream Commits Over
 
@@ -120,6 +128,12 @@ reviewer checks against it; where it doesn't say, ask before inventing.
 | `ImVec2ih` | `i16[2]` | As `ImVec2` is `f32[2]` |
 | `union` | A struct `#union`, its members upstream's | There are four |
 | A bitfield, `ImU32 Count : 8;` | A plain field of the declared type, `count : u32` | Hemera has none; the structs get a little bigger, and nothing reads their layout |
+| An array of pointers that may be null, `ImGuiDockNode* ChildNodes[2]` | `Optional[ptr[mut ImGuiDockNode]][2]` | `T?[2]` doesn't parse |
+| An enum's member upstream gives -1, like `ImGuiDir_None` | A member after the others, `ImGuiDir.None` is 4 | Hemera's enums are unsigned; each says so in its doc |
+| An enum's member whose name starts with a digit, `ImGuiKey_0` | The enum's name without `Im` or `ImGui` first: `ImGuiKey.Key0` | |
+| An enum's `_BEGIN`, `_END` and `_COUNT` | Numbers, not members | Upstream does arithmetic with them |
+| A name that's one of Hemera's keywords, like `type` | With `_` after it, `type_`, as `vendor:vulkan` does | |
+| A printf-style `fmt` parameter | `format_string : string, args : any...` | The name `format_string` is what has the compiler check a format written in place |
 | `IM_NEW`, `IM_DELETE`, `IM_ALLOC`, `IM_FREE` | runtime's `new` and `free`, and arrays, from the context's allocator | `SetAllocatorFunctions` isn't ported: Hemera's allocator is the context's |
 | `IM_ASSERT` | `assert` | |
 | `IM_STATIC_ASSERT`, `IM_ARRAYSIZE`, `IM_OFFSETOF` | `#assert`, `.count`, `offset_of` | |
@@ -228,12 +242,35 @@ aren't listed: their type in their names tells them apart.
 
 Where no count is given, the bare one is decided before counting: by the header, the ID rule, or a merge.
 
+Upstream's helpers and methods that are overloaded, named by the same rules (overloads that differ only by a number
+type, float and double too, are one generic):
+
+| Upstream | Bare | Others |
+| --- | --- | --- |
+| `ImFloor`, `ImTrunc`, `ImRoundSigned(float)`, `(ImVec2)` | `im_floor` and so on | `im_floor_vec2` and so on |
+| `ImLengthSqr(ImVec2)`, `(ImVec4)` | `im_length_sqr` | `im_length_sqr_vec4` |
+| `ImIsPowerOfTwo`, `ImSign`, `ImMod`, number types | `im_is_power_of_two`, `im_sign`, `im_mod[T]` | |
+| `ImLowerBound(ImGuiStoragePair*, ...)`, `(int*, ...)` | `im_lower_bound` | `im_lower_bound_int` |
+| `ImTextCountUtf8BytesFromChar(c)`, `(begin, end)` | `im_text_count_utf8_bytes_from_char` | `im_text_count_utf8_bytes_from_char_str` |
+| `GetForegroundDrawList(viewport)`, internal `(window)` | `get_foreground_draw_list` | `get_foreground_draw_list_window` |
+| `GetKeyData(key)`, `(ctx, key)` | `get_key_data`, merged | |
+| `ItemSize(ImVec2, ...)`, `(ImRect, ...)` | `item_size` | `item_size_rect` |
+| `ImRect::Add`, `Contains(ImVec2)`, `(ImRect)` | `rect_add`, `rect_contains` | `rect_add_rect`, `rect_contains_rect` |
+| `ImRect::Expand(float)`, `(ImVec2)` | `rect_expand` | `rect_expand_vec2` |
+| `ImDrawList::AddText(pos, ...)`, `(font, size, pos, ...)` | `draw_list_add_text` | `draw_list_add_text_font` |
+| `ImGuiWindow::GetID(str)`, `(ptr)`, `(int)` | `window_get_id` | `window_get_id_ptr`, `window_get_id_int` |
+
+stb_textedit's hooks in `imgui_widgets.cpp` keep the names stb calls them by: `IMSTB_TEXTEDIT_GETNEXTCHARINDEX_IMPL` is
+`imstb_textedit_getnextcharindex`, `STB_TEXTEDIT_MOVEWORDLEFT_IMPL` is `stb_textedit_movewordleft`, and so on.
+
 ## Writing the Code
 
 * **The context is `g : ptr[mut ImGuiContext]`, the first parameter of every function that reads upstream's
   `GImGui`.** Hemera has no mutable globals. It isn't kept in Hemera's context either: what the bounds checks know a
   call leaves is tied to the pointers it's given, so the context's arrays stay proven only as a parameter, and each
-  thread passes its own context rather than sharing one.
+  thread passes its own context rather than sharing one. Which functions read it is worked out over upstream's calls,
+  so a function that calls one that does takes `g` too, a method included: `g` first, then the struct. A function
+  that takes upstream's `ImGuiContext* ctx` takes `g` in its place.
 * **Strings are `string`**, and text in a buffer the user edits is a `u8[]`.
 * **Format strings are Hemera's** (`%` for each value, `%{.3}` for a precision): `Text("%d items", n)` is
   `text(g, "% items", n)`, and the demo's and tests' strings are written that way. So are the formats widgets show
@@ -257,8 +294,8 @@ Where no count is given, the bare one is decided before counting: by the header,
 * **A function not ported yet has the body `not_ported("ImGui::BeginPopup isn't ported")`**, which ends the program
   saying so, and needs nothing after it, so every function upstream has can exist, and be called, before it's
   ported.
-* **A suite test that needs what isn't ported yet skips itself**, with `needs(t, POPUPS_PORTED)?` first: each
-  section's file has its `<SECTION>_PORTED` constant, set true when it's all ported. A run passes, its skipped count
+* **A suite test that needs what isn't ported yet skips itself**, with `needs(t, IMGUI_POPUPS_PORTED)?` first: each
+  section's file has its constant, named for the file, set true when it's all ported. A run passes, its skipped count
   is what's left, and finishing a section turns its tests on.
 
 ## What Isn't Ported
@@ -281,7 +318,7 @@ upstream file it's from and the license it's under.
 | What | From | License | Its notice |
 | --- | --- | --- | --- |
 | The library, the demo | Dear ImGui, Copyright (c) 2014-2026 Omar Cornut | MIT | `LICENSE.txt` |
-| `stb_textedit.hsc` (planned) | `imstb_textedit.h`: stb_textedit.h, Copyright (c) 2017 Sean Barrett, as Dear ImGui modified it | MIT or public domain | Upstream's license block, kept at the end of the file |
+| `stb_textedit.hsc` | `imstb_textedit.h`: stb_textedit.h, Copyright (c) 2017 Sean Barrett, as Dear ImGui modified it | MIT or public domain | Upstream's license block, kept at the end of the file |
 | The default fonts' data | `fonts/ProggyClean.ttf`: ProggyClean, Copyright (c) 2004, 2005 Tristan Grimmer; `fonts/ProggyForever-Regular-minimal.ttf`: ProggyForever, Copyright (c) 2026 Disco Hello, Copyright (c) 2019, 2023 Tristan Grimmer; both decoded from the arrays in `imgui_draw.cpp` | MIT | `fonts/LICENSE.txt`, and upstream's comments, kept above each font's constant in `draw_default_font_data.hsc` |
 | `test_suite` (planned) | `imgui_test_suite`, Copyright (c) 2018-2026 Omar Cornut | MIT | `test_suite/LICENSE.txt`, a copy of the suite's own |
 
@@ -300,3 +337,8 @@ python tools/overload_uses.py names.txt lib=imgui.txt demo=imgui_demo.txt suite=
 
 `names.txt` lists the names to count, one to a line. The test suite's files need the test engine's folders and
 upstream's `backends` on the include path, and `-DIMGUI_ENABLE_TEST_ENGINE -DIMGUI_BROKEN_TESTS=0`.
+
+`tools/skeleton.py` wrote the port's first files, once, from clang's JSON AST of upstream at `59cd7cafc`: every type,
+enum, flag and constant of the headers, and every function as a stub, by the rules above. It isn't run again (later
+commits come over as diffs), but it's kept as the record of how each declaration was translated, and for checking a
+whole header against the port. Its use is at its top; `tools/extract.py` cuts the AST down to upstream's own files.

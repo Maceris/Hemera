@@ -1,0 +1,70 @@
+package imgui
+
+/*
+ * Ported from Dear ImGui's imgui.cpp, Copyright (c) 2014-2026 Omar Cornut, under the MIT license in LICENSE.txt.
+ *
+ * imgui.cpp's section LOGGING/CAPTURING
+ * : its functions, stubs until they're ported.
+ */
+
+/** Whether all of this section is ported, so the suite's tests that need it run. */
+IMGUI_LOGGING_PORTED :: false
+
+// [SECTION] LOGGING/CAPTURING
+
+log_text :: fn(g : ptr[mut ImGuiContext], format_string : string, args : any...) {
+    not_ported("LogText isn't ported")
+}
+
+/*
+ * Internal version that takes a position to decide on newline placement and pad items according to their depth.
+ * We split text into individual lines to add current tree level padding
+ * FIXME: This code is a little complicated perhaps, considering simplifying the whole system.
+ */
+log_rendered_text :: fn(g : ptr[mut ImGuiContext], ref_pos : ptr[ImVec2], text : string) {
+    not_ported("LogRenderedText isn't ported")
+}
+
+// Start logging/capturing text output
+log_begin :: fn(g : ptr[mut ImGuiContext], flags : ImGuiLogFlags, auto_open_depth : i32) {
+    not_ported("LogBegin isn't ported")
+}
+
+/*
+ * Important: doesn't copy underlying data, use carefully (prefix/suffix must be in scope at the time of the next
+ * LogRenderedText)
+ */
+log_set_next_text_decoration :: fn(g : ptr[mut ImGuiContext], prefix : string, suffix : string) {
+    not_ported("LogSetNextTextDecoration isn't ported")
+}
+
+log_to_tty :: fn(g : ptr[mut ImGuiContext], auto_open_depth : i32) {
+    not_ported("LogToTTY isn't ported")
+}
+
+// Start logging/capturing text output to given file
+log_to_file :: fn(g : ptr[mut ImGuiContext], auto_open_depth : i32, filename : string) {
+    not_ported("LogToFile isn't ported")
+}
+
+// Start logging/capturing text output to clipboard
+log_to_clipboard :: fn(g : ptr[mut ImGuiContext], auto_open_depth : i32) {
+    not_ported("LogToClipboard isn't ported")
+}
+
+log_to_buffer :: fn(g : ptr[mut ImGuiContext], auto_open_depth : i32) {
+    not_ported("LogToBuffer isn't ported")
+}
+
+log_finish :: fn(g : ptr[mut ImGuiContext]) {
+    not_ported("LogFinish isn't ported")
+}
+
+/*
+ * Helper to display logging buttons
+ * FIXME-OBSOLETE: We should probably obsolete this and let the user have their own helper (this is one of the oldest
+ * function alive!)
+ */
+log_buttons :: fn(g : ptr[mut ImGuiContext]) {
+    not_ported("LogButtons isn't ported")
+}
