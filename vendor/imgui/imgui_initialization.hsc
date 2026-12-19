@@ -56,6 +56,7 @@ create_context :: fn(atlas #escaping : ptr[ImFontAtlas]) -> ptr[mut ImGuiContext
     g.style = make_style()
     g.draw_list_shared_data = new(ImDrawListSharedData)
     g.draw_list_shared_data^ = make_draw_list_shared_data()
+    g.io.ctx = g
     g.input_text_state.ctx = g
     g.input_text_state.stb = new(ImStbTexteditState)
     return g

@@ -206,6 +206,7 @@ lays_out_and_clicks_a_button #test :: fn(t : ptr[mut testing.T]) -> testing.Outc
     window :: find_window_by_id(g, im_hash_str("Spike", 0)) or_else compute[ptr[mut ImGuiWindow]] {
             return testing.require(t, false, "the window exists")
         }
+    testing.expect(t, window.ctx == g && g.io.ctx == g, "the window and the io point back at their context")
     testing.expect(t, window.pos.x == 20 && window.pos.y == 20, "where it was put")
     testing.expect(t, window.size.x > 100 && window.size.y > 60, "fitted to its contents")
 

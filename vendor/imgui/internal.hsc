@@ -3868,11 +3868,8 @@ ImGuiWindowTempData :: struct {
 
 // Storage for one window
 ImGuiWindow :: struct {
-    /**
-     * Parent UI context (needs to be set explicitly by parent). Optional until the port decides how a window points
-     * back at its context: storing a g parameter needs g to be #escaping.
-     */
-    ctx : ptr[mut ImGuiContext]?,
+    /** Parent UI context (needs to be set explicitly by parent), copied from g.io.ctx. */
+    ctx : ptr[mut ImGuiContext],
     /** Window name, owned by the window. */
     name : u8[],
     /** == ImHashStr(Name) */

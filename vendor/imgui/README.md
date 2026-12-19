@@ -271,6 +271,10 @@ stb_textedit's hooks in `imgui_widgets.cpp` keep the names stb calls them by: `I
   thread passes its own context rather than sharing one. Which functions read it is worked out over upstream's calls,
   so a function that calls one that does takes `g` too, a method included: `g` first, then the struct. A function
   that takes upstream's `ImGuiContext* ctx` takes `g` in its place, and so does a function type's parameter.
+* **A struct that points back at its context copies `g.io.ctx`**: `window.ctx = g.io.ctx`, never `= g`. A `g`
+  parameter can't be stored, since it could point at a caller's stack (`#escaping` would allow it, but every caller
+  up the chain would need it too); what's read through it can, and `create_context` sets `io.ctx` from `new`.
+  Upstream's methods read their struct's `Ctx` mostly for want of a `g`, and here they're given one.
 * **Strings are `string`**, and text in a buffer the user edits is a `u8[]`.
 * **Format strings are Hemera's** (`%` for each value, `%{.3}` for a precision): `Text("%d items", n)` is
   `text(g, "% items", n)`, and the demo's and tests' strings are written that way. So are the formats widgets show

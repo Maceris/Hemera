@@ -758,6 +758,7 @@ create_new_window :: fn(g : ptr[mut ImGuiContext], id : ImGuiID, flags : ImGuiWi
     window :: new(ImGuiWindow)
     window.id = id
     window.flags = flags
+    window.ctx = g.io.ctx
     window.move_id = im_hash_str("#MOVE", id)
     window.pos = f32.[60, 60]
     window.size_full = g.style.window_min_size

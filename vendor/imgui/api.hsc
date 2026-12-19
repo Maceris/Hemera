@@ -2578,8 +2578,11 @@ ImGuiIO :: struct {
      * disappearing/reappearing mouse won't have a huge delta.
      */
     mouse_delta : ImVec2,
-    /** Parent UI context (needs to be set explicitly by parent). */
-    ctx : ptr[mut ImGuiContext]?,
+    /**
+     * Parent UI context. create_context sets it, and code that keeps a pointer to the context copies this one: a g
+     * parameter can't be stored, but what's read from it can.
+     */
+    ctx : ptr[mut ImGuiContext],
     /**
      * Mouse position, in pixels. Set to ImVec2(-FLT_MAX, -FLT_MAX) if mouse is unavailable (on another screen, etc.)
      */
