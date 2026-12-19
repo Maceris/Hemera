@@ -1124,6 +1124,40 @@ TEST(FrontEnd, ReportsBodyErrors)
 	}
 }
 
+/*
+ * docs/types.md, What a Call Keeps: an index or slice proven before a call that may write what it needs, and not after,
+ * says which call forgot it, on either path that reaches it; one never proven, after a call that writes nothing, says
+ * nothing of calls.
+ */
+TEST(FrontEnd, NamesTheCallThatForgotABound)
+{
+	hemera::disable_reporting_printing();
+	StringCacheGuard string_cache;
+	FrontEndFixture fixture;
+
+	std::vector<hemera::ErrorCode> errors = process_package(fixture, scenario("bounds_note_after_call"));
+	ASSERT_EQ(errors.size(), 3) << codes(errors);
+	for (hemera::ErrorCode error : errors) {
+		EXPECT_EQ(error, hemera::ErrorCode::E4031);
+	}
+	const std::vector<std::string>& messages = *hemera::error_messages();
+	ASSERT_EQ(messages.size(), 3);
+	std::string all;
+	size_t noted = 0;
+	for (const std::string& message : messages) {
+		all += message + "\n";
+		noted += message.find("forgotten by") != std::string::npos ? 1 : 0;
+	}
+	EXPECT_EQ(noted, 2) << all;
+	for (std::string_view expected : {
+		"what was known of the index was forgotten by the call to grow on line 23, which may write it "
+			"(docs/types.md, What a Call Keeps)",
+		"what was known of the end was forgotten by the call to grow on line 39, which may write it",
+	}) {
+		EXPECT_NE(all.find(expected), std::string::npos) << expected << "\n\nin:\n" << all;
+	}
+}
+
 // docs/types.md, Bounds Checking: what's proven
 TEST(FrontEnd, ProvesIndexesInBounds)
 {

@@ -124,6 +124,7 @@ draw_list_add_draw_cmd :: fn(dl : ptr[mut ImDrawList]) {
  */
 current_cmd :: fn(dl : ptr[mut ImDrawList]) -> ptr[mut ImDrawCmd] {
     count :: dl.cmd_buffer.count
+    // Bounds: a draw list always has a command, which is the list's invariant, not something the checks can see
     assert(count > 0, "a draw list always has a command")
     return &dl.cmd_buffer[count - 1]
 }
@@ -301,6 +302,7 @@ draw_list_prim_unreserve :: fn(dl : ptr[mut ImDrawList], idx_count : usize, vtx_
  */
 put_vtx :: fn(dl : ptr[mut ImDrawList], x : f32, y : f32, uv : ImVec2, col : u32) {
     at :: dl.vtx_write_ptr
+    // Bounds: PrimReserve reserved it, which its caller knows but this function can't be told
     if at < dl.vtx_buffer.count {
         dl.vtx_buffer[at] = ImDrawVert.{pos = f32.[x, y], uv = uv, col = col}
     }
@@ -312,6 +314,7 @@ put_vtx :: fn(dl : ptr[mut ImDrawList], x : f32, y : f32, uv : ImVec2, col : u32
 put_tri :: fn(dl : ptr[mut ImDrawList], a : u32, b : u32, c : u32) {
     at :: dl.idx_write_ptr
     indexes : mut ImDrawIdx[] = dl.idx_buffer
+    // Bounds: PrimReserve reserved them, as put_vtx's vertex
     if at < indexes.count && at + 2 < indexes.count {
         indexes[at] = cast[ImDrawIdx](a)
         indexes[at + 1] = cast[ImDrawIdx](b)
@@ -398,10 +401,7 @@ draw_list_select_line_texture :: fn(dl : ptr[ImDrawList], screen_thickness : f32
     else if screen_thickness < cast[f32](IM_DRAWLIST_TEX_LINES_WIDTH_MAX) - 1.5 {
         texture_idx = cast[usize](screen_thickness + 0.5)
     }
-    /*
-     * Upstream's branches keep the index in range by arithmetic on screen_thickness >= 1, which the prover can't
-     * follow through float to integer casts, so it's clamped too.
-     */
+    // Bounds: upstream's branches keep it in range from screen_thickness >= 1, which isn't followed through the casts
     if texture_idx >= DRAWLIST_TEX_LINES_COUNT {
         texture_idx = DRAWLIST_TEX_LINES_COUNT - 1
     }

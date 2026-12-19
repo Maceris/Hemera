@@ -51,6 +51,7 @@ atlas_texel :: fn(atlas : ptr[imgui.ImFontAtlas], x : i64, y : i64) -> f32 {
     cy :: cast[usize](clamp(y, 0, cast[i64](atlas.height) - 1))
     at :: cy * atlas.width + cx
     pixels :: atlas.pixels
+    // Bounds: the atlas has width * height pixels, which the checks don't know of its fields
     if at < pixels.count {
         return cast[f32](pixels[at]) / 255.0
     }

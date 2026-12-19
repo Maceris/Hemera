@@ -540,6 +540,18 @@ a count. `if offset + 4 <= bytes.count` proves nothing about `offset`, since a h
 * Invariants of a data structure, like a struct's array having one entry per frame, beyond a field's bound (below).
   Compare against the array's own count, rather than a field that's meant to equal it.
 
+When an index or a slice isn't proven after a call forgot what was known of it, its count, or one of its ends, the
+error names that call, the last on the way there that did, on any path:
+
+```
+reserve(list, 4)
+list.vertices[list.written] = vertex // E4031 ...; what was known of the index and the count was forgotten by
+                                     // the call to reserve on line 18, which may write them
+```
+
+A call forgets what it may write (What a Call Keeps, below), keeping only what it leaves (What's Proven, above), so
+the fix is to check again after it, or to have what the call leaves prove it.
+
 #### What a Call Keeps
 
 A store or a call forgets only what it may write, by type. A store writes what its last step names: a field of a

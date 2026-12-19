@@ -95,7 +95,7 @@ Hemera has no overloading. For a set of overloads:
 1. **Merge what Hemera doesn't need apart.**
    * A string as a pointer and an end, or a pointer to its terminating zero, is one `string`:
      `GetID(str_id_begin, str_id_end)` is `get_id(g, str_id)`.
-   * printf's `...` and `va_list` overloads are one function taking Hemera's format string and values, `..args`
+   * printf's `...` and `va_list` overloads are one function taking Hemera's format string and its values, `args : any...`
      ([format strings](../../docs/format_strings.md)): `TreeNode(str_id, fmt, ...)` and `TreeNodeV` are one.
    * Overloads that differ only by an integer type are one generic: `CheckboxFlags`'s `int*`, `unsigned int*`,
      `ImS64*` and `ImU64*` are `checkbox_flags[T]`.

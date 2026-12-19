@@ -612,10 +612,21 @@ namespace hemera {
 			return false;
 		}
 
+		// A call that forgot what was known of a term: where it's written, and what it calls, null through a value.
+		struct ForgottenBy {
+			const ast::Node* call = nullptr;
+			const Declaration* callee = nullptr;
+		};
+
 		// What's known: a - b <= c for each (a, b). Unreachable code knows everything.
 		struct Facts {
 			bool reachable = true;
 			std::map<std::pair<Term, Term>, int64_t> bounds;
+			/*
+			 * Each term a call left nothing known of, by the last call to, until it's forgotten otherwise: what an index
+			 * that isn't proven says it follows (forgotten_note). Only for that, so what's proven never depends on it.
+			 */
+			std::map<Term, ForgottenBy> forgotten = {};
 		};
 
 		Facts unreachable() {
@@ -1163,6 +1174,9 @@ namespace hemera {
 					}
 				}
 			}
+			// A call either path follows is what the point follows
+			result.forgotten = x.forgotten;
+			result.forgotten.insert(y.forgotten.begin(), y.forgotten.end());
 			return result;
 		}
 
@@ -1239,6 +1253,7 @@ namespace hemera {
 					++iter;
 				}
 			}
+			std::erase_if(facts.forgotten, [&](const auto& entry) { return which(entry.first); });
 		}
 
 		/*
@@ -1623,6 +1638,75 @@ namespace hemera {
 			return value.sum.has_value() ? of_term(*value.sum) : value;
 		}
 
+		// The terms a value is, or is bounded by: its term, its sum's and that sum's two, and the term it's at most.
+		std::vector<Term> terms_of(const Analysis& analysis, const Value& value) {
+			std::vector<Term> terms;
+			if (value.known && value.term != ZERO) {
+				terms.push_back(value.term);
+			}
+			if (value.sum.has_value()) {
+				terms.push_back(*value.sum);
+				if (auto parts = analysis.sums.find(*value.sum); parts != analysis.sums.end()) {
+					terms.push_back(parts->second.first);
+					terms.push_back(parts->second.second);
+				}
+			}
+			if (value.at_most_term.has_value()) {
+				terms.push_back(value.at_most_term->first);
+			}
+			return terms;
+		}
+
+		/*
+		 * For what isn't proven, each call that left nothing known of a value it needed (Facts::forgotten), as a note on
+		 * the error: "; what was known of the index was forgotten by the call to grow on line 12, ...". Values are
+		 * named by what they are to the error, like "the count", given with each; empty when no call did.
+		 */
+		std::string forgotten_note(const Analysis& analysis, const Facts& facts,
+			const std::vector<std::pair<std::string_view, const Value*>>& values) {
+
+			// Each call, in the order first met, with the values it forgot
+			std::vector<std::pair<ForgottenBy, std::vector<std::string_view>>> calls;
+			for (const auto& [name, value] : values) {
+				for (Term term : terms_of(analysis, *value)) {
+					auto found = facts.forgotten.find(term);
+					if (found == facts.forgotten.end()) {
+						continue;
+					}
+					auto call = std::find_if(calls.begin(), calls.end(),
+						[&](const auto& each) { return each.first.call == found->second.call; });
+					if (call == calls.end()) {
+						calls.emplace_back(found->second, std::vector<std::string_view>{});
+						call = calls.end() - 1;
+					}
+					if (std::find(call->second.begin(), call->second.end(), name) == call->second.end()) {
+						call->second.push_back(name);
+					}
+				}
+			}
+			std::string note;
+			for (const auto& [by, names] : calls) {
+				std::string named;
+				for (size_t i = 0; i < names.size(); ++i) {
+					named += i == 0 ? "" : i + 1 == names.size() ? " and " : ", ";
+					named += names[i];
+				}
+				const std::string call = by.callee != nullptr ? std::format("the call to {}", text_of(by.callee->name))
+					: std::string("the call");
+				note += std::format("; what was known of {} was forgotten by {} on line {}, which may write {} "
+					"(docs/types.md, What a Call Keeps)", named, call, by.call->value.line_number,
+					names.size() == 1 ? "it" : "them");
+			}
+			return note;
+		}
+
+		// The note, where an error's reported (report): nothing while that's quiet or silent.
+		std::string shown_note(const Analysis& analysis, const Facts& facts,
+			const std::vector<std::pair<std::string_view, const Value*>>& values) {
+
+			return analysis.quiet == 0 && !analysis.silent ? forgotten_note(analysis, facts, values) : std::string();
+		}
+
 		void check_index(Analysis& analysis, const Facts& facts, const Chain& collection, ast::Node* index, const Value& value) {
 			const Value count = count_of(analysis, collection);
 			// What's known of a sum, like at + i, as itself, if what's known of its terms doesn't do
@@ -1631,7 +1715,8 @@ namespace hemera {
 			};
 			if (!fits(value) && !(value.sum.has_value() && fits(as_sum(value)))) {
 				report(analysis, index, "this index isn't proven to be in bounds: check it against the count first, "
-					"or loop over the elements (docs/types.md, Bounds Checking)");
+					"or loop over the elements (docs/types.md, Bounds Checking)"
+					+ shown_note(analysis, facts, { { "the index", &value }, { "the count", &count } }));
 			}
 		}
 
@@ -1663,7 +1748,8 @@ namespace hemera {
 			const bool fits = holds(low, high) || holds(as_sum(low), high) || holds(low, as_sum(high)) || holds(as_sum(low), as_sum(high));
 			if (!fits) {
 				report(analysis, index, "this slice isn't proven to be in bounds: its start must be at least 0, at most its end, "
-					"and its end at most the count (docs/types.md, Bounds Checking)");
+					"and its end at most the count (docs/types.md, Bounds Checking)"
+					+ shown_note(analysis, facts, { { "the start", &low }, { "the end", &high }, { "the count", &count } }));
 			}
 			if (high.known && low.known && ZERO == low.term && 0 == high.spread) {
 				Value sliced = high;
@@ -2245,7 +2331,7 @@ namespace hemera {
 		std::vector<LeftChange> left_before(Analysis& analysis, Facts& facts, const CheckedNode* found, const ast::Node* paren,
 			const std::vector<ast::Node*>& arguments, const std::vector<Value>& values);
 		void forget_call(Analysis& analysis, Facts& facts, const CallWrites& writes, const ast::Node* paren,
-			const std::vector<ast::Node*>& arguments);
+			const Declaration* callee, const std::vector<ast::Node*>& arguments);
 
 		Chain evaluate_steps(Analysis& analysis, Facts& facts, ast::Node* node, size_t start, Chain current) {
 			for (size_t i = start; i < node->children.size(); ++i) {
@@ -2357,10 +2443,17 @@ namespace hemera {
 					// What the function leaves in memory it's given, as terms of the call's own (left_before)
 					const std::vector<LeftChange> left = ValueKind::BUILTIN_FUNCTION != current.kind
 						? left_before(analysis, facts, found, child, arguments, values) : std::vector<LeftChange>{};
-					forget_call(analysis, facts, writes, child, arguments);
+					forget_call(analysis, facts, writes, child, found->called_declaration, arguments);
 					for (const LeftChange& each : left) {
+						// Still the call's doing, when what it leaves doesn't prove what's needed
+						auto by = facts.forgotten.find(each.term);
+						const std::optional<ForgottenBy> kept = by != facts.forgotten.end()
+							? std::optional<ForgottenBy>(by->second) : std::nullopt;
 						forget(facts, [&](Term term) { return term == each.term; });
 						add_equal(facts, each.term, each.after, 0);
+						if (kept.has_value()) {
+							facts.forgotten[each.term] = *kept;
+						}
 					}
 					if (change.has_value()) {
 						array_count_after(facts, *change);
@@ -3375,7 +3468,7 @@ namespace hemera {
 		 * local reaches in place, like the other array of a struct both are in, is kept. A part whose path goes on
 		 * through a pointer may be anything of its type, as may what's reached from another local.
 		 */
-		void forget_call(Analysis& analysis, Facts& facts, const CallWrites& writes, const ast::Node* paren,
+		void forget_writes(Analysis& analysis, Facts& facts, const CallWrites& writes, const ast::Node* paren,
 			const std::vector<ast::Node*>& arguments) {
 
 			if (writes.all.empty()) {
@@ -3424,6 +3517,35 @@ namespace hemera {
 				return false;
 			};
 			forget(analysis, facts, changed);
+		}
+
+		// The terms the facts say anything of.
+		std::set<Term> spoken_of(const Facts& facts) {
+			std::set<Term> terms;
+			for (const auto& [pair, c] : facts.bounds) {
+				terms.insert(pair.first);
+				terms.insert(pair.second);
+			}
+			terms.erase(ZERO);
+			return terms;
+		}
+
+		// A call's writes forgotten (forget_writes), and each term it left nothing known of recorded as its doing.
+		void forget_call(Analysis& analysis, Facts& facts, const CallWrites& writes, const ast::Node* paren,
+			const Declaration* callee, const std::vector<ast::Node*>& arguments) {
+
+			if (writes.all.empty() || !facts.reachable) {
+				forget_writes(analysis, facts, writes, paren, arguments);
+				return;
+			}
+			const std::set<Term> before = spoken_of(facts);
+			forget_writes(analysis, facts, writes, paren, arguments);
+			const std::set<Term> after = spoken_of(facts);
+			for (Term term : before) {
+				if (!after.contains(term)) {
+					facts.forgotten[term] = ForgottenBy{ paren, callee };
+				}
+			}
 		}
 
 		/*
@@ -4078,6 +4200,8 @@ namespace hemera {
 			}
 			Facts result;
 			result.reachable = head.reachable;
+			result.forgotten = head.forgotten;
+			result.forgotten.insert(back.forgotten.begin(), back.forgotten.end());
 			for (const auto& [pair, c] : head.bounds) {
 				// a - b <= c holds coming back around at most as loosely as again
 				const int64_t again = closure.distance[closure.index.at(pair.second)][closure.index.at(pair.first)];
