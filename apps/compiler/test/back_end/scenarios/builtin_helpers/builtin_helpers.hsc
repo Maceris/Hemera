@@ -27,6 +27,11 @@ main :: fn() -> int {
     if min(2.5, -1.0) != -1.0 || base.max(2.5, -1.0) != 2.5 { return 3 }
     small : u32 = 7
     if min(small, 4) != 4 || min('b', 'a') != 'a' { return 4 }
+    // An untyped constant first takes the typed value's type, as it does second: f32 here, not f64
+    half : f32 = 0.5
+    wide : f32 = base.max(1.0, half)
+    narrow : u32 = min(4, small)
+    if wide != 1.0 || narrow != 4 { return 4 }
     if clamp(15, 0, 10) != 10 || clamp(-3, 0, 10) != 0 || clamp(4, 0, 10) != 4 { return 5 }
 
     page : u64 = 4096

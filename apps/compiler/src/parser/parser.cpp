@@ -3012,11 +3012,12 @@ namespace hemera::parser {
 		const TokenType current = current_token(state).type;
 
 		/*
-		 * An operand on the next line that starts at or left of where the operator's line does is the next statement,
-		 * and this one's operand is missing, as while it's typed: a continuation is indented further
+		 * An operand on the next line that starts at or left of where the statement's first line does is the next
+		 * statement, and this one's operand is missing, as while it's typed: a continuation is indented further than the
+		 * statement starts, and continuation lines after the first share its indent
 		 */
 		if (operand_missing_at_end(state) && starts_line(state, state->current)) {
-			size_t line_start = state->current - 1;
+			size_t line_start = std::min(state->statement_start, state->current - 1);
 			while (line_start > 0 && !starts_line(state, line_start)) {
 				--line_start;
 			}

@@ -581,7 +581,7 @@ begin_menu_ex :: fn(g : ptr[mut ImGuiContext], label : string, icon : string, en
         icon_w :: if icon.count != 0 { calc_text_size(g, icon).x } else { cast[f32](0) }
         checkmark_w :: im_trunc(g.font_size * 1.20)
         min_w :: menu_columns_decl_columns(offsets, icon_w, label_size.x, 0, checkmark_w) // Feedback to next frame
-        extra_w :: max(cast[f32](0), get_content_region_avail(g).x - min_w)
+        extra_w :: max(0, get_content_region_avail(g).x - min_w)
         text_pos :: f32.[window.dc.cursor_pos.x, pos.y + window.dc.curr_line_text_base_offset]
         pressed = selectable(
             g,
@@ -949,7 +949,7 @@ menu_item_ex :: fn(
          */
         checkmark_w :: im_trunc(g.font_size * 1.20)
         min_w :: menu_columns_decl_columns(offsets, icon_w, label_size.x, shortcut_w, checkmark_w) // Feedback for next frame
-        stretch_w :: max(cast[f32](0), get_content_region_avail(g).x - min_w)
+        stretch_w :: max(0, get_content_region_avail(g).x - min_w)
         text_pos :: f32.[pos.x, pos.y + window.dc.curr_line_text_base_offset]
         pressed = selectable(
             g,

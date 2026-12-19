@@ -2787,7 +2787,11 @@ namespace hemera::ast {
 			 */
 			Doc operator_run(const Node* node, int level, int left, int right) {
 				// Each operand, with the operator before it (none before the first)
-				std::vector<std::pair<TokenType, const Node*>> operands;
+				struct Operand {
+					const Token* op;
+					const Node* node;
+				};
+				std::vector<Operand> operands;
 				if (left == level) {
 					// Grouping to the left, like a + b + c, which is (a + b) + c
 					std::vector<const Node*> spine;
@@ -2796,35 +2800,72 @@ namespace hemera::ast {
 						spine.push_back(at);
 						at = at->children[0];
 					}
-					operands.emplace_back(TokenType::START_OF_FILE, at);
+					operands.push_back({ nullptr, at });
 					for (size_t i = spine.size(); i > 0; --i) {
-						operands.emplace_back(spine[i - 1]->value.type, spine[i - 1]->children[1]);
+						operands.push_back({ &spine[i - 1]->value, spine[i - 1]->children[1] });
 					}
 				}
 				else {
 					// Grouping to the right, like a || b || c, which is a || (b || c), or not grouping at all
 					const Node* at = node;
-					TokenType op = TokenType::START_OF_FILE;
+					const Token* op = nullptr;
 					while (right == level && joins_run(at, level)) {
-						operands.emplace_back(op, at->children[0]);
-						op = at->value.type;
+						operands.push_back({ op, at->children[0] });
+						op = &at->value;
 						at = at->children[1];
 					}
 					if (at == node) {
-						operands.emplace_back(op, at->children[0]);
-						op = at->value.type;
+						operands.push_back({ op, at->children[0] });
+						op = &at->value;
 						at = at->children[1];
 					}
-					operands.emplace_back(op, at);
+					operands.push_back({ op, at });
 				}
 				Parts rest = parts();
 				for (size_t i = 1; i < operands.size(); ++i) {
 					// The last operand on the side it groups to takes that side's level, the rest the other's
 					const bool right_side = left == level || i + 1 == operands.size();
-					rest << d.line() << operator_text(operands[i].first) << " " << expression(operands[i].second, right_side ? right : left);
+					rest << comments_before_operator(operands[i].node, *operands[i].op);
+					rest << d.line() << operator_text(operands[i].op->type) << " "
+						<< expression(operands[i].node, right_side ? right : left);
 				}
-				const Doc first = expression(operands[0].second, left);
+				const Doc first = expression(operands[0].node, left);
 				return d.group(d.concat({ first, d.indent(rest.doc()) }));
+			}
+
+			/*
+			 * The leading comments of an operand in a run that were written before its operator, each on a line of its own
+			 * ahead of the operator, as they were: printed after it, a line comment would take the operand with it.
+			 */
+			Doc comments_before_operator(const Node* operand, const Token& op) {
+				if (comments == nullptr || comments->recording || op.offset == Token::NO_SPAN) {
+					return EMPTY;
+				}
+				// The comments lead what's printed first of the operand: it, or its leftmost part
+				for (const Node* at = operand; at != nullptr; at = at->children.empty() ? nullptr : at->children[0]) {
+					auto found = comments->attached.find(at);
+					if (found == comments->attached.end() || printed.contains(at)) {
+						continue;
+					}
+					std::vector<uint32_t>& leading = found->second.leading;
+					std::vector<uint32_t> before;
+					std::erase_if(leading, [&](uint32_t index) {
+						if (comments->start_of(index) < op.offset) {
+							before.push_back(index);
+							return true;
+						}
+						return false;
+					});
+					if (before.empty()) {
+						return EMPTY;
+					}
+					Parts out = parts();
+					for (size_t i = 0; i < before.size(); ++i) {
+						out << d.line() << comment_or_run(before, i) << d.break_parent();
+					}
+					return out.doc();
+				}
+				return EMPTY;
 			}
 
 			Doc unary(const Node* node) {
@@ -3375,7 +3416,12 @@ namespace hemera::ast {
 							if (cut == std::string::npos) {
 								break;
 							}
-							out.append(rest, 0, cut);
+							// Before the whole run of spaces the cut is in, so no line ends with spaces to break at again
+							size_t end = cut;
+							while (end > prefix.size() && rest[end - 1] == ' ') {
+								--end;
+							}
+							out.append(rest, 0, end);
 							out.append(newline);
 							rest = continuation + rest.substr(rest.find_first_not_of(' ', cut));
 							first = false;

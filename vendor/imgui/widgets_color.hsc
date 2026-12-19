@@ -1027,7 +1027,7 @@ color_picker4 :: fn(
     if (flags & ImGuiColorEditFlags_PickerHueWheel) != 0 {
         // Render Hue Wheel
         aeps :: 0.5 / wheel_r_outer // Half a pixel arc length in radians (2pi cancels out).
-        segment_per_arc :: max(cast[i32](4), cast[i32](wheel_r_outer) / 12)
+        segment_per_arc :: max(4, cast[i32](wheel_r_outer) / 12)
         for n in 0..<6 {
             a0 :: cast[f32](n) / 6.0 * 2.0 * IM_PI - aeps
             a1 :: (cast[f32](n) + 1.0) / 6.0 * 2.0 * IM_PI + aeps

@@ -485,7 +485,7 @@ stb_textedit_insertchars :: fn(obj : ptr[mut ImGuiInputTextState], pos : i32, ne
     if text_len + new_text_len + 1 > cast[i32](obj.text_a.count) && is_resizable {
         array_resize(
             &obj.text_a,
-            cast[usize](text_len + clamp(new_text_len, cast[i32](32), max(cast[i32](256), new_text_len)) + 1)
+            cast[usize](text_len + clamp(new_text_len, cast[i32](32), max(256, new_text_len)) + 1)
         )
         obj.text_src = string_of_bytes(obj.text_a[..])
     }
@@ -766,7 +766,7 @@ input_text_callback_data_insert_chars :: fn(
     // Grow internal buffer if needed
     if new_text_len + data.buf_text_len + 1 > cast[i32](obj.text_a.count) && is_resizable && !is_readonly {
         // Upstream asserts buf is text_a's data: it's what input_text_ex hands a callback that isn't read-only
-        new_buf_size :: data.buf_text_len + clamp(new_text_len, cast[i32](32), max(cast[i32](256), new_text_len)) + 1
+        new_buf_size :: data.buf_text_len + clamp(new_text_len, cast[i32](32), max(256, new_text_len)) + 1
         array_resize(&obj.text_a, cast[usize](new_buf_size + 1))
         obj.text_src = string_of_bytes(obj.text_a[..])
         data.buf = obj.text_a[..]
@@ -2168,8 +2168,7 @@ input_text_ex :: fn(
             }
             else if input_text_state_text(state) != text_before_zero(state.text_to_revert_to[..]) {
                 revert_text :: string_of_bytes(
-                    state.text_to_revert_to[0..<state.text_to_revert_to.count
-                        - min(cast[usize](1), state.text_to_revert_to.count)]
+                    state.text_to_revert_to[0..<state.text_to_revert_to.count - min(1, state.text_to_revert_to.count)]
                 )
                 apply_new_text = revert_text
                 apply_new_text_length = cast[i32](revert_text.count)
@@ -2280,7 +2279,7 @@ input_text_ex :: fn(
                     backup :: state.callback_text_backup
                     input_text_reconcile_undo_state(
                         state,
-                        string_of_bytes(backup[0..<backup.count - min(cast[usize](1), backup.count)]),
+                        string_of_bytes(backup[0..<backup.count - min(1, backup.count)]),
                         string_of_bytes(
                             callback_data.buf[0..<min(
                                 cast[usize](max(callback_data.buf_text_len, 0)),
@@ -2344,9 +2343,7 @@ input_text_ex :: fn(
             deactivated_text :: text_before_zero(g.input_text_deactivated_state.text_a[..])
             if !is_readonly && deactivated_text != text_before_zero(buf) {
                 deactivated_a :: g.input_text_deactivated_state.text_a
-                apply_new_text = string_of_bytes(
-                    deactivated_a[0..<deactivated_a.count - min(cast[usize](1), deactivated_a.count)]
-                )
+                apply_new_text = string_of_bytes(deactivated_a[0..<deactivated_a.count - min(1, deactivated_a.count)])
                 apply_new_text_length = cast[i32](deactivated_a.count) - 1
                 value_changed = true
                 /*
@@ -2587,7 +2584,7 @@ input_text_ex :: fn(
                 scroll_increment_x :: inner_size.x * 0.25
                 visible_width :: inner_size.x - style.frame_padding.x
                 if cursor_offset.x < state.scroll.x {
-                    state.scroll.x = im_trunc(max(cast[f32](0.0), cursor_offset.x - scroll_increment_x))
+                    state.scroll.x = im_trunc(max(0.0, cursor_offset.x - scroll_increment_x))
                 }
                 else if cursor_offset.x - visible_width >= state.scroll.x {
                     state.scroll.x = im_trunc(cursor_offset.x - visible_width + scroll_increment_x)
@@ -2601,7 +2598,7 @@ input_text_ex :: fn(
             if is_multiline {
                 // Test if cursor is vertically visible
                 if cursor_offset.y - g.font_size < scroll_y {
-                    new_scroll_y = max(cast[f32](0.0), cursor_offset.y - g.font_size)
+                    new_scroll_y = max(0.0, cursor_offset.y - g.font_size)
                 }
                 else if cursor_offset.y - (inner_size.y - style.frame_padding.y * 2.0) >= scroll_y {
                     new_scroll_y = cursor_offset.y - inner_size.y + style.frame_padding.y * 2.0
@@ -2814,13 +2811,11 @@ input_text_ex :: fn(
  * text_a is left as upstream leaves it.
  */
 input_text_state_load_read_only_text :: fn(state : ptr[mut ImGuiInputTextState], buf : u8[]) {
-    n :: cast[usize](input_text_buf_strlen(buf))
+    // At most buf.count, as the text is in buf, so n + 1 doesn't wrap
+    n :: min(cast[usize](input_text_buf_strlen(buf)), buf.count)
     array_resize(&state.read_only_text, n + 1)
-    input_text_copy_bytes(state.read_only_text[..], 0, buf[0..<min(n, buf.count)])
-    // Bounds: the resize above made it n + 1 long
-    if n < state.read_only_text.count {
-        state.read_only_text[n] = 0
-    }
+    input_text_copy_bytes(state.read_only_text[..], 0, buf[0..<n])
+    state.read_only_text[n] = 0
     state.text_src = string_of_bytes(state.read_only_text[..])
 }
 

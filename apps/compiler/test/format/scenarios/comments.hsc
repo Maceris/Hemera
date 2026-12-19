@@ -132,6 +132,24 @@ placed :: fn() {
         |> sum()
 }
 
+// A comment between a chain's operands stays before its operator
+chained :: fn() -> bool {
+    return check(
+        first
+            && second
+            // the last one
+            && third
+    )
+}
+
+wide_runs :: fn() {
+    x := 1
+    // Widths.Push(Region.Available().x * 0.40f);       // e.g. Use 40% of the width for the fields, leaving 60% for            labels.
+    // Widths.Push(-Region.Available().x * 0.40f);      // e.g. Use 40% of the width for the labels, leaving 60% for fields.
+    // Widths.Push(Fonts.Size() * -12);                     // e.g. Use some width for the labels, leaving the rest for fields.
+    x += 1
+}
+
 // hemera-format: off
 kept   ::   fn( a:int ) -> int   {   return a }
 // hemera-format: on

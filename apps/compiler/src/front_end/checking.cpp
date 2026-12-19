@@ -2569,6 +2569,8 @@ namespace hemera {
 			}
 			return nullptr;
 		};
+		// The generic parameters an untyped constant bound, to its default type: a typed argument's binding replaces it
+		std::set<std::string> untyped_bound;
 		auto bind = [&](const SignatureParameter* parameter, const Positional& positional) -> Progress {
 			if (parameter == nullptr) {
 				return Progress::DONE;
@@ -2652,6 +2654,14 @@ namespace hemera {
 				if (explicit_names.contains(generic_name) && !untyped) {
 					report_warning(WarningCode::W4000, checker.walk.file_path, argument->value.line_number,
 						argument->value.column_number, std::format("{} is given twice", generic_name));
+				}
+				// So max(0.0, x) with x an f32 binds T to f32, as max(x, 0.0) does
+				if (!untyped && untyped_bound.erase(generic_name) != 0) {
+					bound[generic_name] = generic_type;
+					continue;
+				}
+				if (untyped && !bound.contains(generic_name)) {
+					untyped_bound.insert(generic_name);
 				}
 				bound.emplace(generic_name, generic_type);
 			}

@@ -1288,7 +1288,7 @@ selection_and_multi_select_with_deletion :: fn(
     }
     imgui.same_line(g)
     if imgui.small_button(g, "Remove 20 items") {
-        for n in 0..<min(cast[usize](20), items.count) {
+        for n in 0..<min(20, items.count) {
             imgui.selection_basic_storage_set_item_selected(&selection.base, runtime.peek(items^[..]), false)
             _ = runtime.pop(items)
         }

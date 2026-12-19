@@ -213,8 +213,8 @@ mouse_target_into_view :: fn(ctx : ptr[mut ImGuiTestContext], info_in : ImGuiTes
     }
     padding :: imgui.get_style(g).window_padding
     grow : imgui.ImVec2 = f32.[0, 0]
-    grow.x = max(cast[f32](0), info.rect_full.max.x + padding.x - window.inner_clip_rect.max.x)
-    grow.y = max(cast[f32](0), info.rect_full.max.y + padding.y - window.inner_clip_rect.max.y)
+    grow.x = max(0, info.rect_full.max.x + padding.x - window.inner_clip_rect.max.x)
+    grow.y = max(0, info.rect_full.max.y + padding.y - window.inner_clip_rect.max.y)
     if grow.x == 0 && grow.y == 0 {
         return info
     }

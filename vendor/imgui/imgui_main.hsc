@@ -1743,7 +1743,7 @@ new_frame :: fn(g : ptr[mut ImGuiContext]) {
          */
         g.hover_item_delay_clear_timer += g.io.delta_time
         // ~7 frames at 30 Hz + allow for low framerate
-        if g.hover_item_delay_clear_timer >= max(cast[f32](0.25), g.io.delta_time * 2) {
+        if g.hover_item_delay_clear_timer >= max(0.25, g.io.delta_time * 2) {
             /*
              * May want a decaying timer, in which case need to clamp at max first, based on max of caller last
              * requested timer.
@@ -3470,9 +3470,7 @@ calc_window_min_size :: fn(g : ptr[mut ImGuiContext], window : ptr[mut ImGuiWind
     window_for_height :: get_window_for_title_and_menu_height(window)
     size_min.y = max(
         size_min.y,
-        window_for_height.title_bar_height
-            + window_for_height.menu_bar_height
-            + max(cast[f32](0), g.style.window_rounding - 1)
+        window_for_height.title_bar_height + window_for_height.menu_bar_height + max(0, g.style.window_rounding - 1)
     )
     return size_min
 }
@@ -4549,12 +4547,7 @@ render_window_outer_borders :: fn(g : ptr[mut ImGuiContext], window : ptr[mut Im
             if border_held { ImGuiCol.SeparatorActive } else { ImGuiCol.SeparatorHovered }
         )
         // Thicker than usual
-        render_window_outer_single_border(
-            window,
-            border_n,
-            border_col_resizing,
-            max(cast[f32](2), window.window_border_size)
-        )
+        render_window_outer_single_border(window, border_n, border_col_resizing, max(2, window.window_border_size))
     }
     if g.style.frame_border_size > 0 && (window.flags & ImGuiWindowFlags_NoTitleBar) == 0 && !window.dock_is_active {
         y :: window.pos.y + window.title_bar_height - 1

@@ -770,6 +770,42 @@ TEST(ParserSmoke, AStatementAfterAMissingOperandIsItsOwn)
 	EXPECT_EQ(block->children.size(), 5u) << "x =, y, a :=, 2 and the call";
 }
 
+/*
+ * Continuation lines after the first share its indent, as the formatter writes them: each is indented further than the
+ * line its statement starts on, so it's an operand, not a statement of its own.
+ */
+TEST(ParserSmoke, ContinuesAChainOverManyLines)
+{
+	hemera::disable_reporting_printing();
+	hemera::reset_reporting_storage();
+	StringCacheGuard string_cache;
+	Allocator<> alloc;
+	MyVector<Token> tokens;
+	const hemera::ast::Node* tree = parse_text(
+		"package continuing\n"
+		"\n"
+		"main :: fn() {\n"
+		"    show(\n"
+		"        \"one\" +\n"
+		"            \"two\" +\n"
+		"            \"three\" +\n"
+		"            \"four\"\n"
+		"    )\n"
+		"    x := a &&\n"
+		"        b &&\n"
+		"        c\n"
+		"}\n", alloc, tokens);
+
+	std::string reported;
+	for (const hemera::Diagnostic& diagnostic : hemera::diagnostics()) {
+		reported += std::format("\n  {}:{}:{} {}", diagnostic.code, diagnostic.line, diagnostic.column, diagnostic.message);
+	}
+	EXPECT_EQ(hemera::diagnostics().size(), 0u) << reported;
+	const hemera::ast::Node* block = first_of(tree, hemera::ast::NodeType::BLOCK);
+	ASSERT_NE(block, nullptr);
+	EXPECT_EQ(block->children.size(), 2u) << "the call and x";
+}
+
 TEST(ParserSmoke, ErrorScenarios)
 {
 	hemera::disable_reporting_printing();

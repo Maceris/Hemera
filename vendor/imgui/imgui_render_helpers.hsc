@@ -397,7 +397,7 @@ render_nav_cursor :: fn(
 
     display_rect := rect_clip_with(bb, window.clip_rect)
     scale_factor :: get_scale(g) // FIXME-DPI
-    thickness :: im_trunc(max(cast[f32](2), 1.5 * scale_factor))
+    thickness :: im_trunc(max(2, 1.5 * scale_factor))
     if (flags & ImGuiNavRenderCursorFlags_Compact) != 0 {
         draw_list_add_rect(
             window.draw_list,

@@ -1103,7 +1103,7 @@ nav_update :: fn(g : ptr[mut ImGuiContext]) {
 
     // Highlight
     if g.nav_highlight_activated_timer > 0.0 {
-        g.nav_highlight_activated_timer = max(cast[f32](0.0), g.nav_highlight_activated_timer - io.delta_time)
+        g.nav_highlight_activated_timer = max(0.0, g.nav_highlight_activated_timer - io.delta_time)
     }
     if g.nav_highlight_activated_timer == 0.0 {
         g.nav_highlight_activated_id = 0

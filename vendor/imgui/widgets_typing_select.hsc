@@ -119,12 +119,8 @@ get_typing_select_request :: fn(
     }
     out_request.flags = flags
     out_request.search_buffer_len = buffer_len
-    /*
-     * Hemera: a view of g's own buffer stored in g is rejected as a pointer into the stack escaping (g may be on the
-     * stack, but then so is what holds the view), so the view is made unchecked.
-     */
-    view :: typing_select_buffer_view(data, buffer_len)
-    out_request.search_buffer = bit_cast[string](usize.[view.count, cast[usize](cast[rawptr](&data.search_buffer))])
+    // A view of the context's own buffer, so taken through io.ctx, which is from new: g may be anywhere
+    out_request.search_buffer = typing_select_buffer_view(&g.io.ctx.typing_select_state, buffer_len)
     out_request.select_request = data.last_request_frame == g.frame_count
     out_request.single_char_mode = false
     out_request.single_char_size = 0

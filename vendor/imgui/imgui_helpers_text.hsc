@@ -329,7 +329,7 @@ im_text_count_lines :: fn(in_text : string) -> i32 {
     loop {
         line_end :: im_strchr_range(rest, '\n')
         match line_end {
-            case Some(end) => rest = end[min(cast[usize](1), end.count)..]
+            case Some(end) => rest = end[min(1, end.count)..]
             case None => rest = rest[rest.count..]
         }
         count += 1

@@ -84,7 +84,7 @@ demo_window_widgets_images :: fn(g : ptr[mut imgui.ImGuiContext], state : ptr[mu
         imgui.push_style_var_float(
             g,
             imgui.ImGuiStyleVar.ImageBorderSize,
-            max(cast[f32](1.0), imgui.get_style(g).image_border_size)
+            max(1.0, imgui.get_style(g).image_border_size)
         )
         imgui.image_with_bg(g, my_tex_id, f32.[my_tex_w, my_tex_h], uv_min, uv_max, f32.[0.0, 0.0, 0.0, 1.0])
         imgui.pop_style_var(g)

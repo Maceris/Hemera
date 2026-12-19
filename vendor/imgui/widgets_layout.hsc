@@ -235,9 +235,9 @@ separator_text_ex :: fn(g : ptr[mut ImGuiContext], id : ImGuiID, label : string,
     sep2_x2 :: bb.max.x
     seps_y :: im_trunc((bb.min.y + bb.max.y) * 0.5) + 1
 
-    label_avail_w :: max(cast[f32](0), sep2_x2 - sep1_x1 - padding.x * 2)
+    label_avail_w :: max(0, sep2_x2 - sep1_x1 - padding.x * 2)
     label_pos :: f32.[
-        pos.x + padding.x + max(cast[f32](0), (label_avail_w - label_size.x - extra_w) * style.separator_text_align.x),
+        pos.x + padding.x + max(0, (label_avail_w - label_size.x - extra_w) * style.separator_text_align.x),
         pos.y + text_baseline_y
     ] // FIXME-ALIGN
 
@@ -392,8 +392,8 @@ splitter_behavior :: fn(
         mouse_delta := if axis == .X { mouse_offset.x } else { mouse_offset.y }
 
         // Minimum pane size
-        size_1_maximum_delta :: max(cast[f32](0), size1^ - min_size1)
-        size_2_maximum_delta :: max(cast[f32](0), size2^ - min_size2)
+        size_1_maximum_delta :: max(0, size1^ - min_size1)
+        size_2_maximum_delta :: max(0, size2^ - min_size2)
         if mouse_delta < -size_1_maximum_delta {
             mouse_delta = -size_1_maximum_delta
         }

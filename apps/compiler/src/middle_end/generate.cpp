@@ -811,13 +811,20 @@ namespace hemera {
 	static mlir::Value offset_address(Generator& generator, mlir::Value address, size_t offset);
 	static void store_defaults(Generator& generator, TypeInfo* type, mlir::Value address);
 
-	// Whether nothing after op in its block, up to where code is being generated, could write memory.
+	/*
+	 * Whether nothing after op in its block, up to where code is being generated, could write memory: what only reads
+	 * it, like loading the address a value is then stored to, is fine.
+	 */
 	static bool nothing_written_since(Generator& generator, mlir::Operation* op) {
 		if (op->getBlock() != generator.builder.getInsertionBlock()) {
 			return false;
 		}
 		for (mlir::Operation* next = op->getNextNode(); next != nullptr; next = next->getNextNode()) {
-			if (!mlir::isMemoryEffectFree(next)) {
+			if (mlir::isMemoryEffectFree(next)) {
+				continue;
+			}
+			auto effects = mlir::dyn_cast<mlir::MemoryEffectOpInterface>(next);
+			if (effects == nullptr || !effects.onlyHasEffect<mlir::MemoryEffects::Read>()) {
 				return false;
 			}
 		}
@@ -874,8 +881,39 @@ namespace hemera {
 			parts.emplace_back(offset, each->getValue());
 		}
 		if (placed) {
-			LLVM::MemsetOp::create(b, l, address, constant_int(generator, integer_type(generator, 1), 0), bytes, false);
+			/*
+			 * A large part just loaded, like a nested struct's defaults built in a slot, is copied first, while nothing has
+			 * been written since it was loaded: after the memset, it would be stored whole. The memset then zeroes only
+			 * what's around the parts copied.
+			 */
+			std::vector<std::pair<uint64_t, uint64_t>> copied;
+			std::vector<std::pair<uint64_t, mlir::Value>> rest;
 			for (const auto& [offset, part] : parts) {
+				const uint64_t part_size = aggregate_size(generator, part.getType());
+				auto loaded = part.getDefiningOp<LLVM::LoadOp>();
+				if (part_size > LARGEST_WHOLE_STORE && loaded && !loaded.getVolatile_() && nothing_written_since(generator, loaded)) {
+					LLVM::MemmoveOp::create(b, l, offset_address(generator, address, offset), loaded.getAddr(),
+						constant_int(generator, usize_type(generator), static_cast<int64_t>(part_size)), false);
+					copied.emplace_back(offset, offset + part_size);
+					continue;
+				}
+				rest.emplace_back(offset, part);
+			}
+			std::sort(copied.begin(), copied.end());
+			uint64_t zeroed = 0;
+			auto zero_up_to = [&](uint64_t end) {
+				if (end > zeroed) {
+					LLVM::MemsetOp::create(b, l, offset_address(generator, address, zeroed),
+						constant_int(generator, integer_type(generator, 1), 0),
+						constant_int(generator, usize_type(generator), static_cast<int64_t>(end - zeroed)), false);
+				}
+			};
+			for (const auto& [start, end] : copied) {
+				zero_up_to(start);
+				zeroed = std::max(zeroed, end);
+			}
+			zero_up_to(size);
+			for (const auto& [offset, part] : rest) {
 				store(generator, part, offset_address(generator, address, offset));
 			}
 			/*

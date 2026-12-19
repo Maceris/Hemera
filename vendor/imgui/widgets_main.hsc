@@ -664,7 +664,7 @@ arrow_button_ex :: fn(
     render_arrow(
         g,
         window.draw_list,
-        bb.min + f32.[max(cast[f32](0), (size.x - g.font_size) * 0.5), max(cast[f32](0), (size.y - g.font_size) * 0.5)],
+        bb.min + f32.[max(0, (size.x - g.font_size) * 0.5), max(0, (size.y - g.font_size) * 0.5)],
         text_col,
         dir
     )
@@ -1386,7 +1386,7 @@ checkbox :: fn(g : ptr[mut ImGuiContext], label : string, v : ptr[mut bool]) -> 
              * This may seem awkwardly designed because the aim is to make ImGuiItemFlags_MixedValue supported by all
              * widgets (not just checkbox)
              */
-            pad :: max(cast[f32](1), im_trunc(square_sz / 3.6))
+            pad :: max(1, im_trunc(square_sz / 3.6))
             // IM_TRUNC(ImMin((square_sz - pad * 2.0f) * 0.20f, style.FrameRounding)); // Clamp rounding
             rounding :: cast[f32](0)
             draw_list_add_rect_filled(
@@ -1398,7 +1398,7 @@ checkbox :: fn(g : ptr[mut ImGuiContext], label : string, v : ptr[mut bool]) -> 
             )
         }
         else if v^ {
-            pad :: max(cast[f32](1), im_trunc(square_sz / 6))
+            pad :: max(1, im_trunc(square_sz / 6))
             render_check_mark(window.draw_list, check_bb.min + f32.[pad, pad], check_col, square_sz - pad * 2)
         }
     }
@@ -1523,7 +1523,7 @@ radio_button_bool :: fn(g : ptr[mut ImGuiContext], label : string, active : bool
         num_segment
     )
     if active && (g.last_item_data.item_flags & ImGuiItemFlags_MixedValue) == 0 {
-        pad :: max(cast[f32](1), im_trunc(square_sz / 6))
+        pad :: max(1, im_trunc(square_sz / 6))
         draw_list_add_circle_filled(window.draw_list, center, radius - pad, get_color_u32(g, .CheckMark))
     }
 

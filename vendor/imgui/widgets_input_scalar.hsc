@@ -83,7 +83,7 @@ im_parse_format_find_end :: fn(format : string) -> string {
     while at < format.count && format[at] >= '0' && format[at] <= '9'
     if str_char_at(format, at) == '{' {
         match im_strchr_range(format[min(at, format.count)..], '}') {
-            case Some(rest) => return rest[min(cast[usize](1), rest.count)..]
+            case Some(rest) => return rest[min(1, rest.count)..]
             case None => return format[format.count..]
         }
     }
@@ -217,7 +217,7 @@ format_options_kind :: fn(placeholder : string) -> u8 {
  */
 format_options :: fn(placeholder : string) -> string {
     open :: im_strchr_range(placeholder, '{') or_return ""
-    inside :: open[min(cast[usize](1), open.count)..]
+    inside :: open[min(1, open.count)..]
     close :: im_strchr_range(inside, '}') or_else inside[inside.count..]
     return inside[0..<inside.count - min(close.count, inside.count)]
 }
@@ -543,7 +543,7 @@ input_scalar :: fn(
          */
         begin_group(g)
         push_id(g, label)
-        set_next_item_width(g, max(cast[f32](1), calc_item_width(g) - (button_size + style.item_inner_spacing.x) * 2))
+        set_next_item_width(g, max(1, calc_item_width(g) - (button_size + style.item_inner_spacing.x) * 2))
         // PushID(label) + "" gives us the expected ID from outside point of view
         ret = input_text(g, "", buf, flags)
         imgui_test_engine_item_info(

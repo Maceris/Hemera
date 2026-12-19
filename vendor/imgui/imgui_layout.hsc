@@ -42,7 +42,7 @@ item_size :: fn(g : ptr[mut ImGuiContext], size : ImVec2, text_baseline_y : f32 
      * the height has the same effect.
      */
     offset_to_match_baseline_y :: if text_baseline_y >= 0 {
-        max(cast[f32](0), window.dc.curr_line_text_base_offset - text_baseline_y)
+        max(0, window.dc.curr_line_text_base_offset - text_baseline_y)
     }
     else {
         cast[f32](0)
@@ -294,7 +294,7 @@ calc_item_width :: fn(g : ptr[mut ImGuiContext]) -> f32 {
     }
     if w < 0 {
         region_avail_x :: get_content_region_avail(g).x
-        w = max(cast[f32](1), region_avail_x + w)
+        w = max(1, region_avail_x + w)
     }
     w = im_trunc(w)
     return w
@@ -326,14 +326,14 @@ calc_item_size :: fn(g : ptr[mut ImGuiContext], size_arg : ImVec2, default_w : f
         size.x = default_w
     }
     else if size.x < 0 {
-        size.x = max(cast[f32](4), avail.x + size.x) // <-- size.x is negative here so we are subtracting
+        size.x = max(4, avail.x + size.x) // <-- size.x is negative here so we are subtracting
     }
 
     if size.y == 0 {
         size.y = default_h
     }
     else if size.y < 0 {
-        size.y = max(cast[f32](4), avail.y + size.y) // <-- size.y is negative here so we are subtracting
+        size.y = max(4, avail.y + size.y) // <-- size.y is negative here so we are subtracting
     }
 
     return size

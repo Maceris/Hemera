@@ -1077,7 +1077,7 @@ draw_list_add_polyline_internal :: fn(
 
             // miter offset formula is derived here: https://www.angusj.com/clipper2/Docs/Trigonometry.htm
             cos_theta_clamped :: max(IM_POLYLINE_MITER_ANGLE_LIMIT, cos_theta) // Avoid div by 0.
-            miter_scale_factor :: min(cast[f32](1000.0), 1.0 / (1.0 + cos_theta_clamped))
+            miter_scale_factor :: min(1000.0, 1.0 / (1.0 + cos_theta_clamped))
             miter_offset_x :: (n0.x + n1.x) * miter_scale_factor
             miter_offset_y :: (n0.y + n1.y) * miter_scale_factor
 
@@ -1110,7 +1110,7 @@ draw_list_add_polyline_internal :: fn(
 
             // miter offset formula is derived here: https://www.angusj.com/clipper2/Docs/Trigonometry.htm
             cos_theta_clamped :: max(IM_POLYLINE_MITER_ANGLE_LIMIT, cos_theta) // Avoid div by 0.
-            miter_scale_factor :: min(cast[f32](1000.0), 1.0 / (1.0 + cos_theta_clamped))
+            miter_scale_factor :: min(1000.0, 1.0 / (1.0 + cos_theta_clamped))
             miter_offset_x := (n0.x + n1.x) * miter_scale_factor
             miter_offset_y := (n0.y + n1.y) * miter_scale_factor
 
@@ -1386,7 +1386,7 @@ draw_list_add_convex_poly_filled :: fn(
                 cos_theta :: n0.x * n1.x + n0.y * n1.y
                 // miter offset formula is derived here: https://www.angusj.com/clipper2/Docs/Trigonometry.htm
                 cos_theta_clamped :: max(IM_POLYLINE_MITER_ANGLE_LIMIT, cos_theta) // Avoid div by 0.
-                miter_scale_factor :: min(cast[f32](1000.0), 1.0 / (1.0 + cos_theta_clamped))
+                miter_scale_factor :: min(1000.0, 1.0 / (1.0 + cos_theta_clamped))
                 miter_offset_x :: (n0.x + n1.x) * miter_scale_factor * half_aa
                 miter_offset_y :: (n0.y + n1.y) * miter_scale_factor * half_aa
 
@@ -1420,7 +1420,7 @@ draw_list_add_convex_poly_filled :: fn(
                 cos_theta :: n0.x * n1.x + n0.y * n1.y
                 // miter offset formula is derived here: https://www.angusj.com/clipper2/Docs/Trigonometry.htm
                 cos_theta_clamped :: max(IM_POLYLINE_MITER_ANGLE_LIMIT, cos_theta) // Avoid div by 0.
-                miter_scale_factor :: min(cast[f32](1000.0), 1.0 / (1.0 + cos_theta_clamped))
+                miter_scale_factor :: min(1000.0, 1.0 / (1.0 + cos_theta_clamped))
                 miter_offset_x := (n0.x + n1.x) * miter_scale_factor
                 miter_offset_y := (n0.y + n1.y) * miter_scale_factor
 
@@ -3337,7 +3337,7 @@ draw_list_add_circle :: fn(
         radius -= 0.5
         stroke_pos = ImDrawFlags_StrokeCenter
     }
-    radius = max(cast[f32](0.01), radius)
+    radius = max(0.01, radius)
 
     outer_radius := radius
     if stroke_pos == ImDrawFlags_StrokeCenter {
@@ -3480,7 +3480,7 @@ draw_list_add_ngon :: fn(
         radius -= 0.5
         stroke_pos = ImDrawFlags_StrokeCenter
     }
-    radius = max(cast[f32](0.01), radius)
+    radius = max(0.01, radius)
 
     /*
      * Calculate distance to the edge of the polygon describing the circle.
@@ -3591,8 +3591,8 @@ draw_list_add_ellipse :: fn(
     }
 
     rad := radius
-    rad.x = max(cast[f32](0.01), rad.x)
-    rad.y = max(cast[f32](0.01), rad.y)
+    rad.x = max(0.01, rad.x)
+    rad.y = max(0.01, rad.y)
 
     num_segments := num_segments
     if num_segments <= 0 {

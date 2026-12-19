@@ -3420,8 +3420,8 @@ viewport_p_calc_work_rect_size :: fn(
     inset_max : ImVec2
 ) -> ImVec2 {
     return f32.[
-        max(cast[f32](0), viewport_p.size.x - inset_min.x - inset_max.x),
-        max(cast[f32](0), viewport_p.size.y - inset_min.y - inset_max.y)
+        max(0, viewport_p.size.x - inset_min.x - inset_max.x),
+        max(0, viewport_p.size.y - inset_min.y - inset_max.y)
     ]
 }
 

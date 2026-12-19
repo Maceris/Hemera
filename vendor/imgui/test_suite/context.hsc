@@ -648,10 +648,7 @@ run_test_with_vars :: fn[V](
     ctx.test = test
     ctx.vars = own_vars
     if (test.flags & ImGuiTestFlags_ShowAppUi) != 0 {
-        /*
-         * Hemera: new gives the defaults; storing TestSuiteApp.{} through the pointer as well makes the build take
-         * minutes more (hemera_issues/big_literal_store)
-         */
+        // new gives the defaults
         ctx.app = new(TestSuiteApp)
     }
     match test.prior_gui_func {

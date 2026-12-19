@@ -251,7 +251,7 @@ load_ini_settings_from_memory :: fn(g : ptr[mut ImGuiContext], ini_data : string
             found := false
             match type_end {
                 case Some(after_type) => {
-                    match im_strchr_range(after_type[min(cast[usize](1), after_type.count)..], '[') {
+                    match im_strchr_range(after_type[min(1, after_type.count)..], '[') {
                         case Some(it) => {
                             name_start = it
                             found = true
@@ -267,7 +267,7 @@ load_ini_settings_from_memory :: fn(g : ptr[mut ImGuiContext], ini_data : string
             }
             type_start :: inside[0..<inside.count - min((type_end or_else inside[inside.count..]).count, inside.count)]
             // Skip second '['
-            name :: name_start[min(cast[usize](1), name_start.count)..]
+            name :: name_start[min(1, name_start.count)..]
             entry_handler = find_settings_handler(g, type_start)
             entry_data = null
             match entry_handler {

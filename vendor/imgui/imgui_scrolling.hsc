@@ -323,7 +323,7 @@ set_scroll_here_x :: fn(g : ptr[mut ImGuiContext], center_x_ratio : f32 = 0.5) {
     set_scroll_from_pos_x_window(window, target_pos_x - window.pos.x, center_x_ratio) // Convert from absolute to local pos
 
     // Tweak: snap on edges when aiming at an item very close to the edge
-    window.scroll_target_edge_snap_dist.x = max(cast[f32](0), window.window_padding.x - spacing_x)
+    window.scroll_target_edge_snap_dist.x = max(0, window.window_padding.x - spacing_x)
 }
 
 // center_y_ratio: 0.0f top of last item, 0.5f vertical center of last item, 1.0f bottom of last item.
@@ -339,5 +339,5 @@ set_scroll_here_y :: fn(g : ptr[mut ImGuiContext], center_y_ratio : f32 = 0.5) {
     set_scroll_from_pos_y_window(window, target_pos_y - window.pos.y, center_y_ratio) // Convert from absolute to local pos
 
     // Tweak: snap on edges when aiming at an item very close to the edge
-    window.scroll_target_edge_snap_dist.y = max(cast[f32](0), window.window_padding.y - spacing_y)
+    window.scroll_target_edge_snap_dist.y = max(0, window.window_padding.y - spacing_y)
 }
