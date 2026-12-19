@@ -2128,7 +2128,7 @@ nav_update_windowing_apply_focus :: fn(
         if apply_focus_window.viewport != previous_viewport {
             match g.platform_io.platform_set_window_focus {
                 case Some(set_window_focus) => {
-                    set_window_focus(cast[ptr[mut ImGuiViewport]](window_must_viewport(apply_focus_window)))
+                    set_window_focus(g, cast[ptr[mut ImGuiViewport]](window_must_viewport(apply_focus_window)))
                 }
                 case None => {}
             }

@@ -143,18 +143,15 @@ begin_multi_select :: fn(
      */
     match g.current_table {
         case Some(table) => {
-            // Until Tables: Main code and Columns changes are ported
-            if TABLES_MAIN_PORTED && TABLES_COLUMN_CHANGES_PORTED {
-                if !table.is_layout_locked {
-                    table_update_layout(g, table)
-                }
-                else if table.current_column != -1 {
-                    /*
-                     * This is currently safe to call multiple time. If that properly is lost we can extract the "save
-                     * measurement" part of it.
-                     */
-                    table_end_cell(g, table)
-                }
+            if !table.is_layout_locked {
+                table_update_layout(g, table)
+            }
+            else if table.current_column != -1 {
+                /*
+                 * This is currently safe to call multiple time. If that properly is lost we can extract the "save
+                 * measurement" part of it.
+                 */
+                table_end_cell(g, table)
             }
         }
         case None => {}
@@ -409,10 +406,7 @@ end_multi_select :: fn(g : ptr[mut ImGuiContext]) -> ptr[mut ImGuiMultiSelectIO]
     match g.current_table {
         case Some(table) => {
             if table.is_inside_row {
-                // Until Tables: Row changes is ported
-                if TABLES_ROWS_PORTED {
-                    table_end_row(g, table)
-                }
+                table_end_row(g, table)
             }
         }
         case None => {}

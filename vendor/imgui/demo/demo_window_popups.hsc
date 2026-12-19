@@ -42,7 +42,11 @@ DemoWindowPopupsState :: struct {
 /** Frees what the state holds on the heap: nothing. */
 free_demo_window_popups_state :: fn(state : ptr[mut DemoWindowPopupsState]) {}
 
-demo_window_popups :: fn(g : ptr[mut imgui.ImGuiContext], state : ptr[mut DemoWindowPopupsState]) {
+demo_window_popups :: fn(
+    g : ptr[mut imgui.ImGuiContext],
+    state : ptr[mut DemoWindowPopupsState],
+    menu_file : ptr[mut ShowExampleMenuFileState]
+) {
     if !imgui.collapsing_header(g, "Popups & Modal windows") {
         return void
     }
@@ -153,13 +157,7 @@ demo_window_popups :: fn(g : ptr[mut imgui.ImGuiContext], state : ptr[mut DemoWi
         if imgui.begin_popup(g, "my_file_popup", imgui.ImGuiWindowFlags_MenuBar) {
             if imgui.begin_menu_bar(g) {
                 if imgui.begin_menu(g, "File", true) {
-                    // Until Example App: Main Menu Bar is ported
-                    if DEMO_EXAMPLE_APP_MAIN_MENU_BAR_PORTED {
-                        show_example_menu_file(g)
-                    }
-                    else {
-                        imgui.text_disabled(g, "(ShowExampleMenuFile isn't ported yet)")
-                    }
+                    show_example_menu_file(g, menu_file)
                     imgui.end_menu(g)
                 }
                 if imgui.begin_menu(g, "Edit", true) {
@@ -376,13 +374,7 @@ demo_window_popups :: fn(g : ptr[mut imgui.ImGuiContext], state : ptr[mut DemoWi
 
         _ = imgui.menu_item(g, "Menu item", "Ctrl+M", false, true)
         if imgui.begin_menu(g, "Menu inside a regular window", true) {
-            // Until Example App: Main Menu Bar is ported
-            if DEMO_EXAMPLE_APP_MAIN_MENU_BAR_PORTED {
-                show_example_menu_file(g)
-            }
-            else {
-                imgui.text_disabled(g, "(ShowExampleMenuFile isn't ported yet)")
-            }
+            show_example_menu_file(g, menu_file)
             imgui.end_menu(g)
         }
         imgui.separator(g)

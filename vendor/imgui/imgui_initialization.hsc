@@ -369,10 +369,15 @@ shutdown :: fn(g : ptr[mut ImGuiContext]) {
     }
     runtime.array_free(&g.clipper_temp_data)
 
+    // Upstream's ImPool::Clear runs ~ImGuiTable; a removed table was freed as it went, and a second free does nothing
+    for &table in g.tables.buf {
+        free_table(table)
+    }
     pool_clear(g, &g.tables)
     for &table_temp_data in g.tables_temp_data {
         runtime.array_free(&table_temp_data.angled_headers_requests)
         runtime.array_free(&table_temp_data.reconcile_columns_requests)
+        table_free_raw_data(table_temp_data.old_columns_raw_data)
         runtime.array_free(&table_temp_data.draw_splitter.channels)
     }
     runtime.array_free(&g.tables_temp_data)

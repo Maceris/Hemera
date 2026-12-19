@@ -684,7 +684,7 @@ window_size_scrollbar_2_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.O
 
 /** Test that non-integer size/position passed to window gets rounded down and not cause any drift. */
 window_size_unrounded #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    needs(t, WINDOW_TESTS_PORTED && imgui.IMGUI_VIEWPORTS_PORTED)?
+    needs(t, WINDOW_TESTS_PORTED)?
     return run_test(
         t,
         ImGuiTest.{
@@ -797,14 +797,7 @@ WindowSizeConstraintsVars :: struct {
 
 /** Test constrained border/corner resizing, including shrinking and stationary mouse input (#6210, #8028). */
 window_size_constraints_2 #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    needs(
-        t,
-        WINDOW_TESTS_PORTED
-            && imgui.WIDGETS_LAYOUT_PORTED
-            && imgui.WIDGETS_MAIN_PORTED
-            && DRIVER_INPUT_PORTED
-            && imgui.IMGUI_VIEWPORTS_PORTED
-    )?
+    needs(t, WINDOW_TESTS_PORTED && imgui.WIDGETS_LAYOUT_PORTED && imgui.WIDGETS_MAIN_PORTED && DRIVER_INPUT_PORTED)?
     return run_test_with_vars(
         t,
         ImGuiTest.{
@@ -959,14 +952,7 @@ window_size_constraints_2_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing
 
 /** Border double-click must apply the callback's complete result, on the double-click frame itself. */
 window_size_constraints_autofit #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    needs(
-        t,
-        WINDOW_TESTS_PORTED
-            && imgui.WIDGETS_LAYOUT_PORTED
-            && imgui.WIDGETS_MAIN_PORTED
-            && DRIVER_INPUT_PORTED
-            && imgui.IMGUI_VIEWPORTS_PORTED
-    )?
+    needs(t, WINDOW_TESTS_PORTED && imgui.WIDGETS_LAYOUT_PORTED && imgui.WIDGETS_MAIN_PORTED && DRIVER_INPUT_PORTED)?
     return run_test(
         t,
         ImGuiTest.{
@@ -1093,7 +1079,6 @@ window_size_with_pos_pivot #test :: fn(t : ptr[mut testing.T]) -> testing.Outcom
             && imgui.WIDGETS_LAYOUT_PORTED
             && imgui.WIDGETS_MAIN_PORTED
             && DRIVER_INPUT_PORTED
-            && imgui.IMGUI_VIEWPORTS_PORTED
             && imgui.IMGUI_NAVIGATION_PORTED
     )?
     return run_test_with_vars(
@@ -10518,9 +10503,6 @@ demo_cov_002 #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
             && imgui.IMGUI_POPUPS_PORTED
             && imgui_demo.DEMO_ABOUT_WINDOW_PORTED
             && imgui_demo.DEMO_STYLE_EDITOR_PORTED
-            && imgui_demo.DEMO_EXAMPLE_APP_PROPERTY_EDITOR_PORTED
-            && imgui_demo.DEMO_EXAMPLE_APP_CUSTOM_RENDERING_PORTED
-            && imgui_demo.DEMO_EXAMPLE_APP_CONSOLE_PORTED
     )?
     return run_test(
         t,
@@ -10686,14 +10668,7 @@ demo_cov_002_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
 
 demo_cov_apps #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     // "Menu/Open Recent" is the demo's ShowExampleMenuFile, in Example: Main Menu Bar's section
-    needs(
-        t,
-        DEMO_PORTED
-            && DRIVER_INPUT_PORTED
-            && imgui.WIDGETS_MENU_PORTED
-            && imgui.IMGUI_POPUPS_PORTED
-            && imgui_demo.DEMO_EXAMPLE_APP_MAIN_MENU_BAR_PORTED
-    )?
+    needs(t, DEMO_PORTED && DRIVER_INPUT_PORTED && imgui.WIDGETS_MENU_PORTED && imgui.IMGUI_POPUPS_PORTED)?
     return run_test(
         t,
         ImGuiTest.{
@@ -10726,7 +10701,6 @@ demo_cov_examples #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
             && imgui.WIDGETS_MENU_PORTED
             && imgui.IMGUI_POPUPS_PORTED
             && imgui.WIDGETS_TAB_BAR_PORTED
-            && imgui_demo.DEMO_EXAMPLE_APP_DOCUMENTS_PORTED
     )?
     return run_test(
         t,

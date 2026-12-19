@@ -47,7 +47,10 @@ ImGuiTestFlags_NoAutoFinish : ImGuiTestFlags : 1 << 1
 /** Don't warn about state the GUI function left unbalanced (Begin without End): the driver recovers it either way. */
 ImGuiTestFlags_NoRecoveryWarnings : ImGuiTestFlags : 1 << 2
 
-/** Needs multiple viewports: skipped until they're ported. */
+/**
+ * Needs multiple viewports: run with the mock viewports (driver_viewports.hsc), as upstream's suite runs its viewport
+ * tests with "-viewport-mock"; skipped until the driver installs them (DRIVER_VIEWPORTS_HOOKED).
+ */
 ImGuiTestFlags_RequireViewports : ImGuiTestFlags : 1 << 3
 
 /**
@@ -132,9 +135,6 @@ DRIVER_INPUT_PORTED :: imgui.IMGUI_INPUTS_PORTED
 
 /** Whether keyboard and gamepad navigation, which nav_move_to and item_nav_activate go through, is ported. */
 DRIVER_NAV_PORTED :: imgui.IMGUI_NAVIGATION_PORTED
-
-/** Whether multiple viewports are ported, for ImGuiTestFlags_RequireViewports. */
-VIEWPORTS_PORTED :: imgui.IMGUI_VIEWPORTS_PORTED
 
 // [SECTION] Tests
 
@@ -635,8 +635,8 @@ run_test_with_vars :: fn[V](
     vars #escaping : V,
     free_vars : (fn(vars : ptr[mut V]))? = null
 ) -> testing.Outcome {
-    if (test.flags & ImGuiTestFlags_RequireViewports) != 0 && !VIEWPORTS_PORTED {
-        return testing.skip(t, "needs multiple viewports, which aren't ported")
+    if (test.flags & ImGuiTestFlags_RequireViewports) != 0 && !DRIVER_VIEWPORTS_HOOKED {
+        return testing.skip(t, "needs the driver's mock viewports, which it doesn't install yet")
     }
     own_vars :: new(V)
     own_vars^ = vars
@@ -645,6 +645,9 @@ run_test_with_vars :: fn[V](
     ctx.heap_self = ctx
     ctx.engine = engine
     ctx.ui_context = make_ui_context(engine)
+    if (test.flags & ImGuiTestFlags_RequireViewports) != 0 {
+        viewports_mock_install(ctx.ui_context)
+    }
     ctx.test = test
     ctx.vars = own_vars
     if (test.flags & ImGuiTestFlags_ShowAppUi) != 0 {
@@ -679,11 +682,13 @@ run_test_with_vars :: fn[V](
     }
     if ctx.frame_open {
         imgui.render(ctx.ui_context)
+        viewports_mock_after_render(ctx.ui_context)
     }
     match free_vars {
         case Some(free_own_vars) => free_own_vars(own_vars)
         case None => {}
     }
+    viewports_mock_shutdown(ctx.ui_context)
     imgui.destroy_context(ctx.ui_context)
     match ctx.app {
         case Some(app) => {
@@ -812,6 +817,7 @@ yield :: fn(ctx : ptr[mut ImGuiTestContext], count : i32 = 1) {
     for repeat in 0..<count {
         if ctx.frame_open {
             imgui.render(g)
+            viewports_mock_after_render(g)
             ctx.frame_open = false
         }
         g.io.delta_time = ctx.frame_delta_time
@@ -895,6 +901,7 @@ yield_with_draw_callbacks :: fn(ctx : ptr[mut ImGuiTestContext]) {
     g :: ctx.ui_context
     if ctx.frame_open {
         imgui.render(g)
+        viewports_mock_after_render(g)
         ctx.frame_open = false
         match imgui.get_draw_data(g) {
             case Some(draw_data) => {

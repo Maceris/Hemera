@@ -14,10 +14,7 @@ import imgui from "vendor:imgui"
 DEMO_WINDOW_WIDGETS_SELECTION_AND_MULTI_SELECT_PORTED :: true
 
 /** The port's own: whether the tables the demos lay out in are ported (BeginTable, its rows, columns and headers). */
-SELECTION_AND_MULTI_SELECT_TABLES_PORTED :: imgui.TABLES_MAIN_PORTED
-    && imgui.TABLES_ROWS_PORTED
-    && imgui.TABLES_COLUMN_CHANGES_PORTED
-    && imgui.TABLES_HEADERS_PORTED
+SELECTION_AND_MULTI_SELECT_TABLES_PORTED :: imgui.TABLES_COLUMN_CHANGES_PORTED && imgui.TABLES_HEADERS_PORTED
 
 // [SECTION] DemoWindowWidgetsSelectionAndMultiSelect()
 

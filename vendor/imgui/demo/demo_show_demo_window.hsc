@@ -113,6 +113,21 @@ DemoState :: struct {
     demo_window_layout                             : DemoWindowLayoutState,
     demo_window_popups                             : DemoWindowPopupsState,
     demo_window_inputs                             : DemoWindowInputsState,
+    show_example_menu_file                         : ShowExampleMenuFileState,
+    example_app_console                            : ExampleAppConsole,
+    show_example_app_image_viewer                  : ExampleImageViewerData,
+    show_example_app_log                           : ShowExampleAppLogState,
+    show_example_app_layout                        : ShowExampleAppLayoutState,
+    show_example_app_long_text                     : ShowExampleAppLongTextState,
+    show_example_app_auto_resize                   : ShowExampleAppAutoResizeState,
+    show_example_app_constrained_resize            : ShowExampleAppConstrainedResizeState,
+    show_example_app_simple_overlay                : ShowExampleAppSimpleOverlayState,
+    show_example_app_fullscreen                    : ShowExampleAppFullscreenState,
+    show_example_app_custom_rendering              : ShowExampleAppCustomRenderingState,
+    example_app_property_editor                    : ExampleAppPropertyEditor,
+    show_example_app_documents                     : ShowExampleAppDocumentsState,
+    /** ShowExampleAppAssetsBrowser's static, on the heap once it's first shown. */
+    example_app_assets_browser : ptr[mut ExampleAssetsBrowser]?,
 }
 
 /** Frees what a DemoState holds on the heap; it can be used again after, as a new one. */
@@ -122,6 +137,18 @@ free_demo_state :: fn(state : ptr[mut DemoState]) {
     free_demo_window_layout_state(&state.demo_window_layout)
     free_demo_window_popups_state(&state.demo_window_popups)
     free_demo_window_inputs_state(&state.demo_window_inputs)
+    free_example_app_console(&state.example_app_console)
+    free_show_example_app_log_state(&state.show_example_app_log)
+    free_show_example_app_long_text_state(&state.show_example_app_long_text)
+    free_show_example_app_constrained_resize_state(&state.show_example_app_constrained_resize)
+    free_show_example_app_custom_rendering_state(&state.show_example_app_custom_rendering)
+    free_example_app_property_editor(&state.example_app_property_editor)
+    free_show_example_app_documents_state(&state.show_example_app_documents)
+    match state.example_app_assets_browser {
+        case Some(browser) => free_example_assets_browser(browser)
+        case None => {}
+    }
+    state.example_app_assets_browser = null
 }
 
 /*
@@ -147,8 +174,8 @@ show_demo_window :: fn(g : ptr[mut imgui.ImGuiContext], state : ptr[mut DemoStat
      * Examples Apps (accessible from the "Examples" menu)
      * Until the Example App sections are ported, each shows only once its file's constant is true
      */
-    if demo_data.show_main_menu_bar && DEMO_EXAMPLE_APP_MAIN_MENU_BAR_PORTED {
-        show_example_app_main_menu_bar(g)
+    if demo_data.show_main_menu_bar {
+        show_example_app_main_menu_bar(g, &state.show_example_menu_file)
     }
     /*
      * Important: Process the Docking app first, as explicit DockSpace() nodes need to be submitted early (read comments
@@ -158,46 +185,59 @@ show_demo_window :: fn(g : ptr[mut imgui.ImGuiContext], state : ptr[mut DemoStat
         show_example_app_dock_space(g, &demo_data.show_app_dock_space)
     }
     // ...process the Document app next, as it may also use a DockSpace()
-    if demo_data.show_app_documents && DEMO_EXAMPLE_APP_DOCUMENTS_PORTED {
-        show_example_app_documents(g, &demo_data.show_app_documents)
+    if demo_data.show_app_documents {
+        show_example_app_documents(g, &state.show_example_app_documents, &demo_data.show_app_documents)
     }
-    if demo_data.show_app_assets_browser && DEMO_EXAMPLE_APP_ASSETS_BROWSER_PORTED {
-        show_example_app_assets_browser(g, &demo_data.show_app_assets_browser)
+    if demo_data.show_app_assets_browser {
+        show_example_app_assets_browser(g, &state.example_app_assets_browser, &demo_data.show_app_assets_browser)
     }
-    if demo_data.show_app_console && DEMO_EXAMPLE_APP_CONSOLE_PORTED {
-        show_example_app_console(g, &demo_data.show_app_console)
+    if demo_data.show_app_console {
+        show_example_app_console(g, &state.example_app_console, &demo_data.show_app_console)
     }
-    if demo_data.show_app_custom_rendering && DEMO_EXAMPLE_APP_CUSTOM_RENDERING_PORTED {
-        show_example_app_custom_rendering(g, &demo_data.show_app_custom_rendering)
+    if demo_data.show_app_custom_rendering {
+        show_example_app_custom_rendering(
+            g,
+            &state.show_example_app_custom_rendering,
+            &demo_data.show_app_custom_rendering
+        )
     }
-    if demo_data.show_app_image_viewer && DEMO_EXAMPLE_APP_IMAGE_VIEWER_PORTED {
-        show_example_app_image_viewer(g, &demo_data.show_app_image_viewer)
+    if demo_data.show_app_image_viewer {
+        show_example_app_image_viewer(g, &state.show_example_app_image_viewer, &demo_data.show_app_image_viewer)
     }
-    if demo_data.show_app_log && DEMO_EXAMPLE_APP_LOG_PORTED {
-        show_example_app_log(g, &demo_data.show_app_log)
+    if demo_data.show_app_log {
+        show_example_app_log(g, &state.show_example_app_log, &demo_data.show_app_log)
     }
-    if demo_data.show_app_layout && DEMO_EXAMPLE_APP_LAYOUT_PORTED {
-        show_example_app_layout(g, &demo_data.show_app_layout)
+    if demo_data.show_app_layout {
+        show_example_app_layout(g, &state.show_example_app_layout, &demo_data.show_app_layout)
     }
-    if demo_data.show_app_property_editor && DEMO_EXAMPLE_APP_PROPERTY_EDITOR_PORTED {
-        show_example_app_property_editor(g, &demo_data.show_app_property_editor, demo_data)
+    if demo_data.show_app_property_editor {
+        show_example_app_property_editor(
+            g,
+            &state.example_app_property_editor,
+            &demo_data.show_app_property_editor,
+            demo_data
+        )
     }
-    if demo_data.show_app_simple_overlay && DEMO_EXAMPLE_APP_SIMPLE_OVERLAY_PORTED {
-        show_example_app_simple_overlay(g, &demo_data.show_app_simple_overlay)
+    if demo_data.show_app_simple_overlay {
+        show_example_app_simple_overlay(g, &state.show_example_app_simple_overlay, &demo_data.show_app_simple_overlay)
     }
-    if demo_data.show_app_auto_resize && DEMO_EXAMPLE_APP_AUTO_RESIZE_PORTED {
-        show_example_app_auto_resize(g, &demo_data.show_app_auto_resize)
+    if demo_data.show_app_auto_resize {
+        show_example_app_auto_resize(g, &state.show_example_app_auto_resize, &demo_data.show_app_auto_resize)
     }
-    if demo_data.show_app_constrained_resize && DEMO_EXAMPLE_APP_CONSTRAINED_RESIZE_PORTED {
-        show_example_app_constrained_resize(g, &demo_data.show_app_constrained_resize)
+    if demo_data.show_app_constrained_resize {
+        show_example_app_constrained_resize(
+            g,
+            &state.show_example_app_constrained_resize,
+            &demo_data.show_app_constrained_resize
+        )
     }
-    if demo_data.show_app_fullscreen && DEMO_EXAMPLE_APP_FULLSCREEN_PORTED {
-        show_example_app_fullscreen(g, &demo_data.show_app_fullscreen)
+    if demo_data.show_app_fullscreen {
+        show_example_app_fullscreen(g, &state.show_example_app_fullscreen, &demo_data.show_app_fullscreen)
     }
-    if demo_data.show_app_long_text && DEMO_EXAMPLE_APP_LONG_TEXT_PORTED {
-        show_example_app_long_text(g, &demo_data.show_app_long_text)
+    if demo_data.show_app_long_text {
+        show_example_app_long_text(g, &state.show_example_app_long_text, &demo_data.show_app_long_text)
     }
-    if demo_data.show_app_window_titles && DEMO_EXAMPLE_APP_WINDOW_TITLES_PORTED {
+    if demo_data.show_app_window_titles {
         show_example_app_window_titles(g, &demo_data.show_app_window_titles)
     }
 
@@ -307,7 +347,7 @@ show_demo_window :: fn(g : ptr[mut imgui.ImGuiContext], state : ptr[mut DemoStat
      */
 
     // Menu Bar
-    demo_window_menu_bar(g, demo_data)
+    demo_window_menu_bar(g, demo_data, &state.show_example_menu_file)
 
     imgui.text(g, "dear imgui says hello! (%) (%)", imgui.DEAR_IMGUI_VERSION, imgui.DEAR_IMGUI_VERSION_NUM)
     imgui.spacing(g)
@@ -337,13 +377,7 @@ show_demo_window :: fn(g : ptr[mut imgui.ImGuiContext], state : ptr[mut DemoStat
         imgui.bullet_text(g, "Set 'io.ConfigFlags |= NavEnableGamepad' for gamepad controls.")
 
         imgui.separator_text(g, "USER GUIDE:")
-        // Until User Guide is ported
-        if DEMO_USER_GUIDE_PORTED {
-            show_user_guide(g)
-        }
-        else {
-            imgui.text_disabled(g, "(ShowUserGuide isn't ported yet)")
-        }
+        show_user_guide(g)
     }
 
     if imgui.collapsing_header(g, "Configuration") {
@@ -785,8 +819,8 @@ show_demo_window :: fn(g : ptr[mut imgui.ImGuiContext], state : ptr[mut DemoStat
 
     if imgui.collapsing_header(g, "Window options") {
         imgui_demo_marker(g, 709, "Window options")
-        // Until Tables are ported
-        if imgui.TABLES_MAIN_PORTED {
+        // Until Tables: Columns changes is ported
+        if imgui.TABLES_COLUMN_CHANGES_PORTED {
             if imgui.begin_table(g, "split", 3) {
                 _ = imgui.table_next_column(g)
                 _ = imgui.checkbox(g, "No titlebar", &s.no_titlebar)
@@ -834,8 +868,8 @@ show_demo_window :: fn(g : ptr[mut imgui.ImGuiContext], state : ptr[mut DemoStat
 
     // All demo contents
     demo_window_widgets(g, state, demo_data)
-    demo_window_layout(g, &state.demo_window_layout)
-    demo_window_popups(g, &state.demo_window_popups)
+    demo_window_layout(g, &state.demo_window_layout, &state.show_example_menu_file)
+    demo_window_popups(g, &state.demo_window_popups, &state.show_example_menu_file)
     // Until DemoWindowTables is ported
     if DEMO_WINDOW_TABLES_PORTED {
         demo_window_tables(g)

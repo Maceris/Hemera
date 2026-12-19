@@ -14,17 +14,16 @@ DEMO_WINDOW_MENU_BAR_PORTED :: true
 
 // [SECTION] DemoWindowMenuBar()
 
-demo_window_menu_bar :: fn(g : ptr[mut imgui.ImGuiContext], demo_data : ptr[mut ImGuiDemoWindowData]) {
+/** @param menu_file ShowExampleMenuFile's statics, which upstream shares between every call of it. */
+demo_window_menu_bar :: fn(
+    g : ptr[mut imgui.ImGuiContext],
+    demo_data : ptr[mut ImGuiDemoWindowData],
+    menu_file : ptr[mut ShowExampleMenuFileState]
+) {
     if imgui.begin_menu_bar(g) {
         if imgui.begin_menu(g, "Menu", true) {
             imgui_demo_marker(g, 750, "Menu/File")
-            // Until Example App: Main Menu Bar is ported
-            if DEMO_EXAMPLE_APP_MAIN_MENU_BAR_PORTED {
-                show_example_menu_file(g)
-            }
-            else {
-                imgui.text_disabled(g, "(ShowExampleMenuFile isn't ported yet)")
-            }
+            show_example_menu_file(g, menu_file)
             imgui.end_menu(g)
         }
         if imgui.begin_menu(g, "Examples", true) {

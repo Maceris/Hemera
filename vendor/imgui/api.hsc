@@ -4829,94 +4829,99 @@ ImGuiPlatformIO :: struct {
      * SDLRenderer3.
      */
     draw_callback_set_sampler_from_tex : ImDrawCallback?,
+    /*
+     * Upstream's Platform_XXX and Renderer_XXX handlers take only the viewport, and backends find their data through
+     * GImGui: here they're given the context the viewport is in, g, first.
+     */
     /** . . U . .  // Create a new platform window for the given viewport */
-    platform_create_window : (fn(vp : ptr[mut ImGuiViewport]))?,
+    platform_create_window : (fn(g : ptr[mut ImGuiContext], vp : ptr[mut ImGuiViewport]))?,
     /** N . U . D  // */
-    platform_destroy_window : (fn(vp : ptr[mut ImGuiViewport]))?,
+    platform_destroy_window : (fn(g : ptr[mut ImGuiContext], vp : ptr[mut ImGuiViewport]))?,
     /**
      * . . U . .  // Newly created windows are initially hidden so SetWindowPos/Size/Title can be called on them before
      * showing the window
      */
-    platform_show_window : (fn(vp : ptr[mut ImGuiViewport]))?,
+    platform_show_window : (fn(g : ptr[mut ImGuiContext], vp : ptr[mut ImGuiViewport]))?,
     /** . . U . .  // Set platform window position (given the upper-left corner of client area) */
-    platform_set_window_pos : (fn(vp : ptr[mut ImGuiViewport], pos : ImVec2))?,
+    platform_set_window_pos : (fn(g : ptr[mut ImGuiContext], vp : ptr[mut ImGuiViewport], pos : ImVec2))?,
     /** N . . . .  // */
-    platform_get_window_pos : (fn(vp : ptr[mut ImGuiViewport]) -> ImVec2)?,
+    platform_get_window_pos : (fn(g : ptr[mut ImGuiContext], vp : ptr[mut ImGuiViewport]) -> ImVec2)?,
     /** . . U . .  // Set platform window client area size (ignoring OS decorations such as OS title bar etc.) */
-    platform_set_window_size : (fn(vp : ptr[mut ImGuiViewport], size : ImVec2))?,
+    platform_set_window_size : (fn(g : ptr[mut ImGuiContext], vp : ptr[mut ImGuiViewport], size : ImVec2))?,
     /** N . . . .  // Get platform window client area size */
-    platform_get_window_size : (fn(vp : ptr[mut ImGuiViewport]) -> ImVec2)?,
+    platform_get_window_size : (fn(g : ptr[mut ImGuiContext], vp : ptr[mut ImGuiViewport]) -> ImVec2)?,
     /**
      * N . . . .  // Return viewport density. Always 1,1 on Windows, often 2,2 on Retina display on macOS/iOS. MUST BE
      * INTEGER VALUES.
      */
-    platform_get_window_framebuffer_scale : (fn(vp : ptr[mut ImGuiViewport]) -> ImVec2)?,
+    platform_get_window_framebuffer_scale : (fn(g : ptr[mut ImGuiContext], vp : ptr[mut ImGuiViewport]) -> ImVec2)?,
     /** N . . . .  // Move window to front and set input focus */
-    platform_set_window_focus : (fn(vp : ptr[mut ImGuiViewport]))?,
+    platform_set_window_focus : (fn(g : ptr[mut ImGuiContext], vp : ptr[mut ImGuiViewport]))?,
     /** . . U . .  // */
-    platform_get_window_focus : (fn(vp : ptr[mut ImGuiViewport]) -> bool)?,
+    platform_get_window_focus : (fn(g : ptr[mut ImGuiContext], vp : ptr[mut ImGuiViewport]) -> bool)?,
     /**
      * N . . . .  // Get platform window minimized state. When minimized, we generally won't attempt to get/set size and
      * contents will be culled more easily
      */
-    platform_get_window_minimized : (fn(vp : ptr[mut ImGuiViewport]) -> bool)?,
+    platform_get_window_minimized : (fn(g : ptr[mut ImGuiContext], vp : ptr[mut ImGuiViewport]) -> bool)?,
     /** . . U . .  // Set platform window title (given a UTF-8 string) */
-    platform_set_window_title : (fn(vp : ptr[mut ImGuiViewport], str : string))?,
+    platform_set_window_title : (fn(g : ptr[mut ImGuiContext], vp : ptr[mut ImGuiViewport], str : string))?,
     /** . . U . .  // (Optional) Setup global transparency (not per-pixel transparency) */
-    platform_set_window_alpha : (fn(vp : ptr[mut ImGuiViewport], alpha : f32))?,
+    platform_set_window_alpha : (fn(g : ptr[mut ImGuiContext], vp : ptr[mut ImGuiViewport], alpha : f32))?,
     /**
      * . . U . .  // (Optional) Called by update_platform_windows(). Optional hook to allow the platform backend to do
      * general book-keeping every frame.
      */
-    platform_update_window : (fn(vp : ptr[mut ImGuiViewport]))?,
+    platform_update_window : (fn(g : ptr[mut ImGuiContext], vp : ptr[mut ImGuiViewport]))?,
     /**
      * . . . R .  // (Optional) Main rendering (platform side! This is often unused, or just setting a "current" context
      * for OpenGL bindings). 'render_arg' is the value passed to render_platform_windows_default().
      */
-    platform_render_window : (fn(vp : ptr[mut ImGuiViewport], render_arg : rawptr))?,
+    platform_render_window : (fn(g : ptr[mut ImGuiContext], vp : ptr[mut ImGuiViewport], render_arg : rawptr))?,
     /**
      * . . . R .  // (Optional) Call Present/SwapBuffers (platform side! This is often unused!). 'render_arg' is the
      * value passed to render_platform_windows_default().
      */
-    platform_swap_buffers : (fn(vp : ptr[mut ImGuiViewport], render_arg : rawptr))?,
+    platform_swap_buffers : (fn(g : ptr[mut ImGuiContext], vp : ptr[mut ImGuiViewport], render_arg : rawptr))?,
     /** N . . . .  // (Optional) [BETA] FIXME-DPI: DPI handling: Return DPI scale for this viewport. 1.0f = 96 DPI. */
-    platform_get_window_dpi_scale : (fn(vp : ptr[mut ImGuiViewport]) -> f32)?,
+    platform_get_window_dpi_scale : (fn(g : ptr[mut ImGuiContext], vp : ptr[mut ImGuiViewport]) -> f32)?,
     /**
      * . F . . .  // (Optional) [BETA] FIXME-DPI: DPI handling: Called during begin() every time the viewport we are
      * outputting into changes, so backend has a chance to swap fonts to adjust style.
      */
-    platform_on_changed_viewport : (fn(vp : ptr[mut ImGuiViewport]))?,
+    platform_on_changed_viewport : (fn(g : ptr[mut ImGuiContext], vp : ptr[mut ImGuiViewport]))?,
     /**
      * N . . . .  // (Optional) [BETA] Get initial work area inset for the viewport (won't be covered by main menu bar,
      * dockspace over viewport etc.). Default to (0,0),(0,0). 'safeAreaInsets' in iOS land, 'DisplayCutout' in Android
      * land.
      */
-    platform_get_window_work_area_insets : (fn(vp : ptr[mut ImGuiViewport]) -> ImVec4)?,
+    platform_get_window_work_area_insets : (fn(g : ptr[mut ImGuiContext], vp : ptr[mut ImGuiViewport]) -> ImVec4)?,
     /**
      * (Optional) For a Vulkan Renderer to call into Platform code (since the surface creation needs to tie them both).
      */
     platform_create_vk_surface : (fn(
+        g : ptr[mut ImGuiContext],
         vp : ptr[mut ImGuiViewport],
         vk_inst : u64,
         vk_allocators : rawptr,
         out_vk_surface : ptr[mut u64]
     ) -> i32)?,
     /** . . U . .  // Create swap chain, frame buffers etc. (called after Platform_CreateWindow) */
-    renderer_create_window : (fn(vp : ptr[mut ImGuiViewport]))?,
+    renderer_create_window : (fn(g : ptr[mut ImGuiContext], vp : ptr[mut ImGuiViewport]))?,
     /** N . U . D  // Destroy swap chain, frame buffers etc. (called before Platform_DestroyWindow) */
-    renderer_destroy_window : (fn(vp : ptr[mut ImGuiViewport]))?,
+    renderer_destroy_window : (fn(g : ptr[mut ImGuiContext], vp : ptr[mut ImGuiViewport]))?,
     /** . . U . .  // Resize swap chain, frame buffers etc. (called after Platform_SetWindowSize) */
-    renderer_set_window_size : (fn(vp : ptr[mut ImGuiViewport], size : ImVec2))?,
+    renderer_set_window_size : (fn(g : ptr[mut ImGuiContext], vp : ptr[mut ImGuiViewport], size : ImVec2))?,
     /**
      * . . . R .  // (Optional) Clear framebuffer, setup render target, then render the viewport.draw_data. 'render_arg'
      * is the value passed to render_platform_windows_default().
      */
-    renderer_render_window : (fn(vp : ptr[mut ImGuiViewport], render_arg : rawptr))?,
+    renderer_render_window : (fn(g : ptr[mut ImGuiContext], vp : ptr[mut ImGuiViewport], render_arg : rawptr))?,
     /**
      * . . . R .  // (Optional) Call Present/SwapBuffers. 'render_arg' is the value passed to
      * render_platform_windows_default().
      */
-    renderer_swap_buffers : (fn(vp : ptr[mut ImGuiViewport], render_arg : rawptr))?,
+    renderer_swap_buffers : (fn(g : ptr[mut ImGuiContext], vp : ptr[mut ImGuiViewport], render_arg : rawptr))?,
     monitors : ImGuiPlatformMonitor[..],
     /**
      * List of textures used by Dear ImGui (most often 1) + contents of external texture list is automatically appended

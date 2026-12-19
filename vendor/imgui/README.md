@@ -384,7 +384,9 @@ there are no coroutines: `yield`
 renders the open frame, starts the next and runs the GUI function. Items are found through upstream's test engine
 hooks, which are function values in the context (`g.test_engine_hooks`), called where upstream's
 `IMGUI_TEST_ENGINE_ITEM_ADD`, `_ITEM_INFO` and `_LOG` are; a null hook is skipped. The driver's own tests are in
-`test_suite/driver_tests.hsc`.
+`test_suite/driver_tests.hsc`. A test with `ImGuiTestFlags_RequireViewports` runs with viewports enabled over mock
+platform windows (`driver_viewports.hsc`, its API at its top), as upstream's suite runs its viewport tests with
+`-viewport-mock` (skipped until `context.hsc` calls the mock's hooks, `DRIVER_VIEWPORTS_HOOKED`).
 
 A driver method does all its upstream counterpart is asked to: `window_resize` focuses the window and checks the grip
 is hovered before it drags, as the suite expects, since a shortcut that happens to pass leaves a test checking
@@ -424,11 +426,12 @@ upstream file it's from and the license it's under.
 | `stb_textedit.hsc` | `imstb_textedit.h`: stb_textedit.h, Copyright (c) 2017 Sean Barrett, as Dear ImGui modified it | MIT or public domain | Upstream's license block, kept at the end of the file |
 | `stb_rect_pack.hsc` | `imstb_rectpack.h`: stb_rect_pack.h, Copyright (c) 2017 Sean Barrett, as Dear ImGui modified it | MIT or public domain | Upstream's license block, kept at the end of the file |
 | The default fonts' data | `fonts/ProggyClean.ttf`: ProggyClean, Copyright (c) 2004, 2005 Tristan Grimmer; `fonts/ProggyForever-Regular-minimal.ttf`: ProggyForever, Copyright (c) 2026 Disco Hello, Copyright (c) 2019, 2023 Tristan Grimmer; both decoded from the arrays in `imgui_draw.cpp` | MIT | `fonts/LICENSE.txt`, and upstream's comments, kept above each font's constant in `draw_default_font_data.hsc` |
-| `test_suite` | `imgui_test_suite`, Copyright (c) 2018-2026 Omar Cornut | MIT | `test_suite/LICENSE.txt`, a copy of the suite's own |
+| `test_suite` | `imgui_test_suite`, Copyright (c) 2018-2026 Omar Cornut; its mock viewports (`driver_viewports.hsc`) from the test engine's `shared/imgui_app.cpp`, by the same author under the same license | MIT | `test_suite/LICENSE.txt`, a copy of the suite's own (`shared/LICENSE.txt` is the same text) |
 
 Not used, and not copied, translated or paraphrased: the test engine itself (`imgui_test_engine/`, under the Dear
-ImGui Test Engine License), implot, `shared/imgui_app`, and the suite's NotoSans (OFL) and Roboto (Apache 2.0) fonts.
-`test_suite`'s driver is the port's own, written from what the suite's tests ask of it.
+ImGui Test Engine License), implot, the rest of `shared/imgui_app`, and the suite's NotoSans (OFL) and Roboto (Apache
+2.0) fonts. `test_suite`'s driver is the port's own, written from what the suite's tests ask of it, but for its mock
+viewports, ported from `shared/imgui_app.cpp` (MIT).
 
 ## Tools
 

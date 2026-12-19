@@ -254,11 +254,8 @@ begin_box_select :: fn(
         if bs.unclip_mode {
             match g.current_table {
                 case Some(table) => {
-                    // Until Tables: Main code is ported
-                    if TABLES_MAIN_PORTED {
-                        // No need submitting both
-                        table_apply_external_unclip_rect(table, &bs.unclip_rect)
-                    }
+                    // No need submitting both
+                    table_apply_external_unclip_rect(table, &bs.unclip_rect)
                 }
                 case None => {}
             }

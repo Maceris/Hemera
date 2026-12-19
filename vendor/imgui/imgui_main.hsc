@@ -5814,43 +5814,38 @@ begin :: fn(
             window.pos = find_best_window_pos_for_popup(g, window)
         }
 
-        /*
-         * Late create viewport if we don't fit within our current host viewport.
-         * Until VIEWPORTS is ported
-         */
-        if IMGUI_VIEWPORTS_PORTED {
-            if window.viewport_allow_platform_monitor_extend >= 0
-                && !window.viewport_owned
-                && (window_must_viewport(window).flags & ImGuiViewportFlags_IsMinimized) == 0 {
-                main_rect :: viewport_p_get_main_rect(window_must_viewport(window))
-                if !rect_contains_rect(&main_rect, window_rect(window)) {
-                    /*
-                     * This is based on the assumption that the DPI will be known ahead (same as the DPI of the
-                     * selection done in UpdateSelectWindowViewport)
-                     */
-                    // ImGuiViewport* old_viewport = window->Viewport;
-                    window.viewport = add_update_viewport(
-                        g,
-                        window,
-                        window.id,
-                        window.pos,
-                        window.size,
-                        ImGuiViewportFlags_NoFocusOnAppearing
-                    )
+        // Late create viewport if we don't fit within our current host viewport.
+        if window.viewport_allow_platform_monitor_extend >= 0
+            && !window.viewport_owned
+            && (window_must_viewport(window).flags & ImGuiViewportFlags_IsMinimized) == 0 {
+            main_rect :: viewport_p_get_main_rect(window_must_viewport(window))
+            if !rect_contains_rect(&main_rect, window_rect(window)) {
+                /*
+                 * This is based on the assumption that the DPI will be known ahead (same as the DPI of the
+                 * selection done in UpdateSelectWindowViewport)
+                 */
+                // ImGuiViewport* old_viewport = window->Viewport;
+                window.viewport = add_update_viewport(
+                    g,
+                    window,
+                    window.id,
+                    window.pos,
+                    window.size,
+                    ImGuiViewportFlags_NoFocusOnAppearing
+                )
 
-                    /*
-                     * FIXME-DPI
-                     * IM_ASSERT(old_viewport->DpiScale == window->Viewport->DpiScale); // FIXME-DPI: Something went
-                     * wrong
-                     */
-                    set_current_viewport(g, window, window_must_viewport(window))
-                    set_current_window(g, window)
-                }
+                /*
+                 * FIXME-DPI
+                 * IM_ASSERT(old_viewport->DpiScale == window->Viewport->DpiScale); // FIXME-DPI: Something went
+                 * wrong
+                 */
+                set_current_viewport(g, window, window_must_viewport(window))
+                set_current_window(g, window)
             }
+        }
 
-            if window.viewport_owned {
-                window_sync_owned_viewport(g, window, window_must(parent_window_in_stack))
-            }
+        if window.viewport_owned {
+            window_sync_owned_viewport(g, window, parent_window_in_stack)
         }
 
         /*

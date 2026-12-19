@@ -170,6 +170,13 @@ imgui_debug_log_selection :: fn(g : ptr[mut ImGuiContext], format_string : strin
     }
 }
 
+/** IMGUI_DEBUG_LOG_TABLE: logged when g.debug_log_flags has EventTable. */
+imgui_debug_log_table :: fn(g : ptr[mut ImGuiContext], format_string : string, args : any...) {
+    if (g.debug_log_flags & ImGuiDebugLogFlags_EventTable) != 0 {
+        imgui_debug_log(g, format_string, args)
+    }
+}
+
 /** IMGUI_DEBUG_LOG_IO: logged when g.debug_log_flags has EventIO. */
 imgui_debug_log_io :: fn(g : ptr[mut ImGuiContext], format_string : string, args : any...) {
     if (g.debug_log_flags & ImGuiDebugLogFlags_EventIO) != 0 {
@@ -180,6 +187,13 @@ imgui_debug_log_io :: fn(g : ptr[mut ImGuiContext], format_string : string, args
 /** IMGUI_DEBUG_LOG_INPUTROUTING: logged when g.debug_log_flags has EventInputRouting. */
 imgui_debug_log_inputrouting :: fn(g : ptr[mut ImGuiContext], format_string : string, args : any...) {
     if (g.debug_log_flags & ImGuiDebugLogFlags_EventInputRouting) != 0 {
+        imgui_debug_log(g, format_string, args)
+    }
+}
+
+/** IMGUI_DEBUG_LOG_VIEWPORT: logged when g.debug_log_flags has EventViewport. */
+imgui_debug_log_viewport :: fn(g : ptr[mut ImGuiContext], format_string : string, args : any...) {
+    if (g.debug_log_flags & ImGuiDebugLogFlags_EventViewport) != 0 {
         imgui_debug_log(g, format_string, args)
     }
 }
@@ -5219,16 +5233,19 @@ ImGuiTableInstanceData :: struct {
 ImGuiTable :: struct {
     id : ImGuiID,
     flags : ImGuiTableFlags,
-    /** Single allocation to hold Columns[], display_order_to_index[], and row_cell_data[] */
-    raw_data : rawptr,
+    /**
+     * Single allocation to hold Columns[], display_order_to_index[], and row_cell_data[]; empty before
+     * table_begin_init_memory. Upstream: void*; a view here, so it's freed with its size (table_free_raw_data).
+     */
+    raw_data : mut u8[],
     /** Transient data while table is active. Point within g.CurrentTableStack[] */
     temp_data : ptr[mut ImGuiTableTempData]?,
     /** Point within raw_data[] */
-    columns : ImGuiTableColumn[],
+    columns : mut ImGuiTableColumn[],
     /** Point within raw_data[]. Store display order of columns (when not reordered, the values are 0...Count-1) */
-    display_order_to_index : ImGuiTableColumnIdx[],
+    display_order_to_index : mut ImGuiTableColumnIdx[],
     /** Point within raw_data[]. Store cells background requests for current row. */
-    row_cell_data : ImGuiTableCellData[],
+    row_cell_data : mut ImGuiTableCellData[],
     /** Column display_order -> is_enabled map */
     enabled_mask_by_display_order : ImBitArrayPtr,
     /**
@@ -5467,6 +5484,45 @@ ImGuiTable :: struct {
     host_skip_items : bool,
 }
 
+/**
+ * ~ImGuiTable: frees what a table holds, before its pool lets it go; the table is left empty, as a new one is, and
+ * freeing it again does nothing.
+ */
+free_table :: fn(table : ptr[mut ImGuiTable]) {
+    table_free_raw_data(table.raw_data)
+    table.raw_data = table.raw_data[0..<0]
+    table.columns = table.columns[0..<0]
+    table.display_order_to_index = table.display_order_to_index[0..<0]
+    table.row_cell_data = table.row_cell_data[0..<0]
+    table.enabled_mask_by_display_order = table.enabled_mask_by_display_order[0..<0]
+    table.enabled_mask_by_index = table.enabled_mask_by_index[0..<0]
+    table.visible_mask_by_index = table.visible_mask_by_index[0..<0]
+    array_free(&table.columns_names.buf)
+    array_free(&table.instance_data_extra)
+    array_free(&table.sort_specs_multi)
+}
+
+/**
+ * Upstream's IM_ALLOC of a table's RawData, zeroed as upstream's memset after it does: size bytes, aligned for any of
+ * the spans table_begin_init_memory cuts from it. The port's own; table_free_raw_data gives it back.
+ */
+table_alloc_raw_data :: fn(size : i32) -> mut u8[] {
+    raw, error :: new_array_aligned(u8, cast[usize](max(size, 0)), TABLE_RAW_DATA_ALIGNMENT)
+    assert(error == null, "ImGui: out of memory for a table's columns")
+    for &byte in raw {
+        byte^ = 0
+    }
+    return raw
+}
+
+/** Upstream's IM_FREE of a table's RawData, as table_alloc_raw_data gave it; an empty one is left alone. */
+table_free_raw_data :: fn(raw_data : mut u8[]) {
+    free_array_aligned(raw_data, TABLE_RAW_DATA_ALIGNMENT)
+}
+
+/** The alignment of a table's RawData, which upstream's IM_ALLOC gives as malloc's. */
+TABLE_RAW_DATA_ALIGNMENT : usize : 16
+
 /*
  * Transient data that are only needed between BeginTable() and EndTable(). Those buffers are shared (1 per level of
  * stacked tables).
@@ -5491,8 +5547,8 @@ ImGuiTableTempData :: struct {
     /** Used in table_setup_column, table_update_layout. Cleared every frame. */
     reconcile_columns_requests : ImGuiTableReconcileColumnData[..],
     /** Used in begin_table -> table_update_layout when resizing. */
-    old_columns_raw_data : rawptr,
-    old_columns_data : ImGuiTableColumn[],
+    old_columns_raw_data : mut u8[],
+    old_columns_data : mut ImGuiTableColumn[],
     /** outer_size.x passed to begin_table */
     user_outer_size : ImVec2,
     draw_splitter : ImDrawListSplitter,
@@ -5564,12 +5620,105 @@ get_current_table :: fn(g : ptr[mut ImGuiContext]) -> ptr[mut ImGuiTable]? {
     return g.current_table
 }
 
-table_get_instance_data :: fn(table : ptr[mut ImGuiTable], instance_no : i32) -> ptr[mut ImGuiTableInstanceData]? {
-    not_ported("ImGui::TableGetInstanceData isn't ported")
+/**
+ * TableGetInstanceData: the data a table keeps for an instance (a begin_table of the same ID in the same frame).
+ *
+ * @param instance_no 0 for the first, up to the table's instance_current; never null.
+ */
+table_get_instance_data :: fn(table : ptr[mut ImGuiTable], instance_no : i32) -> ptr[mut ImGuiTableInstanceData] {
+    if instance_no == 0 {
+        return &table.instance_data_first
+    }
+    at :: cast[usize](instance_no - 1)
+    assert(instance_no > 0 && at < table.instance_data_extra.count, "ImGui: no such table instance")
+    // Bounds: the assert's at < count, which the checks don't carry from a cast of instance_no - 1
+    if at >= table.instance_data_extra.count {
+        intrinsics.trap()
+    }
+    return &table.instance_data_extra[at]
 }
 
+/** TableGetInstanceID: the ID of a table's instance, the table's own ID for instance 0. */
 table_get_instance_id :: fn(table : ptr[mut ImGuiTable], instance_no : i32) -> ImGuiID {
-    not_ported("ImGui::TableGetInstanceID isn't ported")
+    return table_get_instance_data(table, instance_no).table_instance_id
+}
+
+/**
+ * table->Columns[column_n], where upstream indexes it trusting column_n is one of the table's columns: its not being
+ * one is a fault in the caller. The port's own.
+ */
+table_column :: fn(table : ptr[ImGuiTable], column_n : i32) -> ptr[mut ImGuiTableColumn] {
+    at :: cast[usize](column_n)
+    assert(column_n >= 0 && at < table.columns.count, "ImGui: no such table column")
+    // Bounds: the assert's at < count, which the checks don't carry from a cast
+    if at >= table.columns.count {
+        intrinsics.trap()
+    }
+    return &table.columns[at]
+}
+
+/**
+ * table->DisplayOrderToIndex[order_n]: the index of the column shown at order_n, which has to be one of the table's
+ * display orders. The port's own.
+ */
+table_display_order_to_index :: fn(table : ptr[ImGuiTable], order_n : i32) -> i32 {
+    at :: cast[usize](order_n)
+    assert(order_n >= 0 && at < table.display_order_to_index.count, "ImGui: no such table display order")
+    // Bounds: the assert's at < count, which the checks don't carry from a cast
+    if at >= table.display_order_to_index.count {
+        intrinsics.trap()
+    }
+    return cast[i32](table.display_order_to_index[at])
+}
+
+/**
+ * table->DisplayOrderToIndex[order_n] = column_n, where upstream trusts order_n is one of the table's display orders:
+ * its not being one is a fault in the caller. The port's own.
+ */
+table_set_display_order_to_index :: fn(table : ptr[ImGuiTable], order_n : i32, column_n : i32) {
+    at :: cast[usize](order_n)
+    assert(order_n >= 0 && at < table.display_order_to_index.count, "ImGui: no such table display order")
+    // Bounds: the assert's at < count, which the checks don't carry from a cast
+    if at >= table.display_order_to_index.count {
+        intrinsics.trap()
+    }
+    table.display_order_to_index[at] = cast[ImGuiTableColumnIdx](column_n)
+}
+
+/**
+ * table->Columns.index_from_ptr(column): the index of one of the table's columns, as a pointer to it gives it. The
+ * port's own.
+ */
+table_column_index :: fn(table : ptr[ImGuiTable], column : ptr[ImGuiTableColumn]) -> i32 {
+    first :: cast[usize](cast[rawptr](table.columns.data))
+    at :: cast[usize](cast[rawptr](column))
+    assert(
+        at >= first && at < first + table.columns.count * size_of(ImGuiTableColumn),
+        "ImGui: a column not of the table"
+    )
+    return cast[i32]((at - first) / size_of(ImGuiTableColumn))
+}
+
+/**
+ * table->TempData, where upstream trusts it's set, as it is between begin_table and end_table: its being null is a
+ * fault in the caller. The port's own.
+ */
+table_temp_data_must :: fn(table : ptr[ImGuiTable]) -> ptr[mut ImGuiTableTempData] {
+    return table.temp_data or_else compute[ptr[mut ImGuiTableTempData]] {
+            assert(false, "ImGui: a table's temporary data used outside begin_table and end_table")
+            intrinsics.trap()
+        }
+}
+
+/**
+ * table->DrawSplitter, where upstream trusts it's set, as it is from the table's first begin_table on: its being null
+ * is a fault in the caller. The port's own.
+ */
+table_draw_splitter_must :: fn(table : ptr[ImGuiTable]) -> ptr[mut ImDrawListSplitter] {
+    return table.draw_splitter or_else compute[ptr[mut ImDrawListSplitter]] {
+            assert(false, "ImGui: a table's draw splitter used before its first begin_table")
+            intrinsics.trap()
+        }
 }
 
 // [SECTION] ImGui internal API

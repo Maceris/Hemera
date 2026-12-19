@@ -555,7 +555,7 @@ nav_home_end_keys_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome
 /** Test vertical wrap-around in menus/popups. It runs over the demo window. */
 nav_menu_wraparound #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     // "Menu" is the demo's ShowExampleMenuFile, in Example: Main Menu Bar's section
-    needs(t, NAV_MENU_TESTS_PORTED && DEMO_PORTED && imgui_demo.DEMO_EXAMPLE_APP_MAIN_MENU_BAR_PORTED)?
+    needs(t, NAV_MENU_TESTS_PORTED && DEMO_PORTED)?
     return run_test(
         t,
         ImGuiTest.{
@@ -1521,7 +1521,7 @@ nav_focus_restore_on_missing_window_test :: fn(ctx : ptr[mut ImGuiTestContext]) 
 /** Test NavID restoration after activating menu item. It runs over the demo window. */
 nav_focus_restore_menu #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     // "Menu" is the demo's ShowExampleMenuFile, in Example: Main Menu Bar's section
-    needs(t, NAV_MENU_TESTS_PORTED && DEMO_PORTED && imgui_demo.DEMO_EXAMPLE_APP_MAIN_MENU_BAR_PORTED)?
+    needs(t, NAV_MENU_TESTS_PORTED && DEMO_PORTED)?
     return run_test(
         t,
         ImGuiTest.{

@@ -21,7 +21,7 @@ log_text :: fn(g : ptr[mut ImGuiContext], format_string : string, args : any...)
  * We split text into individual lines to add current tree level padding
  * FIXME: This code is a little complicated perhaps, considering simplifying the whole system.
  */
-log_rendered_text :: fn(g : ptr[mut ImGuiContext], ref_pos : ptr[ImVec2], text : string) {
+log_rendered_text :: fn(g : ptr[mut ImGuiContext], ref_pos : ptr[ImVec2]?, text : string) {
     not_ported("LogRenderedText isn't ported")
 }
 

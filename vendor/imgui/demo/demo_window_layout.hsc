@@ -81,7 +81,11 @@ DEMO_WINDOW_LAYOUT_VERTICAL_NAMES :: string.["Top", "25%", "Center", "75%", "Bot
 /** The horizontal scrolling children's names. */
 DEMO_WINDOW_LAYOUT_HORIZONTAL_NAMES :: string.["Left", "25%", "Center", "75%", "Right"]
 
-demo_window_layout :: fn(g : ptr[mut imgui.ImGuiContext], state : ptr[mut DemoWindowLayoutState]) {
+demo_window_layout :: fn(
+    g : ptr[mut imgui.ImGuiContext],
+    state : ptr[mut DemoWindowLayoutState],
+    menu_file : ptr[mut ShowExampleMenuFileState]
+) {
     if !imgui.collapsing_header(g, "Layout & Scrolling") {
         return void
     }
@@ -133,16 +137,13 @@ demo_window_layout :: fn(g : ptr[mut imgui.ImGuiContext], state : ptr[mut DemoWi
             _ = imgui.begin_child(g, "ChildR", f32.[0, 15 * ref_sz], imgui.ImGuiChildFlags_Borders, window_flags)
             if !state.disable_menu && imgui.begin_menu_bar(g) {
                 if imgui.begin_menu(g, "Menu", true) {
-                    // Until Example App: Main Menu Bar is ported
-                    if DEMO_EXAMPLE_APP_MAIN_MENU_BAR_PORTED {
-                        show_example_menu_file(g)
-                    }
+                    show_example_menu_file(g, menu_file)
                     imgui.end_menu(g)
                 }
                 imgui.end_menu_bar(g)
             }
-            // Until Tables are ported
-            if imgui.TABLES_MAIN_PORTED {
+            // Until Tables: Columns changes is ported
+            if imgui.TABLES_COLUMN_CHANGES_PORTED {
                 if imgui.begin_table(
                     g,
                     "split",
@@ -161,7 +162,7 @@ demo_window_layout :: fn(g : ptr[mut imgui.ImGuiContext], state : ptr[mut DemoWi
                 }
             }
             else {
-                imgui.text_disabled(g, "(BeginTable isn't ported yet)")
+                imgui.text_disabled(g, "(TableNextColumn isn't ported yet)")
             }
             imgui.end_child(g)
             imgui.pop_style_var(g)
@@ -1037,8 +1038,8 @@ demo_window_layout :: fn(g : ptr[mut imgui.ImGuiContext], state : ptr[mut DemoWi
             }
             if state.show_columns {
                 imgui.text(g, "Tables:")
-                // Until Tables are ported
-                if imgui.TABLES_MAIN_PORTED {
+                // Until Tables: Columns changes is ported
+                if imgui.TABLES_COLUMN_CHANGES_PORTED {
                     if imgui.begin_table(g, "table", 4, imgui.ImGuiTableFlags_Borders) {
                         for n in 0..<4 {
                             _ = imgui.table_next_column(g)
@@ -1048,7 +1049,7 @@ demo_window_layout :: fn(g : ptr[mut imgui.ImGuiContext], state : ptr[mut DemoWi
                     }
                 }
                 else {
-                    imgui.text_disabled(g, "(BeginTable isn't ported yet)")
+                    imgui.text_disabled(g, "(TableNextColumn isn't ported yet)")
                 }
                 imgui.text(g, "Columns:")
                 // Until Tables: Legacy Columns is ported

@@ -141,6 +141,71 @@ show_demo_window_runs_closed #test :: fn(t : ptr[mut testing.T]) -> testing.Outc
     return .Ok
 }
 
+/** Sets every "Examples" menu item's flag in the demo's data, the main menu bar's included. */
+open_every_example_app :: fn(state : ptr[mut DemoState]) {
+    demo_data :: &state.show_demo_window.demo_data
+    demo_data.show_main_menu_bar = true
+    demo_data.show_app_assets_browser = true
+    demo_data.show_app_console = true
+    demo_data.show_app_custom_rendering = true
+    demo_data.show_app_documents = true
+    demo_data.show_app_dock_space = true
+    demo_data.show_app_image_viewer = true
+    demo_data.show_app_log = true
+    demo_data.show_app_layout = true
+    demo_data.show_app_property_editor = true
+    demo_data.show_app_simple_overlay = true
+    demo_data.show_app_auto_resize = true
+    demo_data.show_app_constrained_resize = true
+    demo_data.show_app_fullscreen = true
+    demo_data.show_app_long_text = true
+    demo_data.show_app_window_titles = true
+}
+
+/** The windows of the example apps that are ported, by name. */
+EXAMPLE_APP_WINDOWS :: string.[
+    "##MainMenuBar",
+    "Example: Documents",
+    "Example: Assets Browser",
+    "Example: Console",
+    "Example: Custom rendering",
+    "Example: Image Viewer",
+    "Example: Log",
+    "Example: Property editor",
+    "Example: Simple layout",
+    "Example: Simple overlay",
+    "Example: Auto-resizing window",
+    "Example: Constrained Resize",
+    "Example: Fullscreen window",
+    "Example: Long text display",
+    "Same title as another window##1",
+    "Same title as another window##2"
+]
+
+show_demo_window_runs_with_every_example_app_open #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    g :: new_demo_context()
+    defer imgui.destroy_context(g)
+    state := DemoState.{}
+    defer free_demo_state(&state)
+    open_every_example_app(&state)
+    open := true
+    for frame in 0..<3 {
+        demo_frame(g, &state, &open)
+    }
+    for name in EXAMPLE_APP_WINDOWS {
+        found :: imgui.find_window_by_name(g, name) != null
+        testing.expect(
+            t,
+            found,
+            strings.format("the % window was begun", name) or_else "an example app's window was begun"
+        )
+    }
+    // Every app is still open: none closed itself
+    demo_data :: &state.show_demo_window.demo_data
+    testing.expect(t, demo_data.show_app_console && demo_data.show_app_log, "the apps stay open")
+    return .Ok
+}
+
 show_demo_window_runs_with_each_header_open #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     g :: new_demo_context()
     defer imgui.destroy_context(g)

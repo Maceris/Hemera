@@ -136,8 +136,8 @@ demo_window_widgets_selectables :: fn(
             imgui_demo_marker(g, 2677, "Widgets/Selectables/In Tables")
             selected :: &state.tables_selected
 
-            // Until Tables are ported
-            if imgui.TABLES_MAIN_PORTED {
+            // Until Tables: Columns changes is ported
+            if imgui.TABLES_COLUMN_CHANGES_PORTED {
                 if imgui.begin_table(
                     g,
                     "split1",
@@ -183,7 +183,7 @@ demo_window_widgets_selectables :: fn(
                 }
             }
             else {
-                imgui.text_disabled(g, "(BeginTable isn't ported yet)")
+                imgui.text_disabled(g, "(TableNextColumn isn't ported yet)")
             }
             imgui.tree_pop(g)
         }

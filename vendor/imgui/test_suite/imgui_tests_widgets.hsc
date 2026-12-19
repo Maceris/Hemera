@@ -5508,7 +5508,7 @@ widgets_dragdrop_scroll #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
      * No GUI function: it runs over the demo's windows. The demo window must scroll with only "Help" open, which takes
      * the user guide (ShowUserGuide) under it
      */
-    needs(t, WIDGET_TESTS_PORTED && DEMO_PORTED && DRAG_DROP_TESTS_PORTED && imgui_demo.DEMO_USER_GUIDE_PORTED)?
+    needs(t, WIDGET_TESTS_PORTED && DEMO_PORTED && DRAG_DROP_TESTS_PORTED)?
     return run_test(
         t,
         ImGuiTest.{
@@ -5918,7 +5918,7 @@ strings_prefix :: fn(text : string, count : usize) -> string {
 /** Test long text rendering in TextUnformatted(). */
 widgets_text_long #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     // No GUI function: it runs over the demo's Example: Long text display
-    needs(t, WIDGET_TESTS_PORTED && DEMO_PORTED && imgui_demo.DEMO_EXAMPLE_APP_LONG_TEXT_PORTED)?
+    needs(t, WIDGET_TESTS_PORTED && DEMO_PORTED)?
     return run_test(
         t,
         ImGuiTest.{
@@ -6611,7 +6611,6 @@ widgets_menu_menusets #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
             && imgui.WIDGETS_MENU_PORTED
             && imgui.WIDGETS_TREE_NODE_PORTED
             && imgui.WIDGETS_DRAG_PORTED
-            && imgui_demo.DEMO_EXAMPLE_APP_MAIN_MENU_BAR_PORTED
     )?
     return run_test(
         t,
