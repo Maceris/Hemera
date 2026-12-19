@@ -149,6 +149,13 @@ imgui_debug_log_clipper :: fn(g : ptr[mut ImGuiContext], format_string : string,
     }
 }
 
+/** IMGUI_DEBUG_LOG_SELECTION: logged when g.debug_log_flags has EventSelection. */
+imgui_debug_log_selection :: fn(g : ptr[mut ImGuiContext], format_string : string, args : any...) {
+    if (g.debug_log_flags & ImGuiDebugLogFlags_EventSelection) != 0 {
+        imgui_debug_log(g, format_string, args)
+    }
+}
+
 /** IMGUI_DEBUG_LOG_IO: logged when g.debug_log_flags has EventIO. */
 imgui_debug_log_io :: fn(g : ptr[mut ImGuiContext], format_string : string, args : any...) {
     if (g.debug_log_flags & ImGuiDebugLogFlags_EventIO) != 0 {
@@ -2868,8 +2875,11 @@ ImGuiTypingSelectState :: struct {
     single_char_mode_lock : bool,
 }
 
+/** ImGuiTypingSelectState::Clear: empties the search buffer and leaves single-character mode. */
 typing_select_state_clear :: fn(g : ptr[mut ImGuiContext], typing_select_state : ptr[mut ImGuiTypingSelectState]) {
-    not_ported("ImGuiTypingSelectState::Clear isn't ported")
+    // We preserve remaining data for easier debugging
+    typing_select_state.search_buffer[0] = 0
+    typing_select_state.single_char_mode_lock = false
 }
 
 // [SECTION] Columns support
@@ -3005,15 +3015,24 @@ ImGuiMultiSelectTempData :: struct {
     is_sole_or_unknown_selection_size : bool,
 }
 
+/** ImGuiMultiSelectTempData::Clear: every field zero but io, which clear_io resets, keeping its requests' memory. */
 multi_select_temp_data_clear :: fn(
     g : ptr[mut ImGuiContext],
     multi_select_temp_data : ptr[mut ImGuiMultiSelectTempData]
 ) {
-    not_ported("ImGuiMultiSelectTempData::Clear isn't ported")
+    // Zero-clear except IO as we preserve IO.Requests[] buffer allocation.
+    io :: multi_select_temp_data.io
+    multi_select_temp_data^ = ImGuiMultiSelectTempData.{io = io}
+    multi_select_temp_data_clear_io(multi_select_temp_data)
 }
 
+/** ImGuiMultiSelectTempData::ClearIO: no requests (their memory kept), and no range source or nav item. */
 multi_select_temp_data_clear_io :: fn(multi_select_temp_data : ptr[mut ImGuiMultiSelectTempData]) {
-    not_ported("ImGuiMultiSelectTempData::ClearIO isn't ported")
+    runtime.array_reset(&multi_select_temp_data.io.requests)
+    multi_select_temp_data.io.range_src_item = ImGuiSelectionUserData_Invalid
+    multi_select_temp_data.io.nav_id_item = ImGuiSelectionUserData_Invalid
+    multi_select_temp_data.io.nav_id_selected = false
+    multi_select_temp_data.io.range_src_reset = false
 }
 
 // Persistent storage for multi-select (as long as selection is alive)
@@ -5720,12 +5739,19 @@ get_current_focus_scope :: fn(g : ptr[mut ImGuiContext]) -> ImGuiID {
     return g.current_focus_scope_id
 }
 
+/** GetBoxSelectState: g.box_select_state when the box-select of this ID (not 0) is active; null otherwise. */
 get_box_select_state :: fn(g : ptr[mut ImGuiContext], id : ImGuiID) -> ptr[mut ImGuiBoxSelectState]? {
-    not_ported("ImGui::GetBoxSelectState isn't ported")
+    return if id != 0 && g.box_select_state.id == id && g.box_select_state.is_active {
+        &g.box_select_state
+    }
+    else {
+        null
+    }
 }
 
+/** GetMultiSelectState: the persistent state of the multi-select scope of this ID; null when there's none. */
 get_multi_select_state :: fn(g : ptr[mut ImGuiContext], id : ImGuiID) -> ptr[mut ImGuiMultiSelectState]? {
-    not_ported("ImGui::GetMultiSelectState isn't ported")
+    return pool_get_by_key(&g.multi_select_storage, id)
 }
 
 // Tab Bars

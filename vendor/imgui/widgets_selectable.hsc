@@ -170,11 +170,8 @@ selectable :: fn(
     // Multi-selection support (header)
     was_selected :: selected
     if is_multi_select {
-        // Until Widgets: Multi-Select support is ported
-        if WIDGETS_MULTI_SELECT_PORTED {
-            // Handle multi-select + alter button flags for it
-            multi_select_item_header(g, id, &selected, &button_flags)
-        }
+        // Handle multi-select + alter button flags for it
+        multi_select_item_header(g, id, &selected, &button_flags)
     }
 
     hovered := false
@@ -184,10 +181,7 @@ selectable :: fn(
 
     // Multi-selection support (footer)
     if is_multi_select {
-        // Until Widgets: Multi-Select support is ported
-        if WIDGETS_MULTI_SELECT_PORTED {
-            multi_select_item_footer(g, id, &selected, &pressed, ImGuiMultiSelectFlags_None)
-        }
+        multi_select_item_footer(g, id, &selected, &pressed, ImGuiMultiSelectFlags_None)
     }
     else {
         /*

@@ -535,11 +535,8 @@ tree_node_behavior :: fn(
 
     // Multi-selection support (header)
     if is_multi_select {
-        // Until Widgets: Multi-Select support is ported
-        if WIDGETS_MULTI_SELECT_PORTED {
-            // Handle multi-select + alter button flags for it
-            multi_select_item_header(g, id, &selected, &button_flags)
-        }
+        // Handle multi-select + alter button flags for it
+        multi_select_item_header(g, id, &selected, &button_flags)
         if is_mouse_x_over_arrow {
             button_flags = (button_flags | ImGuiButtonFlags_PressedOnClick) & ~ImGuiButtonFlags_PressedOnClickRelease
         }
@@ -605,11 +602,8 @@ tree_node_behavior :: fn(
 
     // Multi-selection support (footer)
     if is_multi_select {
-        // Until Widgets: Multi-Select support is ported
-        if WIDGETS_MULTI_SELECT_PORTED {
-            pressed_copy := pressed && !toggled
-            multi_select_item_footer(g, id, &selected, &pressed_copy, ImGuiMultiSelectFlags_None)
-        }
+        pressed_copy := pressed && !toggled
+        multi_select_item_footer(g, id, &selected, &pressed_copy, ImGuiMultiSelectFlags_None)
         // Until Keyboard/Gamepad Navigation is ported
         if pressed && IMGUI_NAVIGATION_PORTED {
             set_nav_id(g, id, window.dc.nav_layer_current, g.current_focus_scope_id, interact_bb)

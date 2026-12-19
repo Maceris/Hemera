@@ -3441,11 +3441,12 @@ selection_basic_storage_default_adapter :: fn(self : ptr[mut ImGuiSelectionBasic
     return cast[ImGuiID](idx)
 }
 
+/** Convert index to item id based on provided adapter. */
 selection_basic_storage_get_storage_id_from_index :: fn(
     selection_basic_storage : ptr[mut ImGuiSelectionBasicStorage],
     idx : i32
 ) -> ImGuiID {
-    not_ported("ImGuiSelectionBasicStorage::GetStorageIdFromIndex isn't ported")
+    return selection_basic_storage.adapter_index_to_storage_id(selection_basic_storage, idx)
 }
 
 /*
