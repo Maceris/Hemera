@@ -5,9 +5,23 @@ import runtime from "base:runtime"
 import math from "std:math"
 
 /*
+ * Ported from Dear ImGui's imgui_internal.h, Copyright (c) 2014-2026 Omar Cornut, under the MIT license in LICENSE.txt.
+ *
  * imgui_internal.h: the internal API's types, macros and inline functions, those the port has so far. Upstream
  * reaches the context through the global GImGui; Hemera has no mutable globals, so every function takes it as g.
  */
+
+/**
+ * The body of a function not ported yet: it ends the program, through the context's assertion handler, saying which.
+ * The port's own; README.md, Writing the Code.
+ *
+ * @param upstream What isn't ported, as upstream names it and why it stops, like "ImGui::BeginPopup isn't ported".
+ * @param location Where it was called from, the stub; the caller's location by default.
+ */
+not_ported :: fn(upstream : string, location := #caller_location) #never_returns {
+    runtime.assert(false, upstream, location)
+    intrinsics.trap()
+}
 
 // [SECTION] Macros
 

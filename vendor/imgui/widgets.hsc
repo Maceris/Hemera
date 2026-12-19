@@ -4,6 +4,9 @@ import intrinsics from "base:intrinsics"
 import runtime from "base:runtime"
 
 /*
+ * Ported from Dear ImGui's imgui_widgets.cpp, Copyright (c) 2014-2026 Omar Cornut, under the MIT license in
+ * LICENSE.txt.
+ *
  * imgui_widgets.cpp: Text and Button so far.
  */
 

@@ -8,6 +8,8 @@ import math from "std:math"
 import unicode from "std:unicode"
 
 /*
+ * Ported from Dear ImGui's imgui_draw.cpp, Copyright (c) 2014-2026 Omar Cornut, under the MIT license in LICENSE.txt.
+ *
  * imgui_draw.cpp, the parts a window, Text and Button draw with: ImDrawList's commands and clip rectangles, the
  * primitive writers, anti-aliased polylines and convex fills as upstream tessellates them, the fast arc table, and
  * rectangles; and ImFontAtlas and ImFont, cut down to one font at one size.

@@ -5,6 +5,8 @@ import runtime from "base:runtime"
 import math from "std:math"
 
 /*
+ * Ported from Dear ImGui's imgui.cpp, Copyright (c) 2014-2026 Omar Cornut, under the MIT license in LICENSE.txt.
+ *
  * imgui.cpp, the parts Begin, End, Text, Button and SameLine use: the context, its style, windows and their layout
  * cursor, item IDs, hovering and activation, and ImDrawData. What isn't ported yet: navigation, docking, tables,
  * scrolling, resizing grips, the collapse and close buttons (a double click on the title bar still collapses), child

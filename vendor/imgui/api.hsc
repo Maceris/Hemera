@@ -8,6 +8,8 @@ import math from "std:math"
 import unicode from "std:unicode"
 
 /*
+ * Ported from Dear ImGui's imgui.h, Copyright (c) 2014-2026 Omar Cornut, under the MIT license in LICENSE.txt.
+ *
  * imgui.h: the public API's types, enums, flags and inline functions, those the port has so far. ImVec2 and ImVec4
  * are fixed arrays, whose arithmetic and swizzles are built in, so upstream's operators aren't needed: `a + b * 0.5`
  * works as written.

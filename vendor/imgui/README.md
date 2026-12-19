@@ -41,8 +41,12 @@ copied or translated.
 
 Within a file, everything is in upstream's order, under upstream's `[SECTION]` titles, each as one line
 (`// [SECTION] ImDrawList`), so a hunk of an upstream diff has an obvious place to go. A helper of the port's own goes
-next to what uses it. If `imgui.hsc` gets too big to work with, it's split at those sections, as
-`imgui_<section>.hsc`, never by some other grouping.
+next to what uses it.
+
+The `.cpp` files are split at their sections, one file each, named for the upstream file and the section in snake
+case: `imgui_main.hsc` (MAIN CODE), `imgui_inputs.hsc`, `widgets_combo.hsc`, `draw_font_atlas.hsc`. Never by some
+other grouping: a section's file is where its diffs go, and several people can work on different sections at once.
+The headers' types stay in `api.hsc` and `internal.hsc`. The spike's files are split this way as the port grows.
 
 ## Bringing Later Upstream Commits Over
 
@@ -182,7 +186,10 @@ Where no count is given, the bare one is decided before counting: by the header,
   thread passes its own context rather than sharing one.
 * **Strings are `string`**, and text in a buffer the user edits is a `u8[]`.
 * **Format strings are Hemera's** (`%` for each value, `%{.3}` for a precision): `Text("%d items", n)` is
-  `text(g, "% items", n)`, and the demo's and tests' strings are written that way.
+  `text(g, "% items", n)`, and the demo's and tests' strings are written that way. So are the formats widgets show
+  their values with: `SliderFloat("x", &v, 0, 1, "%.3f")` is `slider_float(g, "x", &v, 0, 1, "%{.3}")`, `"%08X"` is
+  `"%{08X}"`, and `"%d"` is `"%"`. Upstream's helpers that read a format (`ImParseFormatFindStart`,
+  `ImParseFormatPrecision` and the rest) read Hemera's, keeping their names.
 * **C++ defaults stay defaults.** Hemera has default parameters, so no `Ex` function is made up for them; upstream's
   own `Ex` functions keep their names.
 * **Upstream's `Im` helpers that Hemera or std already has aren't ported:** `ImMin`, `ImMax`, `ImClamp`, `ImLerp`,
@@ -197,6 +204,12 @@ Where no count is given, the bare one is decided before counting: by the header,
   a sync can find them all: `// Upstream points normals and sqr_lengths into one temp buffer; ...`.
 * **A check that's only there for the bounds checks has a comment starting `// Bounds:`**, saying what the check
   can't prove without it, so they can be found and taken out as the checks prove more.
+* **A function not ported yet has the body `not_ported("ImGui::BeginPopup isn't ported")`**, which ends the program
+  saying so, and needs nothing after it, so every function upstream has can exist, and be called, before it's
+  ported.
+* **A suite test that needs what isn't ported yet skips itself**, with `needs(t, POPUPS_PORTED)?` first: each
+  section's file has its `<SECTION>_PORTED` constant, set true when it's all ported. A run passes, its skipped count
+  is what's left, and finishing a section turns its tests on.
 
 ## What Isn't Ported
 
@@ -209,6 +222,22 @@ Where no count is given, the bare one is decided before counting: by the header,
 * **The test engine**, as above.
 
 Where upstream fixes a problem the port can't have, the fix is skipped.
+
+## Licenses
+
+The port is a translation of other people's code, so it keeps their notices. Each ported file's header says which
+upstream file it's from and the license it's under.
+
+| What | From | License | Its notice |
+| --- | --- | --- | --- |
+| The library, the demo | Dear ImGui, Copyright (c) 2014-2026 Omar Cornut | MIT | `LICENSE.txt` |
+| `stb_textedit.hsc` (planned) | `imstb_textedit.h`: stb_textedit.h, Copyright (c) 2017 Sean Barrett, as Dear ImGui modified it | MIT or public domain | Upstream's license block, kept at the end of the file |
+| The default fonts' data (planned) | ProggyClean, Copyright (c) 2004, 2005 Tristan Grimmer; ProggyForever, Copyright (c) 2026 Disco Hello, Copyright (c) 2019, 2023 Tristan Grimmer | MIT | Upstream's comments, kept above each font's data |
+| `test_suite` (planned) | `imgui_test_suite`, Copyright (c) 2018-2026 Omar Cornut | MIT | `test_suite/LICENSE.txt`, a copy of the suite's own |
+
+Not used, and not copied, translated or paraphrased: the test engine itself (`imgui_test_engine/`, under the Dear
+ImGui Test Engine License), implot, `shared/imgui_app`, and the suite's NotoSans (OFL) and Roboto (Apache 2.0) fonts.
+`test_suite`'s driver is the port's own, written from what the suite's tests ask of it.
 
 ## Tools
 
