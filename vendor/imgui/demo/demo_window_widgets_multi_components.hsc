@@ -60,42 +60,24 @@ demo_window_widgets_multi_components :: fn(
 
         // Upstream passes a NULL format to the drags and sliders: their data type's default, "%.3f" or "%d"
         imgui.separator_text(g, "2-wide")
-        // Until Widgets: InputScalar is ported
-        if imgui.WIDGETS_INPUT_SCALAR_PORTED {
-            _ = imgui.input_float2(g, "input float2", vec2f, "%{.3}", 0)
-            _ = imgui.input_int2(g, "input int2", vec2i, 0)
-        }
-        else {
-            imgui.text_disabled(g, "(InputFloat2 and InputInt2 aren't ported yet)")
-        }
+        _ = imgui.input_float2(g, "input float2", vec2f, "%{.3}", 0)
+        _ = imgui.input_int2(g, "input int2", vec2i, 0)
         _ = imgui.drag_float2(g, "drag float2", vec2f, 0.01, 0.0, 1.0, "%{.3}", flags^)
         _ = imgui.drag_int2(g, "drag int2", vec2i, 1, 0, 255, "%", flags^)
         _ = imgui.slider_float2(g, "slider float2", vec2f, 0.0, 1.0, "%{.3}", flags^)
         _ = imgui.slider_int2(g, "slider int2", vec2i, 0, 255, "%", flags^)
 
         imgui.separator_text(g, "3-wide")
-        // Until Widgets: InputScalar is ported
-        if imgui.WIDGETS_INPUT_SCALAR_PORTED {
-            _ = imgui.input_float3(g, "input float3", vec3f, "%{.3}", 0)
-            _ = imgui.input_int3(g, "input int3", vec3i, 0)
-        }
-        else {
-            imgui.text_disabled(g, "(InputFloat3 and InputInt3 aren't ported yet)")
-        }
+        _ = imgui.input_float3(g, "input float3", vec3f, "%{.3}", 0)
+        _ = imgui.input_int3(g, "input int3", vec3i, 0)
         _ = imgui.drag_float3(g, "drag float3", vec3f, 0.01, 0.0, 1.0, "%{.3}", flags^)
         _ = imgui.drag_int3(g, "drag int3", vec3i, 1, 0, 255, "%", flags^)
         _ = imgui.slider_float3(g, "slider float3", vec3f, 0.0, 1.0, "%{.3}", flags^)
         _ = imgui.slider_int3(g, "slider int3", vec3i, 0, 255, "%", flags^)
 
         imgui.separator_text(g, "4-wide")
-        // Until Widgets: InputScalar is ported
-        if imgui.WIDGETS_INPUT_SCALAR_PORTED {
-            _ = imgui.input_float4(g, "input float4", vec4f, "%{.3}", 0)
-            _ = imgui.input_int4(g, "input int4", vec4i, 0)
-        }
-        else {
-            imgui.text_disabled(g, "(InputFloat4 and InputInt4 aren't ported yet)")
-        }
+        _ = imgui.input_float4(g, "input float4", vec4f, "%{.3}", 0)
+        _ = imgui.input_int4(g, "input int4", vec4i, 0)
         _ = imgui.drag_float4(g, "drag float4", vec4f, 0.01, 0.0, 1.0, "%{.3}", flags^)
         _ = imgui.drag_int4(g, "drag int4", vec4i, 1, 0, 255, "%", flags^)
         _ = imgui.slider_float4(g, "slider float4", vec4f, 0.0, 1.0, "%{.3}", flags^)

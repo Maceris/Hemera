@@ -66,13 +66,7 @@ demo_window_widgets_live_edit :: fn(
             imgui.text_disabled(g, "(InputText isn't ported yet)")
         }
         imgui.text(g, "Backing value: \"%\"", text_of_buffer(state.str[..]))
-        // Until Widgets: InputScalar is ported
-        if imgui.WIDGETS_INPUT_SCALAR_PORTED {
-            _ = imgui.input_int(g, "int", &state.i, 0, 0, 0)
-        }
-        else {
-            imgui.text_disabled(g, "(InputInt isn't ported yet)")
-        }
+        _ = imgui.input_int(g, "int", &state.i, 0, 0, 0)
         imgui.text(g, "Backing value: %", state.i)
         _ = imgui.slider_float(g, "float", &state.f, 0.0, 100.0)
         imgui.text(g, "Backing value: %{.6}", state.f)

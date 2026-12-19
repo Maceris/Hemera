@@ -312,120 +312,74 @@ demo_window_widgets_data_types :: fn(
             &state.flags,
             imgui.ImGuiInputTextFlags_DisplayEmptyRefVal
         )
-        // Until Widgets: InputScalar, InputFloat, InputInt, etc. is ported
-        if imgui.WIDGETS_INPUT_SCALAR_PORTED {
-            step :: state.inputs_step
-            flags :: state.flags
-            /*
-             * Upstream passes a NULL format for the type's default to the last four; input_scalar's format is a
-             * string, not string?, so they pass "" (see the report).
-             */
-            _ = imgui.input_scalar(g, "input s8", .S8, &state.s8_v, if step { &s8_one } else { null }, null, "%", flags)
-            _ = imgui.input_scalar(g, "input u8", .U8, &state.u8_v, if step { &u8_one } else { null }, null, "%", flags)
-            _ = imgui.input_scalar(
-                g,
-                "input s16",
-                .S16,
-                &state.s16_v,
-                if step { &s16_one } else { null },
-                null,
-                "%",
-                flags
-            )
-            _ = imgui.input_scalar(
-                g,
-                "input u16",
-                .U16,
-                &state.u16_v,
-                if step { &u16_one } else { null },
-                null,
-                "%",
-                flags
-            )
-            _ = imgui.input_scalar(
-                g,
-                "input s32",
-                .S32,
-                &state.s32_v,
-                if step { &s32_one } else { null },
-                null,
-                "%",
-                flags
-            )
-            _ = imgui.input_scalar(
-                g,
-                "input s32 hex",
-                .S32,
-                &state.s32_v,
-                if step { &s32_one } else { null },
-                null,
-                "%{04X}",
-                flags
-            )
-            _ = imgui.input_scalar(
-                g,
-                "input u32",
-                .U32,
-                &state.u32_v,
-                if step { &u32_one } else { null },
-                null,
-                "%",
-                flags
-            )
-            _ = imgui.input_scalar(
-                g,
-                "input u32 hex",
-                .U32,
-                &state.u32_v,
-                if step { &u32_one } else { null },
-                null,
-                "%{08X}",
-                flags
-            )
-            _ = imgui.input_scalar(
-                g,
-                "input s64",
-                .S64,
-                &state.s64_v,
-                if step { &s64_one } else { null },
-                null,
-                "",
-                flags
-            )
-            _ = imgui.input_scalar(
-                g,
-                "input u64",
-                .U64,
-                &state.u64_v,
-                if step { &u64_one } else { null },
-                null,
-                "",
-                flags
-            )
-            _ = imgui.input_scalar(
-                g,
-                "input float",
-                .Float,
-                &state.f32_v,
-                if step { &f32_one } else { null },
-                null,
-                "",
-                flags
-            )
-            _ = imgui.input_scalar(
-                g,
-                "input double",
-                .Double,
-                &state.f64_v,
-                if step { &f64_one } else { null },
-                null,
-                "",
-                flags
-            )
-        }
-        else {
-            imgui.text_disabled(g, "(InputScalar isn't ported yet)")
-        }
+        step :: state.inputs_step
+        flags :: state.flags
+        _ = imgui.input_scalar(g, "input s8", .S8, &state.s8_v, if step { &s8_one } else { null }, null, "%", flags)
+        _ = imgui.input_scalar(g, "input u8", .U8, &state.u8_v, if step { &u8_one } else { null }, null, "%", flags)
+        _ = imgui.input_scalar(g, "input s16", .S16, &state.s16_v, if step { &s16_one } else { null }, null, "%", flags)
+        _ = imgui.input_scalar(g, "input u16", .U16, &state.u16_v, if step { &u16_one } else { null }, null, "%", flags)
+        _ = imgui.input_scalar(g, "input s32", .S32, &state.s32_v, if step { &s32_one } else { null }, null, "%", flags)
+        _ = imgui.input_scalar(
+            g,
+            "input s32 hex",
+            .S32,
+            &state.s32_v,
+            if step { &s32_one } else { null },
+            null,
+            "%{04X}",
+            flags
+        )
+        _ = imgui.input_scalar(g, "input u32", .U32, &state.u32_v, if step { &u32_one } else { null }, null, "%", flags)
+        _ = imgui.input_scalar(
+            g,
+            "input u32 hex",
+            .U32,
+            &state.u32_v,
+            if step { &u32_one } else { null },
+            null,
+            "%{08X}",
+            flags
+        )
+        _ = imgui.input_scalar(
+            g,
+            "input s64",
+            .S64,
+            &state.s64_v,
+            if step { &s64_one } else { null },
+            null,
+            null,
+            flags
+        )
+        _ = imgui.input_scalar(
+            g,
+            "input u64",
+            .U64,
+            &state.u64_v,
+            if step { &u64_one } else { null },
+            null,
+            null,
+            flags
+        )
+        _ = imgui.input_scalar(
+            g,
+            "input float",
+            .Float,
+            &state.f32_v,
+            if step { &f32_one } else { null },
+            null,
+            null,
+            flags
+        )
+        _ = imgui.input_scalar(
+            g,
+            "input double",
+            .Double,
+            &state.f64_v,
+            if step { &f64_one } else { null },
+            null,
+            null,
+            flags
+        )
 
         imgui.tree_pop(g)
     }

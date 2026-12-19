@@ -197,8 +197,7 @@ demo_window_widgets_color_and_pickers :: fn(
                  * Allow user to drop colors into each palette entry. Note that ColorButton() is already a
                  * drag source by default, unless specifying the ImGuiColorEditFlags_NoDragDrop flag.
                  */
-                // Until Drag and Drop is ported
-                if imgui.IMGUI_DRAG_AND_DROP_PORTED && imgui.begin_drag_drop_target(g) {
+                if imgui.begin_drag_drop_target(g) {
                     match imgui.accept_drag_drop_payload(g, imgui.IMGUI_PAYLOAD_TYPE_COLOR_3F, 0) {
                         case Some(payload) => {
                             data :: cast[ptr[f32[3]]](payload.data)

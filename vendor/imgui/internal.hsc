@@ -128,6 +128,13 @@ imgui_debug_log_error :: fn(g : ptr[mut ImGuiContext], format_string : string, a
     }
 }
 
+/** IMGUI_DEBUG_LOG_ACTIVEID: logged when g.debug_log_flags has EventActiveId. */
+imgui_debug_log_activeid :: fn(g : ptr[mut ImGuiContext], format_string : string, args : any...) {
+    if (g.debug_log_flags & ImGuiDebugLogFlags_EventActiveId) != 0 {
+        imgui_debug_log(g, format_string, args)
+    }
+}
+
 /** IMGUI_DEBUG_LOG_FOCUS: logged when g.debug_log_flags has EventFocus. */
 imgui_debug_log_focus :: fn(g : ptr[mut ImGuiContext], format_string : string, args : any...) {
     if (g.debug_log_flags & ImGuiDebugLogFlags_EventFocus) != 0 {
@@ -3476,8 +3483,19 @@ ImGuiWindowSettings :: struct {
     want_delete : bool,
 }
 
+/**
+ * ImGuiWindowSettings::GetName: the name stored after the settings, zero-terminated, by create_new_window_settings.
+ *
+ * @param window_settings Settings in g.settings_windows, as only there is a name after them.
+ * @return The name, in the settings' chunk, good until g.settings_windows next changes.
+ */
 window_settings_get_name :: fn(window_settings : ptr[mut ImGuiWindowSettings]) -> string {
-    not_ported("ImGuiWindowSettings::GetName isn't ported")
+    // Upstream reads to the zero after (this + 1); the chunk's size, before it, bounds the read here
+    chunk_size :: cast[ptr[i32]](cast[rawptr](cast[usize](window_settings) - CHUNK_STREAM_HDR_SZ))^
+    room :: cast[usize](max(chunk_size, 0))
+    used :: CHUNK_STREAM_HDR_SZ + size_of(ImGuiWindowSettings)
+    name_at :: cast[ptr[u8]](cast[rawptr](cast[usize](window_settings) + size_of(ImGuiWindowSettings)))
+    return text_before_zero(view_of(name_at, if room > used { room - used } else { 0 }))
 }
 
 ImGuiSettingsCleanupArgs :: struct {
@@ -5777,12 +5795,24 @@ get_multi_select_state :: fn(g : ptr[mut ImGuiContext], id : ImGuiID) -> ptr[mut
 }
 
 // Tab Bars
+/** GetCurrentTabBar: the tab bar between begin_tab_bar and end_tab_bar; null outside one. */
 get_current_tab_bar :: fn(g : ptr[mut ImGuiContext]) -> ptr[mut ImGuiTabBar]? {
-    not_ported("ImGui::GetCurrentTabBar isn't ported")
+    return g.current_tab_bar
 }
 
+/**
+ * TabBarGetTabOrder: where a tab is in its tab bar, its visible order, counted from 0.
+ *
+ * @param tab One of the tab bar's tabs, as upstream's Tabs.index_from_ptr asserts.
+ */
 tab_bar_get_tab_order :: fn(tab_bar : ptr[mut ImGuiTabBar], tab : ptr[mut ImGuiTabItem]) -> i32 {
-    not_ported("ImGui::TabBarGetTabOrder isn't ported")
+    data :: cast[usize](runtime.resizable(&tab_bar.tabs).data)
+    at :: cast[usize](tab)
+    assert(
+        at >= data && at < data + tab_bar.tabs.count * size_of(ImGuiTabItem),
+        "ImGui: tab_bar_get_tab_order of a tab not the tab bar's"
+    )
+    return cast[i32]((at - data) / size_of(ImGuiTabItem))
 }
 
 /** TempInputIsActive: whether id's temporary text input (a drag or slider typed into) is active or just deactivated. */

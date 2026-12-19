@@ -489,6 +489,8 @@ ImGuiTestContext :: struct {
  */
 make_ui_context :: fn(engine #escaping : ptr[mut ImGuiTestEngine]) -> ptr[mut imgui.ImGuiContext] {
     g :: imgui.create_context()
+    // No imgui.ini read or written beside the tests: each starts from no settings
+    g.io.ini_filename = ""
     g.io.backend_flags |= imgui.ImGuiBackendFlags_RendererHasTextures
     /*
      * As upstream's suite app's renderer has it: drawlist_font_scale_stress takes a draw list past 64K vertices, which

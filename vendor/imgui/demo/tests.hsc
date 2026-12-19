@@ -73,7 +73,12 @@ open_hook :: fn(
     if !is_header && !opener.everything {
         return void
     }
-    if (flags & imgui.ImGuiItemStatusFlags_Opened) == 0 {
+    /*
+     * A menu is openable too, and reports itself closed until it's clicked or hovered: what's stored open already
+     * and still reports closed isn't a tree node, so it's left alone
+     */
+    if (flags & imgui.ImGuiItemStatusFlags_Opened) == 0
+        && !imgui.tree_node_get_open(g, id, imgui.ImGuiTreeNodeFlags_None) {
         imgui.tree_node_set_open(g, id, true)
         opener.opened += 1
         opener.total_opened += 1

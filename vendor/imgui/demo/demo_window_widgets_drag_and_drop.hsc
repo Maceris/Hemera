@@ -83,56 +83,51 @@ demo_window_widgets_drag_and_drop :: fn(
                 }
                 _ = imgui.button(g, names[n], f32.[sz, sz])
 
-                /*
-                 * Our buttons are both drag sources and drag targets here!
-                 * Until DRAG AND DROP is ported
-                 */
-                if imgui.IMGUI_DRAG_AND_DROP_PORTED {
-                    if imgui.begin_drag_drop_source(g, imgui.ImGuiDragDropFlags_None) {
-                        // Set payload to carry the index of our item (could be anything)
-                        payload_n_out := cast[i32](n)
-                        _ = imgui.set_drag_drop_payload(g, "DND_DEMO_CELL", &payload_n_out, size_of(i32), .None)
+                // Our buttons are both drag sources and drag targets here!
+                if imgui.begin_drag_drop_source(g, imgui.ImGuiDragDropFlags_None) {
+                    // Set payload to carry the index of our item (could be anything)
+                    payload_n_out := cast[i32](n)
+                    _ = imgui.set_drag_drop_payload(g, "DND_DEMO_CELL", &payload_n_out, size_of(i32), .None)
 
-                        /*
-                         * Display preview (could be anything, e.g. when dragging an image we could decide to display
-                         * the filename and a small preview of the image, etc.)
-                         */
-                        if state.mode == Mode_Copy {
-                            imgui.text(g, "Copy %", names[n])
-                        }
-                        if state.mode == Mode_Move {
-                            imgui.text(g, "Move %", names[n])
-                        }
-                        if state.mode == Mode_Swap {
-                            imgui.text(g, "Swap %", names[n])
-                        }
-                        imgui.end_drag_drop_source(g)
+                    /*
+                     * Display preview (could be anything, e.g. when dragging an image we could decide to display
+                     * the filename and a small preview of the image, etc.)
+                     */
+                    if state.mode == Mode_Copy {
+                        imgui.text(g, "Copy %", names[n])
                     }
-                    if imgui.begin_drag_drop_target(g) {
-                        match imgui.accept_drag_drop_payload(g, "DND_DEMO_CELL", 0) {
-                            case Some(payload) => {
-                                assert(payload.data_size == cast[i32](size_of(i32)), "the payload is an int")
-                                payload_n :: cast[usize](cast[ptr[i32]](payload.data)^)
-                                // Bounds: the payload is one of the cells' indices, which the checks can't see
-                                if payload_n < names.count {
-                                    if state.mode == Mode_Copy {
-                                        names[n] = names[payload_n]
-                                    }
-                                    if state.mode == Mode_Move {
-                                        names[n] = names[payload_n]
-                                        names[payload_n] = ""
-                                    }
-                                    if state.mode == Mode_Swap {
-                                        tmp :: names[n]
-                                        names[n] = names[payload_n]
-                                        names[payload_n] = tmp
-                                    }
+                    if state.mode == Mode_Move {
+                        imgui.text(g, "Move %", names[n])
+                    }
+                    if state.mode == Mode_Swap {
+                        imgui.text(g, "Swap %", names[n])
+                    }
+                    imgui.end_drag_drop_source(g)
+                }
+                if imgui.begin_drag_drop_target(g) {
+                    match imgui.accept_drag_drop_payload(g, "DND_DEMO_CELL", 0) {
+                        case Some(payload) => {
+                            assert(payload.data_size == cast[i32](size_of(i32)), "the payload is an int")
+                            payload_n :: cast[usize](cast[ptr[i32]](payload.data)^)
+                            // Bounds: the payload is one of the cells' indices, which the checks can't see
+                            if payload_n < names.count {
+                                if state.mode == Mode_Copy {
+                                    names[n] = names[payload_n]
+                                }
+                                if state.mode == Mode_Move {
+                                    names[n] = names[payload_n]
+                                    names[payload_n] = ""
+                                }
+                                if state.mode == Mode_Swap {
+                                    tmp :: names[n]
+                                    names[n] = names[payload_n]
+                                    names[payload_n] = tmp
                                 }
                             }
-                            case None => {}
                         }
-                        imgui.end_drag_drop_target(g)
+                        case None => {}
                     }
+                    imgui.end_drag_drop_target(g)
                 }
                 imgui.pop_id(g)
             }
@@ -178,20 +173,17 @@ demo_window_widgets_drag_and_drop :: fn(
             for n in 0..<2 {
                 // Drop targets
                 _ = imgui.button(g, if n != 0 { "drop here##1" } else { "drop here##0" })
-                // Until DRAG AND DROP is ported
-                if imgui.IMGUI_DRAG_AND_DROP_PORTED {
-                    if imgui.begin_drag_drop_target(g) {
-                        drop_target_flags :: imgui.ImGuiDragDropFlags_AcceptBeforeDelivery
-                            | imgui.ImGuiDragDropFlags_AcceptNoPreviewTooltip
-                        match imgui.accept_drag_drop_payload(g, imgui.IMGUI_PAYLOAD_TYPE_COLOR_4F, drop_target_flags) {
-                            case Some(payload) => {
-                                imgui.set_mouse_cursor(g, imgui.ImGuiMouseCursor.NotAllowed)
-                                imgui.set_tooltip(g, "Cannot drop here!")
-                            }
-                            case None => {}
+                if imgui.begin_drag_drop_target(g) {
+                    drop_target_flags :: imgui.ImGuiDragDropFlags_AcceptBeforeDelivery
+                        | imgui.ImGuiDragDropFlags_AcceptNoPreviewTooltip
+                    match imgui.accept_drag_drop_payload(g, imgui.IMGUI_PAYLOAD_TYPE_COLOR_4F, drop_target_flags) {
+                        case Some(payload) => {
+                            imgui.set_mouse_cursor(g, imgui.ImGuiMouseCursor.NotAllowed)
+                            imgui.set_tooltip(g, "Cannot drop here!")
                         }
-                        imgui.end_drag_drop_target(g)
+                        case None => {}
                     }
+                    imgui.end_drag_drop_target(g)
                 }
 
                 // Drop source

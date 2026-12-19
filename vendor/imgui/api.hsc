@@ -2916,20 +2916,34 @@ ImGuiPayload :: struct {
     delivery : bool,
 }
 
-payload_clear :: fn(g : ptr[mut ImGuiContext], payload : ptr[mut ImGuiPayload]) {
-    not_ported("ImGuiPayload::Clear isn't ported")
+payload_clear :: fn(payload : ptr[mut ImGuiPayload]) {
+    payload^ = ImGuiPayload.{}
 }
 
+/** Whether the payload has been set, and its type is type_, compared as upstream's strcmp to its zero. */
 payload_is_data_type :: fn(payload : ptr[ImGuiPayload], type_ : string) -> bool {
-    not_ported("ImGuiPayload::IsDataType isn't ported")
+    return payload.data_frame_count != -1 && type_ == text_before_zero(payload.data_type)
 }
 
 payload_is_preview :: fn(payload : ptr[ImGuiPayload]) -> bool {
-    not_ported("ImGuiPayload::IsPreview isn't ported")
+    return payload.preview
 }
 
 payload_is_delivery :: fn(payload : ptr[ImGuiPayload]) -> bool {
-    not_ported("ImGuiPayload::IsDelivery isn't ported")
+    return payload.delivery
+}
+
+/**
+ * A zero-terminated text in a buffer, as a string: the bytes before the first zero, or all of them with none. The
+ * port's own.
+ */
+text_before_zero :: fn(bytes : u8[]) -> string {
+    for i in 0..<bytes.count {
+        if bytes[i] == 0 {
+            return string_of_bytes(bytes[0..<i])
+        }
+    }
+    return string_of_bytes(bytes)
 }
 
 /*

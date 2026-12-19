@@ -430,40 +430,37 @@ color_edit4 :: fn(
     pop_id(g)
     end_group(g)
 
-    // Until Drag and Drop is ported
-    if IMGUI_DRAG_AND_DROP_PORTED {
-        /*
-         * Drag and Drop Target
-         * NB: The flag test is merely an optional micro-optimization, BeginDragDropTarget() does the same test.
-         */
-        if (g.last_item_data.status_flags & ImGuiItemStatusFlags_HoveredRect) != 0
-            && (g.last_item_data.item_flags & ImGuiItemFlags_ReadOnly) == 0
-            && (flags & ImGuiColorEditFlags_NoDragDrop) == 0
-            && begin_drag_drop_target(g) {
-            accepted_drag_drop := false
-            match accept_drag_drop_payload(g, IMGUI_PAYLOAD_TYPE_COLOR_3F, ImGuiDragDropFlags_None) {
-                case Some(payload) => {
-                    color_edit_copy_payload(col, payload, 3) // Preserve alpha if any
-                    value_changed = true
-                    accepted_drag_drop = true
-                }
-                case None => {}
+    /*
+     * Drag and Drop Target
+     * NB: The flag test is merely an optional micro-optimization, BeginDragDropTarget() does the same test.
+     */
+    if (g.last_item_data.status_flags & ImGuiItemStatusFlags_HoveredRect) != 0
+        && (g.last_item_data.item_flags & ImGuiItemFlags_ReadOnly) == 0
+        && (flags & ImGuiColorEditFlags_NoDragDrop) == 0
+        && begin_drag_drop_target(g) {
+        accepted_drag_drop := false
+        match accept_drag_drop_payload(g, IMGUI_PAYLOAD_TYPE_COLOR_3F, ImGuiDragDropFlags_None) {
+            case Some(payload) => {
+                color_edit_copy_payload(col, payload, 3) // Preserve alpha if any
+                value_changed = true
+                accepted_drag_drop = true
             }
-            match accept_drag_drop_payload(g, IMGUI_PAYLOAD_TYPE_COLOR_4F, ImGuiDragDropFlags_None) {
-                case Some(payload) => {
-                    color_edit_copy_payload(col, payload, components)
-                    value_changed = true
-                    accepted_drag_drop = true
-                }
-                case None => {}
-            }
-
-            // Drag-drop payloads are always RGB
-            if accepted_drag_drop && (flags & ImGuiColorEditFlags_InputHSV) != 0 {
-                color_convert_rgb_to_hsv(col[0], col[1], col[2], &col[0], &col[1], &col[2])
-            }
-            end_drag_drop_target(g)
+            case None => {}
         }
+        match accept_drag_drop_payload(g, IMGUI_PAYLOAD_TYPE_COLOR_4F, ImGuiDragDropFlags_None) {
+            case Some(payload) => {
+                color_edit_copy_payload(col, payload, components)
+                value_changed = true
+                accepted_drag_drop = true
+            }
+            case None => {}
+        }
+
+        // Drag-drop payloads are always RGB
+        if accepted_drag_drop && (flags & ImGuiColorEditFlags_InputHSV) != 0 {
+            color_convert_rgb_to_hsv(col[0], col[1], col[2], &col[0], &col[1], &col[2])
+        }
+        end_drag_drop_target(g)
     }
 
     // When picker is being actively used, use its active id so IsItemActive() will function on ColorEdit4().
@@ -1392,28 +1389,25 @@ color_button :: fn(
         }
     }
 
-    // Until Drag and Drop is ported
-    if IMGUI_DRAG_AND_DROP_PORTED {
-        /*
-         * Drag and Drop Source
-         * NB: The ActiveId test is merely an optional micro-optimization, BeginDragDropSource() does the same test.
-         */
-        if g.active_id == id
-            && (flags & ImGuiColorEditFlags_NoDragDrop) == 0
-            && begin_drag_drop_source(g, ImGuiDragDropFlags_None) {
-            if (flags & ImGuiColorEditFlags_NoAlpha) != 0 {
-                _ = set_drag_drop_payload(g, IMGUI_PAYLOAD_TYPE_COLOR_3F, &col_rgb, size_of(f32) * 3, .Once)
-            }
-            else {
-                _ = set_drag_drop_payload(g, IMGUI_PAYLOAD_TYPE_COLOR_4F, &col_rgb, size_of(f32) * 4, .Once)
-            }
-            push_item_flag(g, ImGuiItemFlags_MixedValue, false)
-            _ = color_button(g, desc_id, col, flags, f32.[0, 0])
-            pop_item_flag(g)
-            same_line(g)
-            text_ex(g, "Color", ImGuiTextFlags_None)
-            end_drag_drop_source(g)
+    /*
+     * Drag and Drop Source
+     * NB: The ActiveId test is merely an optional micro-optimization, BeginDragDropSource() does the same test.
+     */
+    if g.active_id == id
+        && (flags & ImGuiColorEditFlags_NoDragDrop) == 0
+        && begin_drag_drop_source(g, ImGuiDragDropFlags_None) {
+        if (flags & ImGuiColorEditFlags_NoAlpha) != 0 {
+            _ = set_drag_drop_payload(g, IMGUI_PAYLOAD_TYPE_COLOR_3F, &col_rgb, size_of(f32) * 3, .Once)
         }
+        else {
+            _ = set_drag_drop_payload(g, IMGUI_PAYLOAD_TYPE_COLOR_4F, &col_rgb, size_of(f32) * 4, .Once)
+        }
+        push_item_flag(g, ImGuiItemFlags_MixedValue, false)
+        _ = color_button(g, desc_id, col, flags, f32.[0, 0])
+        pop_item_flag(g)
+        same_line(g)
+        text_ex(g, "Color", ImGuiTextFlags_None)
+        end_drag_drop_source(g)
     }
 
     // Tooltip

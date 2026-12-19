@@ -587,8 +587,7 @@ drag_scalar :: fn(
         }
     }
 
-    // Until Widgets: InputScalar (temp_input_scalar) is ported
-    if temp_input_is_active && WIDGETS_INPUT_SCALAR_PORTED {
+    if temp_input_is_active {
         clamp_enabled :: temp_input_is_clamp_enabled(g, flags, data_type, p_min, p_max)
         return temp_input_scalar(
             g,

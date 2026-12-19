@@ -16,6 +16,8 @@ UiFixture :: struct {
 new_ui :: fn() -> ptr[mut UiFixture] {
     made :: new(UiFixture)
     made.g = create_context()
+    // No imgui.ini read or written beside the tests: each starts from no settings
+    made.g.io.ini_filename = ""
     made.g.io.display_size = f32.[640, 480]
     made.g.io.backend_flags |= ImGuiBackendFlags_RendererHasTextures
     atlas :: made.g.io.fonts or_else compute[ptr[mut ImFontAtlas]] {

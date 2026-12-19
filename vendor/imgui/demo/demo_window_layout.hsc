@@ -1073,21 +1073,16 @@ demo_window_layout :: fn(g : ptr[mut imgui.ImGuiContext], state : ptr[mut DemoWi
             // Until Widgets: Tab Bars and Tab Items are ported
             if imgui.WIDGETS_TAB_BAR_PORTED && imgui.WIDGETS_TAB_ITEM_PORTED {
                 if state.show_tab_bar && imgui.begin_tab_bar(g, "Hello", 0) {
-                    /*
-                     * Upstream passes NULL for p_open, so the tabs have no close button; the stub's p_open isn't
-                     * optional yet, so each gets a bool that stays true
-                     */
-                    tab_open := true
-                    if imgui.begin_tab_item(g, "OneOneOne", &tab_open, 0) {
+                    if imgui.begin_tab_item(g, "OneOneOne") {
                         imgui.end_tab_item(g)
                     }
-                    if imgui.begin_tab_item(g, "TwoTwoTwo", &tab_open, 0) {
+                    if imgui.begin_tab_item(g, "TwoTwoTwo") {
                         imgui.end_tab_item(g)
                     }
-                    if imgui.begin_tab_item(g, "ThreeThreeThree", &tab_open, 0) {
+                    if imgui.begin_tab_item(g, "ThreeThreeThree") {
                         imgui.end_tab_item(g)
                     }
-                    if imgui.begin_tab_item(g, "FourFourFour", &tab_open, 0) {
+                    if imgui.begin_tab_item(g, "FourFourFour") {
                         imgui.end_tab_item(g)
                     }
                     imgui.end_tab_bar(g)

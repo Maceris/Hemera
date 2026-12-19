@@ -1395,6 +1395,7 @@ inputs_owner_single_mod #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
             && imgui.WIDGETS_TEXT_PORTED
             && imgui.WIDGETS_MENU_PORTED
             && DRIVER_NAV_PORTED
+            && DRIVER_MENUS_PORTED
     )?
     return run_test(
         t,

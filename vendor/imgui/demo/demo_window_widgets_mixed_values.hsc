@@ -47,13 +47,7 @@ demo_window_widgets_mixed_values :: fn(
         edited := false
         edited |= imgui.drag_float(g, "DragFloat", item_ref)
         edited |= imgui.slider_float(g, "SliderFloat", item_ref, 0.0, 100.0)
-        // Until Widgets: InputScalar is ported
-        if imgui.WIDGETS_INPUT_SCALAR_PORTED {
-            edited |= imgui.input_float(g, "InputFloat", item_ref, 1.0, 0.0, "%{.3}", 0)
-        }
-        else {
-            imgui.text_disabled(g, "(InputFloat isn't ported yet)")
-        }
+        edited |= imgui.input_float(g, "InputFloat", item_ref, 1.0, 0.0, "%{.3}", 0)
         if edited {
             // Every item but the reference, item 0
             for i in 1..<items.count {
@@ -63,15 +57,9 @@ demo_window_widgets_mixed_values :: fn(
         imgui.pop_item_flag(g)
 
         imgui.text(g, "Underlying data:")
-        // Until Widgets: InputScalar is ported
-        if imgui.WIDGETS_INPUT_SCALAR_PORTED {
-            _ = imgui.input_float(g, "item 0 (ref)", &items[0], 0.0, 0.0, "%{.3}", 0)
-            _ = imgui.input_float(g, "item 1", &items[1], 0.0, 0.0, "%{.3}", 0)
-            _ = imgui.input_float(g, "item 2", &items[2], 0.0, 0.0, "%{.3}", 0)
-        }
-        else {
-            imgui.text_disabled(g, "(InputFloat isn't ported yet)")
-        }
+        _ = imgui.input_float(g, "item 0 (ref)", &items[0], 0.0, 0.0, "%{.3}", 0)
+        _ = imgui.input_float(g, "item 1", &items[1], 0.0, 0.0, "%{.3}", 0)
+        _ = imgui.input_float(g, "item 2", &items[2], 0.0, 0.0, "%{.3}", 0)
         imgui.pop_item_flag(g)
 
         // Demonstrate Checkbox(), RadioButton(), Combo(), ColorEdit4()

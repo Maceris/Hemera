@@ -37,20 +37,6 @@ free_demo_window_widgets_tabs_state :: fn(state : ptr[mut DemoWindowWidgetsTabsS
     array_free(&state.active_tabs)
 }
 
-/*
- * The port's own: BeginTabItem(label, NULL, flags), a tab with no close button, as upstream calls it.
- * Upstream passes NULL for p_open; BeginTabItem's stub takes a p_open that can't be null, so until it's
- * `ptr[mut bool]?` this passes one that stays true, which shows a close button. Call begin_tab_item with null then.
- */
-tabs_begin_tab_item_no_p_open :: fn(
-    g : ptr[mut imgui.ImGuiContext],
-    label : string,
-    flags : imgui.ImGuiTabItemFlags
-) -> bool {
-    open := true
-    return imgui.begin_tab_item(g, label, &open, flags)
-}
-
 edit_tab_bar_fitting_policy_flags :: fn(g : ptr[mut imgui.ImGuiContext], p_flags : ptr[mut imgui.ImGuiTabBarFlags]) {
     if (p_flags^ & imgui.ImGuiTabBarFlags_FittingPolicyMask_) == 0 {
         p_flags^ |= imgui.ImGuiTabBarFlags_FittingPolicyDefault_
@@ -90,15 +76,15 @@ demo_window_widgets_tabs :: fn(g : ptr[mut imgui.ImGuiContext], state : ptr[mut 
             // Until Widgets: tab bars are ported
             if imgui.WIDGETS_TAB_BAR_PORTED && imgui.WIDGETS_TAB_ITEM_PORTED {
                 if imgui.begin_tab_bar(g, "MyTabBar", tab_bar_flags) {
-                    if tabs_begin_tab_item_no_p_open(g, "Avocado", imgui.ImGuiTabItemFlags_None) {
+                    if imgui.begin_tab_item(g, "Avocado") {
                         imgui.text(g, "This is the Avocado tab!\nblah blah blah blah blah")
                         imgui.end_tab_item(g)
                     }
-                    if tabs_begin_tab_item_no_p_open(g, "Broccoli", imgui.ImGuiTabItemFlags_None) {
+                    if imgui.begin_tab_item(g, "Broccoli") {
                         imgui.text(g, "This is the Broccoli tab!\nblah blah blah blah blah")
                         imgui.end_tab_item(g)
                     }
-                    if tabs_begin_tab_item_no_p_open(g, "Cucumber", imgui.ImGuiTabItemFlags_None) {
+                    if imgui.begin_tab_item(g, "Cucumber") {
                         imgui.text(g, "This is the Cucumber tab!\nblah blah blah blah blah")
                         imgui.end_tab_item(g)
                     }
@@ -225,10 +211,10 @@ demo_window_widgets_tabs :: fn(g : ptr[mut imgui.ImGuiContext], state : ptr[mut 
 
                     // Demo Leading/Trailing Tabs
                     if state.show_leading_trailing_tabs {
-                        if tabs_begin_tab_item_no_p_open(g, "Leading", imgui.ImGuiTabItemFlags_Leading) {
+                        if imgui.begin_tab_item(g, "Leading", null, imgui.ImGuiTabItemFlags_Leading) {
                             imgui.end_tab_item(g)
                         }
-                        if tabs_begin_tab_item_no_p_open(g, "Trailing", imgui.ImGuiTabItemFlags_Trailing) {
+                        if imgui.begin_tab_item(g, "Trailing", null, imgui.ImGuiTabItemFlags_Trailing) {
                             imgui.end_tab_item(g)
                         }
                     }

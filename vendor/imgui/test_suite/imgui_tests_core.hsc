@@ -2144,6 +2144,7 @@ window_popup_close_current #test :: fn(t : ptr[mut testing.T]) -> testing.Outcom
             && imgui.IMGUI_POPUPS_PORTED
             && imgui.WIDGETS_MAIN_PORTED
             && imgui.WIDGETS_MENU_PORTED
+            && DRIVER_MENUS_PORTED
     )?
     return run_test(
         t,
@@ -2611,7 +2612,11 @@ WindowPopupMenuTestVars :: struct {
 window_popup_menu #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     needs(
         t,
-        POPUP_TESTS_PORTED && imgui.WIDGETS_MENU_PORTED && imgui.WIDGETS_LAYOUT_PORTED && imgui.WIDGETS_TEXT_PORTED
+        POPUP_TESTS_PORTED
+            && imgui.WIDGETS_MENU_PORTED
+            && imgui.WIDGETS_LAYOUT_PORTED
+            && imgui.WIDGETS_TEXT_PORTED
+            && DRIVER_MENUS_PORTED
     )?
     return run_test_with_vars(
         t,
@@ -2872,6 +2877,7 @@ window_popup_nested_interruptions #test :: fn(t : ptr[mut testing.T]) -> testing
             && imgui.WIDGETS_MENU_PORTED
             && imgui.IMGUI_TOOLTIPS_PORTED
             && imgui.WIDGETS_COMBO_PORTED
+            && DRIVER_MENUS_PORTED
     )?
     return run_test_with_vars(
         t,
@@ -7105,6 +7111,7 @@ drawlist_text_wordwrap_1 #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome 
         WINDOW_TESTS_PORTED
             && TABLES_PORTED
             && imgui.WIDGETS_INPUT_SCALAR_PORTED
+            && imgui.WIDGETS_INPUT_TEXT_PORTED
             && imgui.WIDGETS_TEXT_PORTED
             && imgui.WIDGETS_LAYOUT_PORTED
             && imgui.WIDGETS_MAIN_PORTED
@@ -7982,6 +7989,8 @@ font_atlas_shared_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome
         // FIXME-TESTS: Would be nice to standardize the Null Backend
         c.io.backend_flags |= imgui.ImGuiBackendFlags_RendererHasTextures
         c.io.display_size = f32.[900, 900]
+        // The port's: no imgui.ini written beside the tests, as make_ui_context has it
+        c.io.ini_filename = ""
         imgui.new_frame(c)
     }
     start(ui_ctx_0)
@@ -11765,7 +11774,14 @@ testengine_teardown_func_teardown :: fn(ctx : ptr[mut ImGuiTestContext]) {
  * Test aiming at covered item in a window with NoBringToFrontOnFocus (which requires moving windows out of the way).
  */
 testengine_hover_covered_window_no_bring_to_front #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    needs(t, WINDOW_TESTS_PORTED && imgui.WIDGETS_MAIN_PORTED && imgui.WIDGETS_MENU_PORTED && DRIVER_INPUT_PORTED)?
+    needs(
+        t,
+        WINDOW_TESTS_PORTED
+            && imgui.WIDGETS_MAIN_PORTED
+            && imgui.WIDGETS_MENU_PORTED
+            && DRIVER_INPUT_PORTED
+            && DRIVER_MENUS_PORTED
+    )?
     return run_test(
         t,
         ImGuiTest.{
@@ -11823,6 +11839,7 @@ testengine_hover_hidden_menu #test :: fn(t : ptr[mut testing.T]) -> testing.Outc
             && imgui.WIDGETS_MENU_PORTED
             && imgui.IMGUI_POPUPS_PORTED
             && DRIVER_INPUT_PORTED
+            && DRIVER_MENUS_PORTED
     )?
     return run_test(
         t,

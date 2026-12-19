@@ -1591,8 +1591,7 @@ selection_and_multi_select_advanced :: fn(
 
     // Until Tables are ported, shown without the table
     show_in_table :: state.show_in_table && SELECTION_AND_MULTI_SELECT_TABLES_PORTED
-    // Until Drag and Drop is ported, there's none
-    use_drag_drop :: state.use_drag_drop && imgui.IMGUI_DRAG_AND_DROP_PORTED
+    use_drag_drop :: state.use_drag_drop
 
     items_height :: if state.widget_type == .TreeNode {
         imgui.get_text_line_height(g)

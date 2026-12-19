@@ -1809,11 +1809,8 @@ text_link_open_url :: fn(g : ptr[mut ImGuiContext], label : string, url_in : str
     // It is more reassuring for user to _always_ display URL when it is the same as the label.
     set_item_tooltip(g, localize_get_msg(g, .OpenLink_s), url)
     if begin_popup_context_item(g) {
-        // Until Widgets: Menus is ported
-        if WIDGETS_MENU_PORTED {
-            if menu_item(g, localize_get_msg(g, .CopyLink), "", false, true) {
-                set_clipboard_text(g, url)
-            }
+        if menu_item(g, localize_get_msg(g, .CopyLink), "", false, true) {
+            set_clipboard_text(g, url)
         }
         end_popup(g)
     }

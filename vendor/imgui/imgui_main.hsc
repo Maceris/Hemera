@@ -1113,8 +1113,7 @@ stop_mouse_moving_window :: fn(g : ptr[mut ImGuiContext]) {
                      * Restore the mouse viewport so that we don't hover the viewport _under_ the moved window during
                      * the frame we released the mouse button.
                      */
-                    // Until DRAG AND DROP is ported, when no payload is ever accepted
-                    if !IMGUI_DRAG_AND_DROP_PORTED || !is_drag_drop_payload_being_accepted(g) {
+                    if !is_drag_drop_payload_being_accepted(g) {
                         g.mouse_viewport = viewport
                     }
 
@@ -1572,13 +1571,8 @@ new_frame :: fn(g : ptr[mut ImGuiContext]) {
     error_check_new_frame_sanity_checks(g)
     g.config_flags_curr_frame = g.io.config_flags
 
-    /*
-     * Load settings on first frame, save settings when modified (after a delay)
-     * Until SETTINGS is ported
-     */
-    if IMGUI_SETTINGS_PORTED {
-        update_settings(g)
-    }
+    // Load settings on first frame, save settings when modified (after a delay)
+    update_settings(g)
 
     g.time += cast[f64](g.io.delta_time)
     g.frame_count += 1
@@ -3403,8 +3397,7 @@ create_new_window :: fn(g : ptr[mut ImGuiContext], name : string, flags : ImGuiW
     storage_set_void_ptr(&g.windows_by_id, window.id, window)
 
     settings : ptr[mut ImGuiWindowSettings]? = null
-    // Until SETTINGS is ported
-    if IMGUI_SETTINGS_PORTED && (flags & ImGuiWindowFlags_NoSavedSettings) == 0 {
+    if (flags & ImGuiWindowFlags_NoSavedSettings) == 0 {
         settings = find_window_settings_by_window(g, window)
         match settings {
             case Some(it) => window.settings_offset = chunk_stream_offset_from_ptr(&g.settings_windows, it)
@@ -4465,10 +4458,7 @@ update_window_manual_resize :: fn(
         || old_pos.y != window.pos.y
         || old_size.x != window.size_full.x
         || old_size.y != window.size_full.y {
-        // Until SETTINGS is ported
-        if IMGUI_SETTINGS_PORTED {
-            mark_ini_settings_dirty(g, window)
-        }
+        mark_ini_settings_dirty(g, window)
     }
 
     // Recalculate next expected handle coordinates after applying the resize.
@@ -5691,10 +5681,7 @@ begin :: fn(
                 if !window.collapsed {
                     use_current_size_for_scrollbar_y = true
                 }
-                // Until SETTINGS is ported
-                if IMGUI_SETTINGS_PORTED {
-                    mark_ini_settings_dirty(g, window)
-                }
+                mark_ini_settings_dirty(g, window)
             }
         }
         else {
@@ -5769,10 +5756,7 @@ begin :: fn(
                 use_current_size_for_scrollbar_y = true
             }
             if old_size.x != window.size_full.x || old_size.y != window.size_full.y {
-                // Until SETTINGS is ported
-                if IMGUI_SETTINGS_PORTED {
-                    mark_ini_settings_dirty(g, window)
-                }
+                mark_ini_settings_dirty(g, window)
             }
         }
 
@@ -7249,10 +7233,7 @@ set_window_pos_window :: fn(
     if offset.x == 0 && offset.y == 0 {
         return void
     }
-    // Until SETTINGS is ported
-    if IMGUI_SETTINGS_PORTED {
-        mark_ini_settings_dirty(g, window)
-    }
+    mark_ini_settings_dirty(g, window)
     /*
      * FIXME: share code with TranslateWindow(), need to confirm whether the 3 rect modified by TranslateWindow() are
      * desirable here. As we happen to move the window while it is being appended to (which is a bad idea - will smear)
@@ -7341,10 +7322,7 @@ set_window_size_window :: fn(
         window.size_full.y = im_trunc(size.y)
     }
     if old_size.x != window.size_full.x || old_size.y != window.size_full.y {
-        // Until SETTINGS is ported
-        if IMGUI_SETTINGS_PORTED {
-            mark_ini_settings_dirty(g, window)
-        }
+        mark_ini_settings_dirty(g, window)
     }
 }
 

@@ -174,29 +174,20 @@ demo_window_widgets_basic :: fn(g : ptr[mut imgui.ImGuiContext], state : ptr[mut
             }
 
             imgui_demo_marker(g, 1094, "Widgets/Basic/InputInt, InputFloat")
-            // Until Widgets: InputScalar, InputFloat, InputInt, etc. is ported
-            if imgui.WIDGETS_INPUT_SCALAR_PORTED {
-                _ = imgui.input_int(g, "input int", &state.i0, 1, 100, 0)
+            _ = imgui.input_int(g, "input int", &state.i0, 1, 100, 0)
 
-                _ = imgui.input_float(g, "input float", &state.f0, 0.01, 1.0, "%{.3}", 0)
+            _ = imgui.input_float(g, "input float", &state.f0, 0.01, 1.0, "%{.3}", 0)
 
-                _ = imgui.input_double(g, "input double", &state.d0, 0.01, 1.0, "%{.8}", 0)
+            _ = imgui.input_double(g, "input double", &state.d0, 0.01, 1.0, "%{.8}", 0)
 
-                _ = imgui.input_float(g, "input scientific", &state.f1, 0.0, 0.0, "%{e}", 0)
-            }
-            else {
-                imgui.text_disabled(g, "(InputInt, InputFloat and InputDouble aren't ported yet)")
-            }
+            _ = imgui.input_float(g, "input scientific", &state.f1, 0.0, 0.0, "%{e}", 0)
             imgui.same_line(g)
             help_marker(
                 g,
                 "You can input value using the scientific notation,\n" + "  e.g. \"1e+8\" becomes \"100000000\"."
             )
 
-            // Until Widgets: InputScalar, InputFloat, InputInt, etc. is ported
-            if imgui.WIDGETS_INPUT_SCALAR_PORTED {
-                _ = imgui.input_float3(g, "input float3", cast[ptr[mut f32[3]]](&state.vec4a), "%{.3}", 0)
-            }
+            _ = imgui.input_float3(g, "input float3", cast[ptr[mut f32[3]]](&state.vec4a), "%{.3}", 0)
         }
 
         imgui.separator_text(g, "Drags")

@@ -152,22 +152,17 @@ construct_context :: fn(ctx #escaping : ptr[mut ImGuiContext], shared_font_atlas
 initialize :: fn(g : ptr[mut ImGuiContext]) {
     assert(!g.initialized && !g.settings_loaded, "ImGui: a context initialized twice")
 
-    /*
-     * Add .ini handle for ImGuiWindow and ImGuiTable types
-     * Until SETTINGS is ported
-     */
-    if IMGUI_SETTINGS_PORTED {
-        ini_handler := ImGuiSettingsHandler.{}
-        ini_handler.type_name = "Window"
-        ini_handler.type_hash = im_hash_str("Window", 0)
-        ini_handler.clear_all_fn = window_settings_handler_clear_all
-        ini_handler.cleanup_fn = window_settings_handler_cleanup
-        ini_handler.read_open_fn = window_settings_handler_read_open
-        ini_handler.read_line_fn = window_settings_handler_read_line
-        ini_handler.apply_all_fn = window_settings_handler_apply_all
-        ini_handler.write_all_fn = window_settings_handler_write_all
-        add_settings_handler(g, &ini_handler)
-    }
+    // Add .ini handle for ImGuiWindow and ImGuiTable types
+    ini_handler := ImGuiSettingsHandler.{}
+    ini_handler.type_name = "Window"
+    ini_handler.type_hash = im_hash_str("Window", 0)
+    ini_handler.clear_all_fn = window_settings_handler_clear_all
+    ini_handler.cleanup_fn = window_settings_handler_cleanup
+    ini_handler.read_open_fn = window_settings_handler_read_open
+    ini_handler.read_line_fn = window_settings_handler_read_line
+    ini_handler.apply_all_fn = window_settings_handler_apply_all
+    ini_handler.write_all_fn = window_settings_handler_write_all
+    add_settings_handler(g, &ini_handler)
     // Until TABLES' settings are ported
     if TABLES_SETTINGS_PORTED {
         table_settings_add_settings_handler(g)
@@ -311,11 +306,8 @@ shutdown :: fn(g : ptr[mut ImGuiContext]) {
      * Save settings (unless we haven't attempted to load them: CreateContext/DestroyContext without a call to NewFrame
      * shouldn't save an empty file)
      */
-    // Until SETTINGS is ported
-    if IMGUI_SETTINGS_PORTED {
-        if g.settings_loaded && g.io.ini_filename != "" {
-            save_ini_settings_to_disk(g, g.io.ini_filename)
-        }
+    if g.settings_loaded && g.io.ini_filename != "" {
+        save_ini_settings_to_disk(g, g.io.ini_filename)
     }
 
     /*
@@ -361,6 +353,12 @@ shutdown :: fn(g : ptr[mut ImGuiContext]) {
     }
     runtime.array_free(&g.viewports)
 
+    // Upstream: ImPool::Clear runs each tab bar's destructor; here each alive one, found through the map, is freed
+    for pair in g.tab_bars.map.data {
+        if pair.val_i >= 0 && cast[usize](pair.val_i) < g.tab_bars.buf.count {
+            free_tab_bar(pool_get_by_index(&g.tab_bars, pair.val_i))
+        }
+    }
     pool_clear(g, &g.tab_bars)
     runtime.array_free(&g.current_tab_bar_stack)
 

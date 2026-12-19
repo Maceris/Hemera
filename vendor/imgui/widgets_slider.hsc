@@ -914,8 +914,7 @@ slider_scalar :: fn(
         }
     }
 
-    // Until Widgets: InputScalar (temp_input_scalar) is ported
-    if temp_input_is_active && WIDGETS_INPUT_SCALAR_PORTED {
+    if temp_input_is_active {
         /*
          * Only clamp Ctrl+Click input when ImGuiSliderFlags_ClampOnInput is set (generally via
          * ImGuiSliderFlags_AlwaysClamp) Don't use TempInputIsClampEnabled()

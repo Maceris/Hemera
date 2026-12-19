@@ -301,10 +301,7 @@ demo_window_widgets_tree_nodes :: fn(
                         "Selectable Node %",
                         node_n
                     )
-                    // Until Drag and Drop is ported
-                    if imgui.IMGUI_DRAG_AND_DROP_PORTED
-                        && state.use_drag_and_drop
-                        && imgui.begin_drag_drop_source(g, 0) {
+                    if state.use_drag_and_drop && imgui.begin_drag_drop_source(g, 0) {
                         _ = imgui.set_drag_drop_payload(g, "MY_TREENODE_PAYLOAD_TYPE", null, 0, imgui.ImGuiCond.None)
                         imgui.text(g, "This is a drag and drop source")
                         imgui.end_drag_drop_source(g)
@@ -336,10 +333,7 @@ demo_window_widgets_tree_nodes :: fn(
                         "Selectable Leaf %",
                         node_n
                     )
-                    // Until Drag and Drop is ported
-                    if imgui.IMGUI_DRAG_AND_DROP_PORTED
-                        && state.use_drag_and_drop
-                        && imgui.begin_drag_drop_source(g, 0) {
+                    if state.use_drag_and_drop && imgui.begin_drag_drop_source(g, 0) {
                         _ = imgui.set_drag_drop_payload(g, "MY_TREENODE_PAYLOAD_TYPE", null, 0, imgui.ImGuiCond.None)
                         imgui.text(g, "This is a drag and drop source")
                         imgui.end_drag_drop_source(g)

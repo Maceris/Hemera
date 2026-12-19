@@ -423,11 +423,17 @@ key_down :: fn(ctx : ptr[mut ImGuiTestContext], key_chord : imgui.ImGuiKeyChord)
     yield(ctx)
 }
 
-/** KeyUp(): let go of a key or chord, its modifiers last, and run a frame (two when a nav move was forwarded). */
+/**
+ * KeyUp(): let go of a key or chord, its modifiers last, and run a frame; one more when a nav move was forwarded, or
+ * when the key just activated an item, whose keys (an InputText's shortcuts) only apply from the frame after.
+ */
 key_up :: fn(ctx : ptr[mut ImGuiTestContext], key_chord : imgui.ImGuiKeyChord) {
     key_chord_events(ctx, key_chord, false)
     yield(ctx)
     nav_settle_forwarded_move(ctx)
+    if ctx.ui_context.active_id_is_just_activated {
+        yield(ctx)
+    }
 }
 
 /** KeyPress(): press and let go of a key or chord, count times, a frame for each. */
@@ -551,8 +557,8 @@ key_chars_replace_enter :: fn(ctx : ptr[mut ImGuiTestContext], chars : string) {
 }
 
 /**
- * ItemInput(): activate an item for text input: a click for a text field, a Ctrl+click for a slider or a drag (which
- * turn into one).
+ * ItemInput(): activate an item for text input with a Ctrl+click: a slider or a drag turns into a text field, and a
+ * text field takes it as a click.
  */
 item_input :: fn(ctx : ptr[mut ImGuiTestContext], ref : string, flags : ImGuiTestOpFlags = ImGuiTestOpFlags_None) {
     item_input_id(ctx, get_id(ctx, ref), flags)
@@ -569,14 +575,13 @@ item_input_id :: fn(
     if info.id == 0 {
         return void
     }
-    if (info.status_flags & imgui.ImGuiItemStatusFlags_Inputable) != 0 {
-        item_click_id(ctx, id, .Left, flags)
-    }
-    else {
-        key_down(ctx, imgui.ImGuiMod_Ctrl)
-        item_click_id(ctx, id, .Left, flags)
-        key_up(ctx, imgui.ImGuiMod_Ctrl)
-    }
+    /*
+     * Hemera: a text field, a drag and a slider all report ImGuiItemStatusFlags_Inputable, so the flag can't pick a
+     * plain click for the text field: a plain click on a drag or a slider doesn't make it a text field.
+     */
+    key_down(ctx, imgui.ImGuiMod_Ctrl)
+    item_click_id(ctx, id, .Left, flags)
+    key_up(ctx, imgui.ImGuiMod_Ctrl)
     if g.active_id != id && g.active_id == 0 {
         report(ctx, "ItemInput: the item isn't active after activating it", flags)
     }
