@@ -4232,17 +4232,12 @@ make_font_glyph_ranges_builder :: fn() -> ImFontGlyphRangesBuilder {
 
 /** ~ImFontGlyphRangesBuilder: its bits given back. */
 free_font_glyph_ranges_builder :: fn(font_glyph_ranges_builder : ptr[mut ImFontGlyphRangesBuilder]) {
-    // Hemera: a generic bound to u32[..] and to ImGuiID[..] collides, so u32[..] goes as the alias's
-    runtime.array_free(cast[ptr[mut ImGuiID[..]]](&font_glyph_ranges_builder.used_chars))
+    runtime.array_free(&font_glyph_ranges_builder.used_chars)
 }
 
 font_glyph_ranges_builder_clear :: fn(font_glyph_ranges_builder : ptr[mut ImFontGlyphRangesBuilder]) {
     size_in_bytes :: (IM_UNICODE_CODEPOINT_MAX + 1) / 8
-    // Hemera: a generic bound to u32[..] and to ImGuiID[..] collides, so u32[..] goes as the alias's
-    runtime.array_resize(
-        cast[ptr[mut ImGuiID[..]]](&font_glyph_ranges_builder.used_chars),
-        cast[usize](size_in_bytes / size_of(u32))
-    )
+    runtime.array_resize(&font_glyph_ranges_builder.used_chars, cast[usize](size_in_bytes / size_of(u32)))
     for &bits in font_glyph_ranges_builder.used_chars {
         bits^ = 0
     }

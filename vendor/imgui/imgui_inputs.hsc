@@ -141,10 +141,7 @@ GKeyNames :: string.[
     // ReservedForModXXX are showing the ModXXX names.
     "ModCtrl", "ModShift", "ModAlt", "ModSuper"
 ]
-/*
- * Hemera: upstream's IM_STATIC_ASSERT(IM_COUNTOF(GKeyNames) == ImGuiKey_NamedKey_COUNT) can't be an #assert, as a
- * constant array's count isn't a compile-time constant to it; inputs_tests.hsc checks it instead.
- */
+#assert ImGuiKey_NamedKey_COUNT == GKeyNames.count
 
 /**
  * GetKeyName: a key's name, for debugging: not meant to be saved or compared.
@@ -202,8 +199,7 @@ get_key_chord_name :: fn(g : ptr[mut ImGuiContext], key_chord_in : ImGuiKeyChord
     if key == .None && key_chord != ImGuiMod_None && text.count != 0 {
         text.count -= 1
     }
-    // Hemera: as_string of a local buffer reads as a pointer into the stack, though its bytes are g's
-    return string_of(&g.temp_keychord_name[0], text.count)
+    return text_buffer.as_string(&text)
 }
 
 /*
@@ -1689,7 +1685,6 @@ set_next_frame_want_capture_mouse :: fn(g : ptr[mut ImGuiContext], want_capture_
 
 get_input_source_name :: fn(source : ImGuiInputSource) -> string {
     input_source_names :: string.["None", "Mouse", "Keyboard", "Gamepad"]
-    // Hemera: a constant array's count isn't constant to #assert
     assert(input_source_names.count == ImGuiInputSource_COUNT, "ImGui: a name for each ImGuiInputSource")
     index :: cast[usize](source)
     if index >= input_source_names.count {
@@ -1700,7 +1695,6 @@ get_input_source_name :: fn(source : ImGuiInputSource) -> string {
 
 get_mouse_source_name :: fn(source : ImGuiMouseSource) -> string {
     mouse_source_names :: string.["Mouse", "TouchScreen", "Pen"]
-    // Hemera: a constant array's count isn't constant to #assert
     assert(mouse_source_names.count == ImGuiMouseSource_COUNT, "ImGui: a name for each ImGuiMouseSource")
     index :: cast[usize](source)
     if index >= mouse_source_names.count {
@@ -1911,7 +1905,7 @@ update_input_events :: fn(g : ptr[mut ImGuiContext], trickle_fast_inputs : bool)
             }
             c :: e.text.char
             array_add(
-                input_queue_characters_of(io),
+                &io.input_queue_characters,
                 if c <= IM_UNICODE_CODEPOINT_MAX { c } else { IM_UNICODE_CODEPOINT_INVALID }
             )
             if trickle_interleaved_nonchar_keys_and_text {

@@ -338,8 +338,9 @@ stb_textedit's hooks in `imgui_widgets.cpp` keep the names stb calls them by: `I
   `im_font_atlas_assert_user_error`.
 * **Where upstream's constructor zeroes a field** (a `memset`, or nothing), the field's default is zero, though the
   object is always set up before use.
-* **A table is a constant array made by a `#run` function**, and a lookup in it returns the entry by value: a pointer
-  into a constant can't be handed out.
+* **A table is a constant array**, written out (`offset_of`, `+` of constant strings and `&&` work in one), or made
+  by a `#run` function when it has to be worked out; a lookup in it returns the entry by value: a pointer into a
+  constant can't be handed out. Upstream's `IM_STATIC_ASSERT` on its count is an `#assert` beside it.
 
 Hemera idioms that come up translating upstream's C++:
 

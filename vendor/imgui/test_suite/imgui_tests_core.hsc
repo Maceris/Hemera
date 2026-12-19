@@ -18,17 +18,14 @@ import imgui from ".."
  * What every window test needs: windows, their layout, items, IDs, styles, focus and scrolling. MAIN CODE isn't all
  * ported (FocusItem, SetKeyboardFocusHere, SetItemDefaultFocus, MemAlloc and MemFree are stubs), but these tests don't
  * call what's left; text_unformatted is the spike's. A test that draws Text, a Dummy or a window that may get a
- * scrollbar (Widgets: Main) says so in its own needs. Hemera: a function, as a constant combining constants with &&
- * can't be generated yet (hemera_issues/constant_memory).
+ * scrollbar (Widgets: Main) says so in its own needs.
  */
-window_tests_ported :: fn() -> bool {
-    return imgui.IMGUI_LAYOUT_PORTED
-        && imgui.IMGUI_ITEM_SUBMISSION_PORTED
-        && imgui.IMGUI_ID_STACK_PORTED
-        && imgui.IMGUI_STYLING_PORTED
-        && imgui.IMGUI_WINDOW_FOCUS_PORTED
-        && imgui.IMGUI_SCROLLING_PORTED
-}
+WINDOW_TESTS_PORTED :: imgui.IMGUI_LAYOUT_PORTED
+    && imgui.IMGUI_ITEM_SUBMISSION_PORTED
+    && imgui.IMGUI_ID_STACK_PORTED
+    && imgui.IMGUI_STYLING_PORTED
+    && imgui.IMGUI_WINDOW_FOCUS_PORTED
+    && imgui.IMGUI_SCROLLING_PORTED
 
 /** g.NavWindow->ID, or 0 when no window is focused (where upstream would crash). */
 nav_window_id :: fn(g : ptr[mut imgui.ImGuiContext]) -> imgui.ImGuiID {
@@ -77,7 +74,7 @@ NO_SAVED :: imgui.ImGuiWindowFlags_NoSavedSettings
 
 /** Test size of an empty window. */
 window_empty #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    needs(t, window_tests_ported())?
+    needs(t, WINDOW_TESTS_PORTED)?
     return run_test(
         t,
         ImGuiTest.{
@@ -119,7 +116,7 @@ window_empty_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
  * with e2035a5, fixed on 2023/11/15).
  */
 window_size_min #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    needs(t, window_tests_ported() && imgui.WIDGETS_MAIN_PORTED && DRIVER_INPUT_PORTED)?
+    needs(t, WINDOW_TESTS_PORTED && imgui.WIDGETS_MAIN_PORTED && DRIVER_INPUT_PORTED)?
     return run_test(
         t,
         ImGuiTest.{
@@ -198,7 +195,7 @@ window_size_min_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
 
 /** Test that a window starting collapsed performs width/contents size measurement on its first few frames. */
 window_size_collapsed_1 #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    needs(t, window_tests_ported() && imgui.WIDGETS_TEXT_PORTED && imgui.IMGUI_POPUPS_PORTED)?
+    needs(t, WINDOW_TESTS_PORTED && imgui.WIDGETS_TEXT_PORTED && imgui.IMGUI_POPUPS_PORTED)?
     return run_test(
         t,
         ImGuiTest.{category = "window", name = "window_size_collapsed_1", gui_func = window_size_collapsed_1_gui}
@@ -228,7 +225,7 @@ window_size_collapsed_1_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Ou
 
 /** Test a collapsed window doesn't show a scrollbar on expand. */
 window_size_collapsed_2 #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    needs(t, window_tests_ported() && imgui.WIDGETS_TEXT_PORTED && DRIVER_INPUT_PORTED)?
+    needs(t, WINDOW_TESTS_PORTED && imgui.WIDGETS_TEXT_PORTED && DRIVER_INPUT_PORTED)?
     return run_test(
         t,
         ImGuiTest.{
@@ -276,7 +273,7 @@ window_size_collapsed_2_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.O
 
 /** Test that a collapsed window with AlwaysAutoResize still does set SkipItems. */
 window_size_collapsed_3 #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    needs(t, window_tests_ported() && imgui.WIDGETS_TEXT_PORTED && DRIVER_INPUT_PORTED)?
+    needs(t, WINDOW_TESTS_PORTED && imgui.WIDGETS_TEXT_PORTED && DRIVER_INPUT_PORTED)?
     return run_test(
         t,
         ImGuiTest.{
@@ -323,7 +320,7 @@ window_size_collapsed_3_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.O
  * (#7691).
  */
 window_size_collapsed_4 #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    needs(t, window_tests_ported() && imgui.WIDGETS_MAIN_PORTED && DRIVER_INPUT_PORTED)?
+    needs(t, WINDOW_TESTS_PORTED && imgui.WIDGETS_MAIN_PORTED && DRIVER_INPUT_PORTED)?
     return run_test(
         t,
         ImGuiTest.{
@@ -381,7 +378,7 @@ window_size_collapsed_4_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.O
 
 /** Test content sizes and its effect on scrollbar visibility. */
 window_size_contents #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    needs(t, window_tests_ported() && imgui.WIDGETS_COLOR_PORTED)?
+    needs(t, WINDOW_TESTS_PORTED && imgui.WIDGETS_COLOR_PORTED)?
     return run_test(
         t,
         ImGuiTest.{
@@ -453,7 +450,7 @@ window_size_contents_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outco
 
 /** Test effect of ScrollbarX on vertical scroll and vice-versa (#1574). */
 window_size_scrollbar #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    needs(t, window_tests_ported() && imgui.WIDGETS_LAYOUT_PORTED)?
+    needs(t, WINDOW_TESTS_PORTED && imgui.WIDGETS_LAYOUT_PORTED)?
     return run_test(
         t,
         ImGuiTest.{
@@ -520,7 +517,7 @@ SizeScrollbarVars :: struct {
 
 /** Test scrollbar visibility on the first frame of a programmatic resize (#8020, #7252). */
 window_size_scrollbar_2 #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    needs(t, window_tests_ported() && imgui.WIDGETS_LAYOUT_PORTED && DRIVER_INPUT_PORTED)?
+    needs(t, WINDOW_TESTS_PORTED && imgui.WIDGETS_LAYOUT_PORTED && DRIVER_INPUT_PORTED)?
     return run_test_with_vars(
         t,
         ImGuiTest.{
@@ -684,7 +681,7 @@ window_size_scrollbar_2_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.O
 
 /** Test that non-integer size/position passed to window gets rounded down and not cause any drift. */
 window_size_unrounded #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    needs(t, window_tests_ported() && imgui.IMGUI_VIEWPORTS_PORTED)?
+    needs(t, WINDOW_TESTS_PORTED && imgui.IMGUI_VIEWPORTS_PORTED)?
     return run_test(
         t,
         ImGuiTest.{
@@ -739,7 +736,7 @@ window_size_unrounded_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outc
 
 /** Test window size constraints. */
 window_size_constraints #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    needs(t, window_tests_ported() && DRIVER_INPUT_PORTED)?
+    needs(t, WINDOW_TESTS_PORTED && DRIVER_INPUT_PORTED)?
     return run_test(
         t,
         ImGuiTest.{
@@ -804,10 +801,7 @@ WindowSizeConstraintsVars :: struct {
 
 /** Test constrained border/corner resizing, including shrinking and stationary mouse input (#6210, #8028). */
 window_size_constraints_2 #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    needs(
-        t,
-        window_tests_ported() && imgui.WIDGETS_LAYOUT_PORTED && DRIVER_INPUT_PORTED && imgui.IMGUI_VIEWPORTS_PORTED
-    )?
+    needs(t, WINDOW_TESTS_PORTED && imgui.WIDGETS_LAYOUT_PORTED && DRIVER_INPUT_PORTED && imgui.IMGUI_VIEWPORTS_PORTED)?
     return run_test_with_vars(
         t,
         ImGuiTest.{
@@ -962,10 +956,7 @@ window_size_constraints_2_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing
 
 /** Border double-click must apply the callback's complete result, on the double-click frame itself. */
 window_size_constraints_autofit #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    needs(
-        t,
-        window_tests_ported() && imgui.WIDGETS_LAYOUT_PORTED && DRIVER_INPUT_PORTED && imgui.IMGUI_VIEWPORTS_PORTED
-    )?
+    needs(t, WINDOW_TESTS_PORTED && imgui.WIDGETS_LAYOUT_PORTED && DRIVER_INPUT_PORTED && imgui.IMGUI_VIEWPORTS_PORTED)?
     return run_test(
         t,
         ImGuiTest.{
@@ -1088,7 +1079,7 @@ WINDOW_POS_PIVOT_RESIZE_HANDLES :: WindowPosPivotResizeHandle.[
 window_size_with_pos_pivot #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     needs(
         t,
-        window_tests_ported()
+        WINDOW_TESTS_PORTED
             && imgui.WIDGETS_LAYOUT_PORTED
             && DRIVER_INPUT_PORTED
             && imgui.IMGUI_VIEWPORTS_PORTED
@@ -1503,7 +1494,7 @@ window_size_with_pos_pivot_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testin
 
 /** Test basic window auto resize. */
 window_size_auto_basic #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    needs(t, window_tests_ported() && imgui.WIDGETS_TEXT_PORTED)?
+    needs(t, WINDOW_TESTS_PORTED && imgui.WIDGETS_TEXT_PORTED)?
     return run_test(
         t,
         ImGuiTest.{category = "window", name = "window_size_auto_basic", gui_func = window_size_auto_basic_gui}
@@ -1550,7 +1541,7 @@ window_size_auto_basic_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Out
  * account for a scrollbar (#9060).
  */
 window_size_auto_single_axis #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    needs(t, window_tests_ported() && imgui.WIDGETS_MAIN_PORTED && DRIVER_INPUT_PORTED)?
+    needs(t, WINDOW_TESTS_PORTED && imgui.WIDGETS_MAIN_PORTED && DRIVER_INPUT_PORTED)?
     return run_test(
         t,
         ImGuiTest.{
@@ -1614,7 +1605,7 @@ AutoManualResizeVars :: struct {
 window_size_auto_with_manual_resize #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     needs(
         t,
-        window_tests_ported() && imgui.WIDGETS_LAYOUT_PORTED && DRIVER_INPUT_PORTED && imgui.IMGUI_NAVIGATION_PORTED
+        WINDOW_TESTS_PORTED && imgui.WIDGETS_LAYOUT_PORTED && DRIVER_INPUT_PORTED && imgui.IMGUI_NAVIGATION_PORTED
     )?
     return run_test_with_vars(
         t,
@@ -1754,7 +1745,7 @@ window_size_auto_with_manual_resize_test :: fn(ctx : ptr[mut ImGuiTestContext]) 
  * Test that uncollapsing an auto-resizing window does not go through a frame where the window is smaller than expected.
  */
 window_size_auto_uncollapse #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    needs(t, window_tests_ported() && imgui.WIDGETS_TEXT_PORTED && DRIVER_INPUT_PORTED)?
+    needs(t, WINDOW_TESTS_PORTED && imgui.WIDGETS_TEXT_PORTED && DRIVER_INPUT_PORTED)?
     return run_test(
         t,
         ImGuiTest.{
@@ -1801,7 +1792,7 @@ window_size_auto_uncollapse_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testi
 
 /** Test appending multiple times to a child window (bug #2282). */
 window_append_child #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    needs(t, window_tests_ported() && imgui.WIDGETS_TEXT_PORTED)?
+    needs(t, WINDOW_TESTS_PORTED && imgui.WIDGETS_TEXT_PORTED)?
     return run_test(
         t,
         ImGuiTest.{category = "window", name = "window_append_child", gui_func = window_append_child_gui}
@@ -1842,7 +1833,7 @@ window_append_child_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcom
 
 /** Test IsItemXXX calls after an append-Begin() call (#7506). */
 window_append_status #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    needs(t, window_tests_ported() && imgui.WIDGETS_TEXT_PORTED && imgui.WIDGETS_MAIN_PORTED && DRIVER_INPUT_PORTED)?
+    needs(t, WINDOW_TESTS_PORTED && imgui.WIDGETS_TEXT_PORTED && imgui.WIDGETS_MAIN_PORTED && DRIVER_INPUT_PORTED)?
     return run_test(
         t,
         ImGuiTest.{
@@ -1893,7 +1884,7 @@ window_append_status_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outc
 
 /** Test IsItemXXX calls after an append-BeginChild() call (#8350). FIXME: Not thoroughly testing everything. */
 window_append_status_child #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    needs(t, window_tests_ported() && imgui.WIDGETS_TEXT_PORTED && imgui.WIDGETS_MAIN_PORTED && DRIVER_INPUT_PORTED)?
+    needs(t, WINDOW_TESTS_PORTED && imgui.WIDGETS_TEXT_PORTED && imgui.WIDGETS_MAIN_PORTED && DRIVER_INPUT_PORTED)?
     return run_test(
         t,
         ImGuiTest.{
@@ -1975,7 +1966,7 @@ window_append_status_child_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testin
  * without ConfigDockingTabBarOnSingleWindows.
  */
 window_focus_1 #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    needs(t, window_tests_ported() && DRIVER_INPUT_PORTED)?
+    needs(t, WINDOW_TESTS_PORTED && DRIVER_INPUT_PORTED)?
     return run_test(
         t,
         ImGuiTest.{
@@ -2030,7 +2021,7 @@ window_focus_1_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
 
 /** Test popup focus and right-click to close popups up to a given level. It runs over the demo window. */
 window_popup_focus #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    needs(t, window_tests_ported() && DRIVER_INPUT_PORTED && DEMO_PORTED)?
+    needs(t, WINDOW_TESTS_PORTED && DRIVER_INPUT_PORTED && DEMO_PORTED)?
     return run_test(
         t,
         ImGuiTest.{category = "window", name = "window_popup_focus", test_func = window_popup_focus_test}
@@ -2067,7 +2058,7 @@ window_popup_focus_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcom
 window_popup_focus2 #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     needs(
         t,
-        window_tests_ported()
+        WINDOW_TESTS_PORTED
             && imgui.WIDGETS_TEXT_PORTED
             && DRIVER_INPUT_PORTED
             && imgui.IMGUI_POPUPS_PORTED
@@ -2140,7 +2131,7 @@ window_popup_focus2_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outco
 window_popup_close_current #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     needs(
         t,
-        window_tests_ported()
+        WINDOW_TESTS_PORTED
             && DRIVER_INPUT_PORTED
             && imgui.IMGUI_POPUPS_PORTED
             && imgui.WIDGETS_MAIN_PORTED

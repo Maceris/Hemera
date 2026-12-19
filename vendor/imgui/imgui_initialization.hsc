@@ -94,11 +94,10 @@ destroy_context :: fn(ctx : ptr[mut ImGuiContext]) {
 /** GLocalizationEntriesEnUS: the English text of each localized string. */
 G_LOCALIZATION_ENTRIES_EN_US :: ImGuiLocEntry.[
     /*
-     * "Dear ImGui " IMGUI_VERSION " (" IM_STRINGIFY(IMGUI_VERSION_NUM) ")", written out.
-     * Hemera: joining constant strings can't be generated yet (hemera_issues/constant_string_join), so the version
-     * is written out here; it has to follow DEAR_IMGUI_VERSION and DEAR_IMGUI_VERSION_NUM.
+     * "Dear ImGui " IMGUI_VERSION " (" IM_STRINGIFY(IMGUI_VERSION_NUM) ")". Hemera: + joins only strings, so the
+     * number is written out; frame_tests.hsc checks it's DEAR_IMGUI_VERSION_NUM.
      */
-    ImGuiLocEntry.{.VersionStr, "Dear ImGui 1.93.2 WIP (19312)"},
+    ImGuiLocEntry.{.VersionStr, "Dear ImGui " + DEAR_IMGUI_VERSION + " (19312)"},
     ImGuiLocEntry.{.TableSizeOne, "Size column to fit###SizeOne"},
     ImGuiLocEntry.{.TableSizeAllFit, "Size all columns to fit###SizeAll"},
     ImGuiLocEntry.{.TableSizeAllDefault, "Size all columns to auto###SizeAll"},
@@ -416,7 +415,7 @@ shutdown :: fn(g : ptr[mut ImGuiContext]) {
 
     runtime.array_free(&g.input_events_trail)
     runtime.array_free(&g.nav_focus_route)
-    runtime.array_free(input_queue_characters_of(&g.io.ctx.io))
+    runtime.array_free(&g.io.ctx.io.input_queue_characters)
 
     runtime.array_free(&g.platform_io.viewports)
 

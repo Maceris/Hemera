@@ -3,6 +3,7 @@ package imgui
 import intrinsics from "base:intrinsics"
 import runtime from "base:runtime"
 import math from "std:math"
+import memory from "std:memory"
 import os from "std:os"
 
 /*
@@ -115,22 +116,6 @@ IM_FONTGLYPH_INDEX_UNUSED : u16 : 0xFFFF
 
 /** An ImFontBaked::IndexLookup[] entry for a code point no source has. Upstream: ((ImU16)-2). */
 IM_FONTGLYPH_INDEX_NOT_FOUND : u16 : 0xFFFE
-
-/**
- * Copy elements from one view to another at once: as many as both have room for.
- * Hemera: std:memory's copy, which importing std:memory here would do, but the import makes the bounds checks forget
- * array_resize's count through draw_draw_list.hsc's generic grow_to.
- *
- * @return How many were copied: the smaller count.
- */
-im_mem_copy :: fn[T](into : mut T[], from : T[]) -> usize {
-    count :: min(into.count, from.count)
-    if count == 0 {
-        return 0
-    }
-    intrinsics.mem_copy(cast[mut rawptr](into.data), cast[rawptr](from.data), count * size_of(T))
-    return count
-}
 
 /** The atlas's builder, which has to exist: AddFont() and BuildInit() make it. Upstream reads atlas->Builder. */
 im_font_atlas_get_builder :: fn(atlas : ptr[ImFontAtlas]) -> ptr[mut ImFontAtlasBuilder] {
@@ -559,7 +544,7 @@ im_font_atlas_texture_block_convert :: fn(
                 src_row <= src_end && src_end <= src_pixels.count && dst_row <= dst_end && dst_end <= dst_pixels.count,
                 "ImFontAtlasTextureBlockConvert: a row past the pixels"
             )
-            im_mem_copy(dst_pixels[dst_row..<dst_end], src_pixels[src_row..<src_end])
+            memory.copy(dst_pixels[dst_row..<dst_end], src_pixels[src_row..<src_end])
             src_row += cast[usize](src_pitch)
             dst_row += cast[usize](dst_pitch)
         }
@@ -840,7 +825,7 @@ font_atlas_add_font :: fn(
         // Upstream's ImMemdup: the atlas keeps its own copy, zero-terminated, which DestroySourceData gives back
         copy, error :: runtime.new_array(u32, size + 1)
         assert(error == null && copy.count == size + 1, "ImFontAtlas::AddFont: out of memory")
-        im_mem_copy(copy, font_cfg.glyph_exclude_ranges)
+        memory.copy(copy, font_cfg.glyph_exclude_ranges)
         copy[size] = 0
         font_cfg.glyph_exclude_ranges = copy
     }
@@ -3180,8 +3165,7 @@ im_font_baked_build_grow_index :: fn(baked : ptr[mut ImFontBaked], new_size : i3
         return void
     }
     runtime.array_resize(&baked.index_advance_x, size)
-    // Hemera: a generic bound to u16[..] and to ImDrawIdx[..] collides, so u16[..] goes as the alias's
-    runtime.array_resize(cast[ptr[mut ImDrawIdx[..]]](&baked.index_lookup), size)
+    runtime.array_resize(&baked.index_lookup, size)
     for i in old_size..<baked.index_advance_x.count {
         baked.index_advance_x[i] = -1.0
     }

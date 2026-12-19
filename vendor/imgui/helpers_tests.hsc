@@ -700,16 +700,9 @@ sorts_with_qsort #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     return .Ok
 }
 
-/*
- * Hemera: a generic struct whose arguments are all values can't be named with a literal first, `ImBitArray[70, 0]`
- * (E3012, read as an array of 70); a named constant first works.
- */
-TEST_BIT_COUNT :: 70
-TEST_SMALL_BIT_COUNT :: 10
-
 keeps_bits #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     testing.expect_eq(t, im_bit_array_get_storage_size_in_bytes(33), 8, "whole words")
-    bits : ImBitArray[TEST_BIT_COUNT, 0]
+    bits : ImBitArray[70, 0]
     bit_array_set_bit(&bits, 0)
     bit_array_set_bit(&bits, 69)
     testing.expect(t, bit_array_test_bit(&bits, 0) && bit_array_test_bit(&bits, 69), "set")
@@ -728,7 +721,7 @@ keeps_bits #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     bit_array_set_all_bits(&bits)
     testing.expect(t, bit_array_test_bit(&bits, 50), "all set")
 
-    offset : ImBitArray[TEST_SMALL_BIT_COUNT, 5]
+    offset : ImBitArray[10, 5]
     bit_array_set_bit(&offset, -5)
     testing.expect(t, im_bit_array_test_bit(offset.data, 0), "an offset moves the bits")
 

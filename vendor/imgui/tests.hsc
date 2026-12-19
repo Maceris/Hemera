@@ -522,7 +522,7 @@ builds_glyph_ranges #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     font_glyph_ranges_builder_add_text(&builder, "cab\u{4E00}")
     font_glyph_ranges_builder_add_ranges(&builder, u32.[0x30, 0x32, 0])
     ranges : u32[..]
-    defer runtime.array_free(cast[ptr[mut ImGuiID[..]]](&ranges))
+    defer runtime.array_free(&ranges)
     font_glyph_ranges_builder_build_ranges(&builder, &ranges)
     view : u32[] = ranges
     testing.expect_eq(t, view.count, 7, "three ranges and a 0")

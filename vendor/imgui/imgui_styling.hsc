@@ -118,62 +118,53 @@ GWindowDockStyleColors :: ImGuiCol[ImGuiWindowDockStyleCol_COUNT].[
 ]
 
 /** GStyleVarsInfo: each ImGuiStyleVar's field of ImGuiStyle, in the enum's order. */
-/*
- * Hemera: offset_of in a package-level constant is "Undeclared name", so the table is made in a function, at compile
- * time
- */
-GStyleVarsInfo :: #run style_vars_info()
-
-/** The table GStyleVarsInfo holds, worked out by #run. */
-style_vars_info :: fn() -> ImGuiStyleVarInfo[ImGuiStyleVar_COUNT] {
-    return ImGuiStyleVarInfo[ImGuiStyleVar_COUNT].[
-        ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, alpha))}, // ImGuiStyleVar_Alpha
-        ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, disabled_alpha))}, // ImGuiStyleVar_DisabledAlpha
-        ImGuiStyleVarInfo.{2, .Float, cast[u32](offset_of(ImGuiStyle, window_padding))}, // ImGuiStyleVar_WindowPadding
-        ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, window_rounding))}, // ImGuiStyleVar_WindowRounding
-        ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, window_border_size))}, // ImGuiStyleVar_WindowBorderSize
-        ImGuiStyleVarInfo.{2, .Float, cast[u32](offset_of(ImGuiStyle, window_min_size))}, // ImGuiStyleVar_WindowMinSize
-        ImGuiStyleVarInfo.{2, .Float, cast[u32](offset_of(ImGuiStyle, window_title_align))}, // ImGuiStyleVar_WindowTitleAlign
-        ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, child_rounding))}, // ImGuiStyleVar_ChildRounding
-        ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, child_border_size))}, // ImGuiStyleVar_ChildBorderSize
-        ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, popup_rounding))}, // ImGuiStyleVar_PopupRounding
-        ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, popup_border_size))}, // ImGuiStyleVar_PopupBorderSize
-        ImGuiStyleVarInfo.{2, .Float, cast[u32](offset_of(ImGuiStyle, frame_padding))}, // ImGuiStyleVar_FramePadding
-        ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, frame_rounding))}, // ImGuiStyleVar_FrameRounding
-        ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, frame_border_size))}, // ImGuiStyleVar_FrameBorderSize
-        ImGuiStyleVarInfo.{2, .Float, cast[u32](offset_of(ImGuiStyle, item_spacing))}, // ImGuiStyleVar_ItemSpacing
-        ImGuiStyleVarInfo.{2, .Float, cast[u32](offset_of(ImGuiStyle, item_inner_spacing))}, // ImGuiStyleVar_ItemInnerSpacing
-        ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, indent_spacing))}, // ImGuiStyleVar_IndentSpacing
-        ImGuiStyleVarInfo.{2, .Float, cast[u32](offset_of(ImGuiStyle, cell_padding))}, // ImGuiStyleVar_CellPadding
-        ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, scrollbar_size))}, // ImGuiStyleVar_ScrollbarSize
-        ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, scrollbar_rounding))}, // ImGuiStyleVar_ScrollbarRounding
-        ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, scrollbar_padding))}, // ImGuiStyleVar_ScrollbarPadding
-        ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, grab_min_size))}, // ImGuiStyleVar_GrabMinSize
-        ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, grab_rounding))}, // ImGuiStyleVar_GrabRounding
-        ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, image_rounding))}, // ImGuiStyleVar_ImageRounding
-        ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, image_border_size))}, // ImGuiStyleVar_ImageBorderSize
-        ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, tab_rounding))}, // ImGuiStyleVar_TabRounding
-        ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, tab_border_size))}, // ImGuiStyleVar_TabBorderSize
-        ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, tab_min_width_base))}, // ImGuiStyleVar_TabMinWidthBase
-        ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, tab_min_width_shrink))}, // ImGuiStyleVar_TabMinWidthShrink
-        ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, tab_bar_border_size))}, // ImGuiStyleVar_TabBarBorderSize
-        ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, tab_bar_overline_size))}, // ImGuiStyleVar_TabBarOverlineSize
-        ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, table_angled_headers_angle))}, // ImGuiStyleVar_TableAngledHeadersAngle
-        ImGuiStyleVarInfo.{2, .Float, cast[u32](offset_of(ImGuiStyle, table_angled_headers_text_align))}, // ImGuiStyleVar_TableAngledHeadersTextAlign
-        ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, tree_lines_size))}, // ImGuiStyleVar_TreeLinesSize
-        ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, tree_lines_rounding))}, // ImGuiStyleVar_TreeLinesRounding
-        ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, menu_item_rounding))}, // ImGuiStyleVar_MenuItemRounding
-        ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, selectable_rounding))}, // ImGuiStyleVar_SelectableRounding
-        ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, drag_drop_target_rounding))}, // ImGuiStyleVar_DragDropTargetRounding
-        ImGuiStyleVarInfo.{2, .Float, cast[u32](offset_of(ImGuiStyle, button_text_align))}, // ImGuiStyleVar_ButtonTextAlign
-        ImGuiStyleVarInfo.{2, .Float, cast[u32](offset_of(ImGuiStyle, selectable_text_align))}, // ImGuiStyleVar_SelectableTextAlign
-        ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, separator_size))}, // ImGuiStyleVar_SeparatorSize
-        ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, separator_text_border_size))}, // ImGuiStyleVar_SeparatorTextBorderSize
-        ImGuiStyleVarInfo.{2, .Float, cast[u32](offset_of(ImGuiStyle, separator_text_align))}, // ImGuiStyleVar_SeparatorTextAlign
-        ImGuiStyleVarInfo.{2, .Float, cast[u32](offset_of(ImGuiStyle, separator_text_padding))}, // ImGuiStyleVar_SeparatorTextPadding
-        ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, docking_separator_size))} // ImGuiStyleVar_DockingSeparatorSize
-    ]
-}
+GStyleVarsInfo :: ImGuiStyleVarInfo[ImGuiStyleVar_COUNT].[
+    ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, alpha))}, // ImGuiStyleVar_Alpha
+    ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, disabled_alpha))}, // ImGuiStyleVar_DisabledAlpha
+    ImGuiStyleVarInfo.{2, .Float, cast[u32](offset_of(ImGuiStyle, window_padding))}, // ImGuiStyleVar_WindowPadding
+    ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, window_rounding))}, // ImGuiStyleVar_WindowRounding
+    ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, window_border_size))}, // ImGuiStyleVar_WindowBorderSize
+    ImGuiStyleVarInfo.{2, .Float, cast[u32](offset_of(ImGuiStyle, window_min_size))}, // ImGuiStyleVar_WindowMinSize
+    ImGuiStyleVarInfo.{2, .Float, cast[u32](offset_of(ImGuiStyle, window_title_align))}, // ImGuiStyleVar_WindowTitleAlign
+    ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, child_rounding))}, // ImGuiStyleVar_ChildRounding
+    ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, child_border_size))}, // ImGuiStyleVar_ChildBorderSize
+    ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, popup_rounding))}, // ImGuiStyleVar_PopupRounding
+    ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, popup_border_size))}, // ImGuiStyleVar_PopupBorderSize
+    ImGuiStyleVarInfo.{2, .Float, cast[u32](offset_of(ImGuiStyle, frame_padding))}, // ImGuiStyleVar_FramePadding
+    ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, frame_rounding))}, // ImGuiStyleVar_FrameRounding
+    ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, frame_border_size))}, // ImGuiStyleVar_FrameBorderSize
+    ImGuiStyleVarInfo.{2, .Float, cast[u32](offset_of(ImGuiStyle, item_spacing))}, // ImGuiStyleVar_ItemSpacing
+    ImGuiStyleVarInfo.{2, .Float, cast[u32](offset_of(ImGuiStyle, item_inner_spacing))}, // ImGuiStyleVar_ItemInnerSpacing
+    ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, indent_spacing))}, // ImGuiStyleVar_IndentSpacing
+    ImGuiStyleVarInfo.{2, .Float, cast[u32](offset_of(ImGuiStyle, cell_padding))}, // ImGuiStyleVar_CellPadding
+    ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, scrollbar_size))}, // ImGuiStyleVar_ScrollbarSize
+    ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, scrollbar_rounding))}, // ImGuiStyleVar_ScrollbarRounding
+    ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, scrollbar_padding))}, // ImGuiStyleVar_ScrollbarPadding
+    ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, grab_min_size))}, // ImGuiStyleVar_GrabMinSize
+    ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, grab_rounding))}, // ImGuiStyleVar_GrabRounding
+    ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, image_rounding))}, // ImGuiStyleVar_ImageRounding
+    ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, image_border_size))}, // ImGuiStyleVar_ImageBorderSize
+    ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, tab_rounding))}, // ImGuiStyleVar_TabRounding
+    ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, tab_border_size))}, // ImGuiStyleVar_TabBorderSize
+    ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, tab_min_width_base))}, // ImGuiStyleVar_TabMinWidthBase
+    ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, tab_min_width_shrink))}, // ImGuiStyleVar_TabMinWidthShrink
+    ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, tab_bar_border_size))}, // ImGuiStyleVar_TabBarBorderSize
+    ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, tab_bar_overline_size))}, // ImGuiStyleVar_TabBarOverlineSize
+    ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, table_angled_headers_angle))}, // ImGuiStyleVar_TableAngledHeadersAngle
+    ImGuiStyleVarInfo.{2, .Float, cast[u32](offset_of(ImGuiStyle, table_angled_headers_text_align))}, // ImGuiStyleVar_TableAngledHeadersTextAlign
+    ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, tree_lines_size))}, // ImGuiStyleVar_TreeLinesSize
+    ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, tree_lines_rounding))}, // ImGuiStyleVar_TreeLinesRounding
+    ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, menu_item_rounding))}, // ImGuiStyleVar_MenuItemRounding
+    ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, selectable_rounding))}, // ImGuiStyleVar_SelectableRounding
+    ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, drag_drop_target_rounding))}, // ImGuiStyleVar_DragDropTargetRounding
+    ImGuiStyleVarInfo.{2, .Float, cast[u32](offset_of(ImGuiStyle, button_text_align))}, // ImGuiStyleVar_ButtonTextAlign
+    ImGuiStyleVarInfo.{2, .Float, cast[u32](offset_of(ImGuiStyle, selectable_text_align))}, // ImGuiStyleVar_SelectableTextAlign
+    ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, separator_size))}, // ImGuiStyleVar_SeparatorSize
+    ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, separator_text_border_size))}, // ImGuiStyleVar_SeparatorTextBorderSize
+    ImGuiStyleVarInfo.{2, .Float, cast[u32](offset_of(ImGuiStyle, separator_text_align))}, // ImGuiStyleVar_SeparatorTextAlign
+    ImGuiStyleVarInfo.{2, .Float, cast[u32](offset_of(ImGuiStyle, separator_text_padding))}, // ImGuiStyleVar_SeparatorTextPadding
+    ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, docking_separator_size))} // ImGuiStyleVar_DockingSeparatorSize
+]
 
 // Upstream returns a pointer into GStyleVarsInfo; a constant here has no address that outlives the call, so a copy.
 /** GetStyleVarInfo: where a style variable is in ImGuiStyle, and its type. */

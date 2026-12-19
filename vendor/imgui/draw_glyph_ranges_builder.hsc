@@ -76,20 +76,18 @@ font_glyph_ranges_builder_build_ranges :: fn(
     out_ranges : ptr[mut u32[..]]
 ) {
     max_codepoint :: IM_UNICODE_CODEPOINT_MAX
-    // Hemera: a generic bound to u32[..] and to ImGuiID[..] collides, so u32[..] goes as the alias's
-    out :: cast[ptr[mut ImGuiID[..]]](out_ranges)
     n := cast[u32](0)
     loop {
         if font_glyph_ranges_builder_get_bit(font_glyph_ranges_builder, cast[usize](n)) {
-            runtime.array_add(out, n)
+            runtime.array_add(out_ranges, n)
             loop {
                 n += 1
             }
             while n < max_codepoint && font_glyph_ranges_builder_get_bit(font_glyph_ranges_builder, cast[usize](n + 1))
-            runtime.array_add(out, n)
+            runtime.array_add(out_ranges, n)
         }
         n += 1
     }
     while n <= max_codepoint
-    runtime.array_add(out, cast[u32](0))
+    runtime.array_add(out_ranges, cast[u32](0))
 }

@@ -2527,7 +2527,7 @@ end_frame :: fn(g : ptr[mut ImGuiContext]) {
     g.io.app_focus_lost = false
     g.io.mouse_wheel = 0
     g.io.mouse_wheel_h = 0
-    runtime.array_reset(cast[ptr[mut ImGuiID[..]]](&g.io.ctx.io.input_queue_characters))
+    runtime.array_reset(&g.io.ctx.io.input_queue_characters)
 
     call_context_hooks(g, .EndFramePost)
 }

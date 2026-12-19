@@ -21,8 +21,7 @@ font_baked_clear_output_data :: fn(font_baked : ptr[mut ImFontBaked]) {
     font_baked.fallback_advance_x = 0.0
     runtime.array_free(&font_baked.glyphs)
     runtime.array_free(&font_baked.index_advance_x)
-    // Hemera: a generic bound to u16[..] and to ImDrawIdx[..] collides, so u16[..] goes as the alias's
-    runtime.array_free(cast[ptr[mut ImDrawIdx[..]]](&font_baked.index_lookup))
+    runtime.array_free(&font_baked.index_lookup)
     font_baked.fallback_glyph_index = -1
     font_baked.ascent = 0.0
     font_baked.descent = 0.0

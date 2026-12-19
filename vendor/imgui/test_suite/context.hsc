@@ -1,6 +1,7 @@
 package imgui_test_suite
 
 import runtime from "base:runtime"
+import maps from "std:maps"
 import strings from "std:strings"
 import testing from "std:testing"
 import text_buffer from "std:text_buffer"
@@ -249,33 +250,21 @@ test_item_info_debug_label :: fn(info : ptr[ImGuiTestItemInfo]) -> string {
  * heap so the context can point at it.
  */
 ImGuiTestEngine :: struct {
-    /**
-     * Every item seen, in the order first seen. Hemera: a list searched in order rather than a std:maps HashMap, since
-     * importing std:maps beside vendor:imgui makes draw_draw_list.hsc's bounds unprovable
-     * (hemera_issues/bounds_across_packages); a test's items number in the hundreds at most.
-     */
-    items : ImGuiTestItemInfo[..],
+    /** Every item seen, by its ID. */
+    items : maps.HashMap[imgui.ImGuiID, ImGuiTestItemInfo, maps.hash_integer[imgui.ImGuiID]],
 }
 
-/** The item an ID names, if one was ever seen. */
+/** The item an ID names, if one was ever seen: good until another item is added. */
 engine_find_item :: fn(engine : ptr[mut ImGuiTestEngine], id : imgui.ImGuiID) -> ptr[mut ImGuiTestItemInfo]? {
-    for i in 0..<engine.items.count {
-        if engine.items[i].id == id {
-            return &engine.items[i]
-        }
-    }
-    return null
+    return maps.map_get_pointer(&engine.items, id)
 }
 
-/** The item an ID names, added (all its fields defaults but the ID) if it was never seen. */
+/**
+ * The item an ID names, added (all its fields defaults but the ID) if it was never seen: good until another item is
+ * added.
+ */
 engine_item :: fn(engine : ptr[mut ImGuiTestEngine], id : imgui.ImGuiID) -> ptr[mut ImGuiTestItemInfo] {
-    match engine_find_item(engine, id) {
-        case Some(info) => return info
-        case None => {}
-    }
-    array_add(&engine.items, ImGuiTestItemInfo.{id = id})
-    last :: engine.items.count - 1
-    return &engine.items[last]
+    return maps.map_get_or_put(&engine.items, id, ImGuiTestItemInfo.{id = id})
 }
 
 /** The hooks' engine, from the context they're called with. */
@@ -501,7 +490,7 @@ run_test_with_vars :: fn[V](t : ptr[mut testing.T], test #escaping : ImGuiTest, 
         imgui.render(ctx.ui_context)
     }
     imgui.destroy_context(ctx.ui_context)
-    array_free(&engine.items)
+    maps.map_free(&engine.items)
     free(engine)
     passed :: pass_failures_on(t, &ctx.t)
     free(own_vars)

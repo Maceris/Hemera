@@ -190,7 +190,6 @@ reads_mods_and_names_chords #test :: fn(t : ptr[mut testing.T]) -> testing.Outco
         "a mod key's own mod isn't named twice"
     )
     testing.expect_eq(t, get_key_chord_name(g, ImGuiMod_None), "None", "no chord")
-    testing.expect_eq(t, GKeyNames.count, ImGuiKey_NamedKey_COUNT, "a name for each named key")
     testing.expect_eq(t, get_key_name(.GamepadStart), "GamepadStart", "a key's name")
     testing.expect_eq(t, get_key_name(cast[ImGuiKey](ImGuiMod_Super)), "ModSuper", "a mod's")
     return .Ok

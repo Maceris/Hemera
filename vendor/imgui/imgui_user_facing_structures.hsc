@@ -185,17 +185,7 @@ io_clear_input_keys :: fn(io : ptr[mut ImGuiIO]) {
     io.key_super = false
     io.key_mods = ImGuiMod_None
     // Behavior of old ClearInputCharacters().
-    array_reset(input_queue_characters_of(io))
-}
-
-/*
- * Hemera: runtime's array generics, called with a u32[..] in a package that also calls them with an ImGuiID[..] (an
- * alias of u32, so the same type), don't compile (hemera_issues/alias_array_generic). io.input_queue_characters is
- * handed to them as the ImGuiID[..] it is the same as, until that's fixed.
- */
-/** io.input_queue_characters, as an ImGuiID[..] for runtime's array functions; the same memory. */
-input_queue_characters_of :: fn(io : ptr[mut ImGuiIO]) -> ptr[mut ImGuiID[..]] {
-    return cast[ptr[mut ImGuiID[..]]](&io.input_queue_characters)
+    array_reset(&io.input_queue_characters)
 }
 
 /** Clear current mouse state. */

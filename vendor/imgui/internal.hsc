@@ -911,23 +911,14 @@ ImBitVector :: struct {
 }
 
 bit_vector_create :: fn(bit_vector : ptr[mut ImBitVector], sz : i32) {
-    array_resize(bit_vector_words(bit_vector), cast[usize]((sz + 31) >> 5))
+    array_resize(&bit_vector.storage, cast[usize]((sz + 31) >> 5))
     for &word in bit_vector.storage {
         word^ = 0
     }
 }
 
 bit_vector_clear :: fn(g : ptr[mut ImGuiContext], bit_vector : ptr[mut ImBitVector]) {
-    array_free(bit_vector_words(bit_vector))
-}
-
-/*
- * Hemera: a generic's instance for ImGuiID[..], an alias of u32[..], is taken for u32[..] too, with the alias's types,
- * so array_resize and array_free on a u32[..] are rejected once the package has used them on an ImGuiID[..]. The
- * storage is given to them as the alias it is.
- */
-bit_vector_words :: fn(bit_vector : ptr[mut ImBitVector]) -> ptr[mut ImGuiID[..]] {
-    return cast[ptr[mut ImGuiID[..]]](cast[mut rawptr](&bit_vector.storage))
+    array_free(&bit_vector.storage)
 }
 
 bit_vector_test_bit :: fn(bit_vector : ptr[ImBitVector], n : i32) -> bool {

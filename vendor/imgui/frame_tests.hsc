@@ -1,12 +1,23 @@
 package imgui
 
 import testing from "std:testing"
+import text_buffer from "std:text_buffer"
 
 /*
  * Tests of CONTEXT, USER FACING STRUCTURES, INITIALIZATION and SHUTDOWN, of NewFrame, EndFrame and Render with the
  * MAIN CODE they call, and of the main viewport: upstream's behavior as the expectation. Most run frames of
  * test_fixtures.hsc's UiFixture.
  */
+
+the_version_string_names_the_version #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    bytes : u8[64]
+    expected := text_buffer.make(bytes[0..<bytes.count])
+    text_buffer.append_format(&expected, "Dear ImGui % (%)", DEAR_IMGUI_VERSION, DEAR_IMGUI_VERSION_NUM)
+    entry :: G_LOCALIZATION_ENTRIES_EN_US[0]
+    testing.expect(t, entry.key == .VersionStr, "the version string comes first")
+    testing.expect_eq(t, entry.text, text_buffer.as_string(&expected), "upstream's version and its number")
+    return .Ok
+}
 
 /** A frame with nothing submitted to it: only the implicit "Debug##Default" window. */
 run_empty_frame :: fn(g : ptr[mut ImGuiContext]) {
