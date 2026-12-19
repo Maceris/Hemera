@@ -9,9 +9,9 @@ package runtime
  *     %[n]{[[fill]align][+][#][0][width][.precision][kind]}
  *
  * align is < (left), > (right) or ^ (centered); + gives numbers a sign either way; # prefixes 0x, 0b
- * or 0o; 0 pads a number with zeros after its sign and prefix; precision is a float's decimals, or
- * how much of a string to keep; kind is d, x, X, b or o, for integers, characters, enums, booleans
- * and pointers.
+ * or 0o, and for a float keeps its point; 0 pads a number with zeros after its sign and prefix; precision is a
+ * float's decimals (its significant digits for g), or how much of a string to keep; kind is d, x, X, b or o, for
+ * integers, characters, enums, booleans and pointers, or e, E, g or G for floats (format_float).
  *
  * A FormatSpec as it's declared, all zeros, has a fill of 0; parse_format_spec gives a space when none is written.
  */
@@ -22,7 +22,7 @@ FormatSpec :: struct {
     align : u8,
     /** Whether a number that isn't negative gets a + sign too, from +. */
     plus : bool,
-    /** Whether a number in hexadecimal, binary or octal is prefixed 0x, 0b or 0o, from #; decimal never is. */
+    /** Whether hexadecimal, binary or octal has a 0x, 0b or 0o prefix, and a float keeps its point; from #. */
     prefix : bool,
     /** Whether a number is padded with zeros between its sign and prefix and its digits, from 0; ignored with align. */
     zeros : bool,
@@ -30,9 +30,12 @@ FormatSpec :: struct {
     width : usize,
     /** Whether a precision was written, so a precision of 0 can be told from none. */
     has_precision : bool,
-    /** A float's decimals, or the most bytes of a string kept; meaningful only when has_precision is true. */
+    /** A float's decimals (significant digits for g), or the most bytes of a string kept; only when has_precision. */
     precision : usize,
-    /** d, x, X, b or o: decimal, hexadecimal in lower or upper case, binary or octal; 0 for the value's own way. */
+    /**
+     * d, x, X, b or o: decimal, hexadecimal in lower or upper case, binary or octal; e, E, g or G for a float in
+     * scientific or general notation (format_float); 0 for the value's own way.
+     */
     kind : u8,
 }
 
@@ -58,10 +61,11 @@ is_format_alignment #no_context :: fn(character : char) -> bool {
  * Check whether a character is one of a format spec's kinds.
  *
  * @param character A character from a format string, any code point.
- * @return Whether it's d, x, X, b or o.
+ * @return Whether it's d, x, X, b or o, for integers, or e, E, g or G, for floats.
  */
 is_format_kind #no_context :: fn(character : char) -> bool {
     return character == 'd' || character == 'x' || character == 'X' || character == 'b' || character == 'o'
+        || character == 'e' || character == 'E' || character == 'g' || character == 'G'
 }
 
 /**
@@ -593,4 +597,341 @@ format_digits_shortest :: fn(sink : FormatSink, digits : u8[], k : i64) {
     }
     sink.emit(sink.target, cast[u8]('0') + cast[u8](magnitude / 10 % 10))
     sink.emit(sink.target, cast[u8]('0') + cast[u8](magnitude % 10))
+}
+
+/**
+ * The most decimal digits format_float works out for one float: enough for every digit an f64's exact value can have
+ * that isn't a zero, at most 16 before the point when there are any after it, and 1074 after it. Digits past those
+ * are zeros, which are written without being worked out.
+ */
+FORMAT_FLOAT_DIGITS :: 1100
+
+/** A float's exact decimal digits, rounded, as format_float_digits works them out. */
+FormatFloatDigits :: struct {
+    /** The digits worked out, as numbers 0 to 9 rather than characters, the most significant first. */
+    digits : u8[FORMAT_FLOAT_DIGITS],
+    /** How many of digits were worked out; every digit after them is 0. */
+    stored : usize,
+    /** The decimal exponent: the digits d1 d2 ... are the value 0.d1d2... × 10^k, and 1 for zero. */
+    k : i64,
+}
+
+/**
+ * One of a float's digits.
+ *
+ * @param digits The digits, from format_float_digits.
+ * @param index Which digit, from 0 for the most significant; any i64.
+ * @return The digit, 0 to 9: 0 before the first and past those worked out.
+ */
+format_float_digit :: fn(digits : ptr[FormatFloatDigits], index : i64) -> u8 {
+    if index < 0 || cast[usize](index) >= digits.stored || cast[usize](index) >= digits.digits.count {
+        return 0
+    }
+    return digits.digits[cast[usize](index)]
+}
+
+/**
+ * Work out a float's decimal digits from its exact value, rounded to nearest with ties to even, as C's printf rounds
+ * them: a given number of digits after the point, or a given number of significant digits.
+ *
+ * The value is mantissa × 2^exponent, held exactly as a fraction of two FormatWide integers, so no floating-point code
+ * is needed and every digit is right however many are asked for.
+ *
+ * @param result Where the digits go; all of it is written.
+ * @param mantissa The float's mantissa, its implicit leading 1 included: at most 53 bits. 0 is zero, whose digits are
+ *     all 0, with k = 1.
+ * @param exponent The power of two it's multiplied by, from -1074 to 971 for an f64.
+ * @param fixed Whether wanted counts digits after the point, as %f does, rather than significant digits, as %e does.
+ * @param wanted How many digits: after the point when fixed, and otherwise significant ones, at least 1.
+ */
+format_float_digits :: fn(result : ptr[mut FormatFloatDigits], mantissa : u64, exponent : i64, fixed : bool, wanted : usize) {
+    result.stored = 0
+    result.k = 1
+    if mantissa == 0 {
+        return void
+    }
+    // value = r / s
+    r := format_wide_of(mantissa)
+    s := format_wide_of(1)
+    if exponent >= 0 {
+        format_wide_shift(&r, cast[u64](exponent))
+    }
+    else {
+        format_wide_shift(&s, cast[u64](0 - exponent))
+    }
+    // The decimal exponent k: 10^(k - 1) <= value < 10^k, so r / s is from 0.1 up to 1 once one of them is scaled
+    k : i64 = 0
+    loop {
+        if format_wide_compare(r, s) < 0 {
+            break
+        }
+        format_wide_times(&s, 10)
+        k += 1
+    }
+    loop {
+        tenfold := r
+        format_wide_times(&tenfold, 10)
+        if format_wide_compare(tenfold, s) >= 0 {
+            break
+        }
+        r = tenfold
+        k -= 1
+    }
+    result.k = k
+    total :: if fixed { k + cast[i64](wanted) } else { cast[i64](wanted) }
+    if total < 0 {
+        // Below a tenth of the last place kept: it rounds to 0
+        return void
+    }
+    count :: cast[usize](total)
+    zero :: format_wide_of(0)
+    for index in 0..<count {
+        // Exact already, or past what any float has (FORMAT_FLOAT_DIGITS): the rest are zeros
+        if format_wide_compare(r, zero) == 0 || index >= result.digits.count {
+            break
+        }
+        format_wide_times(&r, 10)
+        digit : u8 = 0
+        loop {
+            if format_wide_compare(r, s) < 0 {
+                break
+            }
+            format_wide_subtract(&r, s)
+            digit += 1
+        }
+        result.digits[index] = digit
+        result.stored = index + 1
+    }
+    if format_wide_compare(r, zero) == 0 || result.stored < count {
+        return void
+    }
+    // What's left after the last digit, against half of it: up past half, and at half to the even digit
+    twice := r
+    format_wide_times(&twice, 2)
+    compared :: format_wide_compare(twice, s)
+    last :: format_float_digit(result, cast[i64](count) - 1)
+    if compared < 0 || (compared == 0 && last % 2 == 0) {
+        return void
+    }
+    // Carried up past the 9s it turns to 0s
+    index := count
+    loop {
+        if index == 0 || index > result.digits.count || result.digits[index - 1] != 9 {
+            break
+        }
+        result.digits[index - 1] = 0
+        index -= 1
+    }
+    if index > 0 && index <= result.digits.count {
+        result.digits[index - 1] += 1
+        return void
+    }
+    // Every digit a 9, or none kept: it rounds up to 10^k, one digit more before the point
+    result.digits[0] = 1
+    result.stored = 1
+    result.k = k + 1
+}
+
+/**
+ * Add a float's digits to a sink in fixed notation: every digit before the point, then places after it.
+ *
+ * @param sink Where they go.
+ * @param digits The digits, worked out to places after the point.
+ * @param places How many digits after the point.
+ * @param point Whether to write the point even with no places after it, from #.
+ */
+format_float_fixed :: fn(sink : FormatSink, digits : ptr[FormatFloatDigits], places : usize, point : bool) {
+    if digits.k <= 0 {
+        sink.emit(sink.target, cast[u8]('0'))
+    }
+    else {
+        for index in 0..<cast[u64](digits.k) {
+            sink.emit(sink.target, cast[u8]('0') + format_float_digit(digits, cast[i64](index)))
+        }
+    }
+    if places > 0 || point {
+        sink.emit(sink.target, cast[u8]('.'))
+        for place in 0..<places {
+            sink.emit(sink.target, cast[u8]('0') + format_float_digit(digits, digits.k + cast[i64](place)))
+        }
+    }
+}
+
+/**
+ * Add a float's digits to a sink in scientific notation, d.ddde+XX, with two digits of exponent at least.
+ *
+ * @param sink Where they go.
+ * @param digits The digits, worked out to places + 1 significant ones.
+ * @param places How many digits after the point.
+ * @param point Whether to write the point even with no places after it, from #.
+ * @param upper Whether the exponent's letter is E rather than e.
+ * @param zero Whether the value is zero, whose exponent is 0.
+ */
+format_float_scientific :: fn(
+    sink : FormatSink,
+    digits : ptr[FormatFloatDigits],
+    places : usize,
+    point : bool,
+    upper : bool,
+    zero : bool
+) {
+    sink.emit(sink.target, cast[u8]('0') + format_float_digit(digits, 0))
+    if places > 0 || point {
+        sink.emit(sink.target, cast[u8]('.'))
+        for place in 0..<places {
+            sink.emit(sink.target, cast[u8]('0') + format_float_digit(digits, cast[i64](place) + 1))
+        }
+    }
+    exponent :: if zero { cast[i64](0) } else { digits.k - 1 }
+    magnitude :: cast[u64](if exponent < 0 { 0 - exponent } else { exponent })
+    sink.emit(sink.target, if upper { cast[u8]('E') } else { cast[u8]('e') })
+    sink.emit(sink.target, if exponent < 0 { cast[u8]('-') } else { cast[u8]('+') })
+    if magnitude >= 100 {
+        sink.emit(sink.target, cast[u8]('0') + cast[u8](magnitude / 100))
+    }
+    sink.emit(sink.target, cast[u8]('0') + cast[u8](magnitude / 10 % 10))
+    sink.emit(sink.target, cast[u8]('0') + cast[u8](magnitude % 10))
+}
+
+/**
+ * Add one to the count a sink's target points at, for measuring what's written before writing it.
+ *
+ * @param target A ptr[mut usize], the count.
+ * @param byte The byte, only counted.
+ */
+format_count_byte :: fn(target : rawptr, byte : u8) {
+    counted :: cast[ptr[mut usize]](target)
+    counted^ += 1
+}
+
+/**
+ * Add the digits of a float that's neither infinite nor NaN to a sink, without its sign, as the spec's kind and
+ * precision say (format_float).
+ *
+ * @param sink Where they go.
+ * @param spec The options, whose kind, precision and # are used.
+ * @param bits The float's bits, its sign bit cleared.
+ * @param exponent_bits How many bits its exponent has: 5, 8 or 11.
+ * @param fraction_bits How many bits its fraction has: 10, 23 or 52.
+ * @param mantissa Its mantissa, the implicit 1 included; 0 for zero.
+ * @param exponent The power of two the mantissa is multiplied by.
+ * @param digits Scratch for its digits.
+ */
+format_float_body :: fn(
+    sink : FormatSink,
+    spec : FormatSpec,
+    bits : u64,
+    exponent_bits : u64,
+    fraction_bits : u64,
+    mantissa : u64,
+    exponent : i64,
+    digits : ptr[mut FormatFloatDigits]
+) {
+    kind :: spec.kind
+    scientific :: kind == cast[u8]('e') || kind == cast[u8]('E')
+    general :: kind == cast[u8]('g') || kind == cast[u8]('G')
+    upper :: kind == cast[u8]('E') || kind == cast[u8]('G')
+    if !scientific && !general && !spec.has_precision {
+        format_shortest_float(sink, bits, exponent_bits, fraction_bits)
+        return void
+    }
+    precision :: if spec.has_precision { spec.precision } else { 6 }
+    if !scientific && !general {
+        format_float_digits(digits, mantissa, exponent, true, precision)
+        format_float_fixed(sink, digits, precision, spec.prefix)
+        return void
+    }
+    if scientific {
+        format_float_digits(digits, mantissa, exponent, false, precision + 1)
+        format_float_scientific(sink, digits, precision, spec.prefix, upper, mantissa == 0)
+        return void
+    }
+    // %g: precision significant digits, fixed for exponents from -4 up to below the precision, else scientific
+    significant :: if precision == 0 { cast[usize](1) } else { precision }
+    format_float_digits(digits, mantissa, exponent, false, significant)
+    x :: if mantissa == 0 { cast[i64](0) } else { digits.k - 1 }
+    // Trailing zeros go, unless #: the last digit that isn't one
+    last : i64 = -1
+    for index in 0..<significant {
+        if format_float_digit(digits, cast[i64](index)) != 0 {
+            last = cast[i64](index)
+        }
+    }
+    if x >= -4 && x < cast[i64](significant) {
+        places :: cast[i64](significant) - 1 - x
+        // Zero has no digits worked out and a k of 1, so it's 0, and 0.00000 with #
+        kept :: if spec.prefix { places } else { max(min(last - digits.k + 1, places), 0) }
+        format_float_fixed(sink, digits, cast[usize](kept), spec.prefix)
+        return void
+    }
+    places :: cast[i64](significant) - 1
+    kept :: if spec.prefix { places } else { max(min(last, places), 0) }
+    format_float_scientific(sink, digits, cast[usize](kept), spec.prefix, upper, mantissa == 0)
+}
+
+/**
+ * Add an IEEE 754 binary float to a sink with a format spec's options, as C's printf writes it for a precision or a
+ * kind, rounding the exact value to nearest with ties to even.
+ *
+ * Without a precision or a kind, it's the shortest text that reads back as the value (format_shortest_float). With a
+ * precision and no kind, that many digits after the point, as %f; e or E, scientific with that many after the point,
+ * as %e; g or G, that many significant digits (0 is 1), fixed for an exponent from -4 up to below them and scientific
+ * otherwise, without trailing zeros unless #, as %g. e and g without a precision take 6, as printf does. # keeps the
+ * point when no digits follow it. NaN is nan and infinity inf (NAN and INF for E and G), padded with spaces even
+ * with 0. Only integer arithmetic is used, so it works without floating-point hardware.
+ *
+ * @param sink Where it goes.
+ * @param spec The options: its fill, alignment, width, 0, +, #, precision and kind are used.
+ * @param bits The float's bits, in the low exponent_bits + fraction_bits + 1 bits: fraction lowest, then exponent,
+ *     then sign.
+ * @param exponent_bits How many bits its exponent has: 5, 8 or 11 for f16, f32 and f64.
+ * @param fraction_bits How many bits its fraction has, without the implicit leading 1: 10, 23 or 52.
+ */
+format_float :: fn(sink : FormatSink, spec : FormatSpec, bits : u64, exponent_bits : u64, fraction_bits : u64) {
+    one : u64 = 1
+    exponent_mask :: (one << exponent_bits) - 1
+    sign_bit :: one << (exponent_bits + fraction_bits)
+    biased :: (bits >> fraction_bits) & exponent_mask
+    fraction :: bits & ((one << fraction_bits) - 1)
+    negative :: bits & sign_bit != 0
+    upper :: spec.kind == cast[u8]('E') || spec.kind == cast[u8]('G')
+    if biased == exponent_mask {
+        // Infinite, or not a number, which has no sign
+        not_number :: fraction != 0
+        spaces := spec
+        spaces.zeros = false
+        sign :: if not_number { "" } else if negative { "-" } else if spec.plus { "+" } else { "" }
+        body :: if not_number { if upper { "NAN" } else { "nan" } } else { if upper { "INF" } else { "inf" } }
+        format_padded(sink, spaces, sign, "", body, true)
+        return void
+    }
+    // The value is mantissa × 2^exponent; subnormals have no implicit leading 1
+    bias :: cast[i64](exponent_mask >> 1)
+    mantissa := fraction
+    exponent := 1 - bias - cast[i64](fraction_bits)
+    if biased != 0 {
+        mantissa |= one << fraction_bits
+        exponent = cast[i64](biased) - bias - cast[i64](fraction_bits)
+    }
+    magnitude_bits :: bits & (sign_bit - 1)
+    digits : FormatFloatDigits
+    // Measured first, then padded around
+    length : usize = 0
+    counter :: FormatSink.{target = cast[rawptr](&length), emit = format_count_byte}
+    format_float_body(counter, spec, magnitude_bits, exponent_bits, fraction_bits, mantissa, exponent, &digits)
+    sign :: if negative { "-" } else if spec.plus { "+" } else { "" }
+    total :: sign.count + length
+    padding :: if spec.width > total { spec.width - total } else { 0 }
+    if spec.zeros && spec.align == 0 {
+        format_emit_text(sink, sign)
+        format_emit_repeated(sink, cast[u8]('0'), padding)
+        format_float_body(sink, spec, magnitude_bits, exponent_bits, fraction_bits, mantissa, exponent, &digits)
+        return void
+    }
+    align :: if spec.align != 0 { spec.align } else { cast[u8]('>') }
+    before :: if align == cast[u8]('>') { padding } else if align == cast[u8]('^') { padding / 2 } else { 0 }
+    format_emit_repeated(sink, spec.fill, before)
+    format_emit_text(sink, sign)
+    format_float_body(sink, spec, magnitude_bits, exponent_bits, fraction_bits, mantissa, exponent, &digits)
+    format_emit_repeated(sink, spec.fill, padding - before)
 }

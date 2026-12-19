@@ -119,7 +119,7 @@ namespace hemera::parser {
 	ExprResult struct_literal(ParserState* state);
 	ExprResult array_literal(ParserState* state);
 	bool is_typed_literal(ParserState* state, TokenType open);
-	bool literal_type(ParserState* state, ast::Node& literal);
+	bool literal_type(ParserState* state, ast::Node& literal, bool is_array);
 	bool function_call(ParserState* state, ast::Node& parent);
 	bool function_call_input_list(ParserState* state, ast::Node& parent);
 	ExprResult compute_expression(ParserState* state);

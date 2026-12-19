@@ -274,8 +274,9 @@ is_plain_format :: fn(spec : FormatSpec) -> bool {
  *
  * Integers up to 64 bits, and characters, booleans and enums with a kind, are written as numbers with the options;
  * pointers and functions that aren't null as addresses, in hexadecimal with 0x unless a kind is given; strings cut
- * to the precision and padded. Anything else is written as output_value writes it, at most OUTPUT_BUFFER_SIZE bytes
- * of it, then padded.
+ * to the precision and padded; floats of 16, 32 and 64 bits with their precision and kind as printf writes them
+ * (format_float). Anything else is written as output_value writes it, at most OUTPUT_BUFFER_SIZE bytes of it, then
+ * padded.
  *
  * @param buffer The buffer, which writes what it holds to its stream when it fills, unless it captures.
  * @param value The value; its type's aliases are seen through, up to 64 deep.
@@ -320,6 +321,19 @@ output_value_with :: fn(buffer : ptr[mut OutputBuffer], value : any, spec : Form
         }
         if variant == .STRING && !cast[ptr[compiler.TypeInfoString]](info).is_raw {
             format_text(sink, spec, cast[ptr[string]](data)^)
+            return void
+        }
+        // A float's precision and kind, as printf's (format_float)
+        if variant == .FLOAT && info.size == 2 {
+            format_float(sink, spec, cast[u64](cast[ptr[u16]](data)^), 5, 10)
+            return void
+        }
+        if variant == .FLOAT && info.size == 4 {
+            format_float(sink, spec, cast[u64](cast[ptr[u32]](data)^), 8, 23)
+            return void
+        }
+        if variant == .FLOAT && info.size == 8 {
+            format_float(sink, spec, cast[ptr[u64]](data)^, 11, 52)
             return void
         }
     }

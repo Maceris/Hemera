@@ -1338,7 +1338,7 @@ TEST(FrontEnd, ChecksFormatStrings)
 	FrontEndFixture fixture;
 
 	std::vector<hemera::ErrorCode> errors = process_package(fixture, scenario("format_unfit"));
-	ASSERT_EQ(errors.size(), 7) << codes(errors);
+	ASSERT_EQ(errors.size(), 8) << codes(errors);
 	for (hemera::ErrorCode error : errors) {
 		EXPECT_EQ(error, hemera::ErrorCode::E4034);
 	}
@@ -1352,8 +1352,9 @@ TEST(FrontEnd, ChecksFormatStrings)
 		"%0 names no value: values are numbered from %1",
 		"%{x} is written as a number in base 16, which string isn't",
 		"%{+} gives a number a sign or zeros, but string isn't one",
-		"%{#} has # for a 0x, 0b or 0o prefix, which needs x, X, b or o",
+		"%{#} has #, for a 0x, 0b or 0o prefix with x, X, b or o, or to keep a float's point with a precision, e or g",
 		"%{.2} has a precision, which is for floats and strings, not int",
+		"%{e} is written as a float in scientific notation, which int isn't",
 	}) {
 		EXPECT_NE(all.find(expected), std::string::npos) << expected << "\n\nin:\n" << all;
 	}

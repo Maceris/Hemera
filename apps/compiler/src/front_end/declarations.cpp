@@ -1103,6 +1103,10 @@ namespace hemera {
 		return progress;
 	}
 
+	Progress type_of_literal(Walk& walk, ast::Node* node, Need need, TypeInfo*& result) {
+		return type_of_type_node(walk, node, need, result, false);
+	}
+
 	/*
 	 * A type in a value position, like after ::, an IDENTIFIER whose postfix parts are flat:
 	 * ARRAY_DIMENSION, then that bracket's arguments, which are a generic's arguments or what a

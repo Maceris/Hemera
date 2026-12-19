@@ -521,14 +521,22 @@ namespace hemera {
 			return std::format("matrix[{}, {}, {}]", to_string(matrix->element_type), matrix->rows, matrix->columns);
 		}
 		if (TypeInfoVariant::ARRAY == variant) {
-			auto array = static_cast<TypeInfoArray const*>(type);
-			const std::string dimension = ArrayType::STATIC == array->array_type
-				? std::format("[{}]", array->count)
-				: ArrayType::VIEW == array->array_type ? "[]" : "[..]";
+			// Dimensions outermost first, as they're written: four rows of two u8s is u8[4][2]
+			std::string dimensions;
+			bool is_mutable = false;
+			TypeInfo const* element = type;
+			while (element != nullptr && TypeInfoVariant::ARRAY == element->variant) {
+				auto array = static_cast<TypeInfoArray const*>(element);
+				dimensions += ArrayType::STATIC == array->array_type
+					? std::format("[{}]", array->count)
+					: ArrayType::VIEW == array->array_type ? "[]" : "[..]";
+				is_mutable = is_mutable || array->is_mutable;
+				element = array->element_type;
+			}
 			// mut T[], or a view of such views, mut T[][], written with the one mut
-			const std::string element = to_string(array->element_type);
-			const bool written_mut = array->is_mutable && !element.starts_with("mut ");
-			return (written_mut ? "mut " : "") + element + dimension;
+			const std::string written = to_string(element);
+			const bool written_mut = is_mutable && !written.starts_with("mut ");
+			return (written_mut ? "mut " : "") + written + dimensions;
 		}
 		if (TypeInfoVariant::FUNCTION == variant) {
 			auto function = static_cast<TypeInfoFunction const*>(type);

@@ -1,8 +1,10 @@
 #include "middle_end/jit.h"
 
 #include <charconv>
+#include <cmath>
 #include <cstring>
 #include <format>
+#include <limits>
 #include <map>
 #include <mutex>
 #include <set>
@@ -347,22 +349,56 @@ namespace hemera {
 				out += format_integer(with_kind, false, read_unsigned(data, 8));
 				return;
 			}
-			if (TypeInfoVariant::FLOAT == variant && (base->size == 4 || base->size == 8)) {
+			if (TypeInfoVariant::FLOAT == variant && (base->size == 2 || base->size == 4 || base->size == 8)) {
 				double value = 0;
 				float narrow = 0;
-				if (base->size == 4) {
+				if (base->size == 2) {
+					// An f16 widened exactly: sign, 5 bits of exponent, 10 of fraction
+					uint16_t half = 0;
+					std::memcpy(&half, data, 2);
+					const int biased = (half >> 10) & 0x1f;
+					const int fraction = half & 0x3ff;
+					const double magnitude = biased == 0x1f ? (fraction != 0 ? std::numeric_limits<double>::quiet_NaN()
+						: std::numeric_limits<double>::infinity())
+						: biased == 0 ? std::ldexp(fraction, -24) : std::ldexp(fraction | 0x400, biased - 25);
+					value = (half & 0x8000) != 0 ? -magnitude : magnitude;
+					narrow = static_cast<float>(value);
+				}
+				else if (base->size == 4) {
 					std::memcpy(&narrow, data, 4);
 					value = static_cast<double>(narrow);
 				}
 				else {
 					std::memcpy(&value, data, 8);
 				}
-				// The shortest text that reads back as the same value, as std's text_buffer writes it, or a precision's decimals
-				const std::string written = spec.has_precision ? std::format("{:.{}f}", value, spec.precision)
-					: base->size == 4 ? shortest_text(scientific_of(narrow)) : shortest_text(scientific_of(value));
+				/*
+				 * As base's runtime.format_float writes it: the shortest text that reads back as the same value, or
+				 * printf's %f, %e or %g with the precision, rounded from the exact value; nan has no sign, and inf
+				 * and nan are padded with spaces, never zeros.
+				 */
+				const bool upper = spec.kind == 'E' || spec.kind == 'G';
+				std::string written;
+				if (std::isnan(value)) {
+					written = upper ? "NAN" : "nan";
+				}
+				else if (spec.kind == 0 && !spec.has_precision && base->size == 2) {
+					// Shortest for an f16's own precision, as format_value writes it
+					format_value(type, data, written, 0);
+				}
+				else if (spec.kind == 0 && !spec.has_precision) {
+					written = base->size == 8 ? shortest_text(scientific_of(value)) : shortest_text(scientific_of(narrow));
+				}
+				else {
+					const size_t precision = spec.has_precision ? spec.precision : 6;
+					const char kind = spec.kind == 0 ? 'f' : spec.kind;
+					written = spec.prefix ? std::vformat(std::format("{{:#.{}{}}}", precision, kind), std::make_format_args(value))
+						: std::vformat(std::format("{{:.{}{}}}", precision, kind), std::make_format_args(value));
+				}
 				const bool negative = !written.empty() && written[0] == '-';
-				out += format_padded(spec, negative ? "-" : spec.plus ? "+" : "", "", negative ? std::string_view(written).substr(1)
-					: std::string_view(written), true);
+				FormatSpec padding = spec;
+				padding.zeros = spec.zeros && std::isfinite(value);
+				out += format_padded(padding, negative ? "-" : spec.plus && !std::isnan(value) ? "+" : "", "",
+					negative ? std::string_view(written).substr(1) : std::string_view(written), true);
 				return;
 			}
 			std::string text;

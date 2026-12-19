@@ -102,22 +102,18 @@ color_edit_restore_hs :: fn(
 /** The drags' IDs, one to a component; upstream's static ids. */
 COLOR_EDIT_IDS :: string.["##X", "##Y", "##Z", "##W"]
 
-// Hemera: an array literal of arrays (string[4][3].[...]) doesn't parse, so the 2D tables are flattened, 4 to a row
-/**
- * The drags' formats as integers, 4 to a row: short, long for RGBA, long for HSVA; upstream's static
- * fmt_table_int[3][4].
- */
-COLOR_EDIT_FMT_TABLE_INT :: string.[
-    "%{3}", "%{3}", "%{3}", "%{3}", // Short display
-    "R:%{3}", "G:%{3}", "B:%{3}", "A:%{3}", // Long display for RGBA
-    "H:%{3}", "S:%{3}", "V:%{3}", "A:%{3}" // Long display for HSVA
+/** The drags' formats as integers: short, long for RGBA, long for HSVA; upstream's static fmt_table_int[3][4]. */
+COLOR_EDIT_FMT_TABLE_INT :: string[4].[
+    string.["%{3}", "%{3}", "%{3}", "%{3}"], // Short display
+    string.["R:%{3}", "G:%{3}", "B:%{3}", "A:%{3}"], // Long display for RGBA
+    string.["H:%{3}", "S:%{3}", "V:%{3}", "A:%{3}"] // Long display for HSVA
 ]
 
 /** The drags' formats as floats, as COLOR_EDIT_FMT_TABLE_INT; upstream's static fmt_table_float[3][4]. */
-COLOR_EDIT_FMT_TABLE_FLOAT :: string.[
-    "%{.3}", "%{.3}", "%{.3}", "%{.3}", // Short display
-    "R:%{.3}", "G:%{.3}", "B:%{.3}", "A:%{.3}", // Long display for RGBA
-    "H:%{.3}", "S:%{.3}", "V:%{.3}", "A:%{.3}" // Long display for HSVA
+COLOR_EDIT_FMT_TABLE_FLOAT :: string[4].[
+    string.["%{.3}", "%{.3}", "%{.3}", "%{.3}"], // Short display
+    string.["R:%{.3}", "G:%{.3}", "B:%{.3}", "A:%{.3}"], // Long display for RGBA
+    string.["H:%{.3}", "S:%{.3}", "V:%{.3}", "A:%{.3}"] // Long display for HSVA
 ]
 
 /*
@@ -270,7 +266,7 @@ color_edit4 :: fn(
                     1.0 / 255.0,
                     0.0,
                     if hdr { 0.0 } else { 1.0 },
-                    COLOR_EDIT_FMT_TABLE_FLOAT[fmt_idx * 4 + n],
+                    COLOR_EDIT_FMT_TABLE_FLOAT[fmt_idx][n],
                     drag_flags
                 )
                 value_changed_as_float |= value_changed
@@ -283,7 +279,7 @@ color_edit4 :: fn(
                     1.0,
                     0,
                     if hdr { 0 } else { 255 },
-                    COLOR_EDIT_FMT_TABLE_INT[fmt_idx * 4 + n],
+                    COLOR_EDIT_FMT_TABLE_INT[fmt_idx][n],
                     drag_flags
                 )
             }

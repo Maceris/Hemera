@@ -111,12 +111,11 @@ plot_ex :: fn(
 
             v0 :: values_getter(data, (v_idx + values_offset) % values_count)
             v1 :: values_getter(data, (v_idx + 1 + values_offset) % values_count)
-            // Upstream writes the values "%8.4g": Hemera's formats have no %g, so they're the shortest, 8 wide
             if plot_type == .Lines {
-                set_tooltip(g, "%: %{8}\n%: %{8}", v_idx, v0, v_idx + 1, v1)
+                set_tooltip(g, "%: %{8.4g}\n%: %{8.4g}", v_idx, v0, v_idx + 1, v1)
             }
             else if plot_type == .Histogram {
-                set_tooltip(g, "%: %{8}", v_idx, v0)
+                set_tooltip(g, "%: %{8.4g}", v_idx, v0)
             }
             idx_hovered = v_idx
         }

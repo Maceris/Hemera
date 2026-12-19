@@ -1253,6 +1253,17 @@ namespace hemera::parser {
 		return false;
 	}
 
+	// At a [ after a type's name: whether it's an array's count rather than a generic's arguments, u8[4] not Pair[2, 3].
+	static bool is_dimension_bracket(ParserState* state) {
+		const TokenType next = next_token(state).type;
+		// A comma before the matching ], like Pair[2, 3], makes a generic list: an array has one count per [ ]
+		return (next == TokenType::LITERAL_INTEGER
+			|| next == TokenType::OPERATOR_RANGE_ARRAY
+			|| next == TokenType::SYM_RBRACK
+			|| is_run(next_token(state)))
+			&& !comma_in_brackets(state);
+	}
+
 	ExprResult simple_type(ParserState* state) {
 		ast::Node* mut = nullptr;
 
@@ -1281,19 +1292,9 @@ namespace hemera::parser {
 			accept(state, TokenType::IDENTIFIER, ast::NodeType::IDENTIFIER, type);
 		}
 
-		if (expect(state, TokenType::SYM_LBRACK)) {
-			const TokenType next = next_token(state).type;
-			// A comma before the matching ], like Pair[2, 3], makes a generic list: an array has one count per [ ]
-			const bool is_dimension = (next == TokenType::LITERAL_INTEGER
-				|| next == TokenType::OPERATOR_RANGE_ARRAY
-				|| next == TokenType::SYM_RBRACK
-				|| is_run(next_token(state)))
-				&& !comma_in_brackets(state)
-				;
-			if (!is_dimension && !generic_tag(state, type, false)) {
-				delete_node(state->node_alloc, &type);
-				return ExprResult{ false };
-			}
+		if (expect(state, TokenType::SYM_LBRACK) && !is_dimension_bracket(state) && !generic_tag(state, type, false)) {
+			delete_node(state->node_alloc, &type);
+			return ExprResult{ false };
 		}
 		while (expect(state, TokenType::SYM_LBRACK)) {
 			if (!array_dimension(state, type)) {
@@ -3514,7 +3515,8 @@ namespace hemera::parser {
 			&& TokenType::IDENTIFIER == next_token(state, i + 1).type) {
 			i += 2;
 		}
-		if (TokenType::SYM_LBRACK == next_token(state, i).type) {
+		// Generic arguments, then an array literal's element dimensions: Pair[2, 3].{...}, u8[4][2].[...]
+		while (TokenType::SYM_LBRACK == next_token(state, i).type) {
 			size_t depth = 0;
 			do {
 				const TokenType type = next_token(state, i).type;
@@ -3534,15 +3536,24 @@ namespace hemera::parser {
 			&& open == next_token(state, i + 1).type;
 	}
 
-	// The type of a struct or array literal, after its first name: package qualifiers and generic arguments.
-	bool literal_type(ParserState* state, ast::Node& literal) {
+	/*
+	 * The type of a struct or array literal, after its first name: package qualifiers and generic arguments, and for
+	 * an array literal its elements' dimensions as a type has them, like u8[4] in u8[4].[u8.[1, 2, 3, 4]].
+	 */
+	bool literal_type(ParserState* state, ast::Node& literal, bool is_array) {
 		while (expect(state, TokenType::SYM_DOT)
 			&& TokenType::IDENTIFIER == next_token(state).type) {
 			accept(state, TokenType::SYM_DOT, ast::NodeType::DOT_ACCESS, literal);
 			accept(state, TokenType::IDENTIFIER, ast::NodeType::IDENTIFIER, literal);
 		}
-		if (expect(state, TokenType::SYM_LBRACK)) {
-			return generic_tag(state, literal, false);
+		if (expect(state, TokenType::SYM_LBRACK) && !(is_array && is_dimension_bracket(state))
+			&& !generic_tag(state, literal, false)) {
+			return false;
+		}
+		while (is_array && expect(state, TokenType::SYM_LBRACK)) {
+			if (!array_dimension(state, literal)) {
+				return false;
+			}
 		}
 		return true;
 	}
@@ -3550,7 +3561,7 @@ namespace hemera::parser {
 	ExprResult struct_literal(ParserState* state) {
 		//NOTE(ches) assumes we already checked with is_typed_literal
 		ast::Node& id = next_as_node(state, ast::NodeType::STRUCT_LITERAL);
-		if (!literal_type(state, id)) {
+		if (!literal_type(state, id, false)) {
 			delete_node(state->node_alloc, &id);
 			return ExprResult{ false };
 		}
@@ -3626,7 +3637,7 @@ namespace hemera::parser {
 	ExprResult array_literal(ParserState* state) {
 		//NOTE(ches) assumes we already checked with is_typed_literal
 		ast::Node& element_type = next_as_node(state, ast::NodeType::ARRAY_LITERAL);
-		if (!literal_type(state, element_type)) {
+		if (!literal_type(state, element_type, true)) {
 			delete_node(state->node_alloc, &element_type);
 			return ExprResult{ false };
 		}

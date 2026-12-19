@@ -1108,6 +1108,15 @@ namespace hemera {
 					}
 				}
 			}
+			else if (ast::NodeType::ARRAY_DIMENSION == child->node_type) {
+				// An element's dimension, like u8[COUNT].[...]: a named constant as a size has to have its value
+				for (ast::Node* size : child->children) {
+					progress = walk_node(walk, size, Need::RESOLVED);
+					if (progress != Progress::DONE) {
+						return progress;
+					}
+				}
+			}
 			else if (ast::NodeType::LIST == child->node_type) {
 				for (ast::Node* element : child->children) {
 					progress = walk_node(walk, element, need);

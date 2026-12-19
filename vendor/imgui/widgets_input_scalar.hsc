@@ -233,8 +233,9 @@ im_atoi :: fn[TYPE](src : string, output : ptr[mut TYPE]) -> string {
  *
  * @param format A format string with text around its placeholder or not.
  * @param default_value What's given back for a placeholder without a precision, with one outside 0 to 99, or with
- *     no placeholder. Hemera has no scientific kinds, so upstream's -1 for "%e" and "%g" isn't given.
- * @return The precision, the digits after '.' in the placeholder's options: 3 for "%{.3}" and "%{>8.3}".
+ *     no placeholder.
+ * @return The precision, the digits after '.' in the placeholder's options: 3 for "%{.3}" and "%{>8.3}"; -1, for
+ *     the most, with scientific notation ("%{.3e}") or general without a precision ("%{g}").
  */
 im_parse_format_precision :: fn(format : string, default_value : i32) -> i32 {
     fmt :: im_parse_format_find_start(format)
@@ -259,15 +260,24 @@ im_parse_format_precision :: fn(format : string, default_value : i32) -> i32 {
         at += 1
     }
     while str_char_at(options, at) >= '0' && str_char_at(options, at) <= '9'
-    if str_char_at(options, at) != '.' {
-        return default_value
-    }
     precision : i32 = 0
-    im_atoi(options[min(at + 1, options.count)..], &precision)
-    if precision < 0 || precision > 99 {
-        return default_value
+    has_precision :: str_char_at(options, at) == '.'
+    rest := options[min(at, options.count)..]
+    if has_precision {
+        rest = im_atoi(options[min(at + 1, options.count)..], &precision)
+        if precision < 0 || precision > 99 {
+            precision = default_value
+        }
     }
-    return precision
+    kind :: str_char_at(rest, 0)
+    // Maximum precision with scientific notation
+    if kind == 'e' || kind == 'E' {
+        return -1
+    }
+    if (kind == 'g' || kind == 'G') && !has_precision {
+        return -1
+    }
+    return if has_precision { precision } else { default_value }
 }
 
 /** Whether c is one of Hemera's alignments, '<', '>' or '^'. The port's own. */

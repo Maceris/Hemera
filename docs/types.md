@@ -225,6 +225,20 @@ e : f64[2] : f64.[0.5, 1.5]
 f : int[] : int.[4, 5, 6] // A view over an array on the stack
 ```
 
+When the elements are arrays themselves, the element type names their dimensions as a type does, so a table of rows is
+an array literal of array literals. A count in brackets is a dimension, a number, a named constant or a `#run`, unless
+the type before it is a generic, whose arguments the brackets give.
+
+```
+ROW_LENGTH :: 3
+rows :: u8[ROW_LENGTH].[u8.[1, 2, 3], u8.[4, 5, 6]] // u8[2][3]: two rows of three
+cube :: int[2][2].[int[2].[int.[1, 2], int.[3, 4]]] // int[1][2][2]
+```
+
+So the brackets never give the literal's own count: that's how many elements it holds. To check a table has as many
+as something else, assert it, as `#assert colors.count == COLOR_COUNT`, or give the declaration its type, as
+`colors : Color[COLOR_COUNT] : Color.[...]`.
+
 ### Arrays as Vectors
 
 A fixed array of numbers is the vector of graphics and geometry: any length, laid out as its elements with their own

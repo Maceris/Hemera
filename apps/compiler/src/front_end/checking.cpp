@@ -2133,8 +2133,13 @@ namespace hemera {
 				|| TypeInfoVariant::BOOLEAN == variant || TypeInfoVariant::ENUM == variant || TypeInfoVariant::POINTER == variant
 				|| TypeInfoVariant::FUNCTION == variant;
 			const bool number = TypeInfoVariant::INTEGER == variant || TypeInfoVariant::FLOAT == variant || spec.kind != 0;
+			const bool float_kind = spec.kind == 'e' || spec.kind == 'E' || spec.kind == 'g' || spec.kind == 'G';
 			std::string problem;
-			if (spec.kind != 0 && !integral) {
+			if (float_kind && TypeInfoVariant::FLOAT != variant) {
+				problem = std::format("{} is written as a float in {} notation, which {} isn't", written,
+					spec.kind == 'e' || spec.kind == 'E' ? "scientific" : "general", to_string(default_type(values[placeholder.value].second)));
+			}
+			else if (spec.kind != 0 && !float_kind && !integral) {
 				problem = std::format("{} is written as a number in base {}, which {} isn't", written,
 					spec.kind == 'b' ? "2" : spec.kind == 'o' ? "8" : spec.kind == 'd' ? "10" : "16", to_string(default_type(values[placeholder.value].second)));
 			}
@@ -2143,8 +2148,10 @@ namespace hemera {
 					to_string(default_type(values[placeholder.value].second)));
 			}
 			else if (spec.prefix && !(spec.kind == 'x' || spec.kind == 'X' || spec.kind == 'b' || spec.kind == 'o'
-				|| (spec.kind == 0 && (TypeInfoVariant::POINTER == variant || TypeInfoVariant::FUNCTION == variant)))) {
-				problem = std::format("{} has # for a 0x, 0b or 0o prefix, which needs x, X, b or o", written);
+				|| (spec.kind == 0 && (TypeInfoVariant::POINTER == variant || TypeInfoVariant::FUNCTION == variant))
+				|| ((float_kind || (spec.kind == 0 && spec.has_precision)) && TypeInfoVariant::FLOAT == variant))) {
+				problem = std::format("{} has #, for a 0x, 0b or 0o prefix with x, X, b or o, or to keep a float's point with "
+					"a precision, e or g", written);
 			}
 			else if (spec.has_precision && TypeInfoVariant::FLOAT != variant && TypeInfoVariant::STRING != variant) {
 				problem = std::format("{} has a precision, which is for floats and strings, not {}", written,
@@ -4769,6 +4776,12 @@ namespace hemera {
 
 	// The type a struct or array literal names, like Pair[int, string] in Pair[int, string].{1, "one"}.
 	static Progress literal_type(Checker& checker, ast::Node* node, TypeInfo*& result) {
+		// An array literal's elements given as arrays, like u8[4].[...] or Pair[2, 3][2].[...], read as a type is
+		for (const ast::Node* child : node->children) {
+			if (ast::NodeType::ARRAY_DIMENSION == child->node_type) {
+				return type_of_literal(checker.walk, node, Need::RESOLVED, result);
+			}
+		}
 		// Its type's names, not its values', which are checked as values
 		Progress progress = Progress::DONE;
 		bool head_was_package = false;
@@ -4824,6 +4837,12 @@ namespace hemera {
 			report_error(ErrorCode::E4013, checker.walk.file_path, node->value.line_number, node->value.column_number,
 				std::format("{} isn't a type", text_of(binding->value.value)));
 			return Progress::FAILED;
+		}
+		// Brackets on a type that takes no arguments are its count, as in a type: u8[ROW_LENGTH].[...]
+		for (const ast::Node* child : node->children) {
+			if (ast::NodeType::GENERIC_TAG == child->node_type) {
+				return type_of_literal(checker.walk, node, Need::RESOLVED, result);
+			}
 		}
 		result = named;
 		return require_complete(checker.walk, node, named);

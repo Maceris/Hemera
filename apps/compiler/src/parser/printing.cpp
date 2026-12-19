@@ -2988,6 +2988,9 @@ namespace hemera::ast {
 					else if (child->node_type == NodeType::GENERIC_TAG) {
 						out << generic_list(child);
 					}
+					else if (child->node_type == NodeType::ARRAY_DIMENSION) {
+						out << dimension(child);
+					}
 					else if (child->node_type == NodeType::LIST) {
 						items = child;
 					}

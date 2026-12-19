@@ -9354,7 +9354,7 @@ namespace hemera {
 			text += ast::string_value(node);
 			return true;
 		}
-		if (ast::NodeType::IDENTIFIER != node->node_type || !node->children.empty()) {
+		if (ast::NodeType::IDENTIFIER != node->node_type) {
 			return false;
 		}
 		auto found = body->heads.find(node);
@@ -9365,6 +9365,10 @@ namespace hemera {
 			}
 		}
 		const CheckedNode& name = found->second;
+		// Another package's constant, like lib.NEWLINE, is a head whose steps the package name took all of
+		if (!node->children.empty() && name.next != node->children.size()) {
+			return false;
+		}
 		// A constant of the function's own, like s :: "x" + VERSION
 		if (name.local != nullptr) {
 			auto local = generator.state != nullptr ? generator.state->constants.find(name.local) : decltype(generator.state->constants)::iterator();

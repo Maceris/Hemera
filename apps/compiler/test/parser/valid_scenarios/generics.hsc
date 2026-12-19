@@ -65,6 +65,9 @@ use_values :: fn() {
     // Values only, the first a number: a generic list, as an array has one count per [ ]
     pair : Pair[2, 3]
     grid : u8[4][2]
+    // An array literal of arrays names its elements' dimensions, as a type does
+    rows :: u8[2].[u8.[1, 2], u8.[3, 4]]
+    cube :: u8[2][2].[u8[2].[u8.[1, 2], u8.[3, 4]]]
     empty_ring :: Ring[u8, 16].{}
     push(&ring, 7)
 }

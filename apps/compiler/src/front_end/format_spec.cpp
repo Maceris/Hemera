@@ -11,7 +11,8 @@ namespace hemera {
 		}
 
 		bool is_kind(char character) {
-			return character == 'd' || character == 'x' || character == 'X' || character == 'b' || character == 'o';
+			return character == 'd' || character == 'x' || character == 'X' || character == 'b' || character == 'o'
+				|| character == 'e' || character == 'E' || character == 'g' || character == 'G';
 		}
 
 		bool is_digit(char character) {

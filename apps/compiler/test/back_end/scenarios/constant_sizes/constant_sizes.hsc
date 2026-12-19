@@ -5,6 +5,7 @@
  */
 package constant_sizes
 
+import hex from "std:encoding/hex"
 import testing from "std:testing"
 
 /**
@@ -110,6 +111,7 @@ works_out_joined_and_boolean_constants #test :: fn(t: ptr[mut testing.T]) -> tes
     entries :: ENTRIES
     testing.expect_eq(t, entries[0], "v1.0", "a joined string in a constant array")
     testing.expect_eq(t, entries[1], "Version 1.0!", "and one joining another constant")
+    testing.expect_eq(t, "0x" + hex.UPPER_DIGITS, "0x0123456789ABCDEF", "another package's constant joined")
     return .Ok
 }
 
@@ -134,5 +136,21 @@ pick :: fn(i : usize) -> string {
 asserts_on_a_functions_constants #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
     testing.expect_eq(t, pick(3), "b", "the function's constants are its own")
     testing.expect_eq(t, LIMIT, 100, "and the package's are still its")
+    return .Ok
+}
+
+// A table of rows: an array literal whose elements are arrays names their type, dimensions and all
+ROW_LENGTH :: 3
+ROWS :: u8[ROW_LENGTH].[u8.[1, 2, 3], u8.[4, 5, 6]]
+#assert ROWS.count == 2
+
+makes_tables_of_rows #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
+    rows := ROWS
+    testing.expect_eq(t, rows[1][2], cast[u8](6), "a package table's row")
+    formats :: string[2].[string.["%", "%{x}"], string.["%{.1}", "%{.3}"]]
+    testing.expect_eq(t, formats.count, 2, "a local table's rows")
+    testing.expect_eq(t, formats[1][0], "%{.1}", "and an element of one")
+    cube :: int[2][2].[int[2].[int.[1, 2], int.[3, 4]], int[2].[int.[5, 6], int.[7, 8]]]
+    testing.expect_eq(t, cube[1][0][1], 6, "rows of rows")
     return .Ok
 }

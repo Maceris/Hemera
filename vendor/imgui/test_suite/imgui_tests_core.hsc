@@ -10010,29 +10010,13 @@ misc_log_functions #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     return run_test(t, ImGuiTest.{category = "misc", name = "misc_log_functions", gui_func = misc_log_functions_gui})
 }
 
-/**
- * Check the clipboard holds lines, each ended by IM_NEWLINE: upstream's string literals joined with IM_NEWLINE, joined
- * at run time here.
- */
-// Hemera: "text" + imgui.IM_NEWLINE (another package's string constant) can't be generated yet (E5002)
+/** Check the clipboard holds what's expected: upstream's IM_CHECK_STR_EQ on the clipboard. */
 misc_log_functions_check :: fn(
     ctx : ptr[mut ImGuiTestContext],
-    lines : string...,
+    expected : string,
     location := #caller_location
 ) -> testing.Outcome {
-    storage : u8[256]
-    expected := text_buffer.make(storage)
-    for line in lines {
-        text_buffer.append(&expected, line)
-        text_buffer.append(&expected, imgui.IM_NEWLINE)
-    }
-    return testing.require_eq(
-        &ctx.t,
-        imgui.get_clipboard_text(ctx.ui_context),
-        text_buffer.as_string(&expected),
-        "IM_CHECK_STR_EQ",
-        location
-    )
+    return testing.require_eq(&ctx.t, imgui.get_clipboard_text(ctx.ui_context), expected, "IM_CHECK_STR_EQ", location)
 }
 
 misc_log_functions_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
@@ -10043,7 +10027,7 @@ misc_log_functions_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome
     imgui.log_to_clipboard(g, -1)
     _ = imgui.button(g, "Button", f32.[0, 0])
     imgui.log_finish(g)
-    misc_log_functions_check(ctx, "[ Button ]")?
+    misc_log_functions_check(ctx, "[ Button ]" + imgui.IM_NEWLINE)?
 
     // Checkbox
     {
@@ -10051,19 +10035,19 @@ misc_log_functions_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome
         imgui.log_to_clipboard(g, -1)
         _ = imgui.checkbox(g, "Checkbox", &b)
         imgui.log_finish(g)
-        misc_log_functions_check(ctx, "[ ] Checkbox")?
+        misc_log_functions_check(ctx, "[ ] Checkbox" + imgui.IM_NEWLINE)?
 
         b = true
         imgui.log_to_clipboard(g, -1)
         _ = imgui.checkbox(g, "Checkbox", &b)
         imgui.log_finish(g)
-        misc_log_functions_check(ctx, "[x] Checkbox")?
+        misc_log_functions_check(ctx, "[x] Checkbox" + imgui.IM_NEWLINE)?
 
         i : i32 = 1
         imgui.log_to_clipboard(g, -1)
         _ = imgui.checkbox_flags(g, "Checkbox Flags", &i, 3)
         imgui.log_finish(g)
-        misc_log_functions_check(ctx, "[~] Checkbox Flags")?
+        misc_log_functions_check(ctx, "[~] Checkbox Flags" + imgui.IM_NEWLINE)?
     }
 
     // RadioButton
@@ -10071,12 +10055,12 @@ misc_log_functions_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome
         imgui.log_to_clipboard(g, -1)
         _ = imgui.radio_button_bool(g, "Radio", false)
         imgui.log_finish(g)
-        misc_log_functions_check(ctx, "( ) Radio")?
+        misc_log_functions_check(ctx, "( ) Radio" + imgui.IM_NEWLINE)?
 
         imgui.log_to_clipboard(g, -1)
         _ = imgui.radio_button_bool(g, "Radio", true)
         imgui.log_finish(g)
-        misc_log_functions_check(ctx, "(x) Radio")?
+        misc_log_functions_check(ctx, "(x) Radio" + imgui.IM_NEWLINE)?
     }
 
     // Sliders/Drags
@@ -10085,14 +10069,14 @@ misc_log_functions_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome
         imgui.log_to_clipboard(g, -1)
         _ = imgui.slider_float(g, "Slider Float", &f, 0.0, 100.0, "%{.3}", imgui.ImGuiSliderFlags_None)
         imgui.log_finish(g)
-        misc_log_functions_check(ctx, "{ 42.420 } Slider Float")?
+        misc_log_functions_check(ctx, "{ 42.420 } Slider Float" + imgui.IM_NEWLINE)?
 
         i : i32 = 64
         imgui.log_to_clipboard(g, -1)
         // Upstream's DragInt("Drag Int", &i, 0, 100): a speed of 0 and a minimum of 100
         _ = imgui.drag_int(g, "Drag Int", &i, 0, 100, 0, "%", imgui.ImGuiSliderFlags_None)
         imgui.log_finish(g)
-        misc_log_functions_check(ctx, "{ 64 } Drag Int")?
+        misc_log_functions_check(ctx, "{ 64 } Drag Int" + imgui.IM_NEWLINE)?
     }
 
     // Separator
@@ -10101,7 +10085,10 @@ misc_log_functions_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome
         imgui.separator(g)
         imgui.text(g, "Hello World")
         imgui.log_finish(g)
-        misc_log_functions_check(ctx, "--------------------------------", "Hello World")?
+        misc_log_functions_check(
+            ctx,
+            "--------------------------------" + imgui.IM_NEWLINE + "Hello World" + imgui.IM_NEWLINE
+        )?
     }
 
     // CollapsingHeader
@@ -10112,7 +10099,7 @@ misc_log_functions_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome
             imgui.text(g, "Closed Header Content")
         }
         imgui.log_finish(g)
-        misc_log_functions_check(ctx, "### Collapsing Header ###")?
+        misc_log_functions_check(ctx, "### Collapsing Header ###" + imgui.IM_NEWLINE)?
 
         imgui.log_to_clipboard(g, -1)
         imgui.set_next_item_open(g, true, .None)
@@ -10120,7 +10107,10 @@ misc_log_functions_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome
             imgui.text(g, "Open Header Content")
         }
         imgui.log_finish(g)
-        misc_log_functions_check(ctx, "### Collapsing Header ###", "Open Header Content")?
+        misc_log_functions_check(
+            ctx,
+            "### Collapsing Header ###" + imgui.IM_NEWLINE + "Open Header Content" + imgui.IM_NEWLINE
+        )?
     }
 
     // TreeNode
@@ -10132,7 +10122,7 @@ misc_log_functions_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome
             imgui.tree_pop(g)
         }
         imgui.log_finish(g)
-        misc_log_functions_check(ctx, "> TreeNode")?
+        misc_log_functions_check(ctx, "> TreeNode" + imgui.IM_NEWLINE)?
 
         imgui.log_to_clipboard(g, -1)
         imgui.set_next_item_open(g, true, .None)
@@ -10141,7 +10131,7 @@ misc_log_functions_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome
             imgui.tree_pop(g)
         }
         imgui.log_finish(g)
-        misc_log_functions_check(ctx, "> TreeNode", "    Open TreeNode Content")?
+        misc_log_functions_check(ctx, "> TreeNode" + imgui.IM_NEWLINE + "    Open TreeNode Content" + imgui.IM_NEWLINE)?
 
         imgui.log_to_clipboard(g, -1)
         imgui.set_next_item_open(g, true, .None)
@@ -10153,7 +10143,10 @@ misc_log_functions_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome
             imgui.tree_pop(g)
         }
         imgui.log_finish(g)
-        misc_log_functions_check(ctx, "> TreeNode2 [ Button ]", "    Open TreeNode Content")?
+        misc_log_functions_check(
+            ctx,
+            "> TreeNode2 [ Button ]" + imgui.IM_NEWLINE + "    Open TreeNode Content" + imgui.IM_NEWLINE
+        )?
     }
 
     // Advanced / new line behaviors
@@ -10170,12 +10163,12 @@ misc_log_functions_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome
         // (NULL)
         imgui.log_rendered_text(g, &p0, "Hello\nWorld")
         imgui.log_finish(g)
-        misc_log_functions_check(ctx, "Hello", "World")?
+        misc_log_functions_check(ctx, "Hello" + imgui.IM_NEWLINE + "World" + imgui.IM_NEWLINE)?
 
         imgui.log_to_clipboard(g, -1)
         imgui.log_rendered_text(g, &p0, "Hello\nWorld")
         imgui.log_finish(g)
-        misc_log_functions_check(ctx, "Hello", "World")?
+        misc_log_functions_check(ctx, "Hello" + imgui.IM_NEWLINE + "World" + imgui.IM_NEWLINE)?
 
         // (2)
         imgui.log_to_clipboard(g, -1)
@@ -10184,32 +10177,32 @@ misc_log_functions_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome
         // (NULL)
         imgui.log_rendered_text(g, &p0, "World")
         imgui.log_finish(g)
-        misc_log_functions_check(ctx, "Hello World")?
+        misc_log_functions_check(ctx, "Hello World" + imgui.IM_NEWLINE)?
 
         imgui.log_to_clipboard(g, -1)
         imgui.log_rendered_text(g, &p0, "Hello")
         imgui.log_rendered_text(g, &p0, "World")
         imgui.log_finish(g)
-        misc_log_functions_check(ctx, "Hello World")?
+        misc_log_functions_check(ctx, "Hello World" + imgui.IM_NEWLINE)?
 
         imgui.log_to_clipboard(g, -1)
         imgui.log_rendered_text(g, &p0, "Hello")
         imgui.log_rendered_text(g, &p1, "World")
         imgui.log_finish(g)
-        misc_log_functions_check(ctx, "Hello", "World")?
+        misc_log_functions_check(ctx, "Hello" + imgui.IM_NEWLINE + "World" + imgui.IM_NEWLINE)?
 
         // (3) Trailing \n in strings
         imgui.log_to_clipboard(g, -1)
         imgui.log_rendered_text(g, &p0, "Hello\n")
         imgui.log_rendered_text(g, &p0, "World")
         imgui.log_finish(g)
-        misc_log_functions_check(ctx, "Hello", "World")?
+        misc_log_functions_check(ctx, "Hello" + imgui.IM_NEWLINE + "World" + imgui.IM_NEWLINE)?
 
         imgui.log_to_clipboard(g, -1)
         imgui.log_rendered_text(g, &p0, "Hello\n")
         imgui.log_rendered_text(g, &p1, "World")
         imgui.log_finish(g)
-        misc_log_functions_check(ctx, "Hello", "", "World")?
+        misc_log_functions_check(ctx, "Hello" + imgui.IM_NEWLINE + "" + imgui.IM_NEWLINE + "World" + imgui.IM_NEWLINE)?
 
         imgui.log_to_clipboard(g, -1)
         // (NULL)
@@ -10217,7 +10210,7 @@ misc_log_functions_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome
         // (NULL)
         imgui.log_rendered_text(g, &p0, "World")
         imgui.log_finish(g)
-        misc_log_functions_check(ctx, "Hello", "World")?
+        misc_log_functions_check(ctx, "Hello" + imgui.IM_NEWLINE + "World" + imgui.IM_NEWLINE)?
     }
 
     imgui.end(g)

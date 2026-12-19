@@ -24,7 +24,7 @@ namespace hemera {
 		bool has_precision = false;
 		size_t precision = 0;
 		/// <summary>
-		/// d x X b or o, or 0 for the value's own way.
+		/// d x X b or o for integers, e E g or G for floats, or 0 for the value's own way.
 		/// </summary>
 		char kind = 0;
 

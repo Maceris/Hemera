@@ -95,7 +95,7 @@ GDefaultRgbaColorMarkers :: u32.[
  * own type says how it's written: "%" for each integer, "%{.3}" for a float, and "%{.6}" for a double, as "%f" writes
  * six decimals. The scan formats are read by data_type_apply_from_text's own scanning, where "%" reads a number.
  */
-GDataTypeInfo :: ImGuiDataTypeInfo[ImGuiDataType_COUNT].[
+GDataTypeInfo :: ImGuiDataTypeInfo.[
     ImGuiDataTypeInfo.{size_of(i8), "S8", "%", "%"}, // ImGuiDataType_S8
     ImGuiDataTypeInfo.{size_of(u8), "U8", "%", "%"},
     ImGuiDataTypeInfo.{size_of(i16), "S16", "%", "%"}, // ImGuiDataType_S16
@@ -114,6 +114,7 @@ GDataTypeInfo :: ImGuiDataTypeInfo[ImGuiDataType_COUNT].[
     ImGuiDataTypeInfo.{size_of(bool), "bool", "%", "%"}, // ImGuiDataType_Bool
     ImGuiDataTypeInfo.{0, "char*", "%", "%"} // ImGuiDataType_String
 ]
+#assert GDataTypeInfo.count == ImGuiDataType_COUNT
 
 /**
  * DataTypeGetInfo: a data type's size, name and default formats.
@@ -627,7 +628,7 @@ data_type_is_zero :: fn(g : ptr[mut ImGuiContext], data_type : ImGuiDataType, p_
  * @return 10 to the -decimal_precision; FLT_MIN below 0.
  */
 get_minimum_step_at_decimal_precision :: fn(decimal_precision : i32) -> f32 {
-    min_steps :: f32[10].[1.0, 0.1, 0.01, 0.001, 0.0001, 0.00001, 0.000001, 0.0000001, 0.00000001, 0.000000001]
+    min_steps :: f32.[1.0, 0.1, 0.01, 0.001, 0.0001, 0.00001, 0.000001, 0.0000001, 0.00000001, 0.000000001]
     if decimal_precision < 0 {
         return FLT_MIN
     }
@@ -658,14 +659,27 @@ round_scalar_with_format_t :: fn[TYPE](format : string, data_type : ImGuiDataTyp
     /*
      * Sanitize format
      * Upstream: printf pads only with spaces or zeros, which ImAtof reads past; Hemera's fill (as in "%{*>8.2}")
-     * wouldn't read back, so the value is written with the placeholder's precision alone, which is all the rounding
-     * depends on.
+     * wouldn't read back, so the value is written with the placeholder's precision and kind alone (".2", ".3e", "g"),
+     * which are all the rounding depends on. The precision is after the options' last '.', since a fill can be one.
      */
-    precision :: im_parse_format_precision(fmt_start, -1)
+    options :: format_options(
+        fmt_start[0..<fmt_start.count - min(im_parse_format_find_end(fmt_start).count, fmt_start.count)]
+    )
+    kind :: str_char_at(options, options.count - min(options.count, 1))
+    scientific :: kind == 'e' || kind == 'E' || kind == 'g' || kind == 'G'
+    dot := options.count
+    for c, index in options {
+        if c == '.' {
+            dot = index
+        }
+    }
     fmt_buf : u8[16]
     fmt_text := text_buffer.make(fmt_buf)
-    if precision >= 0 {
-        text_buffer.append_format(&fmt_text, "%%{.%}", precision)
+    if dot < options.count {
+        text_buffer.append_format(&fmt_text, "%%{%}", options[dot..])
+    }
+    else if scientific {
+        text_buffer.append_format(&fmt_text, "%%{%}", options[options.count - min(options.count, 1)..])
     }
     else {
         text_buffer.append(&fmt_text, "%")

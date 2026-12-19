@@ -92,12 +92,24 @@ writes_zeros_digit #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
 }
 
 formats_floats_with_precisions #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
-    // In text_buffer only
-    storage : u8[64]
-    text := text_buffer.make(storage)
-    text_buffer.append_format(&text, "%{.3}|%{8.2}|%{+.1}|%{08.2}", 3.14159, 2.5, 1.0, -2.5)
-    testing.expect_eq(t, text_buffer.as_string(&text), "3.142|    2.50|+1.0|-0002.50",
-        "a precision rounds to that many decimals, within a width, with a sign or zero padding")
+    expect_formats(t, "3.142|    2.50|+1.0|-0002.50", "%{.3}|%{8.2}|%{+.1}|%{08.2}",
+        "a precision rounds to that many decimals, within a width, with a sign or zero padding", 3.14159, 2.5, 1.0, -2.5)
+    expect_formats(t, "22|24|0.2|2.67|2.001", "%{.0}|%{.0}|%{.1}|%{.2}|%{.3}",
+        "rounded from the exact value, as printf: ties to even, and 2.675 is just below its half", 22.5, 23.5, 0.25, 2.675,
+        2.0005)
+    expect_formats(t, "0.10000000000000000555|3.", "%{.20}|%{#.0}", "any number of decimals, and # keeps the point",
+        0.1, 3.0)
+    return .Ok
+}
+
+formats_floats_in_scientific_and_general_notation #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
+    expect_formats(t, "1.234568e+03|1.23E-04|5e+00|0.000e+00", "%{e}|%{.2E}|%{.0e}|%{.3e}",
+        "e is scientific, 6 decimals by default, E with capitals", 1234.5678, 0.000123456, 5.0, 0.0)
+    expect_formats(t, "100000|1e+06|0.0001|1e-05|3.14|1.50000|   3.142", "%{g}|%{g}|%{g}|%{g}|%{.3g}|%{#g}|%{8.4g}",
+        "g takes significant digits, fixed unless the exponent is below -4 or not below them, trailing zeros dropped",
+        100000.0, 1000000.0, 0.0001, 0.00001, 3.14159, 1.5, 3.14159)
+    tiny : f64 = 5e-324
+    expect_formats(t, "4.941e-324|1e+06", "%{.3e}|%{g}", "the least subnormal, and rounding up a digit", tiny, 999999.5)
     return .Ok
 }
 
@@ -114,13 +126,13 @@ writes_the_shortest_float_that_reads_back #test :: fn(t: ptr[mut testing.T]) -> 
     return .Ok
 }
 
-writes_large_floats_with_an_exponent #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
+writes_large_floats_in_full #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
     large : u8[64]
-    scientific := text_buffer.make(large)
-    text_buffer.append_float(&scientific, 1e27, 0)
-    text_buffer.append(&scientific, " ")
-    text_buffer.append_float(&scientific, 1267650600228229401496703205376.0, 0)
-    testing.expect_eq(t, text_buffer.as_string(&scientific), "1.000000e+27 1.267650e+30",
-        "past 20 digits, cut short with an exponent: 1e27's top group of nine digits is one digit, counted once; 2^100 is exact")
+    whole := text_buffer.make(large)
+    text_buffer.append_float(&whole, 1e27, 0)
+    text_buffer.append(&whole, " ")
+    text_buffer.append_float(&whole, 1267650600228229401496703205376.0, 0)
+    testing.expect_eq(t, text_buffer.as_string(&whole), "1000000000000000013287555072 1267650600228229401496703205376",
+        "every digit of the exact value, as printf's %f: 1e27 is the nearest double to it; 2^100 is exact")
     return .Ok
 }

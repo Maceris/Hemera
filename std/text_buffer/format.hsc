@@ -136,28 +136,17 @@ append_value_with :: fn(text : ptr[mut TextBuffer], value : any, spec : runtime.
             runtime.format_text(sink, spec, cast[ptr[string]](data)^)
             return void
         }
+        // The shortest text that reads back as the same value, or its precision and kind as printf's
+        if variant == .FLOAT && info.size == 2 {
+            runtime.format_float(sink, spec, cast[u64](cast[ptr[u16]](data)^), 5, 10)
+            return void
+        }
+        if variant == .FLOAT && info.size == 4 {
+            runtime.format_float(sink, spec, cast[u64](cast[ptr[u32]](data)^), 8, 23)
+            return void
+        }
         if variant == .FLOAT {
-            // Its digits, then the sign split off, so zeros go after it
-            storage : u8[64]
-            digits := make(storage)
-            // The shortest text that reads back as the same value, or a precision's decimals
-            if !spec.has_precision {
-                append_float_data(&digits, data, info.size)
-            }
-            else if info.size == 2 {
-                append_float_bits(&digits, cast[u64](cast[ptr[u16]](data)^), 5, 10, spec.precision)
-            }
-            else if info.size == 4 {
-                append_float_bits(&digits, cast[u64](cast[ptr[u32]](data)^), 8, 23, spec.precision)
-            }
-            else {
-                append_float_bits(&digits, cast[ptr[u64]](data)^, 11, 52, spec.precision)
-            }
-            written :: as_string(&digits)
-            negative :: written.count > 0 && written[0] == '-'
-            sign :: if negative { "-" } else if spec.plus { "+" } else { "" }
-            body :: if negative { strings_after(written, 1) } else { written }
-            runtime.format_padded(sink, spec, sign, "", body, true)
+            runtime.format_float(sink, spec, cast[ptr[u64]](data)^, 11, 52)
             return void
         }
     }
@@ -408,15 +397,15 @@ append_float_data :: fn(text : ptr[mut TextBuffer], data : rawptr, size : usize)
 DEFAULT_DECIMALS :: 6
 
 /**
- * Append a float with a fixed number of digits after the point, rounded.
+ * Append a float with a fixed number of digits after the point, as printf's %f writes it: from its exact value,
+ * rounded to nearest with ties to even, every digit before the point written (runtime.format_float).
  *
  * It's worked out from the bits with integer arithmetic only, so it works on targets without
  * floating-point hardware, like kernels built with soft-float.
  *
  * @param text The buffer. If it fills, what fits is kept, the rest dropped, and truncated set.
- * @param value The number. NaN is nan, infinities inf and -inf. Whole numbers of more than 20 digits are written as a
- *     digit, six more, and an exponent, like 1.500000e+30, cut short rather than rounded, and without decimals.
- * @param decimals How many digits after the point, at most 9: more is taken as 9. 0 writes no point.
+ * @param value The number. NaN is nan, infinities inf and -inf.
+ * @param decimals How many digits after the point, any number; 0 writes no point.
  */
 append_float :: fn(text : ptr[mut TextBuffer], value : f64, decimals : usize = DEFAULT_DECIMALS) {
     append_float_bits(text, bit_cast[u64](value), 11, 52, decimals)
@@ -453,7 +442,7 @@ append_shortest_bits :: fn(text : ptr[mut TextBuffer], bits : u64, exponent_bits
  * @param bits The float's bits: a sign bit, then exponent_bits of exponent, then fraction_bits of fraction.
  * @param exponent_bits How many bits its exponent has: 5, 8 or 11 for f16, f32 and f64.
  * @param fraction_bits How many bits its fraction has: 10, 23 or 52 for f16, f32 and f64.
- * @param decimals How many digits after the point, at most 9: more is taken as 9.
+ * @param decimals How many digits after the point, any number; 0 writes no point.
  */
 append_float_bits :: fn(
     text : ptr[mut TextBuffer],
@@ -462,195 +451,12 @@ append_float_bits :: fn(
     fraction_bits : u64,
     decimals : usize
 ) {
-    one : u64 = 1
-    exponent_mask :: (one << exponent_bits) - 1
-    biased :: (bits >> fraction_bits) & exponent_mask
-    fraction :: bits & ((one << fraction_bits) - 1)
-    negative :: (bits >> (exponent_bits + fraction_bits)) & 1 == 1
-    if biased == exponent_mask && fraction != 0 {
-        append(text, "nan")
-        return void
-    }
-    if negative {
-        append_byte(text, cast[u8]('-'))
-    }
-    if biased == exponent_mask {
-        append(text, "inf")
-        return void
-    }
-    // The value is mantissa × 2^exponent; subnormals have no implicit leading 1
-    bias :: cast[i64](exponent_mask >> 1)
-    mantissa := fraction
-    exponent := 1 - bias - cast[i64](fraction_bits)
-    if biased != 0 {
-        mantissa |= one << fraction_bits
-        exponent = cast[i64](biased) - bias - cast[i64](fraction_bits)
-    }
-    places :: min(decimals, 9)
-    scale : u64 = 1
-    for place in 0..<places {
-        scale *= 10
-    }
-    if exponent >= 0 {
-        // A whole number, perhaps far bigger than a u64
-        if !append_shifted(text, mantissa, cast[u64](exponent)) {
-            append_decimals(text, 0, places)
-        }
-        return void
-    }
-    shift := cast[u64](0 - exponent)
-    whole : u64 = 0
-    rest := mantissa
-    if shift < 64 {
-        whole = mantissa >> shift
-        rest = mantissa & ((one << shift) - 1)
-    }
-    // Keep rest × scale within 64 bits: dropping bits this far down can't change six decimals
-    if shift > 34 {
-        drop :: shift - 34
-        rest = if drop < 64 { rest >> drop } else { 0 }
-        shift = 34
-    }
-    decimal := (rest * scale + (one << (shift - 1))) >> shift
-    if decimal >= scale {
-        whole += 1
-        decimal -= scale
-    }
-    append_unsigned(text, whole)
-    append_decimals(text, decimal, places)
-}
-
-/**
- * Append a point and the digits after it, if there are any places.
- *
- * @param text The buffer. If it fills, what fits is kept, the rest dropped, and truncated set.
- * @param decimal The digits after the point as a whole number, less than 10 to the places.
- * @param places How many digits, padded with leading zeros; 0 writes nothing, not even the point.
- */
-append_decimals :: fn(text : ptr[mut TextBuffer], decimal : u64, places : usize) {
-    if places > 0 {
-        append_byte(text, cast[u8]('.'))
-        append_unsigned(text, decimal, 10, places)
-    }
-}
-
-/**
- * Append mantissa × 2^shift, a whole number of up to 1077 bits, in decimal. It's built in 32-bit limbs,
- * lowest first, then divided by 10^9 repeatedly for its digits, nine at a time.
- *
- * @param text The buffer. If it fills, what fits is kept, the rest dropped, and truncated set.
- * @param mantissa A float's mantissa, its implicit 1 included: at most 53 bits, as a double's.
- * @param shift How far to shift it left, at most 1023 - 52 for a double, so the whole fits in 36 limbs.
- * @return Whether it was more than 20 digits, and so written as d.dddddd with an exponent, like 1.500000e+30.
- */
-append_shifted :: fn(text : ptr[mut TextBuffer], mantissa : u64, shift : u64) -> bool {
-    if shift < 11 {
-        append_unsigned(text, mantissa << shift)
-        return false
-    }
-    // A double's mantissa shifted by at most 1074 is at most 1138 bits: 36 limbs, and 40 chunks of nine digits
-    limbs : u32[36]
-    limbs[0] = cast[u32](mantissa & 0xffffffff)
-    limbs[1] = cast[u32](mantissa >> 32)
-    used : usize = 2
-    with {
-        left := shift
-    }
-    loop {
-        runtime.assert(used <= limbs.count, "a double's digits fit in 36 limbs")
-        step :: min(left, 31)
-        carry : u64 = 0
-        for index in 0..<used {
-            shifted :: (cast[u64](limbs[index]) << step) | carry
-            limbs[index] = cast[u32](shifted & 0xffffffff)
-            carry = shifted >> 32
-        }
-        if carry != 0 {
-            runtime.assert(used < limbs.count, "a double's digits fit in 36 limbs")
-            limbs[used] = cast[u32](carry)
-            used += 1
-        }
-        left -= step
-    }
-    while left > 0
-
-    // Nine digits at a time, lowest first: each time, every limb divided by 10^9 from the top down
-    chunks : u32[40]
-    chunk_count : usize = 0
-    runtime.assert(used <= limbs.count, "a double's digits fit in 36 limbs")
-    loop {
-        remainder : u64 = 0
-        with {
-            index := used
-        }
-        loop {
-            index -= 1
-            current :: (remainder << 32) | cast[u64](limbs[index])
-            limbs[index] = cast[u32](current / 1000000000)
-            remainder = current % 1000000000
-        }
-        while index > 0
-        runtime.assert(chunk_count < chunks.count, "a double's digits fit in 40 chunks")
-        chunks[chunk_count] = cast[u32](remainder)
-        chunk_count += 1
-        loop {
-            used -= 1
-        }
-        while used > 0 && limbs[used - 1] == 0
-    }
-    while used > 0
-    runtime.assert(chunk_count >= 1 && chunk_count <= chunks.count, "a double has from 1 to 40 chunks of digits")
-
-    // Every digit, if there are at most 20
-    top :: chunks[chunk_count - 1]
-    top_digits := digit_count(cast[u64](top))
-    total :: top_digits + (chunk_count - 1) * 9
-    if total <= 20 {
-        append_unsigned(text, cast[u64](top))
-        // The rest, from the one below the top down
-        with {
-            index := chunk_count - 1
-        }
-        loop {
-            index -= 1
-            append_unsigned(text, cast[u64](chunks[index]), 10, 9)
-        }
-        while index > 0
-        return false
-    }
-    // Otherwise the first seven digits, as d.dddddd, and the exponent: more than 20 digits is at least three chunks
-    runtime.assert(chunk_count >= 2, "more than 20 digits are more than two chunks")
-    digits : u8[18]
-    storage := make(digits)
-    append_unsigned(&storage, cast[u64](top))
-    append_unsigned(&storage, cast[u64](chunks[chunk_count - 2]), 10, 9)
-    append_byte(text, digits[0])
-    append_byte(text, cast[u8]('.'))
-    for index in 1..<7 {
-        append_byte(text, digits[index])
-    }
-    append(text, "e+")
-    append_unsigned(text, cast[u64](total - 1))
-    return true
-}
-
-/**
- * Count a number's decimal digits.
- *
- * @param value Any u64, 0 to 18,446,744,073,709,551,615.
- * @return Its digit count, 1 to 20: 1 for 0 to 9, as 0 is written "0".
- */
-digit_count :: fn(value : u64) -> usize {
-    count : usize = 1
-    rest := value
-    loop {
-        if rest < 10 {
-            break
-        }
-        rest /= 10
-        count += 1
-    }
-    return count
+    sink :: runtime.FormatSink.{target = cast[rawptr](text), emit = text_sink_byte}
+    spec : runtime.FormatSpec
+    spec.fill = cast[u8](' ')
+    spec.has_precision = true
+    spec.precision = decimals
+    runtime.format_float(sink, spec, bits, exponent_bits, fraction_bits)
 }
 
 /**

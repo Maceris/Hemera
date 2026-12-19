@@ -206,6 +206,13 @@ namespace hemera {
 	Progress type_of(Walk& walk, ast::Node* node, Need need, TypeInfo*& result);
 
 	/// <summary>
+	/// The element type an array literal names when it gives its elements' dimensions, like u8[4] in
+	/// u8[4].[u8.[1, 2, 3, 4]]: node is the ARRAY_LITERAL, whose name, qualifier, generic arguments and dimensions are
+	/// read as a type's are, and its LIST of values is passed over. result is null unless DONE.
+	/// </summary>
+	Progress type_of_literal(Walk& walk, ast::Node* node, Need need, TypeInfo*& result);
+
+	/// <summary>
 	/// The type of what's held as one, a parameter's, a result's, a field's or a local's: an error if it's given
 	/// mut that changes nothing, like mut int, rather than a view's elements, mut T[] (docs/types.md, Mutability).
 	/// </summary>

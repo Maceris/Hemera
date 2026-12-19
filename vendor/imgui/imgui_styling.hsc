@@ -103,7 +103,7 @@ pop_style_color :: fn(g : ptr[mut ImGuiContext], count : i32 = 1) {
 }
 
 /** GWindowDockStyleColors: the style colours a docked window's tab keeps, in ImGuiWindowDockStyleCol's order. */
-GWindowDockStyleColors :: ImGuiCol[ImGuiWindowDockStyleCol_COUNT].[
+GWindowDockStyleColors :: ImGuiCol.[
     .Text,
     .TabHovered,
     .Tab,
@@ -114,9 +114,10 @@ GWindowDockStyleColors :: ImGuiCol[ImGuiWindowDockStyleCol_COUNT].[
     .TabDimmedSelectedOverline,
     .UnsavedMarker
 ]
+#assert GWindowDockStyleColors.count == ImGuiWindowDockStyleCol_COUNT
 
 /** GStyleVarsInfo: each ImGuiStyleVar's field of ImGuiStyle, in the enum's order. */
-GStyleVarsInfo :: ImGuiStyleVarInfo[ImGuiStyleVar_COUNT].[
+GStyleVarsInfo :: ImGuiStyleVarInfo.[
     ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, alpha))}, // ImGuiStyleVar_Alpha
     ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, disabled_alpha))}, // ImGuiStyleVar_DisabledAlpha
     ImGuiStyleVarInfo.{2, .Float, cast[u32](offset_of(ImGuiStyle, window_padding))}, // ImGuiStyleVar_WindowPadding
@@ -163,6 +164,7 @@ GStyleVarsInfo :: ImGuiStyleVarInfo[ImGuiStyleVar_COUNT].[
     ImGuiStyleVarInfo.{2, .Float, cast[u32](offset_of(ImGuiStyle, separator_text_padding))}, // ImGuiStyleVar_SeparatorTextPadding
     ImGuiStyleVarInfo.{1, .Float, cast[u32](offset_of(ImGuiStyle, docking_separator_size))} // ImGuiStyleVar_DockingSeparatorSize
 ]
+#assert GStyleVarsInfo.count == ImGuiStyleVar_COUNT
 
 // Upstream returns a pointer into GStyleVarsInfo; a constant here has no address that outlives the call, so a copy.
 /** GetStyleVarInfo: where a style variable is in ImGuiStyle, and its type. */
