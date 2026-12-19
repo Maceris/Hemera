@@ -6,17 +6,27 @@ import window from "std:window"
 import imgui from "vendor:imgui"
 import imgui_impl_cpu from "vendor:imgui/backends/cpu"
 import imgui_impl_window from "vendor:imgui/backends/window"
+import imgui_demo from "vendor:imgui/demo"
 
 /*
  * The spike's two windows on screen: each frame built, drawn by the CPU backend into pixels the window's size, and
  * presented to a window from std/window, until it's closed. The window's events go to Dear ImGui through the window
- * backend, so its buttons can be clicked and its windows dragged.
+ * backend, so its buttons can be clicked and its windows dragged. Beside them, Dear ImGui's demo window
+ * (vendor:imgui/demo), which a checkbox in the first window shows again once it's closed.
  */
 
 SANS :: #file_data("../../../../apps/compiler/test/back_end/fonts/NotoSans-Regular.ttf")
 
-/** Build a frame of the demo's two windows, as the spike does: the clicks so far counted. */
-frame :: fn(g : ptr[mut imgui.ImGuiContext], frames : u64, clicks : ptr[mut i32]) {
+/**
+ * Build a frame of the spike's two windows, the clicks so far counted, and the demo window while `show_demo` is set.
+ */
+frame :: fn(
+    g : ptr[mut imgui.ImGuiContext],
+    frames : u64,
+    clicks : ptr[mut i32],
+    demo : ptr[mut imgui_demo.DemoState],
+    show_demo : ptr[mut bool]
+) {
     imgui.new_frame(g)
 
     imgui.set_next_window_pos(g, f32.[20, 20], imgui.ImGuiCond.FirstUseEver)
@@ -31,6 +41,7 @@ frame :: fn(g : ptr[mut imgui.ImGuiContext], frames : u64, clicks : ptr[mut i32]
         defer strings.free_string(label)
         imgui.text_unformatted(g, label)
         _ = imgui.button(g, "A wide button", f32.[-1, 0])
+        _ = imgui.checkbox(g, "Demo window", show_demo)
     }
     imgui.end(g)
 
@@ -44,11 +55,15 @@ frame :: fn(g : ptr[mut imgui.ImGuiContext], frames : u64, clicks : ptr[mut i32]
     }
     imgui.end(g)
 
+    if show_demo^ {
+        imgui_demo.show_demo_window(g, demo, show_demo)
+    }
+
     imgui.render(g)
 }
 
 main :: fn() {
-    match window.open(window.Options.{title = "Dear ImGui, in Hemera", width = 640, height = 400}) {
+    match window.open(window.Options.{title = "Dear ImGui, in Hemera", width = 1280, height = 800}) {
         case Ok(made) => {
             show(made)
             window.close(made)
@@ -86,6 +101,9 @@ show :: fn(win #escaping : ptr[mut window.Window]) {
 
     frames : u64 = 0
     clicks : i32 = 0
+    demo := imgui_demo.DemoState.{}
+    defer imgui_demo.free_demo_state(&demo)
+    show_demo := true
     loop {
         // Nothing to draw while it's minimized, so wait for it to come back
         events :: if window.is_minimized(win) { window.wait_events(win) } else { window.poll_events(win) }
@@ -101,7 +119,7 @@ show :: fn(win #escaping : ptr[mut window.Window]) {
         }
         imgui_impl_window.new_frame(&g.io, bd)
         size :: window.size(win)
-        frame(g, frames, &clicks)
+        frame(g, frames, &clicks, &demo, &show_demo)
         imgui_impl_cpu.target_clear(
             target,
             cast[usize](size.width),

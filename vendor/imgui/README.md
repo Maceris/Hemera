@@ -36,7 +36,8 @@ Update these and this table together whenever a sync lands, so the next one know
 | `backends/cpu` | `imgui_impl_cpu`, imported from `vendor:imgui/backends/cpu` | A renderer that draws `ImDrawData` into BGRA pixels, with no GPU (the port's own; upstream has none) |
 | `backends/window` | `imgui_impl_window`, imported from `vendor:imgui/backends/window` | A platform backend that gives a std/window window's input to ImGuiIO's queue, and its size and frame time; from `backends/imgui_impl_win32.cpp` |
 | `examples/spike` | `spike` | A program that draws two windows through the CPU backend into an image |
-| `examples/window` | `imgui_window` | The same, in a window, shown with std/window's `present`, its input through the window backend |
+| `examples/window` | `imgui_window` | The same, in a window, shown with std/window's `present`, its input through the window backend, with the demo window beside it |
+| `demo` | `imgui_demo`, imported from `vendor:imgui/demo` | `imgui_demo.cpp`, a file to each section (`demo_window_widgets_basic.hsc`): `show_demo_window(g, &state, &open)`, its statics in the caller's `DemoState` (Upstream's Statics); its package doc says what's ported |
 | `test_suite` | `imgui_test_suite` | The test engine's `imgui_test_suite`, a file to each of its files (`imgui_tests_core.hsc`), over a driver of the port's own (`context*.hsc`, `suite_helpers.hsc`), with the suite's `LICENSE.txt` |
 | `tools` | | Scripts for the skeleton and for syncs (below) |
 | `LICENSE.txt` | | Upstream's MIT license, which the port is under too |
@@ -44,7 +45,7 @@ Update these and this table together whenever a sync lands, so the next one know
 Every function upstream has is here from the start, most as a stub (Writing the Code), so code can call what isn't
 ported yet. Each section's file has a constant named for the file, `IMGUI_POPUPS_PORTED`, false until all of it is.
 
-Planned: `backends/vulkan` (over `vendor:vulkan`), and `demo`, from `imgui_demo.cpp`.
+Planned: `backends/vulkan` (over `vendor:vulkan`).
 
 Within a file, everything is in upstream's order, under upstream's `[SECTION]` titles, each as one line
 (`// [SECTION] ImDrawList`), so a hunk of an upstream diff has an obvious place to go. A helper of the port's own goes
