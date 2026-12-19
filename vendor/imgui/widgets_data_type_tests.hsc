@@ -1,5 +1,6 @@
 package imgui
 
+import math from "std:math"
 import testing from "std:testing"
 
 /*
@@ -160,6 +161,12 @@ rounds_floats_to_what_their_format_shows #test :: fn(t : ptr[mut testing.T]) -> 
     testing.expect_eq(t, round_scalar_with_format_t("%{.0} deg", .Float, cast[f32](1.6)), cast[f32](2), "none")
     testing.expect_eq(t, round_scalar_with_format_t("x=%{.1}", .Double, cast[f64](-0.26)), -0.3, "one, a double")
     testing.expect_eq(t, round_scalar_with_format_t("%{>8.1}", .Float, cast[f32](2.26)), cast[f32](2.3), "padded")
+    testing.expect_eq(t, round_scalar_with_format_t("%{*>8.2}", .Float, cast[f32](1.254)), cast[f32](1.25), "filled")
+    testing.expect_eq(t, round_scalar_with_format_t("%{_^9}", .Float, cast[f32](1.254)), cast[f32](1.254), "unrounded")
+    inf :: round_scalar_with_format_t("%{.3}", .Float, cast[f32](1e30) * cast[f32](1e30))
+    testing.expect(t, math.is_infinite(inf) && inf > 0, "infinity reads back")
+    nan :: round_scalar_with_format_t("%{.3}", .Double, cast[f64](0) / cast[f64](0))
+    testing.expect(t, math.is_nan(nan), "and NaN")
     testing.expect_eq(
         t,
         round_scalar_with_format_t("no value", .Float, cast[f32](1.23456)),

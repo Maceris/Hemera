@@ -132,6 +132,7 @@ tree_node_ex_ptr :: fn(
 
 /** The current window's state storage, which Begin sets: upstream trusts it's set. */
 tree_node_state_storage :: fn(window : ptr[mut ImGuiWindow]) -> ptr[mut ImGuiStorage] {
+    // Upstream dereferences DC.StateStorage, which Begin always sets; it's optional here, so falls back to the window's
     return window.dc.state_storage or_else &window.state_storage
 }
 
@@ -725,10 +726,6 @@ tree_node_behavior :: fn(
 
         // Label
         if is_framed {
-            /*
-             * Upstream passes label_end, so a formatted label shows past a "##"; render_text_clipped always stops at
-             * one, so a framed node's formatted label is cut there.
-             */
             render_text_clipped(g, text_pos, frame_bb.max, label_shown, &label_size)
         }
         else {

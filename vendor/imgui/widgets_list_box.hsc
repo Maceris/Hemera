@@ -181,10 +181,7 @@ list_box_fn :: fn(
                 value_changed = true
             }
             if item_selected {
-                // Until Keyboard/Gamepad Navigation is ported (SetItemDefaultFocus applies a nav init result)
-                if IMGUI_NAVIGATION_PORTED {
-                    set_item_default_focus(g)
-                }
+                set_item_default_focus(g)
             }
             pop_id(g)
         }

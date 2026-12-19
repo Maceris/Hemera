@@ -58,7 +58,8 @@ combo_window_name :: fn(buffer : mut u8[], depth : i32) -> string {
  * Takes what set_next_window_size_constraints and the like set for the next window, for the popup.
  *
  * @param label Shown to its right, up to any "##"; and its ID within the window.
- * @param preview_value Shown in the frame, up to any "##"; "" for nothing.
+ * @param preview_value Shown in the frame, up to any "##"; null for nothing (logged as nothing too, where "" logs an
+ *     empty "{}").
  * @param flags ImGuiComboFlags_: not both ImGuiComboFlags_NoArrowButton and ImGuiComboFlags_NoPreview, and
  *     ImGuiComboFlags_WidthFitPreview without ImGuiComboFlags_NoPreview.
  * @return Whether the popup is open: then call end_combo after its contents.
@@ -66,7 +67,7 @@ combo_window_name :: fn(buffer : mut u8[], depth : i32) -> string {
 begin_combo :: fn(
     g : ptr[mut ImGuiContext],
     label : string,
-    preview_value : string,
+    preview_value : string?,
     flags : ImGuiComboFlags = ImGuiComboFlags_None
 ) -> bool {
     window :: get_current_window(g)
@@ -96,11 +97,14 @@ begin_combo :: fn(
     label_bytes :: string_bytes(label)
     label_shown :: string_of_bytes(label_bytes[0..<find_rendered_text_end(label_bytes)])
     label_size :: calc_text_size(g, label_shown, false)
-    preview_width :: if (flags & ImGuiComboFlags_WidthFitPreview) != 0 {
-        calc_text_size(g, preview_value, false).x
-    }
-    else {
-        cast[f32](0)
+    preview_width :: match preview_value {
+        case Some(it) => if (flags & ImGuiComboFlags_WidthFitPreview) != 0 {
+            calc_text_size(g, it, false).x
+        }
+        else {
+            0
+        }
+        case None => cast[f32](0)
     }
     w :: if (flags & ImGuiComboFlags_NoPreview) != 0 {
         arrow_size
@@ -179,11 +183,16 @@ begin_combo :: fn(
     }
 
     // Render preview and label
-    if (flags & ImGuiComboFlags_NoPreview) == 0 {
-        if g.log_enabled {
-            log_set_next_text_decoration(g, "{", "}")
+    match preview_value {
+        case Some(preview) => {
+            if (flags & ImGuiComboFlags_NoPreview) == 0 {
+                if g.log_enabled {
+                    log_set_next_text_decoration(g, "{", "}")
+                }
+                render_text_clipped(g, bb.min + style.frame_padding, f32.[value_x2, bb.max.y], preview)
+            }
         }
-        render_text_clipped(g, bb.min + style.frame_padding, f32.[value_x2, bb.max.y], preview_value)
+        case None => {}
     }
     if label_size.x > 0 {
         render_text(
@@ -547,12 +556,12 @@ combo_fn :: fn(
     popup_max_height_in_items : i32 = -1
 ) -> bool {
     // Call the getter to obtain the preview string which is a parameter to BeginCombo()
-    preview_value := ""
+    preview_value : string? = null
     if ((g.next_item_data.item_flags_set | g.current_item_flags) & ImGuiItemFlags_MixedValue) != 0 {
         preview_value = ""
     }
     else if current_item^ >= 0 && current_item^ < items_count {
-        preview_value = getter(user_data, current_item^) or_else ""
+        preview_value = getter(user_data, current_item^)
     }
 
     /*
@@ -588,10 +597,7 @@ combo_fn :: fn(
                 current_item^ = i
             }
             if item_selected {
-                // Until Keyboard/Gamepad Navigation is ported (SetItemDefaultFocus applies a nav init result)
-                if IMGUI_NAVIGATION_PORTED {
-                    set_item_default_focus(g)
-                }
+                set_item_default_focus(g)
             }
             pop_id(g)
         }

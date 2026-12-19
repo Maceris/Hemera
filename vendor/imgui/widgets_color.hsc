@@ -329,6 +329,7 @@ color_edit4 :: fn(
                 i[1] = 0
                 i[2] = 0
                 i[3] = 0xFF // alpha default to 255 is not parsed by scanf (e.g. inputting #FFFFFF omitting alpha)
+                // Upstream's sscanf %X also takes a sign or a "0x" before the digits; color_edit_scan_hex doesn't
                 color_edit_scan_hex(buf[p..], &i, if alpha { 4 } else { 3 })
             }
         }
@@ -520,11 +521,11 @@ color_edit_scan_hex :: fn(text : u8[], out : ptr[mut i32[4]], count : i32) {
         value : i32 = 0
         digits := 0
         loop {
-            digit :: color_edit_hex_digit(text[p])
-            if digit < 0 {
+            digit :: scan_digit_value(text[p])
+            if digit >= 16 {
                 break
             }
-            value = value * 16 + digit
+            value = value * 16 + cast[i32](digit)
             digits += 1
             p += 1
         }
@@ -534,20 +535,6 @@ color_edit_scan_hex :: fn(text : u8[], out : ptr[mut i32[4]], count : i32) {
         }
         out[n] = value
     }
-}
-
-/** A hexadecimal digit's value, 0 to 15, or -1 for a byte that isn't one. */
-color_edit_hex_digit :: fn(c : u8) -> i32 {
-    if c >= '0' && c <= '9' {
-        return cast[i32](c - '0')
-    }
-    if c >= 'a' && c <= 'f' {
-        return cast[i32](c - 'a') + 10
-    }
-    if c >= 'A' && c <= 'F' {
-        return cast[i32](c - 'A') + 10
-    }
-    return -1
 }
 
 /** Upstream's memcpy of a color payload's floats into col: its first count. */

@@ -1051,6 +1051,7 @@ slider_scalar_n :: fn(
             same_line(g, 0, g.style.item_inner_spacing.x)
         }
         if (flags & ImGuiSliderFlags_ColorMarkers) != 0 {
+            // Upstream indexes with i, out of bounds past 4 components; wrapped here
             set_next_item_color_marker(g, GDefaultRgbaColorMarkers[cast[usize](i) & 3])
         }
         value_changed |= slider_scalar(g, "", data_type, v, v_min, v_max, format, flags)

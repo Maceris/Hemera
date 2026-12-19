@@ -25,10 +25,6 @@ run_list_box_frame :: fn(g : ptr[mut ImGuiContext], mouse : ImVec2, down : bool,
 }
 
 list_box_selects_the_item_clicked #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    // ListBox reaches the list clipper, AlignTextToFramePadding and Items_ArrayGetter
-    if !IMGUI_LIST_CLIPPER_PORTED || !WIDGETS_LAYOUT_PORTED || !WIDGETS_COMBO_PORTED {
-        return testing.skip(t, "needs ImGuiListClipper, Widgets: Low-level Layout helpers and Widgets: ComboBox")
-    }
     ui :: new_ui()
     defer free_ui(ui)
     g :: ui.g
@@ -50,9 +46,6 @@ list_box_selects_the_item_clicked #test :: fn(t : ptr[mut testing.T]) -> testing
 }
 
 value_writes_a_prefixed_value #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    if !WIDGETS_TEXT_PORTED {
-        return testing.skip(t, "needs Widgets: Text")
-    }
     ui :: new_ui()
     defer free_ui(ui)
     g :: ui.g

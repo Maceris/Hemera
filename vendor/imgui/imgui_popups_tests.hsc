@@ -308,8 +308,7 @@ clip_frame :: fn(
     new_frame(g)
     set_next_window_pos(g, f32.[10, 10])
     set_next_window_size(g, f32.[200, 200])
-    // Until Widgets: Main is ported (scrollbar)
-    _ = begin(g, "L", null, if WIDGETS_MAIN_PORTED { ImGuiWindowFlags_None } else { ImGuiWindowFlags_NoScrollbar })
+    _ = begin(g, "L", null)
     window :: get_current_window(g)
     steps.clip = window.clip_rect
     steps.begin_y = window.dc.cursor_pos.y

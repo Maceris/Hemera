@@ -109,7 +109,7 @@ im_parse_format_sanitize_for_printing :: fn(fmt_in : string, fmt_out : mut u8[])
     fmt_end :: im_parse_format_find_end(fmt_in)
     len :: fmt_in.count - fmt_end.count
     // Format is too long, let us know if this happens to you!
-    assert(len + 1 <= fmt_out.count, "ImParseFormatSanitizeForPrinting: fmt_out is too small")
+    assert(len + 1 < fmt_out.count, "ImParseFormatSanitizeForPrinting: fmt_out is too small")
     count :: min(len + 1, fmt_out.count)
     im_strncpy(fmt_out, fmt_in, count)
     return string_of_bytes(fmt_out[0..<max(count, 1) - 1])
@@ -127,7 +127,7 @@ im_parse_format_sanitize_for_scanning :: fn(fmt_in : string, fmt_out : mut u8[])
     fmt_end :: im_parse_format_find_end(fmt_in)
     len :: fmt_in.count - fmt_end.count
     // Format is too long, let us know if this happens to you!
-    assert(len + 1 <= fmt_out.count, "ImParseFormatSanitizeForScanning: fmt_out is too small")
+    assert(len + 1 < fmt_out.count, "ImParseFormatSanitizeForScanning: fmt_out is too small")
     out := format_out_of(fmt_out)
     if len != 0 {
         kind :: format_options_kind(fmt_in[0..<min(len, fmt_in.count)])
@@ -250,6 +250,7 @@ im_parse_format_precision :: fn(format : string, default_value : i32) -> i32 {
     else if format_is_align(str_char_at(options, 0)) {
         at = 1
     }
+    // Upstream skips only the width's digits, so a flag before them ("%+.2f") gives the default; this reads past them
     loop {
         at += 1
     }

@@ -670,9 +670,7 @@ item_hoverable :: fn(g : ptr[mut ImGuiContext], bb : ImRect, id : ImGuiID, item_
         if id == g.last_item_data.id
             && (g.last_item_data.status_flags & ImGuiItemStatusFlags_HasShortcut) != 0
             && g.active_id != id {
-            // Until TOOLTIPS is ported
-            if IMGUI_TOOLTIPS_PORTED
-                && is_item_hovered(g, ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_DelayNormal) {
+            if is_item_hovered(g, ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_DelayNormal) {
                 set_tooltip(g, "%", get_key_chord_name(g, g.last_item_data.shortcut))
             }
         }
@@ -1246,9 +1244,7 @@ update_mouse_moving_window_end_frame :: fn(g : ptr[mut ImGuiContext]) {
                  * popups because they are not linked together any more.
                  */
                 hovered_root :: window_must(hovered.root_window)
-                // Until POPUPS is ported, when no popup is ever open
-                is_closed_popup :: IMGUI_POPUPS_PORTED
-                    && (hovered_root.flags & ImGuiWindowFlags_Popup) != 0
+                is_closed_popup :: (hovered_root.flags & ImGuiWindowFlags_Popup) != 0
                     && !is_popup_open_id(g, hovered_root.popup_id, ImGuiPopupFlags_AnyPopupLevel)
                 is_queued_focus_request :: g.nav_move_submitted && (g.nav_move_flags & ImGuiNavMoveFlags_FocusApi) != 0
 
@@ -1300,24 +1296,21 @@ update_mouse_moving_window_end_frame :: fn(g : ptr[mut ImGuiContext]) {
      * (The left mouse button path calls FocusWindow on the hovered window, which will lead
      * NewFrame->ClosePopupsOverWindow to trigger)
      */
-    // Until POPUPS is ported, when no popup is ever open
-    if IMGUI_POPUPS_PORTED {
-        if g.hovered_id == 0 && is_mouse_clicked_input_flags(g, .Right, ImGuiInputFlags_None, ImGuiKeyOwner_NoOwner) {
-            /*
-             * Find the top-most window between HoveredWindow and the top-most Modal Window.
-             * This is where we can trim the popup stack.
-             */
-            modal :: get_top_most_popup_modal(g)
-            hovered_window_above_modal :: match hovered_window {
-                case Some(hovered) => match modal {
-                    case Some(it) => is_window_above(g, hovered, it)
-                    case None => true
-                }
-                case None => false
+    if g.hovered_id == 0 && is_mouse_clicked_input_flags(g, .Right, ImGuiInputFlags_None, ImGuiKeyOwner_NoOwner) {
+        /*
+         * Find the top-most window between HoveredWindow and the top-most Modal Window.
+         * This is where we can trim the popup stack.
+         */
+        modal :: get_top_most_popup_modal(g)
+        hovered_window_above_modal :: match hovered_window {
+            case Some(hovered) => match modal {
+                case Some(it) => is_window_above(g, hovered, it)
+                case None => true
             }
-            ref_window :: if hovered_window_above_modal { hovered_window } else { modal }
-            close_popups_over_window(g, ref_window, true)
+            case None => false
         }
+        ref_window :: if hovered_window_above_modal { hovered_window } else { modal }
+        close_popups_over_window(g, ref_window, true)
     }
 }
 
@@ -1395,11 +1388,8 @@ update_hovered_window_and_capture_flags :: fn(g : ptr[mut ImGuiContext], mouse_p
     }
     g.hovered_window_before_clear = g.hovered_window
 
-    /*
-     * Modal windows prevents mouse from hovering behind them.
-     * Until POPUPS is ported, when no popup is ever open
-     */
-    modal_window :: if IMGUI_POPUPS_PORTED { get_top_most_popup_modal(g) } else { null }
+    // Modal windows prevents mouse from hovering behind them.
+    modal_window :: get_top_most_popup_modal(g)
     match modal_window {
         case Some(modal) => {
             match g.hovered_window {
@@ -1877,12 +1867,8 @@ new_frame :: fn(g : ptr[mut ImGuiContext]) {
     // Handle user moving window with mouse (at the beginning of the frame to avoid input lag or sheering)
     update_mouse_moving_window_new_frame(g)
 
-    /*
-     * Background darkening/whitening
-     * Until POPUPS is ported, when no popup is ever open
-     */
-    has_modal :: IMGUI_POPUPS_PORTED && get_top_most_popup_modal(g) != null
-    if has_modal || (g.nav_windowing_target != null && g.nav_windowing_highlight_alpha > 0) {
+    // Background darkening/whitening
+    if get_top_most_popup_modal(g) != null || (g.nav_windowing_target != null && g.nav_windowing_highlight_alpha > 0) {
         g.dim_bg_ratio = min(g.dim_bg_ratio + g.io.delta_time * 6, cast[f32](1))
     }
     else {
@@ -2269,8 +2255,7 @@ find_bottom_most_visible_window_within_begin_stack :: fn(
  */
 /** RenderDimmedBackgrounds: the dimming behind a modal popup or the Ctrl+Tab window list, as it fades in and out. */
 render_dimmed_backgrounds :: fn(g : ptr[mut ImGuiContext]) {
-    // Until POPUPS is ported, when no popup is ever open
-    modal_window :: if IMGUI_POPUPS_PORTED { get_top_most_and_visible_popup_modal(g) } else { null }
+    modal_window :: get_top_most_and_visible_popup_modal(g)
     if g.dim_bg_ratio <= 0 && g.nav_windowing_highlight_alpha <= 0 {
         return void
     }
@@ -4200,14 +4185,16 @@ update_window_manual_resize :: fn(
         // == GetWindowResizeHandleID(handle_n)
         handle_id :: window_get_id_int(g, window, handle_n)
         _ = item_add(g, handle_rect, handle_id, null, ImGuiItemFlags_NoNav)
-        /*
-         * Until Widgets: Main is ported: upstream passes ImGuiButtonFlags_FlattenChildren |
-         * ImGuiButtonFlags_NoNavFocus, which the spike's button_behavior didn't take, so a handle under a child window
-         * isn't hovered.
-         */
         hovered := false
         held := false
-        _ = button_behavior(g, handle_rect, handle_id, &hovered, &held)
+        _ = button_behavior(
+            g,
+            handle_rect,
+            handle_id,
+            &hovered,
+            &held,
+            ImGuiButtonFlags_FlattenChildren | ImGuiButtonFlags_NoNavFocus
+        )
         // GetForegroundDrawList(window)->AddRect(handle_rect.Min, handle_rect.Max, IM_COL32(255, 255, 0, 255));
 
         if is_border && hovered && g.hovered_id_timer <= WINDOWS_RESIZE_FROM_EDGES_FEEDBACK_TIMER {
@@ -4825,13 +4812,9 @@ render_window_decorations :: fn(
                     r :: ImRect.{p, p + f32.[unhide_sz_hit, unhide_sz_hit]}
                     unhide_id :: window_get_id(g, window, "#UNHIDE")
                     keep_alive_id(g, unhide_id)
-                    /*
-                     * Until Widgets: Main is ported: upstream passes ImGuiButtonFlags_FlattenChildren, the spike's
-                     * didn't
-                     */
                     hovered := false
                     held := false
-                    pressed :: button_behavior(g, r, unhide_id, &hovered, &held)
+                    pressed :: button_behavior(g, r, unhide_id, &hovered, &held, ImGuiButtonFlags_FlattenChildren)
                     if pressed {
                         node.want_hidden_tab_bar_toggle = true
                     }
@@ -7765,7 +7748,27 @@ set_nav_focus_scope :: fn(g : ptr[mut ImGuiContext], focus_scope_id : ImGuiID) {
 
 // Focus = move navigation cursor, set scrolling, set focus window.
 focus_item :: fn(g : ptr[mut ImGuiContext]) {
-    not_ported("FocusItem isn't ported")
+    window :: current_window_must(g)
+    imgui_debug_log_focus(g, "FocusItem(0x%{08x}) in window \"%\"\n", g.last_item_data.id, string_of_bytes(window.name))
+    // FIXME: Opt-in flags for this?
+    if g.drag_drop_active || g.moving_window != null {
+        imgui_debug_log_focus(g, "FocusItem() ignored while DragDropActive!\n")
+        return void
+    }
+
+    move_flags :: ImGuiNavMoveFlags_IsTabbing
+        | ImGuiNavMoveFlags_FocusApi
+        | ImGuiNavMoveFlags_NoSetNavCursorVisible
+        | ImGuiNavMoveFlags_NoSelect
+    scroll_flags :: if window.appearing {
+        ImGuiScrollFlags_KeepVisibleEdgeX | ImGuiScrollFlags_AlwaysCenterY
+    }
+    else {
+        ImGuiScrollFlags_KeepVisibleEdgeX | ImGuiScrollFlags_KeepVisibleEdgeY
+    }
+    set_nav_window(g, window)
+    nav_move_request_submit(g, ImGuiDir.None, ImGuiDir.Up, move_flags, scroll_flags)
+    nav_move_request_resolve_with_last_item(g, &g.nav_move_result_local)
 }
 
 /** ActivateItemByID: the item of that ID activated, as if clicked, when it's next submitted. */
@@ -7778,12 +7781,75 @@ activate_item_by_id :: fn(g : ptr[mut ImGuiContext], id : ImGuiID) {
  * Note: this will likely be called ActivateItem() once we rework our Focus/Activation system!
  * But ActivateItem() should function without altering scroll/focus?
  */
-set_keyboard_focus_here :: fn(g : ptr[mut ImGuiContext], offset : i32) {
-    not_ported("SetKeyboardFocusHere isn't ported")
+set_keyboard_focus_here :: fn(g : ptr[mut ImGuiContext], offset : i32 = 0) {
+    window :: current_window_must(g)
+    // -1 is allowed but not below
+    assert(offset >= -1, "ImGui: SetKeyboardFocusHere's offset is -1 or more")
+    imgui_debug_log_focus(g, "SetKeyboardFocusHere(%) in window \"%\"\n", offset, string_of_bytes(window.name))
+
+    /*
+     * It makes sense in the vast majority of cases to never interrupt a drag and drop.
+     * When we refactor this function into ActivateItem() we may want to make this an option.
+     * MovingWindow is protected from most user inputs using set_active_id_using_nav_and_keys(), but
+     * is also automatically dropped in the event g.active_id is stolen.
+     */
+    if g.drag_drop_active || g.moving_window != null {
+        imgui_debug_log_focus(g, "SetKeyboardFocusHere() ignored while DragDropActive!\n")
+        return void
+    }
+
+    set_nav_window(g, window)
+
+    move_flags :: ImGuiNavMoveFlags_IsTabbing
+        | ImGuiNavMoveFlags_Activate
+        | ImGuiNavMoveFlags_FocusApi
+        | ImGuiNavMoveFlags_NoSetNavCursorVisible
+    scroll_flags :: if window.appearing {
+        ImGuiScrollFlags_KeepVisibleEdgeX | ImGuiScrollFlags_AlwaysCenterY
+    }
+    else {
+        ImGuiScrollFlags_KeepVisibleEdgeX | ImGuiScrollFlags_KeepVisibleEdgeY
+    }
+    // FIXME-NAV: Once we refactor tabbing, add LegacyApi flag to not activate non-inputable.
+    nav_move_request_submit(
+        g,
+        ImGuiDir.None,
+        if offset < 0 { ImGuiDir.Up } else { ImGuiDir.Down },
+        move_flags,
+        scroll_flags
+    )
+    if offset == -1 {
+        nav_move_request_resolve_with_last_item(g, &g.nav_move_result_local)
+    }
+    else {
+        g.nav_tabbing_dir = 1
+        g.nav_tabbing_counter = offset + 1
+    }
 }
 
+/** SetItemDefaultFocus: makes the last item the default focused item of a window appearing. */
 set_item_default_focus :: fn(g : ptr[mut ImGuiContext]) {
-    not_ported("SetItemDefaultFocus isn't ported")
+    window :: current_window_must(g)
+    if !window.appearing {
+        return void
+    }
+    if g.nav_window != window.root_window_for_nav
+        || (!g.nav_init_request && g.nav_init_result.id == 0)
+        || g.nav_layer != window.dc.nav_layer_current {
+        return void
+    }
+
+    g.nav_init_request = false
+    nav_apply_item_to_result(g, &g.nav_init_result)
+    nav_update_any_request_flag(g)
+
+    /*
+     * Scroll could be done in nav_init_request_apply_result() via an opt-in flag (we however don't want regular init
+     * requests to scroll)
+     */
+    if !rect_contains_rect(&window.clip_rect, g.last_item_data.rect) {
+        scroll_to_rect_ex(g, window, g.last_item_data.rect, ImGuiScrollFlags_None)
+    }
 }
 
 /** SetStateStorage: where the current window's items keep their state; null for the window's own. */

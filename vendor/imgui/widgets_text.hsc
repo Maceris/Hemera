@@ -1,7 +1,5 @@
 package imgui
 
-import strings from "std:strings"
-
 /*
  * Ported from Dear ImGui's imgui_widgets.cpp, Copyright (c) 2014-2026 Omar Cornut, under the MIT license in
  * LICENSE.txt.
@@ -124,7 +122,7 @@ text_ex :: fn(g : ptr[mut ImGuiContext], text : string, flags : ImGuiTextFlags =
  * the index of that '\n', or the text's count.
  */
 text_line_at :: fn(bytes : u8[], line : usize) -> (text : string, end : usize) {
-    line_end :: strings.find(string_of_bytes(bytes), "\n", line) or_else bytes.count
+    line_end :: im_text_find_line_end(string_of_bytes(bytes), line) or_else bytes.count
     // Bounds: find's result is past line and within the text
     if line > line_end || line_end > bytes.count {
         return "", bytes.count

@@ -264,43 +264,40 @@ focus_window :: fn(
      * Early out in common case.
      */
     if (flags & ImGuiFocusRequestFlags_UnlessBelowModal) != 0 && g.nav_window != window {
-        // Until POPUPS/MODALS is ported
-        if IMGUI_POPUPS_PORTED {
-            match find_blocking_modal(g, window) {
-                case Some(blocking_modal) => {
-                    /*
-                     * This block would typically be reached in two situations:
-                     * - API call to focus_window() with a window under a modal and
-                     *   ImGuiFocusRequestFlags_UnlessBelowModal flag.
-                     * - User clicking on void or anything behind a modal while a modal is open (window == NULL)
-                     */
-                    imgui_debug_log_focus(
-                        g,
-                        "[focus] FocusWindow(\"%\", UnlessBelowModal): prevented by \"%\".\n",
-                        match window {
-                            case Some(it) => string_of_bytes(it.name)
-                            case None => "<NULL>"
-                        },
-                        string_of_bytes(blocking_modal.name)
-                    )
+        match find_blocking_modal(g, window) {
+            case Some(blocking_modal) => {
+                /*
+                 * This block would typically be reached in two situations:
+                 * - API call to focus_window() with a window under a modal and
+                 *   ImGuiFocusRequestFlags_UnlessBelowModal flag.
+                 * - User clicking on void or anything behind a modal while a modal is open (window == NULL)
+                 */
+                imgui_debug_log_focus(
+                    g,
+                    "[focus] FocusWindow(\"%\", UnlessBelowModal): prevented by \"%\".\n",
                     match window {
-                        case Some(it) => {
-                            if is_window_own_root(it) && (it.flags & ImGuiWindowFlags_NoBringToFrontOnFocus) == 0 {
-                                // Still bring right under modal. (FIXME: Could move in focus list too?)
-                                bring_window_to_display_behind(g, it, blocking_modal)
-                            }
+                        case Some(it) => string_of_bytes(it.name)
+                        case None => "<NULL>"
+                    },
+                    string_of_bytes(blocking_modal.name)
+                )
+                match window {
+                    case Some(it) => {
+                        if is_window_own_root(it) && (it.flags & ImGuiWindowFlags_NoBringToFrontOnFocus) == 0 {
+                            // Still bring right under modal. (FIXME: Could move in focus list too?)
+                            bring_window_to_display_behind(g, it, blocking_modal)
                         }
-                        case None => {}
                     }
-                    /*
-                     * Note how we need to use get_top_most_popup_modal() aad NOT blocking_modal, to handle nested
-                     * modals
-                     */
-                    close_popups_over_window(g, get_top_most_popup_modal(g), false)
-                    return void
+                    case None => {}
                 }
-                case None => {}
+                /*
+                 * Note how we need to use get_top_most_popup_modal() aad NOT blocking_modal, to handle nested
+                 * modals
+                 */
+                close_popups_over_window(g, get_top_most_popup_modal(g), false)
+                return void
             }
+            case None => {}
         }
     }
 
@@ -337,13 +334,8 @@ focus_window :: fn(
         g.nav_id_is_alive = false
         g.nav_last_valid_selection_user_data = ImGuiSelectionUserData_Invalid
 
-        /*
-         * Close popups if any
-         * Until POPUPS/MODALS is ported
-         */
-        if IMGUI_POPUPS_PORTED {
-            close_popups_over_window(g, window, false)
-        }
+        // Close popups if any
+        close_popups_over_window(g, window, false)
     }
 
     // Move the root window to the top of the pile

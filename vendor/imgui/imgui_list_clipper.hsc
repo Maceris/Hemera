@@ -228,7 +228,16 @@ list_clipper_end :: fn(g : ptr[mut ImGuiContext], list_clipper : ptr[mut ImGuiLi
 
 /** item_end is exclusive e.g. use (42, 42+1) to make item 42 never clipped. */
 list_clipper_include_items_by_index :: fn(list_clipper : ptr[mut ImGuiListClipper], item_begin : i32, item_end : i32) {
-    data :: cast[ptr[mut ImGuiListClipperData]](list_clipper.temp_data)
+    /*
+     * Upstream reads TempData, which a nested clipper's End() points back at this one's data; the port's clippers find
+     * their data at the top of the stack instead (see End()), since a nested Begin() may move the stack. The context
+     * is the one Begin() kept, as upstream's methods read theirs.
+     */
+    g :: list_clipper.ctx or_else compute[ptr[mut ImGuiContext]] {
+            assert(false, "ImGuiListClipper::IncludeItemsByIndex() before Begin()")
+            intrinsics.trap()
+        }
+    data :: list_clipper_temp_data(g, list_clipper)
     // Only allowed after Begin() and if there has not been a specified range yet.
     assert(list_clipper.display_start < 0, "ImGuiListClipper::IncludeItemsByIndex() after the first Step()")
     assert(item_begin <= item_end, "ImGuiListClipper::IncludeItemsByIndex(): item_begin is after item_end")

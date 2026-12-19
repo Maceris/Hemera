@@ -109,7 +109,7 @@ G_LOCALIZATION_ENTRIES_EN_US :: ImGuiLocEntry.[
     ImGuiLocEntry.{.WindowingMainMenuBar, "(Main menu bar)"},
     ImGuiLocEntry.{.WindowingPopup, "(Popup)"},
     ImGuiLocEntry.{.WindowingUntitled, "(Untitled)"},
-    ImGuiLocEntry.{.OpenLink_s, "Open '{}'"},
+    ImGuiLocEntry.{.OpenLink_s, "Open '%'"},
     ImGuiLocEntry.{.CopyLink, "Copy Link###CopyLink"},
     ImGuiLocEntry.{.DockingHideTabBar, "Hide tab bar###HideTabBar"},
     ImGuiLocEntry.{.DockingHoldShiftToDock, "Hold SHIFT to enable Docking window."},

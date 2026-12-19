@@ -80,7 +80,23 @@ nav_score_item :: fn(g : ptr[mut ImGuiContext], result : ptr[mut ImGuiNavItemDat
 }
 
 nav_apply_item_to_result :: fn(g : ptr[mut ImGuiContext], result : ptr[mut ImGuiNavItemData]) {
-    not_ported("NavApplyItemToResult isn't ported")
+    window :: current_window_must(g)
+    result.window = window
+    result.id = g.last_item_data.id
+    result.focus_scope_id = g.current_focus_scope_id
+    result.item_flags = g.last_item_data.item_flags
+    result.rect_rel = window_rect_abs_to_rel(window, g.last_item_data.nav_rect)
+    if (result.item_flags & ImGuiItemFlags_HasSelectionUserData) != 0 {
+        assert(
+            g.next_item_data.selection_user_data != ImGuiSelectionUserData_Invalid,
+            "ImGui: an item with selection user data has it set"
+        )
+        /*
+         * INTENTIONAL: At this point this field is not cleared in next_item_data. Avoid unnecessary copy to
+         * last_item_data.
+         */
+        result.selection_user_data = g.next_item_data.selection_user_data
+    }
 }
 
 /*
@@ -323,7 +339,27 @@ nav_calc_preferred_ref_pos :: fn(g : ptr[mut ImGuiContext], window_type : ImGuiW
 }
 
 get_nav_tweak_pressed_amount :: fn(g : ptr[mut ImGuiContext], axis : ImGuiAxis) -> f32 {
-    not_ported("GetNavTweakPressedAmount isn't ported")
+    repeat_delay : f32 = 0
+    repeat_rate : f32 = 0
+    get_typematic_repeat_rate(g, ImGuiInputFlags_RepeatRateNavTweak, &repeat_delay, &repeat_rate)
+
+    key_less : ImGuiKey = .None
+    key_more : ImGuiKey = .None
+    if g.nav_input_source == .Gamepad {
+        key_less = if axis == .X { ImGuiKey.GamepadDpadLeft } else { ImGuiKey.GamepadDpadUp }
+        key_more = if axis == .X { ImGuiKey.GamepadDpadRight } else { ImGuiKey.GamepadDpadDown }
+    }
+    else {
+        key_less = if axis == .X { ImGuiKey.LeftArrow } else { ImGuiKey.UpArrow }
+        key_more = if axis == .X { ImGuiKey.RightArrow } else { ImGuiKey.DownArrow }
+    }
+    amount := cast[f32](get_key_pressed_amount(g, key_more, repeat_delay, repeat_rate))
+        - cast[f32](get_key_pressed_amount(g, key_less, repeat_delay, repeat_rate))
+    // Cancel when opposite directions are held, regardless of repeat phase
+    if amount != 0 && is_key_down(g, key_less) && is_key_down(g, key_more) {
+        amount = 0
+    }
+    return amount
 }
 
 nav_update :: fn(g : ptr[mut ImGuiContext]) {

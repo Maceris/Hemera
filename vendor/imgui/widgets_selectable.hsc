@@ -243,6 +243,10 @@ selectable :: fn(
     }
     if g.active_id == id && g.active_id_is_just_activated {
         g.active_id_was_selected = was_selected
+        /*
+         * Upstream dereferences g.CurrentMultiSelect unchecked (it's set whenever ImGuiItemFlags_IsMultiSelect is);
+         * none here counts as sole or unknown
+         */
         sole_or_unknown := true
         if is_multi_select {
             match g.current_multi_select {

@@ -106,15 +106,15 @@ get_top_most_and_visible_popup_modal :: fn(g : ptr[mut ImGuiContext]) -> ptr[mut
  * inside the modal begin-stack. In case of multiple stacked modals newly created window honors begin stack order and
  * does not go below its own modal parent.
  * - WindowA            // FindBlockingModal() returns Modal1
- * - WindowB          //                  .. returns Modal1
- * - Modal1           //                  .. returns Modal2
- * - WindowC       //                  .. returns Modal2
- * - WindowD   //                  .. returns Modal2
- * - Modal2    //                  .. returns Modal2
- * - WindowE //                  .. returns NULL
+ *   - WindowB          //                  .. returns Modal1
+ *   - Modal1           //                  .. returns Modal2
+ *      - WindowC       //                  .. returns Modal2
+ *          - WindowD   //                  .. returns Modal2
+ *          - Modal2    //                  .. returns Modal2
+ *            - WindowE //                  .. returns NULL
  * Notes:
  * - FindBlockingModal(NULL) == NULL is generally equivalent to GetTopMostPopupModal() == NULL.
- * Only difference is here we check for ->Active/WasActive but it may be unnecessary.
+ *   Only difference is here we check for ->Active/WasActive but it may be unnecessary.
  */
 find_blocking_modal :: fn(g : ptr[mut ImGuiContext], window : ptr[mut ImGuiWindow]?) -> ptr[mut ImGuiWindow]? {
     if g.open_popup_stack.count <= 0 {
@@ -450,9 +450,11 @@ close_popup_to_level :: fn(g : ptr[mut ImGuiContext], remaining : i32, restore_f
 // Close the popup we have begin-ed into.
 close_current_popup :: fn(g : ptr[mut ImGuiContext]) {
     popup_idx := cast[i32](g.begin_popup_stack.count) - 1
-    if popup_idx < 0
-        || cast[usize](popup_idx) >= g.open_popup_stack.count
-        || cast[usize](popup_idx) >= g.begin_popup_stack.count {
+    if popup_idx < 0 || cast[usize](popup_idx) >= g.open_popup_stack.count {
+        return void
+    }
+    // Bounds: popup_idx is begin_popup_stack.count - 1, which the checks can't follow through the cast
+    if cast[usize](popup_idx) >= g.begin_popup_stack.count {
         return void
     }
     if g.begin_popup_stack[popup_idx].popup_id != g.open_popup_stack[popup_idx].popup_id {

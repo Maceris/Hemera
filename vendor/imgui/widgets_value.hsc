@@ -26,6 +26,7 @@ value :: fn(g : ptr[mut ImGuiContext], prefix : string, b : bool) {
 
 /** Value(prefix, int) and Value(prefix, unsigned int): "prefix: v" as a line of text. */
 value_int :: fn[T](g : ptr[mut ImGuiContext], prefix : string, v : T) {
+    // Upstream formats the unsigned overload with %d, so values above INT_MAX show negative; here they show as they are
     text(g, "%: %", prefix, v)
 }
 

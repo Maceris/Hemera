@@ -206,9 +206,6 @@ red_picker :: fn(flags : ImGuiColorEditFlags) -> ColorFrame {
 }
 
 color_picker_sets_saturation_and_value_from_the_square #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    if !WIDGETS_MAIN_PORTED {
-        return testing.skip(t, "InvisibleButton isn't ported")
-    }
     ui :: new_ui()
     defer free_ui(ui)
     g :: ui.g
@@ -239,9 +236,6 @@ color_picker_sets_saturation_and_value_from_the_square #test :: fn(t : ptr[mut t
 }
 
 color_picker_sets_hue_from_the_bar #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    if !WIDGETS_MAIN_PORTED {
-        return testing.skip(t, "InvisibleButton isn't ported")
-    }
     ui :: new_ui()
     defer free_ui(ui)
     g :: ui.g
@@ -262,9 +256,6 @@ color_picker_sets_hue_from_the_bar #test :: fn(t : ptr[mut testing.T]) -> testin
 }
 
 color_picker_type_comes_from_the_config_unless_flags_name_one #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    if !WIDGETS_MAIN_PORTED {
-        return testing.skip(t, "InvisibleButton isn't ported")
-    }
     ui :: new_ui()
     defer free_ui(ui)
     g :: ui.g
@@ -296,16 +287,6 @@ color_picker_type_comes_from_the_config_unless_flags_name_one #test :: fn(t : pt
 }
 
 color_edit_opens_its_picker_from_its_button #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    if !(WIDGETS_MAIN_PORTED
-        && IMGUI_POPUPS_PORTED
-        && WIDGETS_DRAG_PORTED
-        && WIDGETS_DATA_TYPE_PORTED
-        && WIDGETS_TEXT_PORTED
-        && WIDGETS_LAYOUT_PORTED
-        && WIDGETS_SELECTABLE_PORTED
-        && IMGUI_TOOLTIPS_PORTED) {
-        return testing.skip(t, "needs Main, Popups, Drag, Data Type, Text, Layout, Selectable and Tooltips")
-    }
     ui :: new_ui()
     defer free_ui(ui)
     g :: ui.g

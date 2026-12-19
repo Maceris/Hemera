@@ -357,6 +357,11 @@ Hemera idioms that come up translating upstream's C++:
   as another name.
 * The bounds checks forget what they knew of an array across a call, `testing.expect` included: in a test, read an
   element through a helper that checks its index, or copy the value out first.
+* `ImClamp` on a number is base's `clamp`, which, as `ImClamp` does, gives `low` when the bounds are inverted.
+  `linalg.clamp` on vectors is `minimum(maximum(...))` and gives `high` there: use it only where the bounds can't be
+  inverted, and `clamp` on each component otherwise.
+* A generic parameter that the arguments already bind isn't also given in brackets: `im_mod(a, b)`, not
+  `im_mod[f32](a, b)`, which warns (W4000).
 
 ## The Test Suite
 
@@ -377,7 +382,13 @@ is hovered before it drags, as the suite expects, since a shortcut that happens 
 nothing. A test's `needs` names every section whose functions it reaches, the widgets it draws included (and
 `Scrollbar`, through any resize or scroll), not one gate for the file. A test relying on Ctrl sets
 `config_mac_osx_behaviors = false`, since upstream defaults it to true on macOS. The port's own tests share their
-fixtures through `test_fixtures.hsc`.
+fixtures through `test_fixtures.hsc`. Mouse positions are floored as they're queued (`AddMousePosEvent`), so a test
+aims at whole pixels and expects the floored position back.
+
+When a section's `*_PORTED` turns true, every test that names it starts running, the port's own and the suite's: run
+both, and give a test that now reaches another section's stub (a window's scrollbar reaching Widgets: Main, say) that
+section in its `needs` or skip too. A test's own `if !X_PORTED { skip }` and `if X_PORTED { ... } else { ... }`
+workarounds go once `X_PORTED` is true.
 
 ## What Isn't Ported
 

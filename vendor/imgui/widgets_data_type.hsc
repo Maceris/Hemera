@@ -106,6 +106,10 @@ GDataTypeInfo :: ImGuiDataTypeInfo[ImGuiDataType_COUNT].[
     ImGuiDataTypeInfo.{size_of(u64), "U64", "%", "%"},
     // ImGuiDataType_Float (float are promoted to double in va_arg)
     ImGuiDataTypeInfo.{size_of(f32), "float", "%{.3}", "%"},
+    /*
+     * Upstream's "%f" has no precision for ImParseFormatPrecision, so a double's default format counts as 3 decimals
+     * there (the drag's keyboard step, the logarithmic sliders' zero epsilon), and as 6 here.
+     */
     ImGuiDataTypeInfo.{size_of(f64), "double", "%{.6}", "%"}, // ImGuiDataType_Double
     ImGuiDataTypeInfo.{size_of(bool), "bool", "%", "%"}, // ImGuiDataType_Bool
     ImGuiDataTypeInfo.{0, "char*", "%", "%"} // ImGuiDataType_String
@@ -120,6 +124,7 @@ GDataTypeInfo :: ImGuiDataTypeInfo[ImGuiDataType_COUNT].[
 data_type_get_info :: fn(data_type : ImGuiDataType) -> ImGuiDataTypeInfo {
     index :: cast[usize](data_type)
     assert(index < ImGuiDataType_COUNT, "DataTypeGetInfo: not one of the public data types")
+    // Bounds: the assert above doesn't prove the index for the checks
     return GDataTypeInfo[min(index, ImGuiDataType_COUNT - 1)]
 }
 
@@ -384,9 +389,14 @@ data_type_scan :: fn(text : string, scan_format : string, data_type : ImGuiDataT
             while is_ascii_digit(str_char_at(text, at))
         }
         if digits == 0 {
-            return false
+            // scanf's "%f" and atof also read "inf" and "nan", either case, which a value that's either writes
+            word :: text[min(at, text.count)..]
+            if im_strnicmp(word, "inf", 3) != 0 && im_strnicmp(word, "nan", 3) != 0 {
+                return false
+            }
+            at += 3
         }
-        if str_char_at(text, at) == 'e' || str_char_at(text, at) == 'E' {
+        else if str_char_at(text, at) == 'e' || str_char_at(text, at) == 'E' {
             exponent_at := at + 1
             if str_char_at(text, exponent_at) == '+' || str_char_at(text, exponent_at) == '-' {
                 exponent_at += 1
@@ -645,9 +655,22 @@ round_scalar_with_format_t :: fn[TYPE](format : string, data_type : ImGuiDataTyp
         return v
     }
 
-    // Sanitize format
-    fmt_sanitized : u8[32]
-    fmt :: im_parse_format_sanitize_for_printing(fmt_start, fmt_sanitized)
+    /*
+     * Sanitize format
+     * Upstream: printf pads only with spaces or zeros, which ImAtof reads past; Hemera's fill (as in "%{*>8.2}")
+     * wouldn't read back, so the value is written with the placeholder's precision alone, which is all the rounding
+     * depends on.
+     */
+    precision :: im_parse_format_precision(fmt_start, -1)
+    fmt_buf : u8[16]
+    fmt_text := text_buffer.make(fmt_buf)
+    if precision >= 0 {
+        text_buffer.append_format(&fmt_text, "%%{.%}", precision)
+    }
+    else {
+        text_buffer.append(&fmt_text, "%")
+    }
+    fmt :: text_buffer.as_string(&fmt_text)
 
     // Format value with our rounding, and read back
     v_str : u8[64]

@@ -367,16 +367,7 @@ button_behavior :: fn(
                 // Avoid pressing multiple keys from triggering excessive amount of repeat events
                 key1 :: get_key_data(g, .Space)
                 key2 :: get_key_data(g, .Enter)
-                // ImGuiKey_NavGamepadActivate
-                key3 :: get_key_data(
-                    g,
-                    if g.io.config_nav_swap_gamepad_buttons {
-                        ImGuiKey.GamepadFaceRight
-                    }
-                    else {
-                        ImGuiKey.GamepadFaceDown
-                    }
-                )
+                key3 :: get_key_data(g, imgui_key_nav_gamepad_activate(g))
                 t1 :: max(max(key1.down_duration, key2.down_duration), key3.down_duration)
                 nav_activated_by_inputs = calc_typematic_repeat_amount(
                     t1 - g.io.delta_time,
@@ -1831,9 +1822,12 @@ text_link_open_url :: fn(g : ptr[mut ImGuiContext], label : string, url_in : str
     }
     // It is more reassuring for user to _always_ display URL when it is the same as the label.
     set_item_tooltip(g, localize_get_msg(g, .OpenLink_s), url)
-    if begin_popup_context_item(g, "", ImGuiPopupFlags_None) {
-        if menu_item(g, localize_get_msg(g, .CopyLink), "", false, true) {
-            set_clipboard_text(g, url)
+    if begin_popup_context_item(g) {
+        // Until Widgets: Menus is ported
+        if WIDGETS_MENU_PORTED {
+            if menu_item(g, localize_get_msg(g, .CopyLink), "", false, true) {
+                set_clipboard_text(g, url)
+            }
         }
         end_popup(g)
     }

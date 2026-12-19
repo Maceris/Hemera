@@ -113,9 +113,6 @@ click_combo_frame :: fn(g : ptr[mut ImGuiContext], state : ptr[mut ComboState], 
 }
 
 combo_opens_and_chooses_an_item #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    if !IMGUI_POPUPS_PORTED || !WIDGETS_SELECTABLE_PORTED || !IMGUI_LIST_CLIPPER_PORTED {
-        return testing.skip(t, "needs popups, Selectable and the list clipper")
-    }
     ui :: new_ui()
     defer free_ui(ui)
     g :: ui.g
@@ -166,9 +163,6 @@ combo_opens_and_chooses_an_item #test :: fn(t : ptr[mut testing.T]) -> testing.O
 }
 
 combo_of_zero_separated_items #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    if !IMGUI_POPUPS_PORTED {
-        return testing.skip(t, "needs popups")
-    }
     ui :: new_ui()
     defer free_ui(ui)
     g :: ui.g

@@ -227,10 +227,6 @@ collapsing_header_opens_without_pushing #test :: fn(t : ptr[mut testing.T]) -> t
 }
 
 collapsing_header_close_button_hides_it #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    // The button over the header needs ButtonBehavior's AllowOverlap, which the spike's doesn't have
-    if !WIDGETS_MAIN_PORTED {
-        return testing.skip(t, "needs Widgets: Main's ButtonBehavior")
-    }
     ui :: new_ui()
     defer free_ui(ui)
     g :: ui.g

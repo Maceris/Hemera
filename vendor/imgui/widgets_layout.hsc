@@ -467,7 +467,7 @@ shrink_width_item_comparer :: fn(lhs : rawptr, rhs : rawptr) -> i32 {
 shrink_widths :: fn(items : mut ImGuiShrinkWidthItem[], width_excess_arg : f32, width_min : f32) {
     count :: items.count
     if count == 0 {
-        // Bounds: upstream is never given none, and reads items[0]
+        // Bounds: &items[0] for im_qsort needs an item; upstream does nothing with none too
         return void
     }
     width_excess := width_excess_arg
