@@ -62,6 +62,9 @@ use_values :: fn() {
     ring : Ring[u8, 4096]
     settings : Settings[true, .Fast]
     offsets : Offsets[-1, MAX_OFFSET]
+    // Values only, the first a number: a generic list, as an array has one count per [ ]
+    pair : Pair[2, 3]
+    grid : u8[4][2]
     empty_ring :: Ring[u8, 16].{}
     push(&ring, 7)
 }

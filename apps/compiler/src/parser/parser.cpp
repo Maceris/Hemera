@@ -1229,6 +1229,30 @@ namespace hemera::parser {
 		}
 	}
 
+	// At a [: whether a comma comes before its matching ], outside any brackets nested in it.
+	static bool comma_in_brackets(ParserState* state) {
+		int depth = 0;
+		for (size_t offset = 1; state->current + offset < state->tokens.size(); ++offset) {
+			const TokenType type = next_token(state, offset).type;
+			if (TokenType::SYM_LBRACK == type || TokenType::SYM_LPAREN == type || TokenType::SYM_LBRACE == type) {
+				++depth;
+			}
+			else if (TokenType::SYM_RBRACK == type || TokenType::SYM_RPAREN == type || TokenType::SYM_RBRACE == type) {
+				if (depth == 0) {
+					return false;
+				}
+				--depth;
+			}
+			else if (TokenType::SYM_COMMA == type && depth == 0) {
+				return true;
+			}
+			else if (TokenType::END_OF_FILE == type) {
+				return false;
+			}
+		}
+		return false;
+	}
+
 	ExprResult simple_type(ParserState* state) {
 		ast::Node* mut = nullptr;
 
@@ -1259,10 +1283,12 @@ namespace hemera::parser {
 
 		if (expect(state, TokenType::SYM_LBRACK)) {
 			const TokenType next = next_token(state).type;
-			const bool is_dimension = next == TokenType::LITERAL_INTEGER
+			// A comma before the matching ], like Pair[2, 3], makes a generic list: an array has one count per [ ]
+			const bool is_dimension = (next == TokenType::LITERAL_INTEGER
 				|| next == TokenType::OPERATOR_RANGE_ARRAY
 				|| next == TokenType::SYM_RBRACK
-				|| is_run(next_token(state))
+				|| is_run(next_token(state)))
+				&& !comma_in_brackets(state)
 				;
 			if (!is_dimension && !generic_tag(state, type, false)) {
 				delete_node(state->node_alloc, &type);
