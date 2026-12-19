@@ -2,7 +2,8 @@ package window
 
 /*
  * The window's API, the same on every system: each system's file gives system_open, system_close, system_pump,
- * system_wait and system_present, and unsupported.hsc gives them where there's no backend yet.
+ * system_wait, system_present, system_set_pointer_shape and system_set_pointer_position, and unsupported.hsc gives
+ * them where there's no backend yet.
  *
  *     win := window.open(window.Options.{title = "Hello"})?
  *     defer window.close(win)
@@ -69,8 +70,9 @@ Win32Handle :: struct {
 }
 
 /**
- * A key, by what the keyboard's layout makes it: on a French layout the key right of Tab is A, not Q. Keys without a
- * name here are Unknown.
+ * A key, by what the keyboard's layout makes it: on a French layout the key right of Tab is A, not Q. The punctuation
+ * keys the layout doesn't name a key for, from Apostrophe to IntlBackslash, are by where they are instead: each is
+ * named for what it types on a US layout, wherever the layout moves that. Keys without a name here are Unknown.
  */
 Key :: enum #backed_by(u8) {
     Unknown   = 0,
@@ -137,17 +139,96 @@ Key :: enum #backed_by(u8) {
     End       = 61,
     PageUp    = 62,
     PageDown  = 63,
-    /** Either Shift. */
-    Shift = 64,
-    /** Either Control. */
-    Control = 65,
-    /** Either Alt (Option on a Mac). */
-    Alt = 66,
-    /** Either Windows key (Command on a Mac). */
-    Super = 67,
+    /** The left Shift; Modifiers.shift says whether either is held. */
+    LeftShift = 64,
+    /** The left Control. */
+    LeftControl = 65,
+    /** The left Alt (Option on a Mac). */
+    LeftAlt = 66,
+    /** The left Windows key (Command on a Mac). */
+    LeftSuper = 67,
+    /** The right Shift. */
+    RightShift = 68,
+    /** The right Control. */
+    RightControl = 69,
+    /** The right Alt, AltGr on layouts that have it: there, Windows sends a LeftControl with it. */
+    RightAlt = 70,
+    /** The right Windows key (Command on a Mac). */
+    RightSuper = 71,
+    /**
+     * The keypad's digits, whichever Num Lock says: with it off, Windows gives them as Insert, End, Down... instead.
+     */
+    Keypad0 = 72,
+    Keypad1 = 73,
+    Keypad2 = 74,
+    Keypad3 = 75,
+    Keypad4 = 76,
+    Keypad5 = 77,
+    Keypad6 = 78,
+    Keypad7 = 79,
+    Keypad8 = 80,
+    Keypad9 = 81,
+    /** The keypad's decimal point, whichever character the layout types with it. */
+    KeypadDecimal = 82,
+    /** The keypad's /. */
+    KeypadDivide = 83,
+    /** The keypad's *. */
+    KeypadMultiply = 84,
+    /** The keypad's -. */
+    KeypadSubtract = 85,
+    /** The keypad's +. */
+    KeypadAdd = 86,
+    /** The keypad's Enter, apart from Enter. */
+    KeypadEnter = 87,
+    /** The keypad's =, which a Mac's keypad has; Windows never gives it. */
+    KeypadEqual = 88,
+    /** ' on a US layout. */
+    Apostrophe = 89,
+    /** , on a US layout. */
+    Comma = 90,
+    /** - on a US layout, right of 0. */
+    Minus = 91,
+    /** . on a US layout. */
+    Period = 92,
+    /** / on a US layout. */
+    Slash = 93,
+    /** ; on a US layout. */
+    Semicolon = 94,
+    /** = on a US layout, right of -. */
+    Equal = 95,
+    /** [ on a US layout. */
+    LeftBracket = 96,
+    /** ] on a US layout. */
+    RightBracket = 97,
+    /** \ on a US layout, above Enter. */
+    Backslash = 98,
+    /** ` on a US layout, left of 1. */
+    GraveAccent = 99,
+    /** The key between the left Shift and Z that ISO keyboards have, and US ones don't. */
+    IntlBackslash = 100,
+    CapsLock      = 101,
+    NumLock       = 102,
+    ScrollLock    = 103,
+    /** Print Screen: Windows sends only its going up, so its KeyDown comes just before its KeyUp. */
+    PrintScreen = 104,
+    Pause = 105,
+    /** The menu or application key, right of the right Windows key. */
+    Menu = 106,
+    F13  = 107,
+    F14  = 108,
+    F15  = 109,
+    F16  = 110,
+    F17  = 111,
+    F18  = 112,
+    F19  = 113,
+    F20  = 114,
+    F21  = 115,
+    F22  = 116,
+    F23  = 117,
+    F24  = 118,
 }
 
-/** The modifier keys held as a key went down. */
+/** The modifier keys held as a key went down, either side of each. */
 Modifiers :: struct {
     shift   : bool,
     control : bool,
@@ -180,6 +261,34 @@ Point :: struct {
     y : i32,
 }
 
+/** The pointer's shape while it's over a window's drawing area, as the system draws it. */
+PointerShape :: enum #backed_by(u8) {
+    /** The usual arrow. */
+    Arrow = 0,
+    /** An I-beam, for text that can be typed into or selected. */
+    Text = 1,
+    /** Arrows four ways, for moving something. */
+    ResizeAll = 2,
+    /** Arrows up and down, for a top or bottom edge. */
+    ResizeNS = 3,
+    /** Arrows left and right, for a left or right edge. */
+    ResizeEW = 4,
+    /** Arrows to the top right and bottom left, for those corners. */
+    ResizeNESW = 5,
+    /** Arrows to the top left and bottom right, for those corners. */
+    ResizeNWSE = 6,
+    /** A pointing hand, for a link. */
+    Hand = 7,
+    /** Busy, with nothing to be done until it's not. */
+    Wait = 8,
+    /** Busy, but still taking input: an arrow with a wait sign. */
+    Progress = 9,
+    /** A slashed circle, for what can't be done here. */
+    NotAllowed = 10,
+    /** None: the pointer isn't drawn, as when the program draws its own. */
+    Hidden = 11,
+}
+
 /** Something that happened to a window, in the order it happened. */
 Event :: union {
     /** The drawing area's size changed, not to nothing: a swapchain is made again at the new size. */
@@ -202,12 +311,22 @@ Event :: union {
     Text(u32),
     /** The pointer moved within the drawing area, or anywhere while a button's held. */
     PointerMoved(Point),
+    /**
+     * The pointer left the drawing area, for its border, another window or nowhere: once, until a PointerMoved says
+     * it's back. While a button's held it comes only once they're all let go of, if the pointer's outside then.
+     */
+    PointerLeft,
     /** A button went down. */
     ButtonDown(Button),
     /** A button came up. */
     ButtonUp(Button),
     /** The wheel turned, in notches, positive away from the user; touchpads give fractions of one. */
     Wheel(f32),
+    /**
+     * The wheel tilted sideways, or a touchpad scrolled sideways: in notches as Wheel's, positive to the right, as a
+     * page scrolled to see what's right of it.
+     */
+    HorizontalWheel(f32),
     /** The display's scale changed, as when the window moves to another display: 1 is 100%, 1.5 150%. */
     ScaleChanged(f32),
 }
@@ -240,6 +359,16 @@ Window :: struct {
     high_surrogate : u16,
     /** Which buttons are held, a bit for each by its Button value, so the pointer's captured while any is. */
     buttons_held : u8,
+    /** Whether the pointer's in the drawing area as far as is known: from a PointerMoved until a PointerLeft. */
+    pointer_inside : bool,
+    /** The pointer's shape over the drawing area, as set_pointer_shape last set it; Arrow until it's called. */
+    pointer_shape : PointerShape,
+    /**
+     * Which modifier keys are held that the system can let go of without a message (on Windows, the first Shift let go
+     * of while both are held, and the Windows keys), as their KeyDowns said: a bit for each, as the system's backend
+     * numbers them, so a pump that finds one up gives its KeyUp.
+     */
+    modifiers_held : u8,
 }
 
 /**
@@ -366,6 +495,33 @@ is_minimized :: fn(window : ptr[Window]) -> bool {
  */
 native_handle :: fn(window : ptr[Window]) -> NativeHandle {
     return window.native
+}
+
+/**
+ * Set the pointer's shape over a window's drawing area: it changes at once if the pointer's there, and whenever it
+ * comes back in, until it's set again. Over the window's border and title bar it's the system's, as it always is.
+ *
+ * @param window The window, from open; on a system std/window has no backend on, nothing changes.
+ * @param shape The shape; Hidden for none drawn.
+ */
+set_pointer_shape :: fn(window : ptr[mut Window], shape : PointerShape) {
+    window.pointer_shape = shape
+    system_set_pointer_shape(window)
+}
+
+/**
+ * Move the pointer to a place in a window's drawing area, as a keyboard-driven interface does to follow what it's
+ * moved to. Nothing's added to the window's events for the move itself, but the system may say it moved, as a
+ * PointerMoved, like any other.
+ *
+ * @param window The window, from open.
+ * @param point Where, in pixels from the drawing area's top left; outside it, the pointer goes there, outside the
+ *     window, as far as the displays reach, and no further.
+ * @return Whether it moved: false on a system std/window has no backend on, or when the system refuses, as Windows
+ *     does while another desktop, like the lock screen, has the input.
+ */
+set_pointer_position :: fn(window : ptr[mut Window], point : Point) -> bool {
+    return system_set_pointer_position(window, point)
 }
 
 /**

@@ -95,6 +95,18 @@ package window
     }
     #assert size_of(BitmapInfoHeader) == 40
 
+    // SPEC: https://learn.microsoft.com/en-us/windows/win32/api/winuser/ns-winuser-trackmouseevent
+    /** What TrackMouseEvent's asked to watch for (TRACKMOUSEEVENT). */
+    TrackMouse :: struct #scoped {
+        size       : u32,
+        flags      : u32,
+        window     : rawptr,
+        hover_time : u32,
+    }
+    #assert size_of(TrackMouse) == 24
+    // Point is laid out as POINT is, so ClientToScreen takes one
+    #assert size_of(Point) == 8
+
     /** gdi32.dll, for drawing pixels into a window. */
     GDI32 :: #library("gdi32")
 
@@ -177,12 +189,17 @@ package window
         last : u32,
         remove : u32
     ) -> i32 : ---
-    WaitMessage #foreign(USER32)      : fn() -> i32                       : ---
-    TranslateMessage #foreign(USER32) : fn(message : ptr[Message]) -> i32 : ---
-    DispatchMessageW #foreign(USER32) : fn(message : ptr[Message]) -> int : ---
-    GetKeyState #foreign(USER32)      : fn(key : i32) -> i16              : ---
-    SetCapture #foreign(USER32)       : fn(window : rawptr) -> rawptr     : ---
-    ReleaseCapture #foreign(USER32)   : fn() -> i32                       : ---
+    WaitMessage #foreign(USER32)      : fn() -> i32                            : ---
+    TranslateMessage #foreign(USER32) : fn(message : ptr[Message]) -> i32      : ---
+    DispatchMessageW #foreign(USER32) : fn(message : ptr[Message]) -> int      : ---
+    GetKeyState #foreign(USER32)      : fn(key : i32) -> i16                   : ---
+    SetCapture #foreign(USER32)       : fn(window : rawptr) -> rawptr          : ---
+    ReleaseCapture #foreign(USER32)   : fn() -> i32                            : ---
+    TrackMouseEvent #foreign(USER32)  : fn(track : ptr[mut TrackMouse]) -> i32 : ---
+    SetCursor #foreign(USER32)        : fn(cursor : rawptr) -> rawptr          : ---
+    SetCursorPos #foreign(USER32)     : fn(x : i32, y : i32) -> i32            : ---
+    ClientToScreen #foreign(USER32) : fn(window : rawptr, point : ptr[mut Point]) -> i32 : ---
+    MapVirtualKeyW #foreign(USER32) : fn(code : u32, map_type : u32) -> u32 : ---
 
     /** The window class's name, "hemera.window", as UTF-16 with a terminator. */
     CLASS_NAME :: u16.[0x68, 0x65, 0x6D, 0x65, 0x72, 0x61, 0x2E, 0x77, 0x69, 0x6E, 0x64, 0x6F, 0x77, 0]
@@ -193,15 +210,14 @@ package window
     CS_OWNDC : u32 : 0x0020
     WS_OVERLAPPEDWINDOW : u32 : 0x00CF0000
     /** WS_OVERLAPPEDWINDOW without the sizing border and the maximize button. */
-    WS_FIXED       : u32   : 0x00CA0000
-    CW_USEDEFAULT  : i32   : -2147483648
-    SW_SHOW        : i32   : 5
-    SWP_NOMOVE     : u32   : 0x0002
-    SWP_NOZORDER   : u32   : 0x0004
-    SWP_NOACTIVATE : u32   : 0x0010
-    IDC_ARROW      : usize : 32512
-    GWLP_USERDATA  : i32   : -21
-    PM_REMOVE      : u32   : 1
+    WS_FIXED       : u32 : 0x00CA0000
+    CW_USEDEFAULT  : i32 : -2147483648
+    SW_SHOW        : i32 : 5
+    SWP_NOMOVE     : u32 : 0x0002
+    SWP_NOZORDER   : u32 : 0x0004
+    SWP_NOACTIVATE : u32 : 0x0010
+    GWLP_USERDATA  : i32 : -21
+    PM_REMOVE      : u32 : 1
     /** DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2: sizes in the display's own pixels, and WM_DPICHANGED. */
     PER_MONITOR_AWARE_V2 : int : -4
     /** The pixels per inch of a display at 100%. */
@@ -219,6 +235,7 @@ package window
     WM_KILLFOCUS   : u32 : 0x0008
     WM_CLOSE       : u32 : 0x0010
     WM_ERASEBKGND  : u32 : 0x0014
+    WM_SETCURSOR   : u32 : 0x0020
     WM_NCCREATE    : u32 : 0x0081
     WM_KEYDOWN     : u32 : 0x0100
     WM_KEYUP       : u32 : 0x0101
@@ -235,7 +252,22 @@ package window
     WM_MOUSEWHEEL  : u32 : 0x020A
     WM_XBUTTONDOWN : u32 : 0x020B
     WM_XBUTTONUP   : u32 : 0x020C
+    WM_MOUSEHWHEEL : u32 : 0x020E
+    WM_MOUSELEAVE  : u32 : 0x02A3
     WM_DPICHANGED  : u32 : 0x02E0
+    /** WM_SETCURSOR's hit test, in l's low word, for the drawing area. */
+    HTCLIENT : int : 1
+    /** TrackMouseEvent's flag for a WM_MOUSELEAVE when the pointer leaves the drawing area. */
+    TME_LEAVE : u32 : 0x00000002
+    /**
+     * A key message's l bit for a key the keyboard sends with an 0xE0 prefix: the right Control and Alt, the keypad's
+     * Enter.
+     */
+    KF_EXTENDED_BIT : int : 0x01000000
+    /** A key message's l bit for a key that was down already, so it's repeating. */
+    KF_REPEAT_BIT : int : 0x40000000
+    /** MapVirtualKeyW's map from a scan code to the virtual key telling left from right (MAPVK_VSC_TO_VK_EX). */
+    MAPVK_VSC_TO_VK_EX : u32 : 3
     /** WM_SIZE's w when the window was minimized. */
     SIZE_MINIMIZED : usize : 1
     /** WM_XBUTTONDOWN's high word of w for the first side button; 2 is the second. */
@@ -244,17 +276,40 @@ package window
     WHEEL_DELTA : f32 : 120
 
     // SPEC: https://learn.microsoft.com/en-us/windows/win32/inputdev/virtual-key-codes
-    VK_SHIFT   : i32 : 0x10
-    VK_CONTROL : i32 : 0x11
-    VK_MENU    : i32 : 0x12
-    VK_LWIN    : i32 : 0x5B
-    VK_RWIN    : i32 : 0x5C
+    VK_RETURN   : i32 : 0x0D
+    VK_SHIFT    : i32 : 0x10
+    VK_CONTROL  : i32 : 0x11
+    VK_MENU     : i32 : 0x12
+    VK_SNAPSHOT : i32 : 0x2C
+    VK_LWIN     : i32 : 0x5B
+    VK_RWIN     : i32 : 0x5C
+    VK_LSHIFT   : i32 : 0xA0
+    VK_RSHIFT   : i32 : 0xA1
+
+    // SPEC: https://learn.microsoft.com/en-us/windows/win32/menurc/about-cursors
+    /** The system's cursors, as LoadCursorW's name: each an ID in the low word of a pointer (MAKEINTRESOURCE). */
+    IDC_ARROW       : usize : 32512
+    IDC_IBEAM       : usize : 32513
+    IDC_WAIT        : usize : 32514
+    IDC_SIZENWSE    : usize : 32642
+    IDC_SIZENESW    : usize : 32643
+    IDC_SIZEWE      : usize : 32644
+    IDC_SIZENS      : usize : 32645
+    IDC_SIZEALL     : usize : 32646
+    IDC_NO          : usize : 32648
+    IDC_HAND        : usize : 32649
+    IDC_APPSTARTING : usize : 32650
 
     /** Each virtual key's Key, by its code. */
     KEYS_BY_VIRTUAL_KEY :: virtual_keys()
 
+    /** The Key of each punctuation key by its scan code, for the virtual keys a layout gives them, which vary. */
+    KEYS_BY_SCAN_CODE :: scan_codes()
+
     /**
-     * Make the table of each virtual key's Key.
+     * Make the table of each virtual key's Key. VK_SHIFT, VK_CONTROL and VK_MENU are the left ones, which
+     * translate_key tells from the right; the punctuation keys' VK_OEM_ codes, but for the comma's and the period's,
+     * are Unknown, left to KEYS_BY_SCAN_CODE.
      *
      * @return A Key for each of the 256 virtual-key codes, Unknown for those without one.
      */
@@ -278,9 +333,6 @@ package window
         keys[0x08] = .Backspace
         keys[0x09] = .Tab
         keys[0x0D] = .Enter
-        keys[0x10] = .Shift
-        keys[0x11] = .Control
-        keys[0x12] = .Alt
         keys[0x1B] = .Escape
         keys[0x20] = .Space
         keys[0x21] = .PageUp
@@ -293,9 +345,94 @@ package window
         keys[0x28] = .Down
         keys[0x2D] = .Insert
         keys[0x2E] = .Delete
-        keys[0x5B] = .Super
-        keys[0x5C] = .Super
+        more_functions :: Key.[.F13, .F14, .F15, .F16, .F17, .F18, .F19, .F20, .F21, .F22, .F23, .F24]
+        for key, i in more_functions {
+            keys[0x7C + i] = key
+        }
+        keypad :: Key.[
+            .Keypad0, .Keypad1, .Keypad2, .Keypad3, .Keypad4, .Keypad5, .Keypad6, .Keypad7, .Keypad8, .Keypad9,
+            .KeypadMultiply, .KeypadAdd, .Unknown, .KeypadSubtract, .KeypadDecimal, .KeypadDivide
+        ]
+        for key, i in keypad {
+            keys[0x60 + i] = key
+        }
+        keys[0x10] = .LeftShift
+        keys[0x11] = .LeftControl
+        keys[0x12] = .LeftAlt
+        keys[0x13] = .Pause
+        keys[0x14] = .CapsLock
+        keys[0x2C] = .PrintScreen
+        keys[0x5B] = .LeftSuper
+        keys[0x5C] = .RightSuper
+        keys[0x5D] = .Menu
+        keys[0x90] = .NumLock
+        keys[0x91] = .ScrollLock
+        keys[0xA0] = .LeftShift
+        keys[0xA1] = .RightShift
+        keys[0xA2] = .LeftControl
+        keys[0xA3] = .RightControl
+        keys[0xA4] = .LeftAlt
+        keys[0xA5] = .RightAlt
+        // VK_OEM_COMMA and VK_OEM_PERIOD, which every layout gives the keys typing them
+        keys[0xBC] = .Comma
+        keys[0xBE] = .Period
         return keys
+    }
+
+    /**
+     * Make the table of each punctuation key's Key by its scan code, set 1's, as a US keyboard has them: the same
+     * place on any layout's.
+     *
+     * @return A Key for each of the 256 scan codes, Unknown for all but the punctuation keys'.
+     */
+    scan_codes :: fn() -> Key[256] {
+        keys : Key[256]
+        keys[0x0C] = .Minus
+        keys[0x0D] = .Equal
+        keys[0x1A] = .LeftBracket
+        keys[0x1B] = .RightBracket
+        keys[0x27] = .Semicolon
+        keys[0x28] = .Apostrophe
+        keys[0x29] = .GraveAccent
+        keys[0x2B] = .Backslash
+        keys[0x33] = .Comma
+        keys[0x34] = .Period
+        keys[0x35] = .Slash
+        keys[0x56] = .IntlBackslash
+        return keys
+    }
+
+    /**
+     * Give a key message's Key, as upstream Dear ImGui's Win32 backend does: by its virtual key, the left or right
+     * one of a modifier told by its scan code or extended bit; the punctuation keys without a virtual key of their
+     * own by their scan code. A pure function of its parameters, so it's tested without a keyboard.
+     *
+     * @param virtual_key The virtual-key code, w's low byte; VK_SHIFT already made VK_LSHIFT or VK_RSHIFT by its scan
+     *     code, as key_of does, or else it's the left one.
+     * @param scan_code The key's scan code, l's bits 16 to 23.
+     * @param extended Whether l's bit 24 is set, as it is for the right Control and Alt, and the keypad's Enter.
+     * @return Its Key, Unknown for one without a name.
+     */
+    translate_key :: fn(virtual_key : u8, scan_code : u8, extended : bool) -> Key {
+        code :: cast[i32](virtual_key)
+        if code == VK_RETURN && extended {
+            return .KeypadEnter
+        }
+        if code == VK_CONTROL && extended {
+            return .RightControl
+        }
+        if code == VK_MENU && extended {
+            return .RightAlt
+        }
+        by_virtual_key :: KEYS_BY_VIRTUAL_KEY[virtual_key]
+        if by_virtual_key != .Unknown {
+            return by_virtual_key
+        }
+        // The extended keys sharing a punctuation key's scan code (0xE0 0x35 is the keypad's /) have virtual keys
+        if extended {
+            return .Unknown
+        }
+        return KEYS_BY_SCAN_CODE[scan_code]
     }
 
     /**
@@ -396,18 +533,19 @@ package window
     }
 
     /**
-     * Handle every message waiting in the thread's queue, which adds their events to their windows'.
+     * Handle every message waiting in the thread's queue, which adds their events to their windows'; then give the
+     * KeyUps Windows didn't send for the window's Shift and Windows keys found up.
      *
      * @param window The window being read; the thread's other windows' messages are handled too.
      */
     system_pump :: fn(window : ptr[mut Window]) {
-        _ = window
         queued : Message
         loop {
             _ = TranslateMessage(&queued)
             _ = DispatchMessageW(&queued)
         }
         while PeekMessageW(&queued, null, 0, 0, PM_REMOVE) != 0
+        release_unreported(window)
     }
 
     /** Wait until a message comes to the thread's queue. */
@@ -545,19 +683,29 @@ package window
             return 0
         }
         if message == WM_KILLFOCUS {
+            // Keys held are let go of without a KeyUp, as FocusLost says, so none's given for them later
+            window.modifiers_held = 0
             add_event(window, .FocusLost)
             return 0
         }
         if message == WM_KEYDOWN || message == WM_SYSKEYDOWN {
+            key :: key_of(w, l)
+            window.modifiers_held |= unreported_bit(key)
             add_event(
                 window,
-                .KeyDown(KeyPress.{key = key_of(w), repeat = (l & 0x40000000) != 0, modifiers = modifiers_held()})
+                .KeyDown(KeyPress.{key = key, repeat = (l & KF_REPEAT_BIT) != 0, modifiers = modifiers_held()})
             )
             // Alt's keys go on to DefWindowProcW too, which closes the window on Alt+F4
             return if message == WM_KEYDOWN { 0 } else { null }
         }
         if message == WM_KEYUP || message == WM_SYSKEYUP {
-            add_event(window, .KeyUp(key_of(w)))
+            key :: key_of(w, l)
+            window.modifiers_held &= ~unreported_bit(key)
+            if key == .PrintScreen {
+                // Windows sends Print Screen's going up alone
+                add_event(window, .KeyDown(KeyPress.{key = key, modifiers = modifiers_held()}))
+            }
+            add_event(window, .KeyUp(key))
             return if message == WM_KEYUP { 0 } else { null }
         }
         if message == WM_CHAR {
@@ -565,12 +713,31 @@ package window
             return 0
         }
         if message == WM_MOUSEMOVE {
+            if !window.pointer_inside {
+                // Asked for each time it comes in: Windows forgets once it's sent the WM_MOUSELEAVE
+                track := TrackMouse.{size = cast[u32](size_of(TrackMouse)), flags = TME_LEAVE, window = handle}
+                _ = TrackMouseEvent(&track)
+                window.pointer_inside = true
+            }
             add_event(window, .PointerMoved(point_of(l)))
             return 0
         }
+        if message == WM_MOUSELEAVE {
+            window.pointer_inside = false
+            add_event(window, .PointerLeft)
+            return 0
+        }
+        if message == WM_SETCURSOR && (l & 0xFFFF) == HTCLIENT {
+            // Over the drawing area the shape is the program's, rather than the class's arrow DefWindowProcW sets
+            show_pointer_shape(window.pointer_shape)
+            return 1
+        }
         if message == WM_MOUSEWHEEL {
-            turned :: cast[i16](cast[u16]((w >> 16) & 0xFFFF))
-            add_event(window, .Wheel(cast[f32](turned) / WHEEL_DELTA))
+            add_event(window, .Wheel(notches_of(w)))
+            return 0
+        }
+        if message == WM_MOUSEHWHEEL {
+            add_event(window, .HorizontalWheel(notches_of(w)))
             return 0
         }
         if message == WM_DPICHANGED {
@@ -732,13 +899,126 @@ package window
     }
 
     /**
-     * Give a virtual key's Key.
+     * Give a key message's Key, VK_SHIFT told left from right by MapVirtualKeyW from its scan code.
      *
-     * @param w The virtual-key code, in the low byte.
+     * @param w The message's first parameter: the virtual-key code, in the low byte.
+     * @param l Its second: the scan code in bits 16 to 23, and the extended bit, 24.
      * @return Its Key, Unknown for one without a name.
      */
-    key_of :: fn(w : usize) -> Key {
-        return KEYS_BY_VIRTUAL_KEY[cast[u8](w & 0xFF)]
+    key_of :: fn(w : usize, l : int) -> Key {
+        virtual_key := cast[u8](w & 0xFF)
+        scan_code :: cast[u8]((l >> 16) & 0xFF)
+        if cast[i32](virtual_key) == VK_SHIFT {
+            sided :: MapVirtualKeyW(cast[u32](scan_code), MAPVK_VSC_TO_VK_EX)
+            if sided == cast[u32](VK_LSHIFT) || sided == cast[u32](VK_RSHIFT) {
+                virtual_key = cast[u8](sided)
+            }
+        }
+        return translate_key(virtual_key, scan_code, (l & KF_EXTENDED_BIT) != 0)
+    }
+
+    /**
+     * Give a key's bit in Window.modifiers_held: the keys Windows can let go of without a WM_KEYUP, the first Shift
+     * let go of while both are held, and a Windows key whose going up a shortcut like Win+V takes.
+     *
+     * @param key The key.
+     * @return Its bit, 1 to 8 for the left and right Shift and Super; 0 for any other key.
+     */
+    unreported_bit :: fn(key : Key) -> u8 {
+        return match key {
+            case .LeftShift => 1
+            case .RightShift => 2
+            case .LeftSuper => 4
+            case .RightSuper => 8
+            case _ => 0
+        }
+    }
+
+    /**
+     * Give KeyUps for the keys held, as KeyDowns said, that are up as of the last message handled, without a WM_KEYUP
+     * having said so.
+     *
+     * @param window The Window.
+     */
+    release_unreported :: fn(window : ptr[mut Window]) {
+        if window.modifiers_held == 0 {
+            return void
+        }
+        sides :: Key.[.LeftShift, .RightShift, .LeftSuper, .RightSuper]
+        virtual_keys :: i32.[VK_LSHIFT, VK_RSHIFT, VK_LWIN, VK_RWIN]
+        for key, i in sides {
+            bit :: unreported_bit(key)
+            if (window.modifiers_held & bit) != 0 && GetKeyState(virtual_keys[i]) >= 0 {
+                window.modifiers_held &= ~bit
+                add_event(window, .KeyUp(key))
+            }
+        }
+    }
+
+    /**
+     * Give a wheel message's turn in notches.
+     *
+     * @param w The message's first parameter: the turn in its high word, signed, in 120ths of a notch (WHEEL_DELTA).
+     * @return The notches, positive away from the user, or to the right.
+     */
+    notches_of :: fn(w : usize) -> f32 {
+        turned :: cast[i16](cast[u16]((w >> 16) & 0xFFFF))
+        return cast[f32](turned) / WHEEL_DELTA
+    }
+
+    /**
+     * Make the pointer a shape, wherever it is: the system's own cursor for it, loaded once and shared, or none.
+     *
+     * @param shape The shape.
+     */
+    show_pointer_shape :: fn(shape : PointerShape) {
+        id :: match shape {
+            case .Arrow => IDC_ARROW
+            case .Text => IDC_IBEAM
+            case .ResizeAll => IDC_SIZEALL
+            case .ResizeNS => IDC_SIZENS
+            case .ResizeEW => IDC_SIZEWE
+            case .ResizeNESW => IDC_SIZENESW
+            case .ResizeNWSE => IDC_SIZENWSE
+            case .Hand => IDC_HAND
+            case .Wait => IDC_WAIT
+            case .Progress => IDC_APPSTARTING
+            case .NotAllowed => IDC_NO
+            case .Hidden => 0
+        }
+        _ = SetCursor(if id == 0 { null } else { LoadCursorW(null, id) })
+    }
+
+    /**
+     * Show a Window's pointer shape now if the pointer's over its drawing area, or captured by it; WM_SETCURSOR
+     * shows it whenever it comes back.
+     *
+     * @param window The Window, with the shape set.
+     */
+    system_set_pointer_shape :: fn(window : ptr[mut Window]) {
+        if window.pointer_inside || window.buttons_held != 0 {
+            show_pointer_shape(window.pointer_shape)
+        }
+    }
+
+    /**
+     * Move the pointer to a place in a Window's drawing area.
+     *
+     * @param window The Window; with no native window, it isn't moved.
+     * @param point Where, from the drawing area's top left.
+     * @return Whether ClientToScreen and SetCursorPos both did.
+     */
+    system_set_pointer_position :: fn(window : ptr[mut Window], point : Point) -> bool {
+        handle : rawptr = null
+        match window.native {
+            case Win32(handles) => handle = handles.window
+            case _ => return false
+        }
+        screen := point
+        if ClientToScreen(handle, &screen) == 0 {
+            return false
+        }
+        return SetCursorPos(screen.x, screen.y) != 0
     }
 
     /**

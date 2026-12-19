@@ -48,4 +48,26 @@ package window
         _ = stride
         return false
     }
+
+    /**
+     * Show no shape, as nothing opened.
+     *
+     * @param window The Window, whose pointer_shape isn't looked at.
+     */
+    system_set_pointer_shape :: fn(window : ptr[mut Window]) {
+        _ = window
+    }
+
+    /**
+     * Move nothing, as nothing opened.
+     *
+     * @param window The Window, left as it is.
+     * @param point Where the pointer would go, which isn't looked at.
+     * @return Always false.
+     */
+    system_set_pointer_position :: fn(window : ptr[mut Window], point : Point) -> bool {
+        _ = window
+        _ = point
+        return false
+    }
 }

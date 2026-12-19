@@ -10,14 +10,15 @@ import imgui from "vendor:imgui"
  * in LICENSE.txt, over std/window in place of Win32.
  *
  * A platform backend, as imgui_impl_* backends are: a window's events fed to Dear ImGui's input queue (the mouse's
- * position, buttons and wheel, keys and their modifiers, typed text, focus), and each frame the window's size and the
- * time since the last.
+ * position, its leaving, buttons and both wheels, keys and their modifiers, typed text, focus), and each frame the
+ * window's size, the time since the last, the mouse cursor's shape and, when asked, the mouse's position.
  *
  * What upstream's Win32 backend has that std/window doesn't give, so this hasn't:
- * - The mouse leaving the window: Dear ImGui keeps the last position it was given.
- * - A horizontal wheel, gamepads, native key codes, and keys besides std/window's (the keypad, punctuation, F13-F24,
- *   left from right modifiers: std/window's Shift, Control, Alt and Super are either side, given here as the left).
- * - Setting the mouse's position or cursor shape, so io.backend_flags says neither.
+ * - Gamepads, native key codes, and the mouse's source (mouse, touch or pen): it's always the mouse.
+ * - The mouse's position read while the window has focus but the mouse isn't over it, as upstream reads it each
+ *   frame: Dear ImGui has it only from the window's events.
+ * - The non-client area's mouse moves, and multiple viewports.
+ * Upstream's workarounds for a Shift or Windows key let go of without a WM_KEYUP are std/window's: it gives the KeyUp.
  *
  *     bd :: imgui_impl_window.init(&g.io, win)
  *     defer imgui_impl_window.shutdown(&g.io, bd)
@@ -33,14 +34,20 @@ import imgui from "vendor:imgui"
 
 /** The backend's state for a window. */
 Data :: struct {
-    /** The window, as init was given: the backend reads its size, and doesn't own it. */
+    /** The window, as init was given: the backend reads its size and sets its pointer, and doesn't own it. */
     win : ptr[mut window.Window],
     /** When the last frame began, by the monotonic clock: init's time until the first new_frame. */
     time : runtime.MonotonicTime,
+    /** The cursor last given to the window, so it's set only when it changes; None until the first new_frame. */
+    last_mouse_cursor : imgui.ImGuiMouseCursor?,
+    /** Whether the window has focus, by its FocusGained and FocusLost: it does once it's opened. */
+    focused : bool,
+    /** Which of the left and right modifier keys are down, by their KeyDowns and KeyUps: a bit each, by side_bit. */
+    sides_down : u8,
 }
 
 /**
- * Start the backend for a window: io says this backend's name, and its state is made.
+ * Start the backend for a window: io says this backend's name and what it can do, and its state is made.
  *
  * @param io The context's io, &g.io.
  * @param win The window whose events will be given to process_event; it must stay open until shutdown.
@@ -51,14 +58,15 @@ init :: fn(io : ptr[mut imgui.ImGuiIO], win #escaping : ptr[mut window.Window]) 
     bd :: new(Data)
     bd.win = win
     bd.time = time.monotonic()
+    bd.focused = true
 
     // Setup backend capabilities flags
     io.backend_platform_user_data = cast[rawptr](bd)
     io.backend_platform_name = "imgui_impl_window"
-    /*
-     * Upstream's Win32 backend sets ImGuiBackendFlags_HasMouseCursors and ImGuiBackendFlags_HasSetMousePos: std/window
-     * can do neither.
-     */
+    // We can honor get_mouse_cursor() values (optional)
+    io.backend_flags |= imgui.ImGuiBackendFlags_HasMouseCursors
+    // We can honor io.want_set_mouse_pos requests (optional, rarely used)
+    io.backend_flags |= imgui.ImGuiBackendFlags_HasSetMousePos
     return bd
 }
 
@@ -71,12 +79,55 @@ init :: fn(io : ptr[mut imgui.ImGuiIO], win #escaping : ptr[mut window.Window]) 
 shutdown :: fn(io : ptr[mut imgui.ImGuiIO], bd : ptr[mut Data]) {
     io.backend_platform_name = ""
     io.backend_platform_user_data = null
+    io.backend_flags &= ~(imgui.ImGuiBackendFlags_HasMouseCursors | imgui.ImGuiBackendFlags_HasSetMousePos)
     free(bd)
 }
 
 /**
+ * The window's pointer shape for an ImGuiMouseCursor, as upstream's ImGui_ImplWin32_UpdateMouseCursor picks a Win32
+ * cursor.
+ *
+ * @param cursor The cursor; None is Hidden.
+ * @return Its shape.
+ */
+cursor_to_pointer_shape :: fn(cursor : imgui.ImGuiMouseCursor) -> window.PointerShape {
+    return match cursor {
+        case .Arrow => .Arrow
+        case .TextInput => .Text
+        case .ResizeAll => .ResizeAll
+        case .ResizeNS => .ResizeNS
+        case .ResizeEW => .ResizeEW
+        case .ResizeNESW => .ResizeNESW
+        case .ResizeNWSE => .ResizeNWSE
+        case .Hand => .Hand
+        case .Wait => .Wait
+        case .Progress => .Progress
+        case .NotAllowed => .NotAllowed
+        case .None => .Hidden
+        // Upstream's default, for values a user hacked in
+        case _ => .Arrow
+    }
+}
+
+/**
+ * Give the window the cursor Dear ImGui asks for, unless io.config_flags says the application sets it itself.
+ *
+ * @param io The io init was given.
+ * @param bd The state init made.
+ * @param cursor The cursor: None, as when io.mouse_draw_cursor has Dear ImGui draw its own, hides the system's.
+ */
+update_mouse_cursor :: fn(io : ptr[mut imgui.ImGuiIO], bd : ptr[mut Data], cursor : imgui.ImGuiMouseCursor) {
+    if (io.config_flags & imgui.ImGuiConfigFlags_NoMouseCursorChange) != 0 {
+        return void
+    }
+    // std/window keeps the shape, and shows it again whenever the mouse comes back into the drawing area
+    window.set_pointer_shape(bd.win, cursor_to_pointer_shape(cursor))
+}
+
+/**
  * Begin a frame for the backend, before imgui.new_frame: io's display size is the window's, and its delta time the
- * time since the last frame began.
+ * time since the last frame began; the mouse is moved where io.want_set_mouse_pos asks, and the window's cursor is the
+ * one Dear ImGui last asked for.
  *
  * @param io The io init was given.
  * @param bd The state init made.
@@ -93,13 +144,33 @@ new_frame :: fn(io : ptr[mut imgui.ImGuiIO], bd : ptr[mut Data]) {
     // Upstream's ticks always move on between frames; a clock that hasn't still gives new_frame a positive time
     io.delta_time = if delta_time > 0.0 { delta_time } else { cast[f32](0.00001) }
     bd.time = current_time
+
+    /*
+     * (Optional) Set OS mouse position from Dear ImGui if requested (rarely used, only with
+     * io.config_nav_move_set_mouse_pos)
+     */
+    if bd.focused && io.want_set_mouse_pos {
+        point :: window.Point.{x = cast[i32](io.mouse_pos[0]), y = cast[i32](io.mouse_pos[1])}
+        _ = window.set_pointer_position(bd.win, point)
+    }
+
+    // Update OS mouse cursor with the cursor requested by imgui
+    mouse_cursor :: if io.mouse_draw_cursor { imgui.ImGuiMouseCursor.None } else { imgui.get_mouse_cursor(io.ctx) }
+    changed :: match bd.last_mouse_cursor {
+        case Some(last) => last != mouse_cursor
+        case None => true
+    }
+    if changed {
+        bd.last_mouse_cursor = mouse_cursor
+        update_mouse_cursor(io, bd, mouse_cursor)
+    }
 }
 
 /**
  * The ImGuiKey for a std/window key, as upstream's ImGui_ImplWin32_KeyEventToImGuiKey maps virtual keys.
  *
  * @param key The key.
- * @return Its ImGuiKey; ImGuiKey.None for Unknown. Shift, Control, Alt and Super, either side, are the left ones.
+ * @return Its ImGuiKey; ImGuiKey.None for Unknown.
  */
 key_to_imgui_key :: fn(key : window.Key) -> imgui.ImGuiKey {
     return match key {
@@ -152,6 +223,18 @@ key_to_imgui_key :: fn(key : window.Key) -> imgui.ImGuiKey {
         case .F10 => .F10
         case .F11 => .F11
         case .F12 => .F12
+        case .F13 => .F13
+        case .F14 => .F14
+        case .F15 => .F15
+        case .F16 => .F16
+        case .F17 => .F17
+        case .F18 => .F18
+        case .F19 => .F19
+        case .F20 => .F20
+        case .F21 => .F21
+        case .F22 => .F22
+        case .F23 => .F23
+        case .F24 => .F24
         case .Left => .LeftArrow
         case .Right => .RightArrow
         case .Up => .UpArrow
@@ -167,16 +250,75 @@ key_to_imgui_key :: fn(key : window.Key) -> imgui.ImGuiKey {
         case .End => .End
         case .PageUp => .PageUp
         case .PageDown => .PageDown
-        case .Shift => .LeftShift
-        case .Control => .LeftCtrl
-        case .Alt => .LeftAlt
-        case .Super => .LeftSuper
+        case .LeftShift => .LeftShift
+        case .LeftControl => .LeftCtrl
+        case .LeftAlt => .LeftAlt
+        case .LeftSuper => .LeftSuper
+        case .RightShift => .RightShift
+        case .RightControl => .RightCtrl
+        case .RightAlt => .RightAlt
+        case .RightSuper => .RightSuper
+        case .Keypad0 => .Keypad0
+        case .Keypad1 => .Keypad1
+        case .Keypad2 => .Keypad2
+        case .Keypad3 => .Keypad3
+        case .Keypad4 => .Keypad4
+        case .Keypad5 => .Keypad5
+        case .Keypad6 => .Keypad6
+        case .Keypad7 => .Keypad7
+        case .Keypad8 => .Keypad8
+        case .Keypad9 => .Keypad9
+        case .KeypadDecimal => .KeypadDecimal
+        case .KeypadDivide => .KeypadDivide
+        case .KeypadMultiply => .KeypadMultiply
+        case .KeypadSubtract => .KeypadSubtract
+        case .KeypadAdd => .KeypadAdd
+        case .KeypadEnter => .KeypadEnter
+        case .KeypadEqual => .KeypadEqual
+        case .Apostrophe => .Apostrophe
+        case .Comma => .Comma
+        case .Minus => .Minus
+        case .Period => .Period
+        case .Slash => .Slash
+        case .Semicolon => .Semicolon
+        case .Equal => .Equal
+        case .LeftBracket => .LeftBracket
+        case .RightBracket => .RightBracket
+        case .Backslash => .Backslash
+        case .GraveAccent => .GraveAccent
+        case .IntlBackslash => .Oem102
+        case .CapsLock => .CapsLock
+        case .NumLock => .NumLock
+        case .ScrollLock => .ScrollLock
+        case .PrintScreen => .PrintScreen
+        case .Pause => .Pause
+        case .Menu => .Menu
+    }
+}
+
+/**
+ * A left or right modifier key's bit in Data.sides_down.
+ *
+ * @param key The key.
+ * @return 1 and 2 for the left and right Shift, 4 and 8 Control, 16 and 32 Alt, 64 and 128 Super; 0 for any other key.
+ */
+side_bit :: fn(key : window.Key) -> u8 {
+    return match key {
+        case .LeftShift => 1
+        case .RightShift => 2
+        case .LeftControl => 4
+        case .RightControl => 8
+        case .LeftAlt => 16
+        case .RightAlt => 32
+        case .LeftSuper => 64
+        case .RightSuper => 128
+        case _ => 0
     }
 }
 
 /*
  * Upstream's UpdateKeyModifiers reads each modifier's state from Win32 before a key event; std/window gives them with
- * a key going down, and a modifier key going up is its modifier let go.
+ * a key going down, and as a modifier key comes up, the other side's still down or not.
  */
 /** The modifiers' state to io, as ImGuiMod_ key events. */
 update_key_modifiers :: fn(io : ptr[mut imgui.ImGuiIO], modifiers : window.Modifiers) {
@@ -186,14 +328,18 @@ update_key_modifiers :: fn(io : ptr[mut imgui.ImGuiIO], modifiers : window.Modif
     imgui.io_add_key_event(io, cast[imgui.ImGuiKey](imgui.ImGuiMod_Super), modifiers.super)
 }
 
-/** The ImGuiMod_ flag a modifier key sets, as a key; ImGuiKey.None for any other key. */
-key_to_imgui_mod :: fn(key : window.Key) -> imgui.ImGuiKey {
-    return match key {
-        case .Shift => cast[imgui.ImGuiKey](imgui.ImGuiMod_Shift)
-        case .Control => cast[imgui.ImGuiKey](imgui.ImGuiMod_Ctrl)
-        case .Alt => cast[imgui.ImGuiKey](imgui.ImGuiMod_Alt)
-        case .Super => cast[imgui.ImGuiKey](imgui.ImGuiMod_Super)
-        case _ => .None
+/**
+ * The modifiers held by the left and right modifier keys down.
+ *
+ * @param sides Which are down, by side_bit.
+ * @return Each modifier held when either of its keys is.
+ */
+modifiers_of_sides :: fn(sides : u8) -> window.Modifiers {
+    return window.Modifiers.{
+        shift = (sides & 3) != 0,
+        control = (sides & 12) != 0,
+        alt = (sides & 48) != 0,
+        super = (sides & 192) != 0,
     }
 }
 
@@ -213,14 +359,19 @@ button_to_imgui_button :: fn(button : window.Button) -> i32 {
  * message: call it for each event poll_events or wait_events gives, before new_frame. io.want_capture_mouse and
  * io.want_capture_keyboard say whether the application should leave the event to Dear ImGui.
  *
- * @param io The io init was given.
+ * @param io The io init was given, with the backend's state in it, until shutdown.
  * @param event The event; those that aren't input (Resized, CloseRequested...) are left alone.
  */
 process_event :: fn(io : ptr[mut imgui.ImGuiIO], event : window.Event) {
+    assert(io.backend_platform_user_data != null, "Did you call imgui_impl_window.init()?")
+    bd :: cast[ptr[mut Data]](io.backend_platform_user_data)
     match event {
         case PointerMoved(point) => {
             imgui.io_add_mouse_source_event(io, .Mouse)
             imgui.io_add_mouse_pos_event(io, cast[f32](point.x), cast[f32](point.y))
+        }
+        case PointerLeft => {
+            imgui.io_add_mouse_pos_event(io, -imgui.FLT_MAX, -imgui.FLT_MAX)
         }
         case ButtonDown(button) => {
             imgui.io_add_mouse_source_event(io, .Mouse)
@@ -233,21 +384,19 @@ process_event :: fn(io : ptr[mut imgui.ImGuiIO], event : window.Event) {
         case Wheel(notches) => {
             imgui.io_add_mouse_wheel_event(io, 0.0, notches)
         }
+        case HorizontalWheel(notches) => {
+            // Upstream flips WM_MOUSEHWHEEL's value, which is std/window's, to match other backends
+            imgui.io_add_mouse_wheel_event(io, -notches, 0.0)
+        }
         case KeyDown(press) => {
-            // Submit modifiers
+            // Submit modifiers: those held, with the key itself if it's one
+            bd.sides_down |= side_bit(press.key)
             modifiers := press.modifiers
-            if press.key == .Shift {
-                modifiers.shift = true
-            }
-            if press.key == .Control {
-                modifiers.control = true
-            }
-            if press.key == .Alt {
-                modifiers.alt = true
-            }
-            if press.key == .Super {
-                modifiers.super = true
-            }
+            pressed :: modifiers_of_sides(side_bit(press.key))
+            modifiers.shift = modifiers.shift || pressed.shift
+            modifiers.control = modifiers.control || pressed.control
+            modifiers.alt = modifiers.alt || pressed.alt
+            modifiers.super = modifiers.super || pressed.super
             update_key_modifiers(io, modifiers)
 
             // Submit key event
@@ -257,10 +406,11 @@ process_event :: fn(io : ptr[mut imgui.ImGuiIO], event : window.Event) {
             }
         }
         case KeyUp(released) => {
-            // Submit modifiers: a modifier key coming up lets its modifier go
-            modifier :: key_to_imgui_mod(released)
-            if modifier != .None {
-                imgui.io_add_key_event(io, modifier, false)
+            // Submit modifiers: a modifier key coming up lets its modifier go, unless the other side's is down
+            bit :: side_bit(released)
+            if bit != 0 {
+                bd.sides_down &= ~bit
+                update_key_modifiers(io, modifiers_of_sides(bd.sides_down))
             }
 
             // Submit key event
@@ -273,9 +423,13 @@ process_event :: fn(io : ptr[mut imgui.ImGuiIO], event : window.Event) {
             imgui.io_add_input_character(io, code_point)
         }
         case FocusGained => {
+            bd.focused = true
             imgui.io_add_focus_event(io, true)
         }
         case FocusLost => {
+            // Keys held are let go of without their KeyUps, as Dear ImGui lets go of its own
+            bd.focused = false
+            bd.sides_down = 0
             imgui.io_add_focus_event(io, false)
         }
         case _ => {}

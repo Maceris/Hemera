@@ -405,6 +405,17 @@ TEST(Hosted, OpensWindows)
 }
 
 /*
+ * std/window's newer input on Windows: left and right modifiers, the keypad and punctuation from posted messages,
+ * Print Screen's key-up given its key-down, the horizontal wheel, the pointer leaving, Shift and Windows keys given
+ * the key-ups Windows misses, and the pointer's shape and position.
+ */
+TEST(Hosted, ReadsWindowInput)
+{
+	const HostedOutput checked = run_hosted("window_input", hemera::TargetStackCheck::Off, 0, "", false, false, false, {}, true);
+	EXPECT_NE(checked.output.find("3 tests: 3 passed, 0 failed"), std::string::npos) << checked.output;
+}
+
+/*
  * #foreign functions marked #variadic_after, called with C's variadic arguments in registers and on the stack
  * (docs/directives.md, #variadic_after).
  */

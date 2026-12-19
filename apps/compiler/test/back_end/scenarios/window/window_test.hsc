@@ -36,13 +36,14 @@ handle_of :: fn(win : ptr[window.Window]) -> rawptr {
     }
 }
 
-/** The events a poll gives, without focus changes, which a test can't control. */
+/** The events a poll gives, without focus changes or the pointer leaving, which a test can't control. */
 polled :: fn(win : ptr[mut window.Window], into : ptr[mut window.Event[..]]) {
     array_reset(into)
     for event in window.poll_events(win) {
         match event {
             case FocusGained => {}
             case FocusLost => {}
+            case PointerLeft => {}
             case _ => array_add(into, event)
         }
     }
