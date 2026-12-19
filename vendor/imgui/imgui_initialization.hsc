@@ -56,6 +56,8 @@ create_context :: fn(atlas #escaping : ptr[ImFontAtlas]) -> ptr[mut ImGuiContext
     g.style = make_style()
     g.draw_list_shared_data = new(ImDrawListSharedData)
     g.draw_list_shared_data^ = make_draw_list_shared_data()
+    g.input_text_state.ctx = g
+    g.input_text_state.stb = new(ImStbTexteditState)
     return g
 }
 
@@ -71,6 +73,7 @@ destroy_context :: fn(g : ptr[mut ImGuiContext]) {
     runtime.array_free(&g.draw_data.cmd_lists)
     free_draw_list_shared_data(g.draw_list_shared_data)
     free(g.draw_list_shared_data)
+    free(g.input_text_state.stb)
     free(g)
 }
 

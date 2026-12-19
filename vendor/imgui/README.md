@@ -87,8 +87,8 @@ They change only where Hemera has no counterpart, or where upstream's spelling i
 | Fields | Snake case, a leading `_` dropped | `DisplaySize` → `display_size`, `_VtxWritePtr` → `vtx_write_ptr` |
 | Methods | `<type>_<method>` in snake case, the type without `Im` or `ImGui`, taking the struct first | `draw_list->AddLine(...)` → `draw_list_add_line(draw_list, ...)` |
 | A method or function whose name starts with `_` | The `_` dropped; where that's a name upstream has too, `_internal` after it | `_ResetForNewFrame` → `draw_list_reset_for_new_frame`, `_AddLine` → `draw_list_add_line_internal` |
-| Constructors that only set fields | Field defaults | `ImGuiStyle()` → `ImGuiStyle.{}` |
-| Other constructors, destructors | `make_<type>` and `free_<type>`, as std names them | `make_font_atlas`, `free_font_atlas` |
+| Constructors that only set fields | Field defaults | `ImGuiIO()` → `ImGuiIO.{}`; a lambda as a default is a function named for the field, `selection_basic_storage_default_adapter` |
+| Other constructors, destructors | `make_<type>` and `free_<type>`, as std names them | `make_style` (it calls `StyleColorsDark`), `free_draw_list` |
 | `Im` helpers that are kept | Snake case, `im_` kept | `ImHashStr` → `im_hash_str`, `ImTrunc` → `im_trunc` |
 | Typedefs of C's sized integers | Hemera's own | `ImU32` → `u32`, `ImS64` → `i64`, `ImWchar` → `u32` |
 | Macros that are values | A constant of the macro's name | `IM_DRAWLIST_ARCFAST_TABLE_SIZE`, `IM_COL32_WHITE` |
@@ -129,7 +129,7 @@ reviewer checks against it; where it doesn't say, ask before inventing.
 | `union` | A struct `#union`, its members upstream's | There are four |
 | A bitfield, `ImU32 Count : 8;` | A plain field of the declared type, `count : u32` | Hemera has none; the structs get a little bigger, and nothing reads their layout |
 | An array of pointers that may be null, `ImGuiDockNode* ChildNodes[2]` | `Optional[ptr[mut ImGuiDockNode]][2]` | `T?[2]` doesn't parse |
-| An enum's member upstream gives -1, like `ImGuiDir_None` | A member after the others, `ImGuiDir.None` is 4 | Hemera's enums are unsigned; each says so in its doc |
+| An enum's member upstream gives -1, like `ImGuiDir_None` | A member after the others, `ImGuiDir.None` is 4 | Hemera's enums are unsigned; the member's doc says so |
 | An enum's member whose name starts with a digit, `ImGuiKey_0` | The enum's name without `Im` or `ImGui` first: `ImGuiKey.Key0` | |
 | An enum's `_BEGIN`, `_END` and `_COUNT` | Numbers, not members | Upstream does arithmetic with them |
 | A name that's one of Hemera's keywords, like `type` | With `_` after it, `type_`, as `vendor:vulkan` does | |
@@ -270,7 +270,7 @@ stb_textedit's hooks in `imgui_widgets.cpp` keep the names stb calls them by: `I
   call leaves is tied to the pointers it's given, so the context's arrays stay proven only as a parameter, and each
   thread passes its own context rather than sharing one. Which functions read it is worked out over upstream's calls,
   so a function that calls one that does takes `g` too, a method included: `g` first, then the struct. A function
-  that takes upstream's `ImGuiContext* ctx` takes `g` in its place.
+  that takes upstream's `ImGuiContext* ctx` takes `g` in its place, and so does a function type's parameter.
 * **Strings are `string`**, and text in a buffer the user edits is a `u8[]`.
 * **Format strings are Hemera's** (`%` for each value, `%{.3}` for a precision): `Text("%d items", n)` is
   `text(g, "% items", n)`, and the demo's and tests' strings are written that way. So are the formats widgets show
@@ -286,7 +286,15 @@ stb_textedit's hooks in `imgui_widgets.cpp` keep the names stb calls them by: `I
   upstream's operators aren't needed.
 * **Style values and behavior stay upstream's**, so the demo and the suite's tests mean the same thing here.
 * **Upstream's comments are kept**, their names changed to the port's. They explain the code, and they help find
-  where a later diff goes.
+  where a later diff goes. A name is changed where the port has it: `ImGui::NewFrame()`, `NavWindow`,
+  `g.LastItemData.StatusFlags`, `ImGuiDir_Left`. Words that are names only by accident (`Fonts`, `Alpha`) and C++
+  examples (`clipper.Begin(1000)`) stay as upstream wrote them.
+* **The generator's guesses are checked as a section is ported**: a pointer parameter is non-null unless upstream
+  defaulted it to NULL, but upstream's code may still take NULL (`PushFont(NULL, size)`), and a `const char*` is a
+  `string`, where upstream may tell NULL from "" (then `string?`).
+* **Defaults Hemera can't write in place**: a character is written as its number (`0x2E`, upstream's `'.'`); a string
+  default of a `string?` field goes through a typed constant; an integer cast to an enum, like `ImGuiCol_COUNT` as an
+  `ImGuiCol`, is set by the `make_` function or where the object is made, and the field's doc says so.
 * **A change in behavior has a comment starting `// Upstream`**, saying what upstream does and why this doesn't, so
   a sync can find them all: `// Upstream points normals and sqr_lengths into one temp buffer; ...`.
 * **A check that's only there for the bounds checks has a comment starting `// Bounds:`**, saying what the check

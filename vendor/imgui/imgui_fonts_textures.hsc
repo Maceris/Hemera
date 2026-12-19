@@ -86,7 +86,7 @@ set_pixel_density :: fn(g : ptr[mut ImGuiContext], pixel_density : f32) {
 }
 
 // If you want to scale an existing font size! Read comments in imgui.h!
-push_font :: fn(g : ptr[mut ImGuiContext], font : ptr[mut ImFont], font_size_base : f32) {
+push_font :: fn(g : ptr[mut ImGuiContext], font : ptr[mut ImFont]?, font_size_base : f32) {
     not_ported("PushFont isn't ported")
 }
 

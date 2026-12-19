@@ -37,22 +37,22 @@ not_ported :: fn(upstream : string, location := #caller_location) #never_returns
 /** -> enum ImGuiActivateFlags_      // Flags: for navigation/focus function (will be for ActivateItem() later) */
 ImGuiActivateFlags :: distinct alias u32
 
-/** -> enum ImGuiDebugLogFlags_      // Flags: for ShowDebugLogWindow(), g.DebugLogFlags */
+/** -> enum ImGuiDebugLogFlags_      // Flags: for show_debug_log_window, g.debug_log_flags */
 ImGuiDebugLogFlags :: distinct alias u32
 
-/** -> enum ImGuiFocusRequestFlags_  // Flags: for FocusWindow() */
+/** -> enum ImGuiFocusRequestFlags_  // Flags: for focus_window */
 ImGuiFocusRequestFlags :: distinct alias u32
 
-/** -> enum ImGuiItemStatusFlags_    // Flags: for g.LastItemData.StatusFlags */
+/** -> enum ImGuiItemStatusFlags_    // Flags: for g.last_item_data.status_flags */
 ImGuiItemStatusFlags :: distinct alias u32
 
-/** -> enum ImGuiOldColumnFlags_     // Flags: for BeginColumns() */
+/** -> enum ImGuiOldColumnFlags_     // Flags: for begin_columns */
 ImGuiOldColumnFlags :: distinct alias u32
 
-/** -> enum ImGuiLogFlags_           // Flags: for LogBegin() text capturing function */
+/** -> enum ImGuiLogFlags_           // Flags: for log_begin text capturing function */
 ImGuiLogFlags :: distinct alias u32
 
-/** -> enum ImGuiNavRenderCursorFlags_//Flags: for RenderNavCursor() */
+/** -> enum ImGuiNavRenderCursorFlags_//Flags: for render_nav_cursor */
 ImGuiNavRenderCursorFlags :: distinct alias u32
 
 /** -> enum ImGuiNavMoveFlags_       // Flags: for navigation requests */
@@ -64,25 +64,25 @@ ImGuiNextItemDataFlags :: distinct alias u32
 /** -> enum ImGuiNextWindowDataFlags_// Flags: for SetNextWindowXXX() functions */
 ImGuiNextWindowDataFlags :: distinct alias u32
 
-/** -> enum ImGuiScrollFlags_        // Flags: for ScrollToItem() and navigation requests */
+/** -> enum ImGuiScrollFlags_        // Flags: for scroll_to_item and navigation requests */
 ImGuiScrollFlags :: distinct alias u32
 
-/** -> enum ImGuiSeparatorFlags_     // Flags: for SeparatorEx() */
+/** -> enum ImGuiSeparatorFlags_     // Flags: for separator_ex */
 ImGuiSeparatorFlags :: distinct alias u32
 
-/** -> enum ImGuiTextFlags_          // Flags: for TextEx() */
+/** -> enum ImGuiTextFlags_          // Flags: for text_ex */
 ImGuiTextFlags :: distinct alias u32
 
-/** -> enum ImGuiTooltipFlags_       // Flags: for BeginTooltipEx() */
+/** -> enum ImGuiTooltipFlags_       // Flags: for begin_tooltip_ex */
 ImGuiTooltipFlags :: distinct alias u32
 
-/** -> enum ImGuiTypingSelectFlags_  // Flags: for GetTypingSelectRequest() */
+/** -> enum ImGuiTypingSelectFlags_  // Flags: for get_typing_select_request */
 ImGuiTypingSelectFlags :: distinct alias u32
 
 /** -> enum ImGuiWindowBgClickFlags_ // Flags: for overriding behavior of clicking on window background/void. */
 ImGuiWindowBgClickFlags :: distinct alias u32
 
-/** -> enum ImGuiWindowRefreshFlags_ // Flags: for SetNextWindowRefreshPolicy() */
+/** -> enum ImGuiWindowRefreshFlags_ // Flags: for set_next_window_refresh_policy */
 ImGuiWindowRefreshFlags :: distinct alias u32
 
 ImGuiTableColumnIdx :: alias i16
@@ -93,9 +93,32 @@ ImGuiTableDrawChannelIdx :: alias u16
 
 // [SECTION] Macros
 
+/**
+ * Internal Drag and Drop payload types. Strings starting with '_' are reserved for Dear ImGui. Payload == ImGuiWindow*
+ */
+IMGUI_PAYLOAD_TYPE_WINDOW :: "_IMWINDOW"
+
+// Upstream's macros IMGUI_DEBUG_PRINTF and IMGUI_DEBUG_LOG_ERROR..IMGUI_DEBUG_LOG_VIEWPORT: not generated.
+
 // Upstream's macro IM_ASSERT_PARANOID(_EXPR): not generated.
 
 IM_PI : f32 : 3.14159265358979323846
+
+#if OS == .Windows {
+    /**
+     * Play it nice with Windows users (Update: since 2018-05, Notepad finally appears to support Unix-style carriage
+     * returns!)
+     */
+    IM_NEWLINE :: "\r\n"
+}
+#else {
+    IM_NEWLINE :: "\n"
+}
+
+/**
+ * Until we move this to runtime and/or add proper tab support, at least allow users to compile-time override
+ */
+IM_TABSIZE :: (4)
 
 // Upstream's macro IM_MEMALIGN(_OFF,_ALIGN): not generated.
 
@@ -182,7 +205,7 @@ im_char_is_xdigit_a :: fn(c : u8) -> bool {
 
 // Helpers: High-level text functions (DO NOT USE!!! THIS IS A MINIMAL SUBSET OF LARGER UPCOMING CHANGES)
 ImDrawTextFlags_None : ImDrawTextFlags : 0
-/** Must be == 1/true for legacy with 'bool cpu_fine_clip' arg to RenderText() */
+/** Must be == 1/true for legacy with 'bool cpu_fine_clip' arg to render_text */
 ImDrawTextFlags_CpuFineClip : ImDrawTextFlags : 1 << 0
 ImDrawTextFlags_WrapKeepBlanks : ImDrawTextFlags : 1 << 1
 ImDrawTextFlags_StopOnNewLine : ImDrawTextFlags : 1 << 2
@@ -532,6 +555,23 @@ bit_array_set_bit :: fn[BITCOUNT : i32, OFFSET : i32](bit_array : ptr[mut ImBitA
     not_ported("ImBitArray::SetBit isn't ported")
 }
 
+bit_array_set_all_bits :: fn[BITCOUNT : i32, OFFSET : i32](bit_array : ptr[mut ImBitArray[BITCOUNT, OFFSET]]) {
+    not_ported("ImBitArray::SetAllBits isn't ported")
+}
+
+bit_array_clear_bit :: fn[BITCOUNT : i32, OFFSET : i32](bit_array : ptr[mut ImBitArray[BITCOUNT, OFFSET]], n : i32) {
+    not_ported("ImBitArray::ClearBit isn't ported")
+}
+
+/** Works on range [n..n2) */
+bit_array_set_bit_range :: fn[BITCOUNT : i32, OFFSET : i32](
+    bit_array : ptr[mut ImBitArray[BITCOUNT, OFFSET]],
+    n : i32,
+    n2 : i32
+) {
+    not_ported("ImBitArray::SetBitRange isn't ported")
+}
+
 /*
  * Helper: ImBitVector
  * Store 1-bit per value.
@@ -560,18 +600,108 @@ bit_vector_clear_bit :: fn(bit_vector : ptr[mut ImBitVector], n : i32) {
     not_ported("ImBitVector::ClearBit isn't ported")
 }
 
+/*
+ * Helper: ImSpanAllocator<>
+ * Facilitate storing multiple chunks into a single large block (the "arena")
+ * - Usage: call Reserve() N times, allocate GetArenaSizeInBytes() worth, pass it to SetArenaBasePtr(), call GetSpan() N
+ * times to retrieve the aligned ranges.
+ */
 ImSpanAllocator :: struct[CHUNKS : i32] {
-    base_ptr : u8[],
+    /** The arena, set by span_allocator_set_arena_base_ptr; upstream's char*, raw memory rather than text. */
+    base_ptr : rawptr,
     curr_off : i32,
     curr_idx : i32,
     offsets  : i32[CHUNKS],
     sizes    : i32[CHUNKS],
 }
 
+span_allocator_reserve :: fn[CHUNKS : i32](
+    span_allocator : ptr[mut ImSpanAllocator[CHUNKS]],
+    n : i32,
+    sz : usize,
+    a : i32 = 4
+) {
+    not_ported("ImSpanAllocator::Reserve isn't ported")
+}
+
+span_allocator_get_arena_size_in_bytes :: fn[CHUNKS : i32](span_allocator : ptr[mut ImSpanAllocator[CHUNKS]]) -> i32 {
+    not_ported("ImSpanAllocator::GetArenaSizeInBytes isn't ported")
+}
+
+span_allocator_set_arena_base_ptr :: fn[CHUNKS : i32](
+    span_allocator : ptr[mut ImSpanAllocator[CHUNKS]],
+    base_ptr : rawptr
+) {
+    not_ported("ImSpanAllocator::SetArenaBasePtr isn't ported")
+}
+
+span_allocator_get_span_ptr_begin :: fn[CHUNKS : i32](
+    span_allocator : ptr[mut ImSpanAllocator[CHUNKS]],
+    n : i32
+) -> rawptr {
+    not_ported("ImSpanAllocator::GetSpanPtrBegin isn't ported")
+}
+
+span_allocator_get_span_ptr_end :: fn[CHUNKS : i32](
+    span_allocator : ptr[mut ImSpanAllocator[CHUNKS]],
+    n : i32
+) -> rawptr {
+    not_ported("ImSpanAllocator::GetSpanPtrEnd isn't ported")
+}
+
+span_allocator_get_span :: fn[CHUNKS : i32, T](
+    span_allocator : ptr[mut ImSpanAllocator[CHUNKS]],
+    n : i32,
+    span : ptr[mut T[]]
+) {
+    not_ported("ImSpanAllocator::GetSpan isn't ported")
+}
+
+/*
+ * Helper: ImStableVector<>
+ * Allocating chunks of BLOCKSIZE items. Objects pointers are never invalidated when growing, only by clear().
+ * Important: does not destruct anything!
+ * Implemented only the minimum set of functions we need for it.
+ */
 ImStableVector :: struct[T, BLOCKSIZE : i32] {
     size : i32,
     capacity : i32,
     blocks : ptr[mut T][..],
+}
+
+/** ~ImStableVector frees every block: whoever frees one calls this, or stable_vector_clear. */
+free_stable_vector :: fn[T, BLOCKSIZE : i32](stable_vector : ptr[mut ImStableVector[T, BLOCKSIZE]]) {
+    not_ported("ImStableVector::~ImStableVector isn't ported")
+}
+
+stable_vector_clear :: fn[T, BLOCKSIZE : i32](
+    g : ptr[mut ImGuiContext],
+    stable_vector : ptr[mut ImStableVector[T, BLOCKSIZE]]
+) {
+    not_ported("ImStableVector::clear isn't ported")
+}
+
+stable_vector_resize :: fn[T, BLOCKSIZE : i32](stable_vector : ptr[mut ImStableVector[T, BLOCKSIZE]], new_size : i32) {
+    not_ported("ImStableVector::resize isn't ported")
+}
+
+stable_vector_reserve :: fn[T, BLOCKSIZE : i32](stable_vector : ptr[mut ImStableVector[T, BLOCKSIZE]], new_cap : i32) {
+    not_ported("ImStableVector::reserve isn't ported")
+}
+
+/** ImStableVector::operator[] */
+stable_vector_at :: fn[T, BLOCKSIZE : i32](
+    stable_vector : ptr[mut ImStableVector[T, BLOCKSIZE]],
+    i : i32
+) -> ptr[mut T] {
+    not_ported("ImStableVector::operator[] isn't ported")
+}
+
+stable_vector_push_back :: fn[T, BLOCKSIZE : i32](
+    stable_vector : ptr[mut ImStableVector[T, BLOCKSIZE]],
+    v : ptr[T]
+) -> ptr[mut T] {
+    not_ported("ImStableVector::push_back isn't ported")
 }
 
 ImPoolIdx :: alias i32
@@ -581,7 +711,7 @@ ImPool :: struct[T] {
     buf : T[..],
     /** ID->Index */
     map : ImGuiStorage,
-    /** Next free idx to use; upstream's constructor sets AliveCount = 0 */
+    /** Next free idx to use */
     free_idx : ImPoolIdx,
     /** Number of active/alive items (for display purpose) */
     alive_count : ImPoolIdx,
@@ -591,11 +721,11 @@ pool_get_by_key :: fn[T](pool : ptr[mut ImPool[T]], key : ImGuiID) -> ptr[mut T]
     not_ported("ImPool::GetByKey isn't ported")
 }
 
-pool_get_by_index :: fn[T](pool : ptr[mut ImPool[T]], n : ImPoolIdx) -> ptr[mut T]? {
+pool_get_by_index :: fn[T](pool : ptr[mut ImPool[T]], n : ImPoolIdx) -> ptr[mut T] {
     not_ported("ImPool::GetByIndex isn't ported")
 }
 
-pool_get_or_add_by_key :: fn[T](pool : ptr[mut ImPool[T]], key : ImGuiID) -> ptr[mut T]? {
+pool_get_or_add_by_key :: fn[T](pool : ptr[mut ImPool[T]], key : ImGuiID) -> ptr[mut T] {
     not_ported("ImPool::GetOrAddByKey isn't ported")
 }
 
@@ -603,7 +733,7 @@ pool_clear :: fn[T](g : ptr[mut ImGuiContext], pool : ptr[mut ImPool[T]]) {
     not_ported("ImPool::Clear isn't ported")
 }
 
-pool_add :: fn[T](pool : ptr[mut ImPool[T]]) -> ptr[mut T]? {
+pool_add :: fn[T](pool : ptr[mut ImPool[T]]) -> ptr[mut T] {
     not_ported("ImPool::Add isn't ported")
 }
 
@@ -621,6 +751,28 @@ pool_get_alive_count :: fn[T](pool : ptr[ImPool[T]]) -> i32 {
 
 pool_get_map_size :: fn[T](pool : ptr[ImPool[T]]) -> i32 {
     not_ported("ImPool::GetMapSize isn't ported")
+}
+
+pool_get_buf_size :: fn[T](pool : ptr[ImPool[T]]) -> i32 {
+    not_ported("ImPool::GetBufSize isn't ported")
+}
+
+pool_get_index :: fn[T](pool : ptr[ImPool[T]], p : ptr[T]) -> ImPoolIdx {
+    not_ported("ImPool::GetIndex isn't ported")
+}
+
+pool_contains :: fn[T](pool : ptr[ImPool[T]], p : ptr[T]) -> bool {
+    not_ported("ImPool::Contains isn't ported")
+}
+
+/** ImPool::Remove(ImGuiID key, const T* p) */
+pool_remove :: fn[T](pool : ptr[mut ImPool[T]], key : ImGuiID, p : ptr[T]) {
+    not_ported("ImPool::Remove isn't ported")
+}
+
+/** ImPool::Remove(ImGuiID key, ImPoolIdx idx) */
+pool_remove_index :: fn[T](pool : ptr[mut ImPool[T]], key : ImGuiID, idx : ImPoolIdx) {
+    not_ported("ImPool::Remove isn't ported")
 }
 
 pool_try_get_map_data :: fn[T](pool : ptr[mut ImPool[T]], n : ImPoolIdx) -> ptr[mut T]? {
@@ -643,7 +795,7 @@ chunk_stream_size :: fn[T](chunk_stream : ptr[ImChunkStream[T]]) -> i32 {
     not_ported("ImChunkStream::size isn't ported")
 }
 
-chunk_stream_alloc_chunk :: fn[T](chunk_stream : ptr[mut ImChunkStream[T]], sz : usize) -> ptr[mut T]? {
+chunk_stream_alloc_chunk :: fn[T](chunk_stream : ptr[mut ImChunkStream[T]], sz : usize) -> ptr[mut T] {
     not_ported("ImChunkStream::alloc_chunk isn't ported")
 }
 
@@ -667,8 +819,12 @@ chunk_stream_offset_from_ptr :: fn[T](chunk_stream : ptr[mut ImChunkStream[T]], 
     not_ported("ImChunkStream::offset_from_ptr isn't ported")
 }
 
-chunk_stream_ptr_from_offset :: fn[T](chunk_stream : ptr[mut ImChunkStream[T]], off : i32) -> ptr[mut T]? {
+chunk_stream_ptr_from_offset :: fn[T](chunk_stream : ptr[mut ImChunkStream[T]], off : i32) -> ptr[mut T] {
     not_ported("ImChunkStream::ptr_from_offset isn't ported")
+}
+
+chunk_stream_swap :: fn[T](chunk_stream : ptr[mut ImChunkStream[T]], rhs : ptr[mut ImChunkStream[T]]) {
+    not_ported("ImChunkStream::swap isn't ported")
 }
 
 /*
@@ -677,7 +833,7 @@ chunk_stream_ptr_from_offset :: fn[T](chunk_stream : ptr[mut ImChunkStream[T]], 
  */
 ImGuiTextIndex :: struct {
     offsets : i32[..],
-    /** Because we don't own text buffer we need to maintain EndOffset (may bake in LineOffsets?) */
+    /** Because we don't own text buffer we need to maintain end_offset (may bake in LineOffsets?) */
     end_offset : i32,
 }
 
@@ -715,10 +871,7 @@ ImGuiTextFilterItem :: struct {
  * need costlier back and forth. This is specifically designed to be able to prune old .ini data.
  */
 ImGuiPackedDate :: struct {
-    /**
-     * Year since 2000      // We can change to another offset e.g. 1970 but this is easier to watch in debugger.;
-     * upstream's constructor sets Month = Day = 0
-     */
+    /** Year since 2000      // We can change to another offset e.g. 1970 but this is easier to watch in debugger. */
     year : u16,
     /** Month (1-12) */
     month : u16,
@@ -783,11 +936,11 @@ IM_DRAWLIST_TEX_LINES_DETAILED_WIDTH_COUNT :: ((IM_DRAWLIST_TEX_LINES_DETAILED_W
  * out for future changes to this structure.
  */
 ImDrawListSharedData :: struct {
-    /** UV of white pixel in the atlas (== FontAtlas->TexUvWhitePixel) */
+    /** UV of white pixel in the atlas (== font_atlas.tex_uv_white_pixel) */
     tex_uv_white_pixel : ImVec2,
-    /** UV of anti-aliased lines in the atlas (== FontAtlas->Builder->TexUvLines) */
+    /** UV of anti-aliased lines in the atlas (== font_atlas.builder.tex_uv_lines) */
     tex_uv_lines : ImVec4[DRAWLIST_TEX_LINES_COUNT], // Upstream: ptr[ImVec4]?; the spike's, until this is ported
-    /** UV of rounded corner (== FontAtlas->Builder->TexUvCorners) */
+    /** UV of rounded corner (== font_atlas.builder.tex_uv_corners) */
     tex_uv_corners : ptr[ImVec4]?,
     /** Current font atlas */
     font_atlas : ptr[mut ImFontAtlas]?,
@@ -795,7 +948,7 @@ ImDrawListSharedData :: struct {
     font : ptr[mut ImFont]?,
     /** Current font size (used for simplified AddText overload) */
     font_size : f32,
-    /** Current font scale (== FontSize / Font->FontSize) */
+    /** Current font scale (== font_size / font.font_size) */
     font_scale : f32,
     /** Tessellation tolerance when using PathBezierCurveTo() */
     curve_tessellation_max_error : f32,
@@ -846,16 +999,16 @@ make_draw_list_shared_data :: fn() -> ImDrawListSharedData {
 }
 
 ImDrawDataBuilder :: struct {
-    /** Pointers to global layers for: regular, tooltip. LayersP[0] is owned by DrawData. */
+    /** Pointers to global layers for: regular, tooltip. LayersP[0] is owned by draw_data. */
     layers : Optional[ptr[mut ptr[mut ImDrawList][..]]][2],
     layer_data1 : ptr[mut ImDrawList][..],
 }
 
 ImFontStackData :: struct {
     font : ptr[mut ImFont]?,
-    /** ~~ style.FontSizeBase */
+    /** ~~ style.font_size_base */
     font_size_before_scaling : f32,
-    /** ~~ g.FontSize */
+    /** ~~ g.font_size */
     font_size_after_scaling : f32,
 }
 
@@ -942,20 +1095,20 @@ ImGuiDataTypeInfo :: struct {
  */
 /** false     // [ALPHA] Allow hovering interactions but underlying value is not changed. */
 ImGuiItemFlags_ReadOnly : ImGuiItemFlags : 1 << 11
-/** false     // Disable hoverable check in ItemHoverable() */
+/** false     // Disable hoverable check in item_hoverable */
 ImGuiItemFlags_NoWindowHoverableCheck : ImGuiItemFlags : 1 << 13
 /** false     // Allow being overlapped by another widget. Not-hovered to Hovered transition deferred by a frame. */
 ImGuiItemFlags_AllowOverlap : ImGuiItemFlags : 1 << 14
 /**
  * false     // Nav keyboard/gamepad mode doesn't disable hover highlight (behave as if
- * NavHighlightItemUnderNav==false).
+ * nav_highlight_item_under_nav==false).
  */
 ImGuiItemFlags_NoNavDisableMouseHover : ImGuiItemFlags : 1 << 15
-/** false     // Skip calling MarkItemEdited() */
+/** false     // Skip calling mark_item_edited */
 ImGuiItemFlags_NoMarkEdited : ImGuiItemFlags : 1 << 16
 /**
  * false     // [EXPERIMENTAL: Not very well specced] Clicking doesn't take focus. Automatically sets
- * ImGuiButtonFlags_NoFocus + ImGuiButtonFlags_NoNavFocus in ButtonBehavior().
+ * ImGuiButtonFlags_NoFocus + ImGuiButtonFlags_NoNavFocus in button_behavior.
  */
 ImGuiItemFlags_NoFocus : ImGuiItemFlags : 1 << 17
 /**
@@ -963,11 +1116,11 @@ ImGuiItemFlags_NoFocus : ImGuiItemFlags : 1 << 17
  * it becomes a generic feature.
  */
 ImGuiItemFlags_Inputable : ImGuiItemFlags : 1 << 20
-/** false     // Set by SetNextItemSelectionUserData() */
+/** false     // Set by set_next_item_selection_user_data */
 ImGuiItemFlags_HasSelectionUserData : ImGuiItemFlags : 1 << 21
-/** false     // Set by SetNextItemSelectionUserData() */
+/** false     // Set by set_next_item_selection_user_data */
 ImGuiItemFlags_IsMultiSelect : ImGuiItemFlags : 1 << 22
-/** Please don't change, use PushItemFlag() instead. */
+/** Please don't change, use push_item_flag instead. */
 ImGuiItemFlags_Default_ : ImGuiItemFlags : ImGuiItemFlags_AutoClosePopups | ImGuiItemFlags_LiveEditOnInputText
 
 /*
@@ -980,31 +1133,31 @@ ImGuiItemStatusFlags_None : ImGuiItemStatusFlags : 0
  * this is only one part of the most-common IsItemHovered test)
  */
 ImGuiItemStatusFlags_HoveredRect : ImGuiItemStatusFlags : 1 << 0
-/** g.LastItemData.DisplayRect is valid */
+/** g.last_item_data.display_rect is valid */
 ImGuiItemStatusFlags_HasDisplayRect : ImGuiItemStatusFlags : 1 << 1
 /** Value exposed by item was edited in the current frame (should match the bool return value of most widgets) */
 ImGuiItemStatusFlags_Edited : ImGuiItemStatusFlags : 1 << 2
 /**
- * Set when Selectable(), TreeNode() reports toggling a selection. We can't report "Selected", only state changes, in
+ * Set when selectable, tree_node reports toggling a selection. We can't report "Selected", only state changes, in
  * order to easily handle clipping with less issues.
  */
 ImGuiItemStatusFlags_ToggledSelection : ImGuiItemStatusFlags : 1 << 3
-/** Set when TreeNode() reports toggling their open state. */
+/** Set when tree_node reports toggling their open state. */
 ImGuiItemStatusFlags_ToggledOpen : ImGuiItemStatusFlags : 1 << 4
 /** Set if the widget/group is able to provide data for the ImGuiItemStatusFlags_Deactivated flag. */
 ImGuiItemStatusFlags_HasDeactivated : ImGuiItemStatusFlags : 1 << 5
 /** Only valid if ImGuiItemStatusFlags_HasDeactivated is set. */
 ImGuiItemStatusFlags_Deactivated : ImGuiItemStatusFlags : 1 << 6
-/** Override the HoveredWindow test to allow cross-window hover testing. */
+/** Override the hovered_window test to allow cross-window hover testing. */
 ImGuiItemStatusFlags_HoveredWindow : ImGuiItemStatusFlags : 1 << 7
 /**
  * [WIP] Set when item is overlapping the current clipping rectangle (Used internally. Please don't use yet: API/system
  * will change as we refactor Itemadd()).
  */
 ImGuiItemStatusFlags_Visible : ImGuiItemStatusFlags : 1 << 8
-/** g.LastItemData.ClipRect is valid. */
+/** g.last_item_data.clip_rect is valid. */
 ImGuiItemStatusFlags_HasClipRect : ImGuiItemStatusFlags : 1 << 9
-/** g.LastItemData.Shortcut valid. Set by SetNextItemShortcut() -> ItemAdd(). */
+/** g.last_item_data.shortcut valid. Set by set_next_item_shortcut -> item_add. */
 ImGuiItemStatusFlags_HasShortcut : ImGuiItemStatusFlags : 1 << 10
 /** Similar to ImGuiItemStatusFlags_Edited but bypassing ImGuiItemFlags_NoMarkEdited. */
 ImGuiItemStatusFlags_EditedInternal : ImGuiItemStatusFlags : 1 << 11
@@ -1043,11 +1196,11 @@ ImGuiHoveredFlags_AllowedMaskForIsItemHovered : ImGuiHoveredFlags : ImGuiHovered
     | ImGuiHoveredFlags_DelayMask_
 
 // Extend ImGuiInputTextFlags_
-/** For internal use by InputTextMultiline() */
+/** For internal use by input_text_multiline */
 ImGuiInputTextFlags_Multiline : ImGuiInputTextFlags : 1 << 26
-/** For internal use by TempInputText(), will skip calling ItemAdd(). Require bounding-box to strictly match. */
+/** For internal use by temp_input_text, will skip calling item_add. Require bounding-box to strictly match. */
 ImGuiInputTextFlags_TempInput : ImGuiInputTextFlags : 1 << 27
-/** For internal use by InputScalar() and TempInputScalar() */
+/** For internal use by input_scalar and temp_input_scalar */
 ImGuiInputTextFlags_LocalizeDecimalPoint : ImGuiInputTextFlags : 1 << 28
 
 // Extend ImGuiButtonFlags_
@@ -1071,30 +1224,30 @@ ImGuiButtonFlags_PressedOnDragDropHold : ImGuiButtonFlags : 1 << 9
 /** allow interactions even if a child window is overlapping */
 ImGuiButtonFlags_FlattenChildren : ImGuiButtonFlags : 1 << 11
 /**
- * vertically align button to match text baseline - ButtonEx() only // FIXME: Should be removed and handled by
- * SmallButton(), not possible currently because of DC.CursorPosPrevLine
+ * vertically align button to match text baseline - button_ex only // FIXME: Should be removed and handled by
+ * small_button, not possible currently because of dc.cursor_pos_prev_line
  */
 ImGuiButtonFlags_AlignTextBaseLine : ImGuiButtonFlags : 1 << 15
 /** disable mouse interaction if a key modifier is held */
 ImGuiButtonFlags_NoKeyModsAllowed : ImGuiButtonFlags : 1 << 16
-/** don't set ActiveId while holding the mouse (ImGuiButtonFlags_PressedOnClick only) */
+/** don't set active_id while holding the mouse (ImGuiButtonFlags_PressedOnClick only) */
 ImGuiButtonFlags_NoHoldingActiveId : ImGuiButtonFlags : 1 << 17
 /**
  * don't override navigation focus when activated (FIXME: this is essentially used every time an item uses
- * ImGuiItemFlags_NoNav, but because legacy specs don't requires LastItemData to be set ButtonBehavior(), we can't poll
- * g.LastItemData.ItemFlags)
+ * ImGuiItemFlags_NoNav, but because legacy specs don't requires last_item_data to be set button_behavior, we can't poll
+ * g.last_item_data.item_flags)
  */
 ImGuiButtonFlags_NoNavFocus : ImGuiButtonFlags : 1 << 18
 /** don't report as hovered when nav focus is on this item */
 ImGuiButtonFlags_NoHoveredOnFocus : ImGuiButtonFlags : 1 << 19
 /**
  * don't set key/input owner on the initial click (note: mouse buttons are keys! often, the key in question will be
- * ImGuiKey_MouseLeft!)
+ * ImGuiKey.MouseLeft!)
  */
 ImGuiButtonFlags_NoSetKeyOwner : ImGuiButtonFlags : 1 << 20
 /**
  * don't test key/input owner when polling the key (note: mouse buttons are keys! often, the key in question will be
- * ImGuiKey_MouseLeft!)
+ * ImGuiKey.MouseLeft!)
  */
 ImGuiButtonFlags_NoTestKeyOwner : ImGuiButtonFlags : 1 << 21
 /** [EXPERIMENTAL: Not very well specced]. Don't focus parent window when clicking. */
@@ -1110,7 +1263,7 @@ ImGuiButtonFlags_PressedOnDefault_ : ImGuiButtonFlags : ImGuiButtonFlags_Pressed
 // Extend ImGuiSliderFlags_
 /** Should this slider be orientated vertically? */
 ImGuiSliderFlags_Vertical : ImGuiSliderFlags : 1 << 20
-/** Consider using g.NextItemData.ItemFlags |= ImGuiItemFlags_ReadOnly instead. */
+/** Consider using g.next_item_data.item_flags |= ImGuiItemFlags_ReadOnly instead. */
 ImGuiSliderFlags_ReadOnly : ImGuiSliderFlags : 1 << 21
 
 // Extend ImGuiSelectableFlags_
@@ -1126,18 +1279,18 @@ ImGuiSelectableFlags_SelectOnRelease : ImGuiSelectableFlags : 1 << 23
 ImGuiSelectableFlags_SpanAvailWidth : ImGuiSelectableFlags : 1 << 24
 /** Set Nav/Focus ID on mouse hover (used by MenuItem) */
 ImGuiSelectableFlags_SetNavIdOnHover : ImGuiSelectableFlags : 1 << 25
-/** Disable padding each side with ItemSpacing * 0.5f */
+/** Disable padding each side with item_spacing * 0.5f */
 ImGuiSelectableFlags_NoPadWithHalfSpacing : ImGuiSelectableFlags : 1 << 26
 /**
  * Don't set key/input owner on the initial click (note: mouse buttons are keys! often, the key in question will be
- * ImGuiKey_MouseLeft!)
+ * ImGuiKey.MouseLeft!)
  */
 ImGuiSelectableFlags_NoSetKeyOwner : ImGuiSelectableFlags : 1 << 27
 
 // Extend ImGuiTreeNodeFlags_
 /** Don't claim nav focus when interacting with this item (#8551) */
 ImGuiTreeNodeFlags_NoNavFocus : ImGuiTreeNodeFlags : 1 << 27
-/** FIXME-WIP: Hard-coded for CollapsingHeader() */
+/** FIXME-WIP: Hard-coded for collapsing_header */
 ImGuiTreeNodeFlags_ClipLabelForTrailingButton : ImGuiTreeNodeFlags : 1 << 28
 /** FIXME-WIP: Turn Down arrow into an Up arrow, for reversed trees (#6517) */
 ImGuiTreeNodeFlags_UpsideDownArrow : ImGuiTreeNodeFlags : 1 << 29
@@ -1151,7 +1304,7 @@ ImGuiSeparatorFlags_None : ImGuiSeparatorFlags : 0
 /** Axis default to current layout type, so generally Horizontal unless e.g. in a menu bar */
 ImGuiSeparatorFlags_Horizontal : ImGuiSeparatorFlags : 1 << 0
 ImGuiSeparatorFlags_Vertical : ImGuiSeparatorFlags : 1 << 1
-/** Make separator cover all columns of a legacy Columns() set. */
+/** Make separator cover all columns of a legacy columns set. */
 ImGuiSeparatorFlags_SpanAllColumns : ImGuiSeparatorFlags : 1 << 2
 
 /*
@@ -1286,22 +1439,22 @@ ImStbTexteditState :: alias STB_TexteditState
  */
 ImGuiInputTextState :: struct {
     /** parent UI context (needs to be set explicitly by parent). */
-    ctx : ptr[mut ImGuiContext]?,
-    /** State for stb_textedit.h; upstream's constructor sets IM_NEW */
-    stb : ptr[mut ImStbTexteditState]?,
-    /** copy of InputText() flags. may be used to check if e.g. ImGuiInputTextFlags_Password is set. */
+    ctx : ptr[mut ImGuiContext],
+    /** State for stb_textedit.h. Upstream's constructor allocates it: whoever makes the state must. */
+    stb : ptr[mut ImStbTexteditState],
+    /** copy of input_text flags. may be used to check if e.g. ImGuiInputTextFlags_Password is set. */
     flags : ImGuiInputTextFlags,
     /** widget id owning the text state */
     id : ImGuiID,
-    /** UTF-8 length of the string in TextA (in bytes) */
+    /** UTF-8 length of the string in text_a (in bytes) */
     text_len : i32,
     /**
-     * == TextA.Data unless read-only, in which case == buf passed to InputText(). For _ReadOnly fields, pointer will be
-     * null outside the InputText() call.
+     * == text_a.data unless read-only, in which case == buf passed to input_text. For _ReadOnly fields, pointer will be
+     * null outside the input_text call.
      */
     text_src : string,
     /**
-     * main UTF8 buffer. TextA.Size is a buffer size! Should always be >= buf_size passed by user (and of course >=
+     * main UTF8 buffer. text_a.size is a buffer size! Should always be >= buf_size passed by user (and of course >=
      * CurLenA + 1).
      */
     text_a : u8[..],
@@ -1335,7 +1488,7 @@ ImGuiInputTextState :: struct {
     /** force a reload of user buf so it may be modified externally. may be automatic in future version. */
     want_reload_user_buf : bool,
     /**
-     * ImGuiDir_Left or ImGuiDir_Right. track last movement direction so when cursor cross over a word-wrapping
+     * ImGuiDir.Left or ImGuiDir.Right. track last movement direction so when cursor cross over a word-wrapping
      * boundaries we can display it on either line depending on last move.s
      */
     last_move_direction_lr : i8,
@@ -1364,7 +1517,7 @@ ImGuiWindowRefreshFlags_RefreshOnHover : ImGuiWindowRefreshFlags : 1 << 1
 ImGuiWindowRefreshFlags_RefreshOnFocus : ImGuiWindowRefreshFlags : 1 << 2
 
 ImGuiWindowBgClickFlags_None : ImGuiWindowBgClickFlags : 0
-/** Click on bg/void + drag to move window. Cleared by default when using io.ConfigWindowsMoveFromTitleBarOnly. */
+/** Click on bg/void + drag to move window. Cleared by default when using io.config_windows_move_from_title_bar_only. */
 ImGuiWindowBgClickFlags_Move : ImGuiWindowBgClickFlags : 1 << 0
 
 ImGuiNextWindowDataFlags_None                : ImGuiNextWindowDataFlags : 0
@@ -1396,16 +1549,16 @@ ImGuiNextWindowData :: struct {
     size_val         : ImVec2,
     content_size_val : ImVec2,
     scroll_val       : ImVec2,
-    /** Flags to set. Use SetNextWindowFlags()! */
+    /** Flags to set. Use set_next_window_flags! */
     window_flags_set : ImGuiWindowFlags,
     window_flags_clear : ImGuiWindowFlags,
-    /** Flags to set. Use SetNextWindowChildFlags(). */
+    /** Flags to set. Use set_next_window_child_flags. */
     child_flags_set         : ImGuiChildFlags,
     child_flags_clear       : ImGuiChildFlags,
     pos_undock              : bool,
     collapsed_val           : bool,
     size_constraint_rect    : ImRect,
-    size_callback           : ImGuiSizeCallback,
+    size_callback           : ImGuiSizeCallback?,
     size_callback_user_data : rawptr,
     /** Override background alpha */
     bg_alpha_val : f32,
@@ -1441,33 +1594,33 @@ ImGuiNextItemDataFlags_HasStorageID   : ImGuiNextItemDataFlags : 1 << 4
 ImGuiNextItemDataFlags_HasColorMarker : ImGuiNextItemDataFlags : 1 << 5
 
 ImGuiNextItemData :: struct {
-    /** Called HasFlags instead of Flags to avoid mistaking this */
+    /** Called has_flags instead of Flags to avoid mistaking this */
     has_flags : ImGuiNextItemDataFlags,
     /** Currently only tested/used for ImGuiItemFlags_AllowOverlap and ImGuiItemFlags_HasSelectionUserData. */
     item_flags_set : ImGuiItemFlags,
-    /** Set by SetNextItemSelectionUserData() */
+    /** Set by set_next_item_selection_user_data */
     focus_scope_id : ImGuiID,
     /**
-     * Set by SetNextItemSelectionUserData() (note that NULL/0 is a valid value, we use -1 ==
+     * Set by set_next_item_selection_user_data (note that NULL/0 is a valid value, we use -1 ==
      * ImGuiSelectionUserData_Invalid to mark invalid values)
      */
     selection_user_data : ImGuiSelectionUserData = -1,
-    /** Set by SetNextItemWidth() */
+    /** Set by set_next_item_width */
     width : f32,
-    /** Set by SetNextItemShortcut() */
+    /** Set by set_next_item_shortcut */
     shortcut : ImGuiKeyChord,
-    /** Set by SetNextItemShortcut() */
+    /** Set by set_next_item_shortcut */
     shortcut_flags : ImGuiInputFlags,
-    /** Set by SetNextItemOpen() */
+    /** Set by set_next_item_open */
     open_val : bool,
-    /** Set by SetNextItemOpen() */
+    /** Set by set_next_item_open */
     open_cond : u8,
     /** Not exposed yet, for ImGuiInputTextFlags_ParseEmptyAsRefVal */
     ref_val : ImGuiDataTypeStorage,
-    /** Set by SetNextItemStorageID() */
+    /** Set by set_next_item_storage_id */
     storage_id : ImGuiID,
     /**
-     * Set by SetNextItemColorMarker(). Not exposed yet, supported by DragScalar,SliderScalar and for
+     * Set by set_next_item_color_marker. Not exposed yet, supported by DragScalar,SliderScalar and for
      * ImGuiSliderFlags_ColorMarkers.
      */
     color_marker : u32,
@@ -1488,15 +1641,15 @@ ImGuiLastItemData :: struct {
     rect : ImRect,
     /** Navigation scoring rectangle (not displayed) */
     nav_rect : ImRect,
-    /** Display rectangle. ONLY VALID IF (StatusFlags & ImGuiItemStatusFlags_HasDisplayRect) is set. */
+    /** Display rectangle. ONLY VALID IF (status_flags & ImGuiItemStatusFlags_HasDisplayRect) is set. */
     display_rect : ImRect,
     /**
-     * Clip rectangle at the time of submitting item. ONLY VALID IF (StatusFlags & ImGuiItemStatusFlags_HasClipRect) is
+     * Clip rectangle at the time of submitting item. ONLY VALID IF (status_flags & ImGuiItemStatusFlags_HasClipRect) is
      * set..
      */
     clip_rect : ImRect,
     /**
-     * Shortcut at the time of submitting item. ONLY VALID IF (StatusFlags & ImGuiItemStatusFlags_HasShortcut) is set..
+     * Shortcut at the time of submitting item. ONLY VALID IF (status_flags & ImGuiItemStatusFlags_HasShortcut) is set..
      */
     shortcut : ImGuiKeyChord,
 }
@@ -1536,7 +1689,7 @@ ImGuiErrorRecoveryState :: struct {
 
 // Storage for each window pushed into the stack.
 ImGuiWindowStackData :: struct {
-    window : ptr[mut ImGuiWindow]?,
+    window : ptr[mut ImGuiWindow],
     parent_last_item_data_backup : ImGuiLastItemData,
     /** Store size of various stacks for asserting */
     stack_sizes_in_begin : ImGuiErrorRecoveryState,
@@ -1553,7 +1706,7 @@ ImGuiShrinkWidthItem :: struct {
 }
 
 ImGuiPtrOrIndex :: struct {
-    /** Either field can be set, not both. e.g. Dock node tab bars are loose while BeginTabBar() ones are in a pool. */
+    /** Either field can be set, not both. e.g. Dock node tab bars are loose while begin_tab_bar ones are in a pool. */
     ptr : rawptr,
     /** Usually index in a main pool. */
     index : i32,
@@ -1580,28 +1733,27 @@ ImGuiPopupPositionPolicy :: enum #backed_by(u32) {
 
 // Storage for popup stacks (g.OpenPopupStack and g.BeginPopupStack)
 ImGuiPopupData :: struct {
-    /** Set on OpenPopup() */
+    /** Set on open_popup */
     popup_id : ImGuiID,
-    /** Resolved on BeginPopup() - may stay unresolved if user never calls OpenPopup() */
+    /** Resolved on begin_popup - may stay unresolved if user never calls open_popup */
     window : ptr[mut ImGuiWindow]?,
-    /** Set on OpenPopup(), a NavWindow that will be restored on popup close */
+    /** Set on open_popup, a nav_window that will be restored on popup close */
     restore_nav_window : ptr[mut ImGuiWindow]?,
     /**
-     * Resolved on BeginPopup(). Actually a ImGuiNavLayer type (declared down below), initialized to -1 which is not
-     * part of an enum, but serves well-enough as "not any of layers" value; upstream's constructor sets OpenFrameCount
-     * = -1
+     * Resolved on begin_popup. Actually a ImGuiNavLayer type (declared down below), initialized to -1 which is not
+     * part of an enum, but serves well-enough as "not any of layers" value
      */
-    parent_nav_layer : i32,
-    /** Set on OpenPopup() */
-    open_frame_count : i32,
+    parent_nav_layer : i32 = -1,
+    /** Set on open_popup */
+    open_frame_count : i32 = -1,
     /**
-     * Set on OpenPopup(), we need this to differentiate multiple menu sets from each others (e.g. inside menu bar vs
+     * Set on open_popup, we need this to differentiate multiple menu sets from each others (e.g. inside menu bar vs
      * loose menu items)
      */
     open_parent_id : ImGuiID,
-    /** Set on OpenPopup(), preferred popup position (typically == OpenMousePos when using mouse) */
+    /** Set on open_popup, preferred popup position (typically == open_mouse_pos when using mouse) */
     open_popup_pos : ImVec2,
-    /** Set on OpenPopup(), copy of mouse position at the time of opening popup */
+    /** Set on open_popup, copy of mouse position at the time of opening popup */
     open_mouse_pos : ImVec2,
 }
 
@@ -1659,7 +1811,7 @@ ImGuiInputEventType_COUNT :: 8
 
 ImGuiInputSource :: enum #backed_by(u32) {
     None,
-    /** Note: may be Mouse or TouchScreen or Pen. See io.MouseSource to distinguish them. */
+    /** Note: may be Mouse or TouchScreen or Pen. See io.mouse_source to distinguish them. */
     Mouse,
     Keyboard,
     Gamepad,
@@ -1737,14 +1889,24 @@ ImGuiKeyRoutingData :: struct {
     next_entry_index : ImGuiKeyRoutingIndex = -1,
     /** Technically we'd only need 4-bits but for simplify we store ImGuiMod_ values which need 16-bits. */
     mods : u16,
-    /** [DEBUG] For debug display; upstream's constructor sets RoutingNextScore = 0 */
+    /** [DEBUG] For debug display */
     routing_curr_score : u16,
     /** Lower is better (0: perfect score) */
     routing_next_score : u16,
-    /** upstream's constructor sets RoutingNext = ImGuiKeyOwner_NoOwner */
-    routing_curr : ImGuiID,
-    routing_next : ImGuiID,
+    routing_curr : ImGuiID = ImGuiKeyOwner_NoOwner,
+    routing_next : ImGuiID = ImGuiKeyOwner_NoOwner,
 }
+
+/** Every entry of ImGuiKeyRoutingTable.index at -1, as upstream's constructor and Clear() leave it. */
+key_routing_index_none :: fn() -> ImGuiKeyRoutingIndex[ImGuiKey_NamedKey_COUNT] {
+    index : ImGuiKeyRoutingIndex[ImGuiKey_NamedKey_COUNT]
+    for i in 0..<ImGuiKey_NamedKey_COUNT {
+        index[i] = -1
+    }
+    return index
+}
+
+ImGuiKeyRoutingIndex_None :: #run key_routing_index_none()
 
 /*
  * Routing table: maintain a desired owner for each possible key-chord (key + mods), and setup owner in NewFrame() when
@@ -1752,15 +1914,10 @@ ImGuiKeyRoutingData :: struct {
  */
 ImGuiKeyRoutingTable :: struct {
     /** Index of first entry in Entries[] */
-    index : ImGuiKeyRoutingIndex[ImGuiKey_NamedKey_COUNT],
+    index : ImGuiKeyRoutingIndex[ImGuiKey_NamedKey_COUNT] = ImGuiKeyRoutingIndex_None,
     entries : ImGuiKeyRoutingData[..],
     /** Double-buffer to avoid reallocation (could use a shared buffer) */
     entries_next : ImGuiKeyRoutingData[..],
-}
-
-// Upstream's ImGuiKeyRoutingTable() does more than set fields: make_key_routing_table.
-make_key_routing_table :: fn() -> ImGuiKeyRoutingTable {
-    not_ported("ImGuiKeyRoutingTable::ImGuiKeyRoutingTable isn't ported")
 }
 
 key_routing_table_clear :: fn(g : ptr[mut ImGuiContext], key_routing_table : ptr[mut ImGuiKeyRoutingTable]) {
@@ -1772,17 +1929,13 @@ key_routing_table_clear :: fn(g : ptr[mut ImGuiContext], key_routing_table : ptr
  * Stored in main context (1 per named key). In the future it might be merged into ImGuiKeyData.
  */
 ImGuiKeyOwnerData :: struct {
-    /** upstream's constructor sets OwnerNext = ImGuiKeyOwner_NoOwner */
-    owner_curr : ImGuiID,
-    owner_next : ImGuiID,
-    /**
-     * Reading this key requires explicit owner id (until end of frame). Set by ImGuiInputFlags_LockThisFrame.;
-     * upstream's constructor sets LockUntilRelease = false
-     */
+    owner_curr : ImGuiID = ImGuiKeyOwner_NoOwner,
+    owner_next : ImGuiID = ImGuiKeyOwner_NoOwner,
+    /** Reading this key requires explicit owner id (until end of frame). Set by ImGuiInputFlags_LockThisFrame. */
     lock_this_frame : bool,
     /**
      * Reading this key requires explicit owner id (until key is released). Set by ImGuiInputFlags_LockUntilRelease.
-     * When this is true LockThisFrame is always true as well.
+     * When this is true lock_this_frame is always true as well.
      */
     lock_until_release : bool,
 }
@@ -1800,7 +1953,7 @@ ImGuiInputFlags_RepeatRateNavMove : ImGuiInputFlags : 1 << 2
 ImGuiInputFlags_RepeatRateNavTweak : ImGuiInputFlags : 1 << 3
 /**
  * Stop repeating when released (default for all functions except Shortcut). This only exists to allow overriding
- * Shortcut() default behavior.
+ * shortcut default behavior.
  */
 ImGuiInputFlags_RepeatUntilRelease : ImGuiInputFlags : 1 << 4
 /** Stop repeating when released OR if keyboard mods are changed (default for Shortcut) */
@@ -1911,7 +2064,7 @@ ImGuiActivateFlags_PreferTweak : ImGuiActivateFlags : 1 << 1
 ImGuiActivateFlags_TryToPreserveState : ImGuiActivateFlags : 1 << 2
 /** Activation requested by a tabbing request (ImGuiNavMoveFlags_IsTabbing) */
 ImGuiActivateFlags_FromTabbing : ImGuiActivateFlags : 1 << 3
-/** Activation requested by an item shortcut via SetNextItemShortcut() function. */
+/** Activation requested by an item shortcut via set_next_item_shortcut function. */
 ImGuiActivateFlags_FromShortcut : ImGuiActivateFlags : 1 << 4
 /** Activation requested by an api request (ImGuiNavMoveFlags_FocusApi) */
 ImGuiActivateFlags_FromFocusApi : ImGuiActivateFlags : 1 << 5
@@ -1952,7 +2105,8 @@ ImGuiNavRenderCursorFlags_None : ImGuiNavRenderCursorFlags : 0
 /** Compact highlight, no padding/distance from focused item */
 ImGuiNavRenderCursorFlags_Compact : ImGuiNavRenderCursorFlags : 1 << 1
 /**
- * Draw rectangular highlight if (g.NavId == id) even when g.NavCursorVisible == false, aka even when using the mouse.
+ * Draw rectangular highlight if (g.nav_id == id) even when g.nav_cursor_visible == false, aka even when using the
+ * mouse.
  */
 ImGuiNavRenderCursorFlags_AlwaysDraw : ImGuiNavRenderCursorFlags : 1 << 2
 
@@ -1971,14 +2125,14 @@ ImGuiNavMoveFlags_WrapMask_ : ImGuiNavMoveFlags : ImGuiNavMoveFlags_LoopX
     | ImGuiNavMoveFlags_WrapX
     | ImGuiNavMoveFlags_WrapY
 /**
- * Allow scoring and considering the current NavId as a move target candidate. This is used when the move source is
+ * Allow scoring and considering the current nav_id as a move target candidate. This is used when the move source is
  * offset (e.g. pressing PageDown actually needs to send a Up move request, if we are pressing PageDown from the
  * bottom-most item we need to stay in place)
  */
 ImGuiNavMoveFlags_AllowCurrentNavId : ImGuiNavMoveFlags : 1 << 4
 /**
- * Store alternate result in NavMoveResultLocalVisible that only comprise elements that are already fully visible (used
- * by PageUp/PageDown)
+ * Store alternate result in nav_move_result_local_visible that only comprise elements that are already fully visible
+ * (used by PageUp/PageDown)
  */
 ImGuiNavMoveFlags_AlsoScoreVisibleSet : ImGuiNavMoveFlags : 1 << 5
 /** Force scrolling to min/max (used by Home/End) // FIXME-NAV: Aim to remove or reword as ImGuiScrollFlags */
@@ -1988,7 +2142,7 @@ ImGuiNavMoveFlags_Forwarded : ImGuiNavMoveFlags : 1 << 7
 ImGuiNavMoveFlags_DebugNoResult : ImGuiNavMoveFlags : 1 << 8
 /**
  * Requests from focus API can land/focus/activate items even if they are marked with _NoTabStop (see
- * NavProcessItemForTabbingRequest() for details)
+ * nav_process_item_for_tabbing_request for details)
  */
 ImGuiNavMoveFlags_FocusApi : ImGuiNavMoveFlags : 1 << 9
 /** == Focus + Activate if item is Inputable + DontChangeNavHighlight */
@@ -2014,7 +2168,7 @@ ImGuiNavLayer_COUNT :: 2
 
 // Storage for navigation query/results
 ImGuiNavItemData :: struct {
-    /** Init,Move    // Best candidate window (result->ItemWindow->RootWindowForNav == request->Window) */
+    /** Init,Move    // Best candidate window (result->ItemWindow->RootWindowForNav == request.window) */
     window : ptr[mut ImGuiWindow]?,
     /** Init,Move    // Best candidate item ID */
     id : ImGuiID,
@@ -2024,22 +2178,17 @@ ImGuiNavItemData :: struct {
     rect_rel : ImRect,
     /** ????,Move    // Best candidate item flags */
     item_flags : ImGuiItemFlags,
-    /** Move    // Best candidate box distance to current NavId */
-    dist_box : f32,
-    /** Move    // Best candidate center distance to current NavId */
-    dist_center : f32,
-    /** Move    // Best candidate axial distance to current NavId */
-    dist_axial : f32,
+    /** Move    // Best candidate box distance to current nav_id */
+    dist_box : f32 = FLT_MAX,
+    /** Move    // Best candidate center distance to current nav_id */
+    dist_center : f32 = FLT_MAX,
+    /** Move    // Best candidate axial distance to current nav_id */
+    dist_axial : f32 = FLT_MAX,
     /**
-     * I+Mov    // Best candidate SetNextItemSelectionUserData() value. Valid if (ItemFlags &
+     * I+Mov    // Best candidate set_next_item_selection_user_data value. Valid if (item_flags &
      * ImGuiItemFlags_HasSelectionUserData)
      */
-    selection_user_data : ImGuiSelectionUserData,
-}
-
-// Upstream's ImGuiNavItemData() does more than set fields: make_nav_item_data.
-make_nav_item_data :: fn() -> ImGuiNavItemData {
-    not_ported("ImGuiNavItemData::ImGuiNavItemData isn't ported")
+    selection_user_data : ImGuiSelectionUserData = -1,
 }
 
 nav_item_data_clear :: fn(g : ptr[mut ImGuiContext], nav_item_data : ptr[mut ImGuiNavItemData]) {
@@ -2057,7 +2206,7 @@ ImGuiFocusScopeData :: struct {
 // Flags for GetTypingSelectRequest()
 ImGuiTypingSelectFlags_None : ImGuiTypingSelectFlags : 0
 /**
- * Backspace to delete character inputs. If using: ensure GetTypingSelectRequest() is not called more than once per
+ * Backspace to delete character inputs. If using: ensure get_typing_select_request is not called more than once per
  * frame (filter by e.g. focus state)
  */
 ImGuiTypingSelectFlags_AllowBackspace : ImGuiTypingSelectFlags : 1 << 0
@@ -2066,10 +2215,10 @@ ImGuiTypingSelectFlags_AllowSingleCharMode : ImGuiTypingSelectFlags : 1 << 1
 
 // Returned by GetTypingSelectRequest(), designed to eventually be public.
 ImGuiTypingSelectRequest :: struct {
-    /** Flags passed to GetTypingSelectRequest() */
+    /** Flags passed to get_typing_select_request */
     flags : ImGuiTypingSelectFlags,
     search_buffer_len : i32,
-    /** Search buffer contents (use full string. unless SingleCharMode is set, in which case use SingleCharSize). */
+    /** Search buffer contents (use full string. unless single_char_mode is set, in which case use single_char_size). */
     search_buffer : string,
     /** Set when buffer was modified this frame, requesting a selection. */
     select_request : bool,
@@ -2079,8 +2228,8 @@ ImGuiTypingSelectRequest :: struct {
      */
     single_char_mode : bool,
     /**
-     * Length in bytes of first letter codepoint (1 for ascii, 2-4 for UTF-8). If (SearchBufferLen==RepeatCharSize) only
-     * 1 letter has been input.
+     * Length in bytes of first letter codepoint (1 for ascii, 2-4 for UTF-8). If (search_buffer_len==RepeatCharSize)
+     * only 1 letter has been input.
      */
     single_char_size : i8,
 }
@@ -2090,16 +2239,13 @@ ImGuiTypingSelectState :: struct {
     /** User-facing data */
     request : ImGuiTypingSelectRequest,
     /** Search buffer: no need to make dynamic as this search is very transient. */
-    search_buffer : u8[64],
-    focus_scope : ImGuiID,
-    /** upstream's constructor sets ImGuiTypingSelectState */
+    search_buffer      : u8[64],
+    focus_scope        : ImGuiID,
     last_request_frame : i32,
-    /** upstream's constructor sets ImGuiTypingSelectState */
-    last_request_time : f32,
+    last_request_time  : f32,
     /**
-     * After a certain single char repeat count we lock into SingleCharMode. Two benefits: 1) buffer never fill, 2) we
-     * can provide an immediate SingleChar mode without timer elapsing.; upstream's constructor sets
-     * ImGuiTypingSelectState
+     * After a certain single char repeat count we lock into single_char_mode. Two benefits: 1) buffer never fill, 2) we
+     * can provide an immediate SingleChar mode without timer elapsing.
      */
     single_char_mode_lock : bool,
 }
@@ -2142,21 +2288,21 @@ ImGuiOldColumns :: struct {
     is_being_resized : bool,
     current          : i32,
     count            : i32,
-    /** Offsets from HostWorkRect.Min.x */
+    /** Offsets from HostWorkRect.min.x */
     off_min_x : f32,
-    /** Offsets from HostWorkRect.Min.x */
+    /** Offsets from HostWorkRect.min.x */
     off_max_x : f32,
     line_min_y : f32,
     line_max_y : f32,
-    /** Backup of CursorPos at the time of BeginColumns() */
+    /** Backup of cursor_pos at the time of begin_columns */
     host_cursor_pos_y : f32,
-    /** Backup of CursorMaxPos at the time of BeginColumns() */
+    /** Backup of cursor_max_pos at the time of begin_columns */
     host_cursor_max_pos_x : f32,
-    /** Backup of ClipRect at the time of BeginColumns() */
+    /** Backup of clip_rect at the time of begin_columns */
     host_initial_clip_rect : ImRect,
-    /** Backup of ClipRect during PushColumnsBackground()/PopColumnsBackground() */
+    /** Backup of clip_rect during push_columns_background/pop_columns_background */
     host_backup_clip_rect : ImRect,
-    /** Backup of WorkRect at the time of BeginColumns() */
+    /** Backup of work_rect at the time of begin_columns */
     host_backup_parent_work_rect : ImRect,
     columns : ImGuiOldColumnData[..],
     splitter : ImDrawListSplitter,
@@ -2182,17 +2328,17 @@ ImGuiBoxSelectState :: struct {
     scroll_accum : ImVec2,
     window : ptr[mut ImGuiWindow]?,
     /**
-     * (Temp/Transient, here in hot area). Set/cleared by the BeginMultiSelect()/EndMultiSelect() owning active
+     * (Temp/Transient, here in hot area). Set/cleared by the begin_multi_select/end_multi_select owning active
      * box-select.
      */
     unclip_mode : bool,
     /**
-     * Rectangle where ItemAdd() clipping may be temporarily disabled. Need support by multi-select supporting widgets.
+     * Rectangle where item_add clipping may be temporarily disabled. Need support by multi-select supporting widgets.
      */
     unclip_rect : ImRect,
     /** Per-axis versions. */
     unclip_rects : ImRect[2],
-    /** Selection rectangle in absolute coordinates (derived every frame from BoxSelectStartPosRel and MousePos) */
+    /** Selection rectangle in absolute coordinates (derived every frame from BoxSelectStartPosRel and mouse_pos) */
     box_select_rect_prev : ImRect,
     box_select_rect_curr : ImRect,
 }
@@ -2204,12 +2350,15 @@ ImGuiSelectionUserData_Invalid :: cast[ImGuiSelectionUserData](-1)
 // Temporary storage for multi-select
 ImGuiMultiSelectTempData :: struct {
     /**
-     * MUST BE FIRST FIELD. Requests are set and returned by BeginMultiSelect()/EndMultiSelect() + written to by user
+     * MUST BE FIRST FIELD. Requests are set and returned by begin_multi_select/end_multi_select + written to by user
      * during the loop.
      */
-    io : ImGuiMultiSelectIO,
+    io : ImGuiMultiSelectIO = ImGuiMultiSelectIO.{
+        range_src_item = ImGuiSelectionUserData_Invalid,
+        nav_id_item = ImGuiSelectionUserData_Invalid,
+    },
     storage : ptr[mut ImGuiMultiSelectState]?,
-    /** Copied from g.CurrentFocusScopeId (unless another selection scope was pushed manually) */
+    /** Copied from g.current_focus_scope_id (unless another selection scope was pushed manually) */
     focus_scope_id        : ImGuiID,
     flags                 : ImGuiMultiSelectFlags,
     scope_rect_min        : ImVec2,
@@ -2218,7 +2367,7 @@ ImGuiMultiSelectTempData :: struct {
     key_mods              : ImGuiKeyChord,
     /** -1: no operation, 0: clear all, 1: select all. */
     loop_request_set_all : i8,
-    /** Set when switching IO from BeginMultiSelect() to EndMultiSelect() state. */
+    /** Set when switching IO from begin_multi_select to end_multi_select state. */
     is_end_io : bool,
     /**
      * Set if currently focusing the selection scope (any item of the selection). May be used if you have custom
@@ -2226,21 +2375,16 @@ ImGuiMultiSelectTempData :: struct {
      */
     is_focused : bool,
     /**
-     * Set by BeginMultiSelect() when using Shift+Navigation. Because scrolling may be affected we can't afford a frame
+     * Set by begin_multi_select when using Shift+Navigation. Because scrolling may be affected we can't afford a frame
      * of lag with Shift+Navigation.
      */
     is_keyboard_set_range : bool,
     nav_id_passed_by : bool,
-    /** Set by the item that matches RangeSrcItem. */
+    /** Set by the item that matches range_src_item. */
     range_src_passed_by : bool,
-    /** Set by the item that matches NavJustMovedToId when IsSetRange is set. */
+    /** Set by the item that matches nav_just_moved_to_id when IsSetRange is set. */
     range_dst_passed_by : bool,
     is_sole_or_unknown_selection_size : bool,
-}
-
-// Upstream's ImGuiMultiSelectTempData() does more than set fields: make_multi_select_temp_data.
-make_multi_select_temp_data :: fn() -> ImGuiMultiSelectTempData {
-    not_ported("ImGuiMultiSelectTempData::ImGuiMultiSelectTempData isn't ported")
 }
 
 multi_select_temp_data_clear :: fn(
@@ -2258,18 +2402,17 @@ multi_select_temp_data_clear_io :: fn(multi_select_temp_data : ptr[mut ImGuiMult
 ImGuiMultiSelectState :: struct {
     window : ptr[mut ImGuiWindow]?,
     id : ImGuiID,
-    /** Last used frame-count, for GC.; upstream's constructor sets LastSelectionSize = 0 */
+    /** Last used frame-count, for GC. */
     last_frame_active : i32,
-    /** Set by BeginMultiSelect() based on optional info provided by user. May be -1 if unknown. */
+    /** Set by begin_multi_select based on optional info provided by user. May be -1 if unknown. */
     last_selection_size : i32,
-    /** -1 (don't have) or true/false; upstream's constructor sets NavIdSelected = -1 */
-    range_selected : i8,
     /** -1 (don't have) or true/false */
-    nav_id_selected : i8,
-    /** upstream's constructor sets NavIdItem = ImGuiSelectionUserData_Invalid */
-    range_src_item : ImGuiSelectionUserData,
-    /** SetNextItemSelectionUserData() value for NavId (if part of submitted items) */
-    nav_id_item : ImGuiSelectionUserData,
+    range_selected : i8 = -1,
+    /** -1 (don't have) or true/false */
+    nav_id_selected : i8 = -1,
+    range_src_item : ImGuiSelectionUserData = ImGuiSelectionUserData_Invalid,
+    /** set_next_item_selection_user_data value for nav_id (if part of submitted items) */
+    nav_id_item : ImGuiSelectionUserData = ImGuiSelectionUserData_Invalid,
 }
 
 // [SECTION] Docking support
@@ -2305,8 +2448,8 @@ ImGuiDockNodeFlags_NoResizeX : ImGuiDockNodeFlags : 1 << 16
 /** // */
 ImGuiDockNodeFlags_NoResizeY : ImGuiDockNodeFlags : 1 << 17
 /**
- * // Any docked window will automatically be focus-route chained (window->ParentWindowForFocusRoute set to this) so
- * Shortcut() in this window can run when any docked window is focused.
+ * // Any docked window will automatically be focus-route chained (window.parent_window_for_focus_route set to this) so
+ * shortcut in this window can run when any docked window is focused.
  */
 ImGuiDockNodeFlags_DockedWindowsInFocusRoute : ImGuiDockNodeFlags : 1 << 18
 /** // Disable this node from splitting other windows/nodes. */
@@ -2365,13 +2508,13 @@ ImGuiDockNode :: struct {
     local_flags : ImGuiDockNodeFlags,
     /** (Write) Flags specific to this node, applied from windows */
     local_flags_in_windows : ImGuiDockNodeFlags,
-    /** (Read)  Effective flags (== SharedFlags | LocalFlagsInNode | LocalFlagsInWindows) */
+    /** (Read)  Effective flags (== shared_flags | LocalFlagsInNode | local_flags_in_windows) */
     merged_flags : ImGuiDockNodeFlags,
     state : ImGuiDockNodeState,
     parent_node : ptr[mut ImGuiDockNode]?,
     /** [Split node only] Child nodes (left/right or top/bottom). Consider switching to an array. */
     child_nodes : Optional[ptr[mut ImGuiDockNode]][2],
-    /** Note: unordered list! Iterate TabBar->Tabs for user-order. */
+    /** Note: unordered list! Iterate tab_bar.tabs for user-order. */
     windows : ptr[mut ImGuiWindow][..],
     tab_bar : ptr[mut ImGuiTabBar]?,
     /** Current position */
@@ -2384,13 +2527,13 @@ ImGuiDockNode :: struct {
      */
     size_ref : ImVec2,
     /** [Split node only] Split axis (X or Y) */
-    split_axis : ImGuiAxis,
-    last_bg_color : u32,
+    split_axis : ImGuiAxis = .None,
+    last_bg_color : u32 = IM_COL32_WHITE,
     /** [Root node only] */
     window_class : ImGuiWindowClass,
     host_window : ptr[mut ImGuiWindow]?,
     /**
-     * Generally points to the window whose ID is == SelectedTabID, but when CTRL+Tabbing this can be a different
+     * Generally points to the window whose ID is == selected_tab_id, but when CTRL+Tabbing this can be a different
      * window.
      */
     visible_window : ptr[mut ImGuiWindow]?,
@@ -2401,28 +2544,28 @@ ImGuiDockNode :: struct {
     /** [Root node only] */
     count_node_with_windows : i32,
     /**
-     * Last frame number the node was updated or kept alive explicitly with DockSpace() +
+     * Last frame number the node was updated or kept alive explicitly with dock_space +
      * ImGuiDockNodeFlags_KeepAliveOnly
      */
-    last_frame_alive : i32,
+    last_frame_alive : i32 = -1,
     /** Last frame number the node was updated. */
-    last_frame_active : i32,
+    last_frame_active : i32 = -1,
     /** Last frame number the node was focused. */
-    last_frame_focused : i32,
+    last_frame_focused : i32 = -1,
     /** [Root node only] Which of our child docking nodes (any ancestor in the hierarchy) was last focused. */
     last_focused_node_id : ImGuiID,
     /** [Leaf node only] Which of our tabs/windows is selected. */
     selected_tab_id : ImGuiID,
     /** [Leaf node only] Set when closing a specific tab/window. */
     want_close_tab_id : ImGuiID,
-    /** Reference viewport ID from visible window when HostWindow == NULL. */
+    /** Reference viewport ID from visible window when host_window == NULL. */
     ref_viewport_id : ImGuiID,
     /** ImGuiDataAuthority */
-    authority_for_pos : u8,
-    authority_for_size : u8,
+    authority_for_pos : u8 = cast[u8](ImGuiDataAuthority.DockNode),
+    authority_for_size : u8 = cast[u8](ImGuiDataAuthority.DockNode),
     authority_for_viewport : u8,
     /** Set to false when the node is hidden (usually disabled as it has no active window) */
-    is_visible : bool,
+    is_visible : bool = true,
     is_focused : bool,
     is_bg_drawn_this_frame : bool,
     /**
@@ -2532,48 +2675,44 @@ ImGuiDockContext :: struct {
  * Every instance of ImGuiViewport is in fact a ImGuiViewportP.
  */
 ImGuiViewportP :: struct {
+    using ImGuiViewport,
     /** Set when the viewport is owned by a window (and ImGuiViewportFlags_CanHostOtherWindows is NOT set) */
     window : ptr[mut ImGuiWindow]?,
     idx : i32 = -1,
-    /**
-     * Last frame number this viewport was activated by a window; upstream's constructor sets LastFocusedStampCount = -1
-     */
-    last_frame_active : i32,
+    /** Last frame number this viewport was activated by a window */
+    last_frame_active : i32 = -1,
     /**
      * Last stamp number from when a window hosted by this viewport was focused (by comparing this value between two
      * viewports we have an implicit viewport z-order we use as fallback)
      */
-    last_focused_stamp_count : i32,
+    last_focused_stamp_count : i32 = -1,
     last_name_hash           : ImGuiID,
     last_pos                 : ImVec2,
     last_size                : ImVec2,
-    /**
-     * Window opacity (when dragging dockable windows/viewports we make them transparent); upstream's constructor sets
-     * LastAlpha = 1.0f
-     */
-    alpha : f32,
-    last_alpha : f32,
+    /** Window opacity (when dragging dockable windows/viewports we make them transparent) */
+    alpha : f32 = 1.0,
+    last_alpha : f32 = 1.0,
     /**
      * Instead of maintaining a LastFocusedWindow (which may be harder to correctly maintain), we merely store whether
-     * NavWindow != NULL last time the viewport was focused.
+     * nav_window != NULL last time the viewport was focused.
      */
     last_focused_had_nav_window : bool,
     platform_monitor : i16 = -1,
     /**
      * Convenience background (0) and foreground (1) draw lists. We use them to draw software mouser cursor when
-     * io.MouseDrawCursor is set and to draw most debug overlays.
+     * io.mouse_draw_cursor is set and to draw most debug overlays.
      */
     bg_fg_draw_lists : Optional[ptr[mut ImDrawList]][2],
     /** Last frame the background (0) and foreground (1) draw lists were used. */
-    bg_fg_draw_lists_last_frame_active : i32[2],
+    bg_fg_draw_lists_last_frame_active : i32[2] = i32.[-1, -1],
     /** Timestamps for Gc. */
-    bg_fg_draw_lists_last_time_active : f32[2],
+    bg_fg_draw_lists_last_time_active : f32[2] = f32.[-1, -1],
     draw_data_p : ImDrawData,
     /** Temporary data while building final ImDrawData */
     draw_data_builder  : ImDrawDataBuilder,
-    last_platform_pos  : ImVec2,
-    last_platform_size : ImVec2,
-    last_renderer_size : ImVec2,
+    last_platform_pos  : ImVec2 = f32.[FLT_MAX, FLT_MAX],
+    last_platform_size : ImVec2 = f32.[FLT_MAX, FLT_MAX],
+    last_renderer_size : ImVec2 = f32.[FLT_MAX, FLT_MAX],
     /** Work Area inset locked for the frame. GetWorkRect() always fits within GetMainRect(). */
     work_inset_min : ImVec2,
     /** " */
@@ -2584,10 +2723,10 @@ ImGuiViewportP :: struct {
     build_work_inset_max : ImVec2,
 }
 
-// Upstream's ImGuiViewportP() does more than set fields: make_viewport_p.
-make_viewport_p :: fn() -> ImGuiViewportP {
-    not_ported("ImGuiViewportP::ImGuiViewportP isn't ported")
-}
+/*
+ * Upstream's ~ImGuiViewportP() deletes bg_fg_draw_lists[0] and [1] when they're set: whoever frees a viewport must
+ * free them.
+ */
 
 viewport_p_clear_request_flags :: fn(viewport_p : ptr[mut ImGuiViewportP]) {
     not_ported("ImGuiViewportP::ClearRequestFlags isn't ported")
@@ -2644,13 +2783,14 @@ ImGuiWindowSettings :: struct {
     viewport_pos : ImVec2ih,
     viewport_id  : ImGuiID,
     /**
-     * ID of last known DockNode (even if the DockNode is invisible because it has only 1 active window), or 0 if none.
+     * ID of last known dock_node (even if the dock_node is invisible because it has only 1 active window), or 0 if
+     * none.
      */
     dock_id : ImGuiID,
     /** ID of window class if specified */
     class_id : ImGuiID,
     /**
-     * Order of the last time the window was visible within its DockNode. This is used to reorder windows that are
+     * Order of the last time the window was visible within its dock_node. This is used to reorder windows that are
      * reappearing on the same frame. The same value may be shared by windows that were active and windows that were
      * not.
      */
@@ -2664,7 +2804,7 @@ ImGuiWindowSettings :: struct {
     want_delete : bool,
 }
 
-window_settings_get_name :: fn(window_settings : ptr[mut ImGuiWindowSettings]) -> u8[] {
+window_settings_get_name :: fn(window_settings : ptr[mut ImGuiWindowSettings]) -> string {
     not_ported("ImGuiWindowSettings::GetName isn't ported")
 }
 
@@ -2678,12 +2818,12 @@ ImGuiSettingsCleanupArgs :: struct {
     discard_older_than_months : i32,
     /** Enable to discard entries missing a date. */
     discard_when_missing_date : bool,
-    /** Enable to discard all entries = same as calling ClearIniSettings() except it may be filtered. */
+    /** Enable to discard all entries = same as calling clear_ini_settings except it may be filtered. */
     discard_all : bool,
-    /** Enable to write current SessionDate to all supporting entries. // Let us know in #9460 if you use this. */
+    /** Enable to write current session_date to all supporting entries. // Let us know in #9460 if you use this. */
     set_current_session_date_to_all : bool,
     /**
-     * Enable to write current SessionDate to all supporting entries missing a date. // Let us know in #9460 if you use
+     * Enable to write current session_date to all supporting entries missing a date. // Let us know in #9460 if you use
      * this.
      */
     set_current_session_date_when_missing_date : bool,
@@ -2694,25 +2834,34 @@ ImGuiSettingsCleanupArgs :: struct {
 ImGuiSettingsHandler :: struct {
     /** Short description stored in .ini file. Disallowed characters: '[' ']' */
     type_name : string,
-    /** == ImHashStr(TypeName) */
+    /** == ImHashStr(type_name) */
     type_hash : ImGuiID,
     /** Clear all settings data */
-    clear_all_fn : (fn(a0 : ptr[mut ImGuiContext], a1 : ptr[mut ImGuiSettingsHandler]))?,
+    clear_all_fn : (fn(ctx : ptr[mut ImGuiContext], handler : ptr[mut ImGuiSettingsHandler]))?,
     /** Read: Called before reading (in registration order) */
-    read_init_fn : (fn(a0 : ptr[mut ImGuiContext], a1 : ptr[mut ImGuiSettingsHandler]))?,
+    read_init_fn : (fn(ctx : ptr[mut ImGuiContext], handler : ptr[mut ImGuiSettingsHandler]))?,
     /** Read: Called when entering into a new ini entry e.g. "[Window][Name]" */
-    read_open_fn : (fn(a0 : ptr[mut ImGuiContext], a1 : ptr[mut ImGuiSettingsHandler], a2 : string) -> rawptr)?,
+    read_open_fn : (fn(ctx : ptr[mut ImGuiContext], handler : ptr[mut ImGuiSettingsHandler], name : string) -> rawptr)?,
     /** Read: Called for every line of text within an ini entry */
-    read_line_fn : (fn(a0 : ptr[mut ImGuiContext], a1 : ptr[mut ImGuiSettingsHandler], a2 : rawptr, a3 : string))?,
+    read_line_fn : (fn(
+        ctx : ptr[mut ImGuiContext],
+        handler : ptr[mut ImGuiSettingsHandler],
+        entry : rawptr,
+        line : string
+    ))?,
     /** Read: Called after reading (in registration order) */
-    apply_all_fn : (fn(a0 : ptr[mut ImGuiContext], a1 : ptr[mut ImGuiSettingsHandler]))?,
+    apply_all_fn : (fn(ctx : ptr[mut ImGuiContext], handler : ptr[mut ImGuiSettingsHandler]))?,
     /** Write: Output every entries into 'out_buf' */
-    write_all_fn : (fn(a0 : ptr[mut ImGuiContext], a1 : ptr[mut ImGuiSettingsHandler], a2 : ptr[mut ImGuiTextBuffer]))?,
+    write_all_fn : (fn(
+        ctx : ptr[mut ImGuiContext],
+        handler : ptr[mut ImGuiSettingsHandler],
+        out_buf : ptr[mut ImGuiTextBuffer]
+    ))?,
     /** Cleanup/patch settings */
     cleanup_fn : (fn(
-        a0 : ptr[mut ImGuiContext],
-        a1 : ptr[mut ImGuiSettingsHandler],
-        a2 : ptr[mut ImGuiSettingsCleanupArgs]
+        ctx : ptr[mut ImGuiContext],
+        handler : ptr[mut ImGuiSettingsHandler],
+        args : ptr[mut ImGuiSettingsCleanupArgs]
     ))?,
     user_data : rawptr,
 }
@@ -2756,7 +2905,7 @@ ImGuiLocEntry :: struct {
 
 // Upstream's macro IM_ASSERT_USER_ERROR_RETV(_EXPR,_RETV,_MSG): not generated.
 
-/** Function signature for g.ErrorCallback */
+/** Function signature for g.error_callback */
 ImGuiErrorCallback :: alias fn(ctx : ptr[mut ImGuiContext], user_data : rawptr, msg : string)
 
 // [SECTION] Metrics, Debug Tools
@@ -2804,7 +2953,7 @@ ImGuiDebugAllocEntry :: struct {
 }
 
 ImGuiDebugAllocInfo :: struct {
-    /** Number of call to MemAlloc(). */
+    /** Number of call to mem_alloc. */
     total_alloc_count : i32,
     total_free_count : i32,
     /** Current index in buffer */
@@ -2819,25 +2968,25 @@ ImGuiMetricsConfig :: struct {
     show_windows_rects             : bool,
     show_windows_begin_order       : bool,
     show_tables_rects              : bool,
-    show_draw_cmd_mesh             : bool,
-    show_draw_cmd_bounding_boxes   : bool,
+    show_draw_cmd_mesh             : bool = true,
+    show_draw_cmd_bounding_boxes   : bool = true,
     show_text_encoding_viewer      : bool,
     show_texture_used_rect         : bool,
     show_docking_nodes             : bool,
-    show_windows_rects_type        : i32,
-    show_tables_rects_type         : i32,
-    highlight_monitor_idx          : i32,
+    show_windows_rects_type        : i32  = -1,
+    show_tables_rects_type         : i32  = -1,
+    highlight_monitor_idx          : i32  = -1,
     highlight_viewport_id          : ImGuiID,
-    settings_discard_months        : i32,
+    settings_discard_months        : i32  = 6,
     settings_highlight_old_entries : bool,
-    show_font_preview              : bool,
+    show_font_preview              : bool = true,
 }
 
 ImGuiStackLevelInfo :: struct {
     id : ImGuiID,
     /** >= 1: Sub-query in progress */
     query_frame_count : i8,
-    /** Sub-query obtained result from DebugHookIdInfo() */
+    /** Sub-query obtained result from debug_hook_id_info */
     query_success : bool,
     /** ImGuiDataType */
     data_type : i8 = -1,
@@ -2879,15 +3028,15 @@ ImGuiContextHookType :: enum #backed_by(u32) {
     RenderPre,
     RenderPost,
     Shutdown,
+    PendingRemoval_,
 }
-ImGuiContextHookType_PendingRemoval_ :: 7
 
 ImGuiContextHook :: struct {
-    /** A unique ID assigned by AddContextHook() */
+    /** A unique ID assigned by add_context_hook */
     hook_id   : ImGuiID,
     type_     : ImGuiContextHookType,
     owner     : ImGuiID,
-    callback  : ImGuiContextHookCallback,
+    callback  : ImGuiContextHookCallback?,
     user_data : rawptr,
 }
 
@@ -2895,11 +3044,27 @@ ImGuiDemoMarkerCallback :: alias fn(file : string, line : i32, section : string)
 
 // [SECTION] ImGuiContext (main Dear ImGui context)
 
+/*
+ * Upstream's constructor picks ConfigNavWindowingKeyNext/Prev from io.ConfigMacOSXBehaviors, which it has just set to
+ * defined(__APPLE__): the target's OS picks them here.
+ */
+#if OS == .Mac {
+    ImGuiContext_ConfigNavWindowingKeyNextDefault :: ImGuiMod_Super | cast[ImGuiKeyChord](ImGuiKey.Tab)
+    ImGuiContext_ConfigNavWindowingKeyPrevDefault :: ImGuiMod_Super | ImGuiMod_Shift | cast[ImGuiKeyChord](ImGuiKey.Tab)
+}
+#else {
+    ImGuiContext_ConfigNavWindowingKeyNextDefault :: ImGuiMod_Ctrl | cast[ImGuiKeyChord](ImGuiKey.Tab)
+    ImGuiContext_ConfigNavWindowingKeyPrevDefault :: ImGuiMod_Ctrl | ImGuiMod_Shift | cast[ImGuiKeyChord](ImGuiKey.Tab)
+}
+
+/** ImGuiContext.mixed_value_label's default, a constant since a string literal can't be an optional's default. */
+ImGuiContext_MixedValueLabelDefault : string? : "-"
+
 ImGuiContext :: struct {
     initialized : bool,
-    /** Set by NewFrame(), cleared by EndFrame() */
+    /** Set by new_frame, cleared by end_frame */
     within_frame_scope : bool,
-    /** Set by NewFrame(), cleared by EndFrame() when the implicit debug window has been pushed */
+    /** Set by new_frame, cleared by end_frame when the implicit debug window has been pushed */
     within_frame_scope_with_implicit_window : bool,
     /**
      * Will call test engine hooks: ImGuiTestEngineHook_ItemAdd(), ImGuiTestEngineHook_ItemInfo(),
@@ -2907,58 +3072,58 @@ ImGuiContext :: struct {
      */
     test_engine_hook_items     : bool,
     frame_count                : i32,
-    frame_count_ended          : i32,
-    frame_count_platform_ended : i32,
-    frame_count_rendered       : i32,
+    frame_count_ended          : i32 = -1,
+    frame_count_platform_ended : i32 = -1,
+    frame_count_rendered       : i32 = -1,
     time                       : f64,
     /** Storage for a context name (to facilitate debugging multi-context setups) */
     context_name : u8[16],
     io           : ImGuiIO,
     platform_io  : ImGuiPlatformIO,
     style        : ImGuiStyle,
-    /** = g.IO.ConfigFlags at the time of NewFrame() */
+    /** = g.io.config_flags at the time of new_frame */
     config_flags_curr_frame : ImGuiConfigFlags,
     config_flags_last_frame : ImGuiConfigFlags,
-    /** List of font atlases used by the context (generally only contains g.IO.Fonts aka the main font atlas) */
+    /** List of font atlases used by the context (generally only contains g.io.fonts aka the main font atlas) */
     font_atlases : ptr[mut ImFontAtlas][..],
-    /** Currently bound font. (== FontStack.back().Font) */
+    /** Currently bound font. (== font_stack.back().Font) */
     font : ptr[mut ImFont]?,
-    /** Currently bound font at currently bound size. (== Font->GetFontBaked(FontSize)) */
+    /** Currently bound font at currently bound size. (== Font->GetFontBaked(font_size)) */
     font_baked : ptr[mut ImFontBaked]?,
     /**
-     * Currently bound font size == line height (== FontSizeBase + externals scales applied in the
-     * UpdateCurrentFontSize() function).
+     * Currently bound font size == line height (== font_size_base + externals scales applied in the
+     * update_current_font_size function).
      */
     font_size : f32,
-    /** Font size before scaling == style.FontSizeBase == value passed to PushFont() when specified. */
+    /** Font size before scaling == style.font_size_base == value passed to push_font when specified. */
     font_size_base : f32,
-    /** == FontBaked->Size / FontSize. Scale factor over baked size. Rarely used nowadays, very often == 1.0f. */
+    /** == font_baked.size / font_size. Scale factor over baked size. Rarely used nowadays, very often == 1.0f. */
     font_baked_scale : f32,
-    /** Current font density. Used by all calls to GetFontBaked(). */
-    current_pixel_density : f32,
-    /** Current window/viewport DpiScale == CurrentViewport->DpiScale */
+    /** Current font density. Used by all calls to get_font_baked. */
+    current_pixel_density : f32 = 1.0,
+    /** Current window/viewport dpi_scale == current_viewport.dpi_scale */
     current_dpi_scale : f32,
     draw_list_shared_data : ptr[mut ImDrawListSharedData], // Upstream: ImDrawListSharedData; the spike's, until this is ported
-    /** Set within EndChild() */
+    /** Set within end_child */
     within_end_child_id : ImGuiID,
-    /** Set within EndPopup() */
+    /** Set within end_popup */
     within_end_popup_id : ImGuiID,
     /** Test engine user data */
     test_engine : rawptr,
     /** Input events which will be trickled/written into IO structure. */
     input_events_queue : ImGuiInputEvent[..],
     /**
-     * Past input events processed in NewFrame(). This is to allow domain-specific application to access e.g mouse/pen
+     * Past input events processed in new_frame. This is to allow domain-specific application to access e.g mouse/pen
      * trail.
      */
     input_events_trail : ImGuiInputEvent[..],
-    input_events_next_mouse_source : ImGuiMouseSource,
-    input_events_next_event_id : u32,
+    input_events_next_mouse_source : ImGuiMouseSource = .Mouse,
+    input_events_next_event_id : u32 = 1,
     /** Windows, sorted in display order, back to front */
     windows : ptr[mut ImGuiWindow][..],
     /** Root windows, sorted in focus order, back to front. */
     windows_focus_order : ptr[mut ImGuiWindow][..],
-    /** Temporary buffer used in EndFrame() to reorder windows so parents are kept before their child */
+    /** Temporary buffer used in end_frame to reorder windows so parents are kept before their child */
     windows_temp_sort_buffer : ptr[mut ImGuiWindow][..],
     current_window_stack : ImGuiWindowStackData[..],
     /** Map window's ImGuiID to ImGuiWindow* */
@@ -2967,16 +3132,16 @@ ImGuiContext :: struct {
     windows_active_count : i32,
     /**
      * Padding around resizable windows for which hovering on counts as hovering the window ==
-     * ImMax(style.TouchExtraPadding, style.WindowBorderHoverPadding). This isn't so multi-dpi friendly.
+     * ImMax(style.touch_extra_padding, style.window_border_hover_padding). This isn't so multi-dpi friendly.
      */
     windows_border_hover_padding : f32,
-    /** Set to break in Begin() call. */
+    /** Set to break in begin call. */
     debug_break_in_window : ImGuiID,
     /** Window being drawn into */
     current_window : ptr[mut ImGuiWindow]?,
     /** Window the mouse is hovering. Will typically catch mouse inputs. */
     hovered_window : ptr[mut ImGuiWindow]?,
-    /** Hovered window ignoring MovingWindow. Only set if MovingWindow is set. */
+    /** Hovered window ignoring moving_window. Only set if moving_window is set. */
     hovered_window_under_moving_window : ptr[mut ImGuiWindow]?,
     /**
      * Window the mouse is hovering. Filled even with _NoMouse. This is currently useful for multi-context compositors.
@@ -2984,7 +3149,7 @@ ImGuiContext :: struct {
     hovered_window_before_clear : ptr[mut ImGuiWindow]?,
     /**
      * Track the window we clicked on (in order to preserve focus). The actual window that is moved is generally
-     * MovingWindow->RootWindowDockTree.
+     * moving_window.root_window_dock_tree.
      */
     moving_window : ptr[mut ImGuiWindow]?,
     /**
@@ -2993,9 +3158,9 @@ ImGuiContext :: struct {
      */
     wheeling_window : ptr[mut ImGuiWindow]?,
     wheeling_window_ref_mouse_pos : ImVec2,
-    /** This may be set one frame before WheelingWindow is != NULL */
-    wheeling_window_start_frame     : i32,
-    wheeling_window_scrolled_frame  : i32,
+    /** This may be set one frame before wheeling_window is != NULL */
+    wheeling_window_start_frame     : i32 = -1,
+    wheeling_window_scrolled_frame  : i32 = -1,
     wheeling_window_release_timer   : f32,
     wheeling_window_wheel_remainder : ImVec2,
     wheeling_axis_avg               : ImVec2,
@@ -3003,12 +3168,12 @@ ImGuiContext :: struct {
      * Value replacement when displaying a mixed value. Default to "-" (Unreal uses "Multiple values", Unity uses
      * "---"). May be interpreted as a format: must not contain single %. Set to NULL to display original value.
      */
-    mixed_value_label : string,
+    mixed_value_label : string? = ImGuiContext_MixedValueLabelDefault,
     /** Set when we detect multiple items with the same identifier */
     debug_draw_id_conflicts_id : ImGuiID,
     /**
-     * Will call core hooks: DebugHookIdInfo() from GetID functions, used by ID Stack Tool [next HoveredId/ActiveId to
-     * not pull in an extra cache-line]
+     * Will call core hooks: debug_hook_id_info from GetID functions, used by ID Stack Tool [next hovered_id/active_id
+     * to not pull in an extra cache-line]
      */
     debug_hook_id_info_id : ImGuiID,
     /** Hovered widget, filled during the frame */
@@ -3023,15 +3188,15 @@ ImGuiContext :: struct {
     hovered_id_allow_overlap : bool,
     /**
      * At least one widget passed the rect test, but has been discarded by disabled flag or popup inhibit. May be true
-     * even if HoveredId == 0.
+     * even if hovered_id == 0.
      */
     hovered_id_is_disabled : bool,
-    /** Disable ItemAdd() clipping, essentially a memory-locality friendly copy of LogEnabled */
+    /** Disable item_add clipping, essentially a memory-locality friendly copy of log_enabled */
     item_unclip_by_log : bool,
     any_id_has_been_edited_this_frame : bool,
     /** Active widget */
     active_id : ImGuiID,
-    /** Active widget has been seen this frame (we can't use a bool as the ActiveId may change within the frame) */
+    /** Active widget has been seen this frame (we can't use a bool as the active_id may change within the frame) */
     active_id_is_alive : ImGuiID,
     active_id_timer : f32,
     /** Set at the time of activation for one frame */
@@ -3053,34 +3218,34 @@ ImGuiContext :: struct {
     active_id_has_been_edited_before     : bool,
     active_id_has_been_edited_this_frame : bool,
     active_id_from_shortcut              : bool,
-    active_id_mouse_button               : i8,
+    active_id_mouse_button               : i8 = -1,
     /**
-     * When clicking a disabled item we set ActiveId=window->MoveId to avoid interference with widget code. Actual item
+     * When clicking a disabled item we set active_id=window.move_id to avoid interference with widget code. Actual item
      * ID is stored here.
      */
     active_id_disabled_id : ImGuiID,
     /** Clicked offset from upper-left corner, if applicable (currently only set by ButtonBehavior) */
-    active_id_click_offset : ImVec2,
-    /** Activating source: ImGuiInputSource_Mouse OR ImGuiInputSource_Keyboard OR ImGuiInputSource_Gamepad */
+    active_id_click_offset : ImVec2 = f32.[-1, -1],
+    /** Activating source: ImGuiInputSource.Mouse OR ImGuiInputSource.Keyboard OR ImGuiInputSource.Gamepad */
     active_id_source         : ImGuiInputSource,
     active_id_window         : ptr[mut ImGuiWindow]?,
     active_id_previous_frame : ImGuiID,
     deactivated_item_data    : ImGuiDeactivatedItemData,
     /** Backup of initial value at the time of activation. ONLY SET BY SPECIFIC WIDGETS: DragXXX and SliderXXX. */
     active_id_value_on_activation : ImGuiDataTypeStorage,
-    /** Store the last non-zero ActiveId, useful for animation. */
+    /** Store the last non-zero active_id, useful for animation. */
     last_active_id : ImGuiID,
-    /** Store the last non-zero ActiveId timer since the beginning of activation, useful for animation. */
+    /** Store the last non-zero active_id timer since the beginning of activation, useful for animation. */
     last_active_id_timer : f32,
     last_active_id_was_selected : bool,
     last_active_id_was_sole_selected : bool,
     /** Record the last time key mods changed (affect repeat delay when using shortcut logic) */
-    last_key_mods_change_time : f64,
+    last_key_mods_change_time : f64 = -1.0,
     /** Record the last time key mods changed away from being 0 (affect repeat delay when using shortcut logic) */
-    last_key_mods_change_from_none_time : f64,
+    last_key_mods_change_from_none_time : f64 = -1.0,
     /** Record the last time a keyboard key (ignore mouse/gamepad ones) was pressed. */
-    last_keyboard_key_press_time : f64,
-    /** Lookup to tell if a key can emit char input, see IsKeyChordPotentiallyCharInput(). sizeof() = 20 bytes */
+    last_keyboard_key_press_time : f64 = -1.0,
+    /** Lookup to tell if a key can emit char input, see is_key_chord_potentially_char_input. sizeof() = 20 bytes */
     keys_may_be_char_input : ImBitArrayForNamedKeys,
     keys_owner_data : ImGuiKeyOwnerData[ImGuiKey_NamedKey_COUNT],
     keys_routing_table : ImGuiKeyRoutingTable,
@@ -3091,14 +3256,16 @@ ImGuiContext :: struct {
      * keys, frequently used by drag operations)
      */
     active_id_using_all_keyboard_keys : bool,
-    /** Set to break in SetShortcutRouting()/Shortcut() calls. */
+    /** Set to break in set_shortcut_routing/shortcut calls. */
     debug_break_in_shortcut_routing : ImGuiKeyChord,
-    /** Value for currently appending items == g.FocusScopeStack.back(). Not to be mistaken with g.NavFocusScopeId. */
+    /**
+     * Value for currently appending items == g.focus_scope_stack.back(). Not to be mistaken with g.nav_focus_scope_id.
+     */
     current_focus_scope_id : ImGuiID,
-    /** Value for currently appending items == g.ItemFlagsStack.back() */
+    /** Value for currently appending items == g.item_flags_stack.back() */
     current_item_flags : ImGuiItemFlags,
     /**
-     * Storage for DebugLocateItemOnHover() feature: this is read by ItemAdd() so we keep it in a hot/cached location
+     * Storage for debug_locate_item_on_hover feature: this is read by item_add so we keep it in a hot/cached location
      */
     debug_locate_id : ImGuiID,
     /** Storage for SetNextItem** functions */
@@ -3110,25 +3277,28 @@ ImGuiContext :: struct {
     debug_show_group_rects : bool,
     /** Request full GC */
     gc_compact_all : bool,
-    /** (Keep close to ColorStack to share cache line) */
+    /**
+     * (Keep close to color_stack to share cache line). Upstream's constructor sets it to ImGuiCol_COUNT (nothing
+     * flashing), which can't be an enum field's default: whoever makes the context must set it.
+     */
     debug_flash_style_color_idx : ImGuiCol,
-    /** Stack for PushStyleColor()/PopStyleColor() - inherited by Begin() */
+    /** Stack for push_style_color/pop_style_color - inherited by begin */
     color_stack : ImGuiColorMod[..],
-    /** Stack for PushStyleVar()/PopStyleVar() - inherited by Begin() */
+    /** Stack for push_style_var/pop_style_var - inherited by begin */
     style_var_stack : ImGuiStyleMod[..],
-    /** Stack for PushFont()/PopFont() - inherited by Begin() */
+    /** Stack for push_font/pop_font - inherited by begin */
     font_stack : ImFontStackData[..],
-    /** Stack for PushFocusScope()/PopFocusScope() - inherited by BeginChild(), pushed into by Begin() */
+    /** Stack for push_focus_scope/pop_focus_scope - inherited by begin_child, pushed into by begin */
     focus_scope_stack : ImGuiFocusScopeData[..],
-    /** Stack for PushItemFlag()/PopItemFlag() - inherited by Begin() */
+    /** Stack for push_item_flag/pop_item_flag - inherited by begin */
     item_flags_stack : ImGuiItemFlags[..],
-    /** Stack for BeginGroup()/EndGroup() - not inherited by Begin() */
+    /** Stack for begin_group/end_group - not inherited by begin */
     group_stack : ImGuiGroupData[..],
     /** Which popups are open (persistent) */
     open_popup_stack : ImGuiPopupData[..],
-    /** Which level of BeginPopup() we are in (reset every frame) */
+    /** Which level of begin_popup we are in (reset every frame) */
     begin_popup_stack : ImGuiPopupData[..],
-    /** Stack for TreeNode() */
+    /** Stack for tree_node */
     tree_node_stack : ImGuiTreeNodeStackData[..],
     /**
      * Active viewports (always 1+, and generally 1 unless multi-viewports are enabled). Each viewport holds its copy of
@@ -3158,9 +3328,9 @@ ImGuiContext :: struct {
     nav_cursor_visible : bool,
     /** Disable mouse hovering highlight. Highlight navigation focused item instead of mouse hovered item. */
     nav_highlight_item_under_nav : bool,
-    /** When set we will update mouse position if io.ConfigNavMoveSetMousePos is set (not enabled by default) */
+    /** When set we will update mouse position if io.config_nav_move_set_mouse_pos is set (not enabled by default) */
     nav_mouse_pos_dirty : bool,
-    /** Nav widget has been seen this frame ~~ NavRectRel is valid */
+    /** Nav widget has been seen this frame ~~ nav_rect_rel is valid */
     nav_id_is_alive : bool,
     /** Focused item for navigation */
     nav_id : ImGuiID,
@@ -3175,48 +3345,48 @@ ImGuiContext :: struct {
     nav_layer : ImGuiNavLayer,
     nav_id_item_flags : ImGuiItemFlags,
     /**
-     * ~~ (g.ActiveId == 0) && (IsKeyPressed(ImGuiKey_Space) || IsKeyDown(ImGuiKey_Enter) ||
-     * IsKeyPressed(ImGuiKey_NavGamepadActivate)) ? NavId : 0, also set when calling ActivateItemByID()
+     * ~~ (g.active_id == 0) && (IsKeyPressed(ImGuiKey.Space) || IsKeyDown(ImGuiKey.Enter) ||
+     * IsKeyPressed(ImGuiKey_NavGamepadActivate)) ? nav_id : 0, also set when calling activate_item_by_id
      */
     nav_activate_id : ImGuiID,
     /**
-     * ~~ IsKeyDown(ImGuiKey_Space) || IsKeyDown(ImGuiKey_Enter) || IsKeyDown(ImGuiKey_NavGamepadActivate) ? NavId : 0
+     * ~~ IsKeyDown(ImGuiKey.Space) || IsKeyDown(ImGuiKey.Enter) || IsKeyDown(ImGuiKey_NavGamepadActivate) ? nav_id : 0
      */
     nav_activate_down_id : ImGuiID,
     /**
-     * ~~ IsKeyPressed(ImGuiKey_Space) || IsKeyPressed(ImGuiKey_Enter) || IsKeyPressed(ImGuiKey_NavGamepadActivate) ?
-     * NavId : 0 (no repeat)
+     * ~~ IsKeyPressed(ImGuiKey.Space) || IsKeyPressed(ImGuiKey.Enter) || IsKeyPressed(ImGuiKey_NavGamepadActivate) ?
+     * nav_id : 0 (no repeat)
      */
     nav_activate_pressed_id : ImGuiID,
     nav_activate_flags : ImGuiActivateFlags,
     /**
-     * Reversed copy focus scope stack for NavId (should contains NavFocusScopeId). This essentially follow the
-     * window->ParentWindowForFocusRoute chain.
+     * Reversed copy focus scope stack for nav_id (should contains nav_focus_scope_id). This essentially follow the
+     * window.parent_window_for_focus_route chain.
      */
     nav_focus_route                 : ImGuiFocusScopeData[..],
     nav_highlight_activated_id      : ImGuiID,
     nav_highlight_activated_timer   : f32,
     nav_open_context_menu_item_id   : ImGuiID,
     nav_open_context_menu_window_id : ImGuiID,
-    /** Set by ActivateItemByID(), queued until next frame. */
+    /** Set by activate_item_by_id, queued until next frame. */
     nav_next_activate_id : ImGuiID,
     nav_next_activate_flags : ImGuiActivateFlags,
-    /** Keyboard or Gamepad mode? THIS CAN ONLY BE ImGuiInputSource_Keyboard or ImGuiInputSource_Gamepad */
-    nav_input_source : ImGuiInputSource,
+    /** Keyboard or Gamepad mode? THIS CAN ONLY BE ImGuiInputSource.Keyboard or ImGuiInputSource.Gamepad */
+    nav_input_source : ImGuiInputSource = .Keyboard,
     /**
      * Last valid data passed to SetNextItemSelectionUser(), or -1. For current window. Not reset when focusing an item
      * that doesn't have selection data.
      */
-    nav_last_valid_selection_user_data : ImGuiSelectionUserData,
+    nav_last_valid_selection_user_data : ImGuiSelectionUserData = ImGuiSelectionUserData_Invalid,
     nav_cursor_hide_frames : i8,
-    /** ~~ NavMoveRequest || NavInitRequest this is to perform early out in ItemAdd() */
+    /** ~~ NavMoveRequest || nav_init_request this is to perform early out in item_add */
     nav_any_request : bool,
     /** Init request for appearing window to select first item */
     nav_init_request : bool,
     nav_init_request_from_move : bool,
-    /** Init request result (first item of the window, or one for which SetItemDefaultFocus() was called) */
+    /** Init request result (first item of the window, or one for which set_item_default_focus was called) */
     nav_init_result : ImGuiNavItemData,
-    /** Move request submitted, will process result on next NewFrame() */
+    /** Move request submitted, will process result on next new_frame */
     nav_move_submitted : bool,
     /** Move request submitted, still scoring incoming items */
     nav_move_scoring_items         : bool,
@@ -3225,12 +3395,12 @@ ImGuiContext :: struct {
     nav_move_scroll_flags          : ImGuiScrollFlags,
     nav_move_key_mods              : ImGuiKeyChord,
     /** Direction of the move request (left/right/up/down) */
-    nav_move_dir : ImGuiDir,
-    nav_move_dir_for_debug : ImGuiDir,
+    nav_move_dir : ImGuiDir = .None,
+    nav_move_dir_for_debug : ImGuiDir = .None,
     /** FIXME-NAV: Describe the purpose of this better. Might want to rename? */
-    nav_move_clip_dir : ImGuiDir,
+    nav_move_clip_dir : ImGuiDir = .None,
     /**
-     * Rectangle used for scoring, in screen space. Based of window->NavRectRel[], modified for directional navigation
+     * Rectangle used for scoring, in screen space. Based of window.nav_rect_rel[], modified for directional navigation
      * scoring.
      */
     nav_scoring_rect : ImRect,
@@ -3245,19 +3415,19 @@ ImGuiContext :: struct {
     nav_tabbing_dir : i32,
     /** >0 when counting items for tabbing */
     nav_tabbing_counter : i32,
-    /** Best move request candidate within NavWindow */
+    /** Best move request candidate within nav_window */
     nav_move_result_local : ImGuiNavItemData,
     /**
-     * Best move request candidate within NavWindow that are mostly visible (when using
+     * Best move request candidate within nav_window that are mostly visible (when using
      * ImGuiNavMoveFlags_AlsoScoreVisibleSet flag)
      */
     nav_move_result_local_visible : ImGuiNavItemData,
     /**
-     * Best move request candidate within NavWindow's flattened hierarchy (when using ImGuiWindowFlags_NavFlattened
+     * Best move request candidate within nav_window's flattened hierarchy (when using ImGuiWindowFlags_NavFlattened
      * flag)
      */
     nav_move_result_other : ImGuiNavItemData,
-    /** First tabbing request candidate within NavWindow and flattened hierarchy */
+    /** First tabbing request candidate within nav_window and flattened hierarchy */
     nav_tabbing_result_first : ImGuiNavItemData,
     /** Just navigated from this focus scope id (result of a successfully MoveRequest). */
     nav_just_moved_from_focus_scope_id : ImGuiID,
@@ -3271,31 +3441,31 @@ ImGuiContext :: struct {
     /** Copy of ImGuiNavMoveFlags_IsTabbing. Maybe we should store whole flags. */
     nav_just_moved_to_is_init : bool,
     /**
-     * Copy of move result's ItemFlags & ImGuiItemFlags_HasSelectionUserData). Maybe we should just store
+     * Copy of move result's item_flags & ImGuiItemFlags_HasSelectionUserData). Maybe we should just store
      * ImGuiNavItemData.
      */
     nav_just_moved_to_has_selection_data : bool,
     /** = true. Enable tabbing (Tab, Shift+Tab). PLEASE LET ME KNOW IF YOU USE THIS. */
-    config_nav_enable_tabbing : bool,
+    config_nav_enable_tabbing : bool = true,
     /**
-     * = true. Enable Ctrl+Tab by holding ImGuiKey_GamepadFaceLeft (== ImGuiKey_NavGamepadMenu). When false, the button
+     * = true. Enable Ctrl+Tab by holding ImGuiKey.GamepadFaceLeft (== ImGuiKey_NavGamepadMenu). When false, the button
      * may still be used to toggle Menu layer.
      */
-    config_nav_windowing_with_gamepad : bool,
+    config_nav_windowing_with_gamepad : bool = true,
     /**
-     * = ImGuiMod_Ctrl | ImGuiKey_Tab (or ImGuiMod_Super | ImGuiKey_Tab on OS X). Set to 0 to disable. For
+     * = ImGuiMod_Ctrl | ImGuiKey.Tab (or ImGuiMod_Super | ImGuiKey.Tab on OS X). Set to 0 to disable. For
      * reconfiguration (see #4828)
      */
-    config_nav_windowing_key_next : ImGuiKeyChord,
-    /** = ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Tab (or ImGuiMod_Super | ImGuiMod_Shift | ImGuiKey_Tab on OS X) */
-    config_nav_windowing_key_prev : ImGuiKeyChord,
+    config_nav_windowing_key_next : ImGuiKeyChord = ImGuiContext_ConfigNavWindowingKeyNextDefault,
+    /** = ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey.Tab (or ImGuiMod_Super | ImGuiMod_Shift | ImGuiKey.Tab on OS X) */
+    config_nav_windowing_key_prev : ImGuiKeyChord = ImGuiContext_ConfigNavWindowingKeyPrevDefault,
     /**
      * Target window when doing Ctrl+Tab (or Pad Menu + FocusPrev/Next), this window is temporarily displayed top-most!
      */
     nav_windowing_target : ptr[mut ImGuiWindow]?,
     /**
-     * Record of last valid NavWindowingTarget until DimBgRatio and NavWindowingHighlightAlpha becomes 0.0f, so the
-     * fade-out can stay on it.
+     * Record of last valid nav_windowing_target until dim_bg_ratio and nav_windowing_highlight_alpha becomes 0.0f, so
+     * the fade-out can stay on it.
      */
     nav_windowing_target_anim : ptr[mut ImGuiWindow]?,
     /** Internal window actually listing the Ctrl+Tab contents */
@@ -3319,12 +3489,12 @@ ImGuiContext :: struct {
     /** Set when within a BeginDragDropXXX/EndDragDropXXX block for a drag target. */
     drag_drop_within_target      : bool,
     drag_drop_source_flags       : ImGuiDragDropFlags,
-    drag_drop_source_frame_count : i32,
-    drag_drop_mouse_button       : i32,
+    drag_drop_source_frame_count : i32 = -1,
+    drag_drop_mouse_button       : i32 = -1,
     drag_drop_payload            : ImGuiPayload,
     /** Store rectangle of current target candidate (we favor small targets when overlapping) */
     drag_drop_target_rect : ImRect,
-    /** Store ClipRect at the time of item's drawing */
+    /** Store clip_rect at the time of item's drawing */
     drag_drop_target_clip_rect     : ImRect,
     drag_drop_target_id            : ImGuiID,
     drag_drop_target_full_viewport : ImGuiID,
@@ -3337,8 +3507,8 @@ ImGuiContext :: struct {
     /** Target item id from previous frame (we need to store this to allow for overlapping drag and drop targets) */
     drag_drop_accept_id_prev : ImGuiID,
     /** Last time a target expressed a desire to accept the source */
-    drag_drop_accept_frame_count : i32,
-    /** Set when holding a payload just made ButtonBehavior() return a press. */
+    drag_drop_accept_frame_count : i32 = -1,
+    /** Set when holding a payload just made button_behavior return a press. */
     drag_drop_hold_just_pressed_id : ImGuiID,
     /** We don't expose the ImVector<> directly, ImGuiPayload only holds pointer+size */
     drag_drop_payload_buf_heap : u8[..],
@@ -3347,11 +3517,11 @@ ImGuiContext :: struct {
     clipper_temp_data_stacked   : i32,
     clipper_temp_data           : ImGuiListClipperData[..],
     current_table               : ptr[mut ImGuiTable]?,
-    /** Set to break in BeginTable() call. */
+    /** Set to break in begin_table call. */
     debug_break_in_table : ImGuiID,
     /**
      * Temporary table data size (because we leave previous instances undestructed, we generally don't use
-     * TablesTempData.Size)
+     * tables_temp_data.size)
      */
     tables_temp_data_stacked : i32,
     /** Temporary table data (buffers reused/shared across instances, support nesting) */
@@ -3365,28 +3535,33 @@ ImGuiContext :: struct {
     tab_bars                        : ImPool[ImGuiTabBar],
     current_tab_bar_stack           : ImGuiPtrOrIndex[..],
     shrink_width_buffer             : ImGuiShrinkWidthItem[..],
-    /** Basic TabBar flags for dock nodes. PLEASE LET ME KNOW IF YOU ARE USING THIS. (#9596, #8800, #3421) */
-    config_docking_tab_bar_flags : ImGuiTabBarFlags,
+    /** Basic tab_bar flags for dock nodes. PLEASE LET ME KNOW IF YOU ARE USING THIS. (#9596, #8800, #3421) */
+    config_docking_tab_bar_flags : ImGuiTabBarFlags = ImGuiTabBarFlags_SaveSettings
+        | ImGuiTabBarFlags_DockNode
+        | ImGuiTabBarFlags_Reorderable
+        | ImGuiTabBarFlags_AutoSelectNewTabs
+        | ImGuiTabBarFlags_FittingPolicyMixed
+        | ImGuiTabBarFlags_DrawSelectedOverline,
     box_select_state : ImGuiBoxSelectState,
     current_multi_select : ptr[mut ImGuiMultiSelectTempData]?,
     /**
      * Temporary multi-select data size (because we leave previous instances undestructed, we generally don't use
-     * MultiSelectTempData.Size)
+     * multi_select_temp_data.size)
      */
     multi_select_temp_data_stacked     : i32,
     multi_select_temp_data             : ImGuiMultiSelectTempData[..],
     multi_select_storage               : ImPool[ImGuiMultiSelectState],
     hover_item_delay_id                : ImGuiID,
     hover_item_delay_id_previous_frame : ImGuiID,
-    /** Currently used by IsItemHovered() */
+    /** Currently used by is_item_hovered */
     hover_item_delay_timer : f32,
-    /** Currently used by IsItemHovered(): grace time before g.TooltipHoverTimer gets cleared. */
+    /** Currently used by is_item_hovered: grace time before g.TooltipHoverTimer gets cleared. */
     hover_item_delay_clear_timer : f32,
     /** Mouse has once been stationary on this item. Only reset after departing the item. */
     hover_item_unlocked_stationary_id : ImGuiID,
     /** Mouse has once been stationary on this window. Only reset after departing the window. */
     hover_window_unlocked_stationary_id : ImGuiID,
-    mouse_cursor : ImGuiMouseCursor,
+    mouse_cursor : ImGuiMouseCursor = .Arrow,
     /** Time the mouse has been stationary (with some loose heuristic) */
     mouse_stationary_timer : f32,
     mouse_last_valid_pos : ImVec2,
@@ -3396,7 +3571,7 @@ ImGuiContext :: struct {
     input_text_deactivated_state          : ImGuiInputTextDeactivatedState,
     input_text_password_font_backup_baked : ImFontBaked,
     input_text_password_font_backup_flags : ImFontFlags,
-    /** ID of InputText to reactivate on next frame (for io.ConfigInputTextEnterKeepActive behavior) */
+    /** ID of InputText to reactivate on next frame (for io.config_input_text_enter_keep_active behavior) */
     input_text_reactivate_id : ImGuiID,
     /** Temporary text input when using Ctrl+Click on a slider, etc. */
     temp_input_id : ImGuiID,
@@ -3432,9 +3607,9 @@ ImGuiContext :: struct {
     drag_current_accum_dirty : bool,
     /** Accumulator for dragging modification. Always high-precision, not rounded by end-user precision settings */
     drag_current_accum : f32,
-    /** If speed == 0.0f, uses (max-min) * DragSpeedDefaultRatio */
-    drag_speed_default_ratio : f32,
-    /** Backup for style.Alpha for BeginDisabled() */
+    /** If speed == 0.0f, uses (max-min) * drag_speed_default_ratio */
+    drag_speed_default_ratio : f32 = 1.0 / 100.0,
+    /** Backup for style.alpha for begin_disabled */
     disabled_alpha_backup : f32,
     disabled_stack_size : i16,
     tooltip_override_count : i16,
@@ -3444,25 +3619,25 @@ ImGuiContext :: struct {
     clipboard_handler_data : u8[..],
     /** A list of menu IDs that were rendered at least once */
     menus_id_submitted_this_frame : ImGuiID[..],
-    /** State for GetTypingSelectRequest() */
+    /** State for get_typing_select_request */
     typing_select_state : ImGuiTypingSelectState,
     /**
      * Data updated by current frame. Will be applied at end of the frame. For some backends, this is required to have
-     * WantVisible=true in order to receive text message.
+     * want_visible=true in order to receive text message.
      */
     platform_ime_data : ImGuiPlatformImeData,
     /** Previous frame data. When changed we call the platform_io.Platform_SetImeDataFn() handler. */
-    platform_ime_data_prev : ImGuiPlatformImeData,
+    platform_ime_data_prev : ImGuiPlatformImeData = ImGuiPlatformImeData.{input_pos = f32.[-1, -1]},
     /**
      * List of textures created/managed by user or third-party extension. Automatically appended into
-     * platform_io.Textures[].
+     * platform_io.textures[].
      */
     user_textures : ptr[mut ImTextureData][..],
     dock_context : ImGuiDockContext,
     dock_node_window_menu_handler : (fn(
-        a0 : ptr[mut ImGuiContext],
-        a1 : ptr[mut ImGuiDockNode],
-        a2 : ptr[mut ImGuiTabBar]
+        ctx : ptr[mut ImGuiContext],
+        node : ptr[mut ImGuiDockNode],
+        tab_bar : ptr[mut ImGuiTabBar]
     ))?,
     /** Packed copy of platform_io.Platform_SessionDate, when valid. */
     session_date : ImGuiPackedDate,
@@ -3479,10 +3654,10 @@ ImGuiContext :: struct {
     settings_tables : ImChunkStream[ImGuiTableSettings],
     /** Hooks for extensions (e.g. test engine) */
     hooks : ImGuiContextHook[..],
-    /** Next available HookId */
+    /** Next available hook_id */
     hook_id_next : ImGuiID,
-    demo_marker_callback : ImGuiDemoMarkerCallback,
-    localization_table : string[ImGuiLocKey_COUNT],
+    demo_marker_callback : ImGuiDemoMarkerCallback?,
+    localization_table : Optional[string][ImGuiLocKey_COUNT],
     /** Currently capturing */
     log_enabled : bool,
     log_line_first_item : bool,
@@ -3490,26 +3665,26 @@ ImGuiContext :: struct {
     log_flags : ImGuiLogFlags,
     log_window : ptr[mut ImGuiWindow]?,
     /** If != NULL log to stdout/ file */
-    log_file : ImFileHandle,
+    log_file : ImFileHandle?,
     /**
      * Accumulation buffer when log to clipboard. This is pointer so our GImGui static constructor doesn't call heap
      * allocators.
      */
     log_buffer : ImGuiTextBuffer,
-    /** See comment in LogSetNextTextDecoration(): doesn't copy underlying data, use carefully! */
+    /** See comment in log_set_next_text_decoration: doesn't copy underlying data, use carefully! */
     log_next_prefix     : string,
     log_next_suffix     : string,
-    log_line_pos_y      : f32,
+    log_line_pos_y      : f32 = FLT_MAX,
     log_depth_ref       : i32,
-    log_depth_to_expand : i32,
+    log_depth_to_expand : i32 = 2,
     /** Default/stored value for LogDepthMaxExpand if not specified in the LogXXX function call. */
-    log_depth_to_expand_default : i32,
+    log_depth_to_expand_default : i32 = 2,
     /** = NULL. May be exposed in public API eventually. */
-    error_callback : ImGuiErrorCallback,
+    error_callback : ImGuiErrorCallback?,
     /** = NULL */
     error_callback_user_data : rawptr,
     error_tooltip_locked_pos : ImVec2,
-    error_first : bool,
+    error_first : bool = true,
     /** [Internal] Number of errors submitted this frame. */
     error_count_current_frame : i32,
     /** [Internal] */
@@ -3518,21 +3693,23 @@ ImGuiContext :: struct {
     stack_sizes_in_begin_for_current_window : ptr[mut ImGuiErrorRecoveryState]?,
     /** Locked count (preserved when holding Ctrl) */
     debug_draw_id_conflicts_count : i32,
-    debug_log_flags               : ImGuiDebugLogFlags,
+    debug_log_flags               : ImGuiDebugLogFlags = ImGuiDebugLogFlags_EventError | ImGuiDebugLogFlags_OutputToTTY,
     debug_log_buf                 : ImGuiTextBuffer,
     debug_log_index               : ImGuiTextIndex,
     debug_log_skipped_errors      : i32,
     debug_log_auto_disable_flags  : ImGuiDebugLogFlags,
     debug_log_auto_disable_frames : u8,
-    /** For DebugLocateItemOnHover(). This is used together with DebugLocateId which is in a hot/cached spot above. */
+    /**
+     * For debug_locate_item_on_hover. This is used together with debug_locate_id which is in a hot/cached spot above.
+     */
     debug_locate_frames : u8,
-    /** Debug break in ItemAdd() call for g.DebugLocateId. */
+    /** Debug break in item_add call for g.debug_locate_id. */
     debug_break_in_locate_id : bool,
-    /** = ImGuiKey_Pause */
-    debug_break_key_chord : ImGuiKeyChord,
+    /** = ImGuiKey.Pause */
+    debug_break_key_chord : ImGuiKeyChord = cast[ImGuiKeyChord](ImGuiKey.Pause),
     /** Cycle between 0..9 then wrap around. */
-    debug_begin_return_value_cull_depth : i8,
-    /** Item picker is active (started with DebugStartItemPicker()) */
+    debug_begin_return_value_cull_depth : i8 = -1,
+    /** Item picker is active (started with debug_start_item_picker) */
     debug_item_picker_active : bool,
     debug_item_picker_mouse_button : u8,
     /** Will call IM_DEBUG_BREAK() when encountering this ID */
@@ -3551,16 +3728,17 @@ ImGuiContext :: struct {
     framerate_sec_per_frame_count : i32,
     framerate_sec_per_frame_accum : f32,
     /**
-     * Explicit capture override via SetNextFrameWantCaptureMouse()/SetNextFrameWantCaptureKeyboard(). Default to -1.
+     * Explicit capture override via set_next_frame_want_capture_mouse/set_next_frame_want_capture_keyboard. Default to
+     * -1.
      */
-    want_capture_mouse_next_frame : i32,
+    want_capture_mouse_next_frame : i32 = -1,
     /** " */
-    want_capture_keyboard_next_frame : i32,
+    want_capture_keyboard_next_frame : i32 = -1,
     /**
-     * Copied in EndFrame() from g.PlatformImeData.WantTextInput. Needs to be set for some backends (SDL3) to emit
+     * Copied in end_frame from g.platform_ime_data.want_text_input. Needs to be set for some backends (SDL3) to emit
      * character inputs.
      */
-    want_text_input_next_frame : i32,
+    want_text_input_next_frame : i32 = -1,
     /** Temporary text buffer */
     temp_buffer : u8[..],
     temp_keychord_name : u8[64],
@@ -3575,6 +3753,8 @@ ImGuiContext :: struct {
 
 // [SECTION] ImGuiWindowTempData, ImGuiWindow
 
+IMGUI_WINDOW_HARD_MIN_SIZE : f32 : 4.0
+
 /*
  * Transient per-window data, reset at the beginning of the frame. This used to be called ImGuiDrawContext, hence the DC
  * variable name in ImGuiWindow. (That's theory, in practice the delimitation between ImGuiWindow and
@@ -3585,22 +3765,22 @@ ImGuiWindowTempData :: struct {
     /** Current emitting position, in absolute coordinates. */
     cursor_pos : ImVec2,
     cursor_pos_prev_line : ImVec2,
-    /** Initial position after Begin(), generally ~ window position + WindowPadding. */
+    /** Initial position after begin, generally ~ window position + window_padding. */
     cursor_start_pos : ImVec2,
     /**
-     * Used to implicitly calculate ContentSize at the beginning of next frame, for scrolling range and auto-resize.
+     * Used to implicitly calculate content_size at the beginning of next frame, for scrolling range and auto-resize.
      * Always growing during the frame.
      */
     cursor_max_pos : ImVec2,
     /**
-     * Used to implicitly calculate ContentSizeIdeal at the beginning of next frame, for auto-resize only. Always
+     * Used to implicitly calculate content_size_ideal at the beginning of next frame, for auto-resize only. Always
      * growing during the frame.
      */
     ideal_max_pos : ImVec2,
     curr_line_size : ImVec2,
     prev_line_size : ImVec2,
     /**
-     * Baseline offset (0.0f by default on a new line, generally == style.FramePadding.y when a framed item has been
+     * Baseline offset (0.0f by default on a new line, generally == style.frame_padding.y when a framed item has been
      * added).
      */
     curr_line_text_base_offset : f32,
@@ -3611,12 +3791,12 @@ ImGuiWindowTempData :: struct {
     indent : ImVec1,
     /**
      * Offset to the current column (if ColumnsCurrent > 0). FIXME: This and the above should be a stack to allow use
-     * cases like Tree->Column->Tree. Need revamp columns API.
+     * cases like Tree.column->Tree. Need revamp columns API.
      */
     columns_offset : ImVec1,
     group_offset : ImVec1,
     /**
-     * Record the loss of precision of CursorStartPos due to really large scrolling amount. This is used by clipper to
+     * Record the loss of precision of cursor_start_pos due to really large scrolling amount. This is used by clipper to
      * compensate and fix the most common use case of large scroll area.
      */
     cursor_start_pos_lossyness : ImVec2,
@@ -3632,13 +3812,14 @@ ImGuiWindowTempData :: struct {
      */
     nav_is_scroll_pushable_x : bool,
     nav_hide_highlight_one_frame : bool,
-    /** Set per window when scrolling can be used (== ScrollMax.y > 0.0f) */
+    /** Set per window when scrolling can be used (== scroll_max.y > 0.0f) */
     nav_window_has_scroll_y : bool,
     /** FIXME: Remove this */
     menu_bar_appending : bool,
     /**
-     * MenuBarOffset.x is sort of equivalent of a per-layer CursorPos.x, saved/restored as we switch to the menu bar.
-     * The only situation when MenuBarOffset.y is > 0 if when (SafeAreaPadding.y > FramePadding.y), often used on TVs.
+     * menu_bar_offset.x is sort of equivalent of a per-layer cursor_pos.x, saved/restored as we switch to the menu bar.
+     * The only situation when menu_bar_offset.y is > 0 if when (SafeAreaPadding.y > frame_padding.y), often used on
+     * TVs.
      */
     menu_bar_offset : ImVec2,
     /** Simplified columns storage for menu items measurement */
@@ -3651,8 +3832,8 @@ ImGuiWindowTempData :: struct {
      */
     tree_has_stack_data_depth_mask : u32,
     /**
-     * Store whether we should keep recording Y2. Cleared when passing clip max. Equivalent TreeHasStackDataDepthMask
-     * value should always be set.
+     * Store whether we should keep recording Y2. Cleared when passing clip max. Equivalent
+     * tree_has_stack_data_depth_mask value should always be set.
      */
     tree_records_clipped_nodes_y2_mask : u32,
     child_windows : ptr[mut ImGuiWindow][..],
@@ -3660,10 +3841,10 @@ ImGuiWindowTempData :: struct {
     state_storage : ptr[mut ImGuiStorage]?,
     /** Current columns set */
     current_columns : ptr[mut ImGuiOldColumns]?,
-    /** Current table index (into g.Tables) */
+    /** Current table index (into g.tables) */
     current_table_idx : i32,
     layout_type : ImGuiLayoutType,
-    /** Layout type of parent window at the time of Begin() */
+    /** Layout type of parent window at the time of begin */
     parent_layout_type         : ImGuiLayoutType,
     modal_dim_bg_color         : u32,
     window_item_status_flags   : ImGuiItemStatusFlags,
@@ -3675,9 +3856,9 @@ ImGuiWindowTempData :: struct {
     item_width_default : f32,
     /** Current text wrap pos. */
     text_wrap_pos : f32,
-    /** Store item widths to restore (attention: .back() is not == ItemWidth) */
+    /** Store item widths to restore (attention: .back() is not == item_width) */
     item_width_stack : f32[..],
-    /** Store text wrap pos to restore (attention: .back() is not == TextWrapPos) */
+    /** Store text wrap pos to restore (attention: .back() is not == text_wrap_pos) */
     text_wrap_pos_stack : f32[..],
     /*
      * The spike's own, which its code uses until this is ported as upstream's: then they go.
@@ -3687,7 +3868,10 @@ ImGuiWindowTempData :: struct {
 
 // Storage for one window
 ImGuiWindow :: struct {
-    /** Parent UI context (needs to be set explicitly by parent). */
+    /**
+     * Parent UI context (needs to be set explicitly by parent). Optional until the port decides how a window points
+     * back at its context: storing a g parameter needs g to be #escaping.
+     */
     ctx : ptr[mut ImGuiContext]?,
     /** Window name, owned by the window. */
     name : u8[],
@@ -3699,24 +3883,24 @@ ImGuiWindow :: struct {
     flags_previous_frame : ImGuiWindowFlags,
     /** Set when window is a child window. See enum ImGuiChildFlags_ */
     child_flags : ImGuiChildFlags,
-    /** Advanced users only. Set with SetNextWindowClass() */
+    /** Advanced users only. Set with set_next_window_class */
     window_class : ImGuiWindowClass,
-    /** Always set in Begin(). Inactive windows may have a NULL value here if their viewport was discarded. */
+    /** Always set in begin. Inactive windows may have a NULL value here if their viewport was discarded. */
     viewport : ptr[mut ImGuiViewportP]?,
     /** We back up the viewport id (since the viewport may disappear or never be created if the window is inactive) */
     viewport_id : ImGuiID,
     /**
      * We back up the viewport position (since the viewport may disappear or never be created if the window is inactive)
      */
-    viewport_pos : ImVec2,
+    viewport_pos : ImVec2 = f32.[FLT_MAX, FLT_MAX],
     /**
      * Reset to -1 every frame (index is guaranteed to be valid between NewFrame..EndFrame), only used in the Appearing
      * frame of a tooltip/popup to enforce clamping to a given monitor
      */
-    viewport_allow_platform_monitor_extend : i32,
+    viewport_allow_platform_monitor_extend : i32 = -1,
     /** Position (always rounded-up to nearest pixel) */
     pos : ImVec2,
-    /** Current size (==SizeFull or collapsed title bar size) */
+    /** Current size (==size_full or collapsed title bar size) */
     size : ImVec2,
     /** Size when non collapsed */
     size_full : ImVec2,
@@ -3726,49 +3910,49 @@ ImGuiWindow :: struct {
      */
     content_size : ImVec2,
     content_size_ideal : ImVec2,
-    /** Size of contents/scrollable client area explicitly request by the user via SetNextWindowContentSize(). */
+    /** Size of contents/scrollable client area explicitly request by the user via set_next_window_content_size. */
     content_size_explicit : ImVec2,
-    /** Window padding at the time of Begin(). */
+    /** Window padding at the time of begin. */
     window_padding : ImVec2,
     /**
-     * Window rounding at the time of Begin(). May be clamped lower to avoid rendering artifacts with title bar, menu
+     * Window rounding at the time of begin. May be clamped lower to avoid rendering artifacts with title bar, menu
      * bar etc.
      */
     window_rounding : f32,
-    /** Window border size at the time of Begin(). */
+    /** Window border size at the time of begin. */
     window_border_size : f32,
     /**
      * Note that those used to be function before 2024/05/28. If you have old code calling TitleBarHeight() you can
-     * change it to TitleBarHeight.
+     * change it to title_bar_height.
      */
     title_bar_height : f32,
     /**
      * Note that those used to be function before 2024/05/28. If you have old code calling TitleBarHeight() you can
-     * change it to TitleBarHeight.
+     * change it to title_bar_height.
      */
     menu_bar_height : f32,
     /**
-     * Left/Up offsets. Sum of non-scrolling outer decorations (X1 generally == 0.0f. Y1 generally = TitleBarHeight +
-     * MenuBarHeight). Locked during Begin().
+     * Left/Up offsets. Sum of non-scrolling outer decorations (X1 generally == 0.0f. Y1 generally = title_bar_height +
+     * menu_bar_height). Locked during begin.
      */
     deco_outer_size_x1 : f32,
     /**
-     * Left/Up offsets. Sum of non-scrolling outer decorations (X1 generally == 0.0f. Y1 generally = TitleBarHeight +
-     * MenuBarHeight). Locked during Begin().
+     * Left/Up offsets. Sum of non-scrolling outer decorations (X1 generally == 0.0f. Y1 generally = title_bar_height +
+     * menu_bar_height). Locked during begin.
      */
     deco_outer_size_y1 : f32,
-    /** Right/Down offsets (X2 generally == ScrollbarSize.x, Y2 == ScrollbarSizes.y). */
+    /** Right/Down offsets (X2 generally == scrollbar_size.x, Y2 == scrollbar_sizes.y). */
     deco_outer_size_x2 : f32,
-    /** Right/Down offsets (X2 generally == ScrollbarSize.x, Y2 == ScrollbarSizes.y). */
+    /** Right/Down offsets (X2 generally == scrollbar_size.x, Y2 == scrollbar_sizes.y). */
     deco_outer_size_y2 : f32,
     /**
-     * Applied AFTER/OVER InnerRect. Specialized for Tables as they use specialized form of clipping and frozen
-     * rows/columns are inside InnerRect (and not part of regular decoration sizes).
+     * Applied AFTER/OVER inner_rect. Specialized for Tables as they use specialized form of clipping and frozen
+     * rows/columns are inside inner_rect (and not part of regular decoration sizes).
      */
     deco_inner_size_x1 : f32,
     /**
-     * Applied AFTER/OVER InnerRect. Specialized for Tables as they use specialized form of clipping and frozen
-     * rows/columns are inside InnerRect (and not part of regular decoration sizes).
+     * Applied AFTER/OVER inner_rect. Specialized for Tables as they use specialized form of clipping and frozen
+     * rows/columns are inside inner_rect (and not part of regular decoration sizes).
      */
     deco_inner_size_y1 : f32,
     /** Size of buffer storing Name. May be larger than strlen(Name)! */
@@ -3787,26 +3971,26 @@ ImGuiWindow :: struct {
      * target scroll position. stored as cursor position with scrolling canceled out, so the highest point is always
      * 0.0f. (FLT_MAX for no change)
      */
-    scroll_target : ImVec2,
+    scroll_target : ImVec2 = f32.[FLT_MAX, FLT_MAX],
     /** 0.0f = scroll so that target position is at top, 0.5f = scroll so that target position is centered */
-    scroll_target_center_ratio : ImVec2,
+    scroll_target_center_ratio : ImVec2 = f32.[0.5, 0.5],
     /** 0.0f = no snapping, >0.0f snapping threshold */
     scroll_target_edge_snap_dist : ImVec2,
     /**
-     * Size taken by each scrollbars on their smaller axis. Pay attention! ScrollbarSizes.x == width of the vertical
-     * scrollbar, ScrollbarSizes.y = height of the horizontal scrollbar.
+     * Size taken by each scrollbars on their smaller axis. Pay attention! scrollbar_sizes.x == width of the vertical
+     * scrollbar, scrollbar_sizes.y = height of the horizontal scrollbar.
      */
     scrollbar_sizes : ImVec2,
     /** Are scrollbars visible? */
     scrollbar_x : bool,
     /** Are scrollbars visible? */
     scrollbar_y : bool,
-    /** Was ScrollbarX previously auto-stabilized? */
+    /** Was scrollbar_x previously auto-stabilized? */
     scrollbar_x_stabilize_enabled : bool,
     /** Used to stabilize scrollbar visibility in case of feedback loops */
     scrollbar_x_stabilize_toggled_history : u8,
     viewport_owned : bool,
-    /** Set to true on Begin(), unless Collapsed */
+    /** Set to true on begin, unless Collapsed */
     active : bool,
     was_active : bool,
     /** Set to true when any widget access the current window */
@@ -3816,15 +4000,15 @@ ImGuiWindow :: struct {
     want_collapse_toggle : bool,
     /** Set when items can safely be all clipped (e.g. window not visible or collapsed) */
     skip_items : bool,
-    /** [EXPERIMENTAL] Reuse previous frame drawn contents, Begin() returns false. */
+    /** [EXPERIMENTAL] Reuse previous frame drawn contents, begin returns false. */
     skip_refresh : bool,
     /** Set during the frame where the window is appearing (or re-appearing) */
     appearing : bool,
-    /** Do not display (== HiddenFrames*** > 0) */
+    /** Do not display (== hidden_frames*** > 0) */
     hidden : bool,
     /** Set on the "Debug##Default" window. */
     is_fallback_window : bool,
-    /** Set when passed _ChildWindow, left to false by BeginDocked() */
+    /** Set when passed _ChildWindow, left to false by begin_docked */
     is_explicit_child : bool,
     /** Set when the window has a close button (p_open != NULL) */
     has_close_button : bool,
@@ -3833,38 +4017,38 @@ ImGuiWindow :: struct {
     resize_handle_hovered : i8,
     /** Current border/grip being held for resize (-1: none, 0-3: borders, 4-7: corner grips) */
     resize_handle_held : i8,
-    /** Number of Begin() during the current frame (generally 0 or 1, 1+ if appending via multiple Begin/End pairs) */
+    /** Number of begin during the current frame (generally 0 or 1, 1+ if appending via multiple Begin/End pairs) */
     begin_count : i16,
-    /** Number of Begin() during the previous frame */
+    /** Number of begin during the previous frame */
     begin_count_previous_frame : i16,
-    /** Begin() order within immediate parent window, if we are a child window. Otherwise 0. */
+    /** begin order within immediate parent window, if we are a child window. Otherwise 0. */
     begin_order_within_parent : i16,
-    /** Begin() order within entire imgui context. This is mostly used for debugging submission order related issues. */
+    /** begin order within entire imgui context. This is mostly used for debugging submission order related issues. */
     begin_order_within_context : i16,
-    /** Order within WindowsFocusOrder[], altered when windows are focused. */
+    /** Order within windows_focus_order[], altered when windows are focused. */
     focus_order             : i16,
-    auto_pos_last_direction : ImGuiDir,
-    auto_fit_frames_x       : i8,
-    auto_fit_frames_y       : i8,
+    auto_pos_last_direction : ImGuiDir = .None,
+    auto_fit_frames_x       : i8       = -1,
+    auto_fit_frames_y       : i8       = -1,
     auto_fit_only_grows     : bool,
     /** Hide the window for N frames */
     hidden_frames_can_skip_items : i8,
     /** Hide the window for N frames while allowing items to be submitted so we can measure their size */
     hidden_frames_cannot_skip_items : i8,
-    /** Hide the window until frame N at Render() time only */
+    /** Hide the window until frame N at render time only */
     hidden_frames_for_render_only : i8,
     /** Disable window interactions for N frames */
     disable_inputs_frames : i8,
     /**
      * Configure behavior of click+dragging on window bg/void or over items. Default sets by
-     * io.ConfigWindowsMoveFromTitleBarOnly. If you use this please report in #3379.
+     * io.config_windows_move_from_title_bar_only. If you use this please report in #3379.
      */
     bg_click_flags : ImGuiWindowBgClickFlags,
-    /** store acceptable condition flags for SetNextWindowPos() use. */
+    /** store acceptable condition flags for set_next_window_pos use. */
     set_window_pos_allow_flags : ImGuiCond,
-    /** store acceptable condition flags for SetNextWindowSize() use. */
+    /** store acceptable condition flags for set_next_window_size use. */
     set_window_size_allow_flags : ImGuiCond,
-    /** store acceptable condition flags for SetNextWindowCollapsed() use. */
+    /** store acceptable condition flags for set_next_window_collapsed use. */
     set_window_collapsed_allow_flags : ImGuiCond,
     /** store acceptable condition flags for SetNextWindowDock() use. */
     set_window_dock_allow_flags : ImGuiCond,
@@ -3872,14 +4056,14 @@ ImGuiWindow :: struct {
      * store window position when using a non-zero Pivot (position set needs to be processed when we know the window
      * size)
      */
-    set_window_pos_val : ImVec2,
+    set_window_pos_val : ImVec2 = f32.[FLT_MAX, FLT_MAX],
     /**
      * store window pivot for positioning. ImVec2(0, 0) when positioning from top-left corner; ImVec2(0.5f, 0.5f) for
      * centering; ImVec2(1, 1) for bottom right.
      */
-    set_window_pos_pivot : ImVec2,
+    set_window_pos_pivot : ImVec2 = f32.[FLT_MAX, FLT_MAX],
     /**
-     * ID stack. ID are hashes seeded with the value at the top of the stack. (In theory this should be in the TempData
+     * ID stack. ID are hashes seeded with the value at the top of the stack. (In theory this should be in the temp_data
      * structure)
      */
     id_stack : ImGuiID[..],
@@ -3888,29 +4072,29 @@ ImGuiWindow :: struct {
      * the "DC" variable name.
      */
     dc : ImGuiWindowTempData,
-    /** == Window->Rect() just after setup in Begin(). == window->Rect() for root window. */
+    /** == window.rect() just after setup in begin. == window.rect() for root window. */
     outer_rect_clipped : ImRect,
     /** Inner rectangle (omit title bar, menu bar, scroll bar) */
     inner_rect : ImRect,
-    /** == InnerRect shrunk by WindowPadding*0.5f on each side, clipped within viewport or parent clip rect. */
+    /** == inner_rect shrunk by window_padding*0.5f on each side, clipped within viewport or parent clip rect. */
     inner_clip_rect : ImRect,
     /**
      * Initially covers the whole scrolling region. Reduced by containers e.g columns/tables when active. Shrunk by
-     * WindowPadding*1.0f on each side. This is meant to replace ContentRegionRect over time (from 1.71+ onward).
+     * window_padding*1.0f on each side. This is meant to replace content_region_rect over time (from 1.71+ onward).
      */
     work_rect : ImRect,
     /**
-     * Backup of WorkRect before entering a container such as columns/tables. Used by e.g. SpanAllColumns functions to
+     * Backup of work_rect before entering a container such as columns/tables. Used by e.g. SpanAllColumns functions to
      * easily access. Stacked containers are responsible for maintaining this. // FIXME-WORKRECT: Could be a stack?
      */
     parent_work_rect : ImRect,
     /**
-     * Current clipping/scissoring rectangle, evolve as we are using PushClipRect(), etc. ==
-     * DrawList->clip_rect_stack.back().
+     * Current clipping/scissoring rectangle, evolve as we are using push_clip_rect, etc. ==
+     * draw_list->clip_rect_stack.back().
      */
     clip_rect : ImRect,
     /**
-     * FIXME: This is currently confusing/misleading. It is essentially WorkRect but not handling of scrolling. We
+     * FIXME: This is currently confusing/misleading. It is essentially work_rect but not handling of scrolling. We
      * currently rely on it as right/bottom aligned sizing operation need some size to rely on.
      */
     content_region_rect : ImRect,
@@ -3918,25 +4102,27 @@ ImGuiWindow :: struct {
     hit_test_hole_size : ImVec2ih,
     hit_test_hole_offset : ImVec2ih,
     /** Last frame number the window was Active. */
-    last_frame_active : i32,
+    last_frame_active : i32 = -1,
     /** Last frame number the window was made Focused. */
-    last_frame_just_focused : i32,
+    last_frame_just_focused : i32 = -1,
     /** Last timestamp the window was Active (using float as we don't need high precision there) */
-    last_time_active : f32,
+    last_time_active : f32 = -1.0,
     state_storage : ImGuiStorage,
     columns_storage : ImGuiOldColumns[..],
     /** User scale multiplier per-window, via SetWindowFontScale() */
-    font_window_scale : f32,
-    font_window_scale_parents : f32,
+    font_window_scale : f32 = 1.0,
+    font_window_scale_parents : f32 = 1.0,
     /**
-     * This is a copy of window->CalcFontSize() at the time of Begin(), trying to phase out CalcFontSize() especially as
+     * This is a copy of window->CalcFontSize() at the time of begin, trying to phase out CalcFontSize() especially as
      * it may be called on non-current window.
      */
     font_ref_size : f32,
-    /** Offset into SettingsWindows[] (offsets are always valid as we only grow the array from the back) */
-    settings_offset : i32,
-    /** == &DrawListInst (for backward compatibility reason with code using imgui_internal.h we keep this a pointer) */
-    draw_list : ImDrawList, // Upstream: ptr[mut ImDrawList]?; the spike's, until this is ported
+    /** Offset into settings_windows[] (offsets are always valid as we only grow the array from the back) */
+    settings_offset : i32 = -1,
+    /**
+     * == &draw_list_inst (for backward compatibility reason with code using imgui_internal.h we keep this a pointer)
+     */
+    draw_list : ImDrawList, // Upstream: ptr[mut ImDrawList]; the spike's, until this is ported
     draw_list_inst : ImDrawList,
     /** If we are a child _or_ popup _or_ docked window, this is pointing to our parent. Otherwise NULL. */
     parent_window : ptr[mut ImGuiWindow]?,
@@ -3952,22 +4138,25 @@ ImGuiWindow :: struct {
     /** Point to ourself or first ancestor which doesn't have the NavFlattened flag. */
     root_window_for_nav : ptr[mut ImGuiWindow]?,
     /**
-     * Set to manual link a window to its logical parent so that Shortcut() chain are honored (e.g. Tool linked to
+     * Set to manual link a window to its logical parent so that shortcut chain are honored (e.g. Tool linked to
      * Document)
      */
     parent_window_for_focus_route : ptr[mut ImGuiWindow]?,
     /**
      * When going to the menu bar, we remember the child window we came from. (This could probably be made implicit if
-     * we kept g.Windows sorted by last focused including child window.)
+     * we kept g.windows sorted by last focused including child window.)
      */
     nav_last_child_nav_window : ptr[mut ImGuiWindow]?,
-    /** Last known NavId for this window, per layer (0/1) */
+    /** Last known nav_id for this window, per layer (0/1) */
     nav_last_ids : ImGuiID[ImGuiNavLayer_COUNT],
     /** Reference rectangle, in window relative space */
     nav_rect_rel : ImRect[ImGuiNavLayer_COUNT],
     /** Preferred X/Y position updated when moving on a given axis, reset to FLT_MAX. */
-    nav_preferred_scoring_pos_rel : ImVec2[ImGuiNavLayer_COUNT],
-    /** Focus Scope ID at the time of Begin() */
+    nav_preferred_scoring_pos_rel : ImVec2[ImGuiNavLayer_COUNT] = ImVec2.[
+        f32.[FLT_MAX, FLT_MAX],
+        f32.[FLT_MAX, FLT_MAX]
+    ],
+    /** Focus Scope ID at the time of begin */
     nav_root_focus_scope_id : ImGuiID,
     /** Backup of last idx/vtx count, so when waking up the window we can preallocate and avoid iterative alloc/copy */
     memory_draw_list_idx_capacity : i32,
@@ -3975,8 +4164,8 @@ ImGuiWindow :: struct {
     /** Set when window extraneous data have been garbage collected */
     memory_compacted : bool,
     /**
-     * When docking artifacts are actually visible. When this is set, DockNode is guaranteed to be != NULL. ~~ (DockNode
-     * != NULL) && (DockNode->Windows.Size > 1).
+     * When docking artifacts are actually visible. When this is set, dock_node is guaranteed to be != NULL. ~~
+     * (dock_node != NULL) && (dock_node.windows.size > 1).
      */
     dock_is_active : bool,
     dock_node_is_visible : bool,
@@ -3984,21 +4173,21 @@ ImGuiWindow :: struct {
     dock_tab_is_visible : bool,
     dock_tab_want_close : bool,
     /**
-     * Order of the last time the window was visible within its DockNode. This is used to reorder windows that are
+     * Order of the last time the window was visible within its dock_node. This is used to reorder windows that are
      * reappearing on the same frame. The same value may be shared by windows that were active and windows that were
      * not.
      */
-    dock_order : i16,
+    dock_order : i16 = -1,
     dock_style : ImGuiWindowDockStyle,
     /**
-     * Which node are we docked into. Important: Prefer testing DockIsActive in many cases as this will still be set
+     * Which node are we docked into. Important: Prefer testing dock_is_active in many cases as this will still be set
      * when the dock node is hidden.
      */
     dock_node : ptr[mut ImGuiDockNode]?,
     /** Which node are we owning (for parent windows) */
     dock_node_as_host : ptr[mut ImGuiDockNode]?,
     /**
-     * Backup of last valid DockNode->ID, so single windows remember their dock node id even when they are not bound any
+     * Backup of last valid dock_node.id, so single windows remember their dock node id even when they are not bound any
      * more
      */
     dock_id : ImGuiID,
@@ -4040,32 +4229,32 @@ ImGuiTabBarFlags_SaveSettings : ImGuiTabBarFlags : 1 << 22
 // Extend ImGuiTabItemFlags_
 ImGuiTabItemFlags_SectionMask_ : ImGuiTabItemFlags : ImGuiTabItemFlags_Leading | ImGuiTabItemFlags_Trailing
 /**
- * Track whether p_open was set or not (we'll need this info on the next frame to recompute ContentWidth during layout)
+ * Track whether p_open was set or not (we'll need this info on the next frame to recompute content_width during layout)
  */
 ImGuiTabItemFlags_NoCloseButton : ImGuiTabItemFlags : 1 << 20
 /** Used by TabItemButton, change the tab item behavior to mimic a button */
 ImGuiTabItemFlags_Button : ImGuiTabItemFlags : 1 << 21
 /** To reserve space e.g. with ImGuiTabItemFlags_Leading */
 ImGuiTabItemFlags_Invisible : ImGuiTabItemFlags : 1 << 22
-/** [Docking] Trailing tabs with the _Unsorted flag will be sorted based on the DockOrder of their Window. */
+/** [Docking] Trailing tabs with the _Unsorted flag will be sorted based on the dock_order of their Window. */
 ImGuiTabItemFlags_Unsorted : ImGuiTabItemFlags : 1 << 23
 
 // Storage for one active tab item (sizeof() 48 bytes)
 ImGuiTabItem :: struct {
     id : ImGuiID,
     flags : ImGuiTabItemFlags,
-    /** When TabItem is part of a DockNode's TabBar, we hold on to a window. */
+    /** When TabItem is part of a dock_node's tab_bar, we hold on to a window. */
     window : ptr[mut ImGuiWindow]?,
-    /** TabItem visibility (not contents visibility); upstream's constructor sets LastFrameSelected = -1 */
-    last_frame_visible : i32,
+    /** TabItem visibility (not contents visibility) */
+    last_frame_visible : i32 = -1,
     /** This allows us to infer an ordered list of the last activated tabs with little maintenance */
-    last_frame_selected : i32,
+    last_frame_selected : i32 = -1,
     /** Position relative to beginning of tab bar */
     offset : f32,
     /** Width currently displayed */
     width : f32,
     /**
-     * Width of label + padding, stored during BeginTabItem() call (misnamed as "Content" would normally imply width of
+     * Width of label + padding, stored during begin_tab_item call (misnamed as "Content" would normally imply width of
      * label only)
      */
     content_width : f32,
@@ -4073,17 +4262,14 @@ ImGuiTabItem :: struct {
     requested_width : f32 = -1.0,
     /** When Window==NULL, offset to name within parent ImGuiTabBar::TabsNames */
     name_offset : i32 = -1,
+    /** begin_tab_item order, used to re-order tabs after toggling ImGuiTabBarFlags_Reorderable */
+    begin_order : i16 = -1,
     /**
-     * BeginTabItem() order, used to re-order tabs after toggling ImGuiTabBarFlags_Reorderable; upstream's constructor
-     * sets IndexDuringLayout = -1
-     */
-    begin_order : i16,
-    /**
-     * Index only used during TabBarLayout(). Tabs gets reordered so 'Tabs[n].IndexDuringLayout == n' but may mismatch
+     * Index only used during tab_bar_layout. Tabs gets reordered so 'tabs[n].index_during_layout == n' but may mismatch
      * during additions.
      */
-    index_during_layout : i16,
-    /** Marked as closed by SetTabItemClosed() */
+    index_during_layout : i16 = -1,
+    /** Marked as closed by set_tab_item_closed */
     want_close : bool,
     contents_is_visible : bool,
 }
@@ -4100,12 +4286,11 @@ ImGuiTabBar :: struct {
     /** Next selected tab/window. Will also trigger a scrolling animation */
     next_selected_tab_id : ImGuiID,
     next_scroll_to_tab_id : ImGuiID,
-    /** Can occasionally be != SelectedTabId (e.g. when previewing contents for Ctrl+Tab preview) */
+    /** Can occasionally be != selected_tab_id (e.g. when previewing contents for Ctrl+Tab preview) */
     visible_tab_contents_id : ImGuiID,
-    /** upstream's constructor sets PrevFrameVisible = -1 */
-    curr_frame_visible : i32,
-    prev_frame_visible : i32,
-    bar_rect : ImRect,
+    curr_frame_visible      : i32 = -1,
+    prev_frame_visible      : i32 = -1,
+    bar_rect                : ImRect,
     /** Backup of previous width. When width change we enforce keep horizontal scroll on focused tab. */
     bar_rect_prev_width : f32,
     curr_tabs_contents_height : f32,
@@ -4134,10 +4319,10 @@ ImGuiTabBar :: struct {
     scroll_button_enabled : bool,
     /** Number of tabs submitted this frame. */
     tabs_active_count : i16,
-    /** Index of last BeginTabItem() tab for use by EndTabItem() */
+    /** Index of last begin_tab_item tab for use by end_tab_item */
     last_tab_item_idx : i16 = -1,
     item_spacing_y : f32,
-    /** style.FramePadding locked at the time of BeginTabBar() */
+    /** style.frame_padding locked at the time of begin_tab_bar */
     frame_padding : ImVec2,
     backup_cursor_pos : ImVec2,
     /** For non-docking tab bar we re-append names in a contiguous buffer. */
@@ -4146,7 +4331,14 @@ ImGuiTabBar :: struct {
 
 // [SECTION] Table support + internal API
 
+/** Special sentinel code which cannot be used as a regular color. */
 IM_COL32_DISABLE :: im_col32(0, 0, 0, 1)
+
+/**
+ * Arbitrary "safety" maximum, may be lifted in the future if needed. Must fit in ImGuiTableColumnIdx/
+ * ImGuiTableDrawChannelIdx.
+ */
+IMGUI_TABLE_MAX_COLUMNS :: 512
 
 /*
  * [Internal] sizeof() ~ 120
@@ -4159,8 +4351,8 @@ ImGuiTableColumn :: struct {
     /** Flags after some patching (not directly same as provided by user). See ImGuiTableColumnFlags_ */
     flags : ImGuiTableColumnFlags,
     /**
-     * Final/actual width visible == (MaxX - MinX), locked in TableUpdateLayout(). May be > WidthRequest to honor
-     * minimum width, may be < WidthRequest to honor shrinking columns down in tight space.
+     * Final/actual width visible == (max_x - min_x), locked in table_update_layout. May be > width_request to honor
+     * minimum width, may be < width_request to honor shrinking columns down in tight space.
      */
     width_given : f32,
     /** Absolute positions */
@@ -4168,29 +4360,26 @@ ImGuiTableColumn :: struct {
     max_x : f32,
     /**
      * Master width absolute value when !(Flags & _WidthStretch). When Stretch this is derived every frame from
-     * StretchWeight in TableUpdateLayout()
+     * stretch_weight in table_update_layout
      */
-    width_request : f32,
+    width_request : f32 = -1.0,
     /** Automatic width */
     width_auto : f32,
     /** Maximum width (FIXME: overwritten by each instance) */
     width_max : f32,
-    /**
-     * Master width weight when (Flags & _WidthStretch). Often around ~1.0f initially.; upstream's constructor sets
-     * WidthRequest = -1.0f
-     */
-    stretch_weight : f32,
-    /** Value passed to TableSetupColumn(). For Width it is a content width (_without padding_). */
+    /** Master width weight when (Flags & _WidthStretch). Often around ~1.0f initially. */
+    stretch_weight : f32 = -1.0,
+    /** Value passed to table_setup_column. For Width it is a content width (_without padding_). */
     init_stretch_weight_or_width : f32,
     /** Clipping rectangle for the column */
     clip_rect : ImRect,
     /** Hash of column name (ignoring top of ID stack), used for .ini persistence when available. */
     id : ImGuiID,
-    /** (Optional) User data value passed to TableSetupColumn() */
+    /** (Optional) User data value passed to table_setup_column */
     user_data : ImGuiID,
-    /** Contents region min ~(MinX + CellPaddingX + CellSpacingX1) == cursor start position when entering column */
+    /** Contents region min ~(min_x + cell_padding_x + cell_spacing_x1) == cursor start position when entering column */
     work_min_x : f32,
-    /** Contents region max ~(MaxX - CellPaddingX - CellSpacingX2) */
+    /** Contents region max ~(max_x - cell_padding_x - cell_spacing_x2) */
     work_max_x : f32,
     /** Current item width for the column, preserved across rows */
     item_width : f32,
@@ -4198,42 +4387,33 @@ ImGuiTableColumn :: struct {
     content_max_x_frozen : f32,
     content_max_x_unfrozen : f32,
     /**
-     * Contents maximum position for headers rows (regardless of freezing). TableHeader() automatically softclip itself
+     * Contents maximum position for headers rows (regardless of freezing). table_header automatically softclip itself
      * + report ideal desired size, to avoid creating extraneous draw calls
      */
     content_max_x_headers_used : f32,
     content_max_x_headers_ideal : f32,
-    /** Offset into parent ColumnsNames[] */
+    /** Offset into parent columns_names[] */
     name_offset : i16 = -1,
-    /**
-     * Index within Table's IndexToDisplayOrder[] (column may be reordered by users); upstream's constructor sets
-     * IndexWithinEnabledSet = -1
-     */
-    display_order : ImGuiTableColumnIdx,
+    /** Index within Table's IndexToDisplayOrder[] (column may be reordered by users) */
+    display_order : ImGuiTableColumnIdx = -1,
     /** Index within enabled/visible set (<= IndexToDisplayOrder) */
-    index_within_enabled_set : ImGuiTableColumnIdx,
-    /**
-     * Index of prev enabled/visible column within Columns[], -1 if first enabled/visible column; upstream's constructor
-     * sets NextEnabledColumn = -1
-     */
-    prev_enabled_column : ImGuiTableColumnIdx,
+    index_within_enabled_set : ImGuiTableColumnIdx = -1,
+    /** Index of prev enabled/visible column within Columns[], -1 if first enabled/visible column */
+    prev_enabled_column : ImGuiTableColumnIdx = -1,
     /** Index of next enabled/visible column within Columns[], -1 if last enabled/visible column */
-    next_enabled_column : ImGuiTableColumnIdx,
+    next_enabled_column : ImGuiTableColumnIdx = -1,
     /**
      * Index of this column within sort specs, -1 if not sorting on this column, 0 for single-sort, may be >0 on
      * multi-sort
      */
     sort_order : ImGuiTableColumnIdx = -1,
-    /**
-     * Index within DrawSplitter.Channels[]; upstream's constructor sets DrawChannelFrozen = DrawChannelUnfrozen =
-     * (ImU8)-1
-     */
-    draw_channel_current : ImGuiTableDrawChannelIdx,
+    /** Index within draw_splitter.channels[]; upstream's constructor sets it to (ImU8)-1, so 255 */
+    draw_channel_current : ImGuiTableDrawChannelIdx = 255,
     /** Draw channels for frozen rows (often headers) */
-    draw_channel_frozen : ImGuiTableDrawChannelIdx,
+    draw_channel_frozen : ImGuiTableDrawChannelIdx = 255,
     /** Draw channels for unfrozen rows */
-    draw_channel_unfrozen : ImGuiTableDrawChannelIdx,
-    /** IsUserEnabled && (Flags & ImGuiTableColumnFlags_Disabled) == 0 */
+    draw_channel_unfrozen : ImGuiTableDrawChannelIdx = 255,
+    /** is_user_enabled && (Flags & ImGuiTableColumnFlags_Disabled) == 0 */
     is_enabled : bool,
     /** Is the column not marked Hidden by the user? (unrelated to being off view, e.g. clipped by scrolling). */
     is_user_enabled : bool,
@@ -4242,7 +4422,7 @@ ImGuiTableColumn :: struct {
     is_visible_x : bool,
     is_visible_y : bool,
     /**
-     * Return value for TableSetColumnIndex() / TableNextColumn(): whether we request user to output contents or not.
+     * Return value for table_set_column_index / table_next_column: whether we request user to output contents or not.
      */
     is_request_output : bool,
     /** Do we want item submissions to this column to be completely ignored (no layout will happen). */
@@ -4258,7 +4438,7 @@ ImGuiTableColumn :: struct {
     auto_fit_queue : u8,
     /** Queue of 4 values for the next 4 frames to disable Clipped/SkipItem */
     cannot_skip_items_queue : u8,
-    /** ImGuiSortDirection_Ascending or ImGuiSortDirection_Descending */
+    /** ImGuiSortDirection.Ascending or ImGuiSortDirection.Descending */
     sort_direction : u8 = ImGuiSortDirection.None,
     /** Number of available sort directions (0 to 3) */
     sort_directions_avail_count : u8,
@@ -4319,7 +4499,7 @@ ImGuiTableHeaderData :: struct {
  */
 ImGuiTableInstanceData :: struct {
     table_instance_id : ImGuiID,
-    /** Outer height from last frame; upstream's constructor sets LastTopHeadersRowHeight = LastFrozenHeight = 0.0f */
+    /** Outer height from last frame */
     last_outer_height : f32,
     /**
      * Height of first consecutive header rows from last frame (FIXME: this is used assuming consecutive headers are in
@@ -4328,54 +4508,54 @@ ImGuiTableInstanceData :: struct {
     last_top_headers_row_height : f32,
     /** Height of frozen section from last frame */
     last_frozen_height : f32,
-    /** Index of row which was hovered last frame.; upstream's constructor sets HoveredRowNext = -1 */
-    hovered_row_last : i32,
+    /** Index of row which was hovered last frame. */
+    hovered_row_last : i32 = -1,
     /** Index of row hovered this frame, set after encountering it. */
-    hovered_row_next : i32,
+    hovered_row_next : i32 = -1,
 }
 
 // sizeof() ~ 592 bytes + heap allocs described in TableBeginInitMemory()
 ImGuiTable :: struct {
     id : ImGuiID,
     flags : ImGuiTableFlags,
-    /** Single allocation to hold Columns[], DisplayOrderToIndex[], and RowCellData[] */
+    /** Single allocation to hold Columns[], display_order_to_index[], and row_cell_data[] */
     raw_data : rawptr,
     /** Transient data while table is active. Point within g.CurrentTableStack[] */
     temp_data : ptr[mut ImGuiTableTempData]?,
-    /** Point within RawData[] */
+    /** Point within raw_data[] */
     columns : ImGuiTableColumn[],
-    /** Point within RawData[]. Store display order of columns (when not reordered, the values are 0...Count-1) */
+    /** Point within raw_data[]. Store display order of columns (when not reordered, the values are 0...Count-1) */
     display_order_to_index : ImGuiTableColumnIdx[],
-    /** Point within RawData[]. Store cells background requests for current row. */
+    /** Point within raw_data[]. Store cells background requests for current row. */
     row_cell_data : ImGuiTableCellData[],
-    /** Column DisplayOrder -> IsEnabled map */
+    /** Column display_order -> is_enabled map */
     enabled_mask_by_display_order : ImBitArrayPtr,
     /**
-     * Column Index -> IsEnabled map (== not hidden by user/api) in a format adequate for iterating column without
+     * Column Index -> is_enabled map (== not hidden by user/api) in a format adequate for iterating column without
      * touching cold data
      */
     enabled_mask_by_index : ImBitArrayPtr,
-    /** Column Index -> IsVisibleX|IsVisibleY map (== not hidden by user/api && not hidden by scrolling/cliprect) */
+    /** Column Index -> is_visible_x|is_visible_y map (== not hidden by user/api && not hidden by scrolling/cliprect) */
     visible_mask_by_index : ImBitArrayPtr,
     /** Which data were loaded from the .ini file (e.g. when order is not altered we won't save order) */
     settings_loaded_flags : ImGuiTableFlags,
-    /** Offset in g.SettingsTables */
+    /** Offset in g.settings_tables */
     settings_offset : i32,
     last_frame_active : i32 = -1,
-    /** Number of columns declared in BeginTable() */
+    /** Number of columns declared in begin_table */
     columns_count : i32,
     current_row : i32,
     current_column : i32,
     /**
-     * Count of BeginTable() calls with same ID in the same frame (generally 0). This is a little bit similar to
-     * BeginCount for a window, but multiple tables with the same ID are multiple tables, they are just synced.
+     * Count of begin_table calls with same ID in the same frame (generally 0). This is a little bit similar to
+     * begin_count for a window, but multiple tables with the same ID are multiple tables, they are just synced.
      */
     instance_current : i16,
     /** Mark which instance (generally 0) of the same ID is being interacted with */
     instance_interacted : i16,
     row_pos_y1 : f32,
     row_pos_y2 : f32,
-    /** Height submitted to TableNextRow() */
+    /** Height submitted to table_next_row */
     row_min_height : f32,
     /** Top and bottom padding. Reloaded during row change. */
     row_cell_padding_y : f32,
@@ -4385,7 +4565,7 @@ ImGuiTable :: struct {
     row_flags : ImGuiTableRowFlags,
     last_row_flags : ImGuiTableRowFlags,
     /**
-     * Counter for alternating background colors (can be fast-forwarded by e.g clipper), not same as CurrentRow because
+     * Counter for alternating background colors (can be fast-forwarded by e.g clipper), not same as current_row because
      * header rows typically don't increase this.
      */
     row_bg_color_counter : i32,
@@ -4399,12 +4579,12 @@ ImGuiTable :: struct {
     host_indent_x       : f32,
     min_column_width    : f32,
     outer_padding_x     : f32,
-    /** Padding from each borders. Locked in BeginTable()/Layout. */
+    /** Padding from each borders. Locked in begin_table/Layout. */
     cell_padding_x : f32,
-    /** Spacing between non-bordered cells. Locked in BeginTable()/Layout. */
+    /** Spacing between non-bordered cells. Locked in begin_table/Layout. */
     cell_spacing_x1 : f32,
     cell_spacing_x2 : f32,
-    /** User value passed to BeginTable(), see comments at the top of BeginTable() for details. */
+    /** User value passed to begin_table, see comments at the top of begin_table for details. */
     inner_width : f32,
     /** Sum of current column width */
     columns_given_width : f32,
@@ -4423,16 +4603,16 @@ ImGuiTable :: struct {
     resize_lock_min_contents_x2 : f32,
     /** Reference scale to be able to rescale columns on font/dpi changes. */
     ref_scale : f32,
-    /** Set by TableAngledHeadersRow(), used in TableUpdateLayout() */
+    /** Set by table_angled_headers_row, used in table_update_layout */
     angled_headers_height : f32,
-    /** Set by TableAngledHeadersRow(), used in TableUpdateLayout() */
+    /** Set by table_angled_headers_row, used in table_update_layout */
     angled_headers_slope : f32,
     /**
-     * Note: for non-scrolling table, OuterRect.Max.y is often FLT_MAX until EndTable(), unless a height has been
-     * specified in BeginTable().
+     * Note: for non-scrolling table, outer_rect.max.y is often FLT_MAX until end_table, unless a height has been
+     * specified in begin_table.
      */
     outer_rect : ImRect,
-    /** InnerRect but without decoration. As with OuterRect, for non-scrolling tables, InnerRect.Max.y is " */
+    /** inner_rect but without decoration. As with outer_rect, for non-scrolling tables, inner_rect.max.y is " */
     inner_rect : ImRect,
     work_rect : ImRect,
     inner_clip_rect : ImRect,
@@ -4441,13 +4621,13 @@ ImGuiTable :: struct {
      */
     bg_clip_rect : ImRect,
     /**
-     * Actual ImDrawCmd clip rect for BG0/1 channel. This tends to be == OuterWindow->ClipRect at BeginTable() because
+     * Actual ImDrawCmd clip rect for BG0/1 channel. This tends to be == outer_window.clip_rect at begin_table because
      * output in BG0/BG1 is cpu-clipped
      */
     bg0_clip_rect_for_draw_cmd : ImRect,
     /**
      * Actual ImDrawCmd clip rect for BG2 channel. This tends to be a correct, tight-fit, because output to BG2 are done
-     * by widgets relying on regular ClipRect.
+     * by widgets relying on regular clip_rect.
      */
     bg2_clip_rect_for_draw_cmd : ImRect,
     /**
@@ -4455,38 +4635,38 @@ ImGuiTable :: struct {
      * window.
      */
     host_clip_rect : ImRect,
-    /** Backup of InnerWindow->ClipRect during PushTableBackground()/PopTableBackground() */
+    /** Backup of inner_window.clip_rect during PushTableBackground()/PopTableBackground() */
     host_backup_inner_clip_rect : ImRect,
     /** Parent window for the table */
     outer_window : ptr[mut ImGuiWindow]?,
-    /** Window holding the table data (== OuterWindow or a child window) */
+    /** Window holding the table data (== outer_window or a child window) */
     inner_window : ptr[mut ImGuiWindow]?,
     /** Contiguous buffer holding columns names */
     columns_names : ImGuiTextBuffer,
     /**
-     * Shortcut to TempData->DrawSplitter while in table. Isolate draw commands per columns to avoid switching clip rect
-     * constantly
+     * Shortcut to temp_data.draw_splitter while in table. Isolate draw commands per columns to avoid switching clip
+     * rect constantly
      */
     draw_splitter : ptr[mut ImDrawListSplitter]?,
     instance_data_first : ImGuiTableInstanceData,
     /** FIXME-OPT: Using a small-vector pattern would be good. */
     instance_data_extra : ImGuiTableInstanceData[..],
-    /** Public facing sorts specs, this is what we return in TableGetSortSpecs() */
+    /** Public facing sorts specs, this is what we return in table_get_sort_specs */
     sort_specs : ImGuiTableSortSpecs,
     /** FIXME-OPT: Using a small-vector pattern would be good. */
     sort_specs_multi : ImGuiTableColumnSortSpecs[..],
     sort_specs_single : ImGuiTableColumnSortSpecs,
     sort_specs_count : ImGuiTableColumnIdx,
-    /** Number of enabled columns (<= ColumnsCount) */
+    /** Number of enabled columns (<= columns_count) */
     columns_enabled_count : ImGuiTableColumnIdx,
-    /** Number of enabled columns using fixed width (<= ColumnsCount) */
+    /** Number of enabled columns using fixed width (<= columns_count) */
     columns_enabled_fixed_count : ImGuiTableColumnIdx,
-    /** Count calls to TableSetupColumn() */
+    /** Count calls to table_setup_column */
     decl_columns_count : ImGuiTableColumnIdx,
     /** Count columns with angled headers */
     angled_headers_count : ImGuiTableColumnIdx,
     /**
-     * Index of column whose visible region is being hovered. Important: == ColumnsCount when hovering empty region
+     * Index of column whose visible region is being hovered. Important: == columns_count when hovering empty region
      * after the right-most column!
      */
     hovered_column_body : ImGuiTableColumnIdx,
@@ -4496,7 +4676,7 @@ ImGuiTable :: struct {
     highlight_column_header : ImGuiTableColumnIdx,
     /** Index of single column requesting auto-fit. */
     auto_fit_single_column : ImGuiTableColumnIdx,
-    /** Index of column being resized. Reset when InstanceCurrent==0. */
+    /** Index of column being resized. Reset when instance_current==0. */
     resized_column : ImGuiTableColumnIdx,
     /** Index of column being resized from previous frame. */
     last_resized_column : ImGuiTableColumnIdx,
@@ -4520,27 +4700,27 @@ ImGuiTable :: struct {
     context_popup_column : ImGuiTableColumnIdx,
     /** Requested frozen rows count */
     freeze_rows_request : ImGuiTableColumnIdx,
-    /** Actual frozen row count (== FreezeRowsRequest, or == 0 when no scrolling offset) */
+    /** Actual frozen row count (== freeze_rows_request, or == 0 when no scrolling offset) */
     freeze_rows_count : ImGuiTableColumnIdx,
     /** Requested frozen columns count */
     freeze_columns_request : ImGuiTableColumnIdx,
-    /** Actual frozen columns count (== FreezeColumnsRequest, or == 0 when no scrolling offset) */
+    /** Actual frozen columns count (== freeze_columns_request, or == 0 when no scrolling offset) */
     freeze_columns_count : ImGuiTableColumnIdx,
-    /** Index of current RowCellData[] entry in current row */
+    /** Index of current row_cell_data[] entry in current row */
     row_cell_data_current : ImGuiTableColumnIdx,
     /** Redirect non-visible columns here. */
     dummy_draw_channel : ImGuiTableDrawChannelIdx,
     /**
-     * For Selectable() and other widgets drawing across columns after the freezing line. Index within
-     * DrawSplitter.Channels[]
+     * For selectable and other widgets drawing across columns after the freezing line. Index within
+     * draw_splitter.channels[]
      */
     bg2_draw_channel_current : ImGuiTableDrawChannelIdx,
     bg2_draw_channel_unfrozen : ImGuiTableDrawChannelIdx,
-    /** ImGuiNavLayer at the time of BeginTable(). */
+    /** ImGuiNavLayer at the time of begin_table. */
     nav_layer : i8,
-    /** Set by TableUpdateLayout() which is called when beginning the first row. */
+    /** Set by table_update_layout which is called when beginning the first row. */
     is_layout_locked : bool,
-    /** Set when inside TableBeginRow()/TableEndRow(). */
+    /** Set when inside table_begin_row/table_end_row. */
     is_inside_row       : bool,
     is_new_table        : bool,
     is_initializing     : bool,
@@ -4548,25 +4728,25 @@ ImGuiTable :: struct {
     is_sort_specs_dirty : bool,
     /** Set when the first row had the ImGuiTableRowFlags_Headers flag. */
     is_using_headers : bool,
-    /** Set when default context menu is open (also see: ContextPopupColumn, InstanceInteracted). */
+    /** Set when default context menu is open (also see: context_popup_column, instance_interacted). */
     is_context_popup_open : bool,
-    /** Disable default context menu. You may submit your own using TableBeginContextMenuPopup()/EndPopup() */
+    /** Disable default context menu. You may submit your own using table_begin_context_menu_popup/end_popup */
     disable_default_context_menu : bool,
     is_settings_request_load : bool,
     /** Set when table settings have changed and needs to be reported into ImGuiTableSettings data. */
     is_settings_dirty : bool,
-    /** Set when display order is unchanged from default (DisplayOrder contains 0...Count-1) */
+    /** Set when display order is unchanged from default (display_order contains 0...Count-1) */
     is_default_display_order : bool,
     /** Set when enabled/visibility is unchanged from default */
     is_default_visibility : bool,
-    /** Set to queue a call to TableResetSettings() in BeginTable() */
+    /** Set to queue a call to table_reset_settings in begin_table */
     is_reset_all_request           : bool,
     is_reset_display_order_request : bool,
     is_reset_visibility_request    : bool,
     is_reset_sizes_request         : bool,
     /** Set when we got past the frozen row. */
     is_unfrozen_rows : bool,
-    /** Set if user didn't explicitly set a sizing policy in BeginTable() */
+    /** Set if user didn't explicitly set a sizing policy in begin_table */
     is_default_sizing_policy : bool,
     is_active_id_alive_before_table : bool,
     is_active_id_in_table : bool,
@@ -4580,7 +4760,7 @@ ImGuiTable :: struct {
     has_stretch_weight_auto : bool,
     memory_compacted : bool,
     /**
-     * Backup of InnerWindow->SkipItem at the end of BeginTable(), because we will overwrite InnerWindow->SkipItem on a
+     * Backup of inner_window->SkipItem at the end of begin_table, because we will overwrite inner_window->SkipItem on a
      * per-column basis
      */
     host_skip_items : bool,
@@ -4596,54 +4776,53 @@ ImGuiTable :: struct {
  * sizeof() ~ 176 bytes.
  */
 ImGuiTableTempData :: struct {
-    /** Shortcut to g.Tables[TableIndex]->OuterWindow->ID. */
+    /** Shortcut to g.tables[table_index]->outer_window.id. */
     window_id : ImGuiID,
-    /** Index in g.Tables.Buf[] pool */
+    /** Index in g.tables.buf[] pool */
     table_index : i32,
     /** Last timestamp this structure was used */
     last_time_active : f32 = -1.0,
-    /** Used in EndTable() */
+    /** Used in end_table */
     angled_headers_extra_width : f32,
     border_outer_sizes : ImRect,
-    /** Used in TableAngledHeadersRow() // FIXME: Single instance is enough? */
+    /** Used in table_angled_headers_row // FIXME: Single instance is enough? */
     angled_headers_requests : ImGuiTableHeaderData[..],
-    /** Used in TableSetupColumn(), TableUpdateLayout(). Cleared every frame. */
+    /** Used in table_setup_column, table_update_layout. Cleared every frame. */
     reconcile_columns_requests : ImGuiTableReconcileColumnData[..],
-    /** Used in BeginTable() -> TableUpdateLayout() when resizing. */
+    /** Used in begin_table -> table_update_layout when resizing. */
     old_columns_raw_data : rawptr,
     old_columns_data : ImGuiTableColumn[],
-    /** outer_size.x passed to BeginTable() */
+    /** outer_size.x passed to begin_table */
     user_outer_size : ImVec2,
     draw_splitter : ImDrawListSplitter,
-    /** Backup of InnerWindow->WorkRect at the end of BeginTable() */
+    /** Backup of inner_window.work_rect at the end of begin_table */
     host_backup_work_rect : ImRect,
-    /** Backup of InnerWindow->ParentWorkRect at the end of BeginTable() */
+    /** Backup of inner_window.parent_work_rect at the end of begin_table */
     host_backup_parent_work_rect : ImRect,
-    /** Backup of InnerWindow->DC.PrevLineSize at the end of BeginTable() */
+    /** Backup of inner_window.dc.prev_line_size at the end of begin_table */
     host_backup_prev_line_size : ImVec2,
-    /** Backup of InnerWindow->DC.CurrLineSize at the end of BeginTable() */
+    /** Backup of inner_window.dc.curr_line_size at the end of begin_table */
     host_backup_curr_line_size : ImVec2,
-    /** Backup of InnerWindow->DC.CursorMaxPos at the end of BeginTable() */
+    /** Backup of inner_window.dc.cursor_max_pos at the end of begin_table */
     host_backup_cursor_max_pos : ImVec2,
-    /** Backup of OuterWindow->DC.ColumnsOffset at the end of BeginTable() */
+    /** Backup of outer_window.dc.columns_offset at the end of begin_table */
     host_backup_columns_offset : ImVec1,
-    /** Backup of OuterWindow->DC.ItemWidth at the end of BeginTable() */
+    /** Backup of outer_window.dc.item_width at the end of begin_table */
     host_backup_item_width : f32,
-    /** Backup of OuterWindow->DC.ItemWidthStack.Size at the end of BeginTable() */
+    /** Backup of outer_window.dc.item_width_stack.size at the end of begin_table */
     host_backup_item_width_stack_size : i32,
-    /** Backup of InnerWindow->DC.LayoutType at the end of BeginTable() */
+    /** Backup of inner_window.dc.layout_type at the end of begin_table */
     host_backup_layout_type : ImGuiLayoutType,
 }
 
 // sizeof() ~ 16
 ImGuiTableColumnSettings :: struct {
     width_or_weight : f32,
-    id : ImGuiID,
-    index : ImGuiTableColumnIdx = -1,
-    /** upstream's constructor sets SortOrder = -1 */
-    display_order : ImGuiTableColumnIdx,
-    sort_order : ImGuiTableColumnIdx,
-    sort_direction : u8 = ImGuiSortDirection.None,
+    id              : ImGuiID,
+    index           : ImGuiTableColumnIdx = -1,
+    display_order   : ImGuiTableColumnIdx = -1,
+    sort_order      : ImGuiTableColumnIdx = -1,
+    sort_direction  : u8                  = ImGuiSortDirection.None,
     /** "Visible" in .ini file */
     is_enabled : i8 = -1,
     is_stretch : u8,
@@ -4713,7 +4892,7 @@ get_current_window :: fn(g : ptr[mut ImGuiContext]) -> ptr[mut ImGuiWindow] {
         }
 }
 
-set_window_parent_window_for_focus_route :: fn(window : ptr[mut ImGuiWindow], parent_window : ptr[mut ImGuiWindow]) {
+set_window_parent_window_for_focus_route :: fn(window : ptr[mut ImGuiWindow], parent_window : ptr[mut ImGuiWindow]?) {
     not_ported("ImGui::SetWindowParentWindowForFocusRoute isn't ported")
 }
 
@@ -4741,10 +4920,7 @@ get_rounded_font_size :: fn(size : f32) -> f32 {
     not_ported("ImGui::GetRoundedFontSize isn't ported")
 }
 
-get_foreground_draw_list_window :: fn(
-    g : ptr[mut ImGuiContext],
-    window : ptr[mut ImGuiWindow]
-) -> ptr[mut ImDrawList]? {
+get_foreground_draw_list_window :: fn(g : ptr[mut ImGuiContext], window : ptr[mut ImGuiWindow]) -> ptr[mut ImDrawList] {
     not_ported("ImGui::GetForegroundDrawList isn't ported")
 }
 
@@ -4822,15 +4998,15 @@ is_active_id_using_nav_dir :: fn(g : ptr[mut ImGuiContext], dir : ImGuiDir) -> b
     not_ported("ImGui::IsActiveIdUsingNavDir isn't ported")
 }
 
-get_key_owner_data :: fn(g : ptr[mut ImGuiContext], key : ImGuiKey) -> ptr[mut ImGuiKeyOwnerData]? {
+get_key_owner_data :: fn(g : ptr[mut ImGuiContext], key : ImGuiKey) -> ptr[mut ImGuiKeyOwnerData] {
     not_ported("ImGui::GetKeyOwnerData isn't ported")
 }
 
-dock_node_get_root_node :: fn(node : ptr[mut ImGuiDockNode]) -> ptr[mut ImGuiDockNode]? {
+dock_node_get_root_node :: fn(node : ptr[mut ImGuiDockNode]) -> ptr[mut ImGuiDockNode] {
     not_ported("ImGui::DockNodeGetRootNode isn't ported")
 }
 
-dock_node_is_in_hierarchy_of :: fn(node : ptr[mut ImGuiDockNode], parent : ptr[mut ImGuiDockNode]) -> bool {
+dock_node_is_in_hierarchy_of :: fn(node : ptr[mut ImGuiDockNode]?, parent : ptr[mut ImGuiDockNode]) -> bool {
     not_ported("ImGui::DockNodeIsInHierarchyOf isn't ported")
 }
 
@@ -4908,50 +5084,60 @@ is_window :: fn(maybe : ptr[mut ImGuiWindow]?, window : ptr[mut ImGuiWindow]) ->
  */
 ImFontLoader :: struct {
     name             : string,
-    loader_init      : (fn(a0 : ptr[mut ImFontAtlas]) -> bool)?,
-    loader_shutdown  : (fn(a0 : ptr[mut ImFontAtlas]))?,
-    font_src_init    : (fn(a0 : ptr[mut ImFontAtlas], a1 : ptr[mut ImFontConfig]) -> bool)?,
-    font_src_destroy : (fn(a0 : ptr[mut ImFontAtlas], a1 : ptr[mut ImFontConfig]))?,
+    loader_init      : (fn(atlas : ptr[mut ImFontAtlas]) -> bool)?,
+    loader_shutdown  : (fn(atlas : ptr[mut ImFontAtlas]))?,
+    font_src_init    : (fn(atlas : ptr[mut ImFontAtlas], src : ptr[mut ImFontConfig]) -> bool)?,
+    font_src_destroy : (fn(atlas : ptr[mut ImFontAtlas], src : ptr[mut ImFontConfig]))?,
     /** Required */
     font_src_get_glyph_index_from_codepoint : (fn(
-        a0 : ptr[mut ImFontAtlas],
-        a1 : ptr[mut ImFontConfig],
-        a2 : u32
+        atlas : ptr[mut ImFontAtlas],
+        src : ptr[mut ImFontConfig],
+        codepoint : u32
     ) -> i32)?,
     font_src_contains_glyph                 : (fn(
-        a0 : ptr[mut ImFontAtlas],
-        a1 : ptr[mut ImFontConfig],
-        a2 : i32
+        atlas : ptr[mut ImFontAtlas],
+        src : ptr[mut ImFontConfig],
+        glyph_index : i32
     ) -> bool)?,
     font_baked_init                         : (fn(
-        a0 : ptr[mut ImFontAtlas],
-        a1 : ptr[mut ImFontConfig],
-        a2 : ptr[mut ImFontBaked],
-        a3 : rawptr
+        atlas : ptr[mut ImFontAtlas],
+        src : ptr[mut ImFontConfig],
+        baked : ptr[mut ImFontBaked],
+        loader_data_for_baked_src : rawptr
     ) -> bool)?,
     font_baked_destroy                      : (fn(
-        a0 : ptr[mut ImFontAtlas],
-        a1 : ptr[mut ImFontConfig],
-        a2 : ptr[mut ImFontBaked],
-        a3 : rawptr
+        atlas : ptr[mut ImFontAtlas],
+        src : ptr[mut ImFontConfig],
+        baked : ptr[mut ImFontBaked],
+        loader_data_for_baked_src : rawptr
     ))?,
     /** Required */
     font_baked_load_glyph : (fn(
-        a0 : ptr[mut ImFontAtlas],
-        a1 : ptr[mut ImFontConfig],
-        a2 : ptr[mut ImFontBaked],
-        a3 : rawptr,
-        a4 : i32,
-        a5 : ptr[mut ImFontGlyph],
-        a6 : ptr[mut f32]
+        atlas : ptr[mut ImFontAtlas],
+        src : ptr[mut ImFontConfig],
+        baked : ptr[mut ImFontBaked],
+        loader_data_for_baked_src : rawptr,
+        glyph_index : i32,
+        out_glyph : ptr[mut ImFontGlyph],
+        out_advance_x : ptr[mut f32]
     ) -> bool)?,
+    /**
+     * Size of backend data, Per Baked * Per Source. Buffers are managed by core to avoid excessive allocations.
+     * FIXME: At this point the two other types of buffers may be managed by core to be consistent?
+     */
     font_baked_src_loader_data_size : usize,
 }
 
 // [SECTION] ImFontAtlas internal API
 
+IMGUI_FONT_SIZE_MAX : f32 : (512.0)
+
+IMGUI_FONT_SIZE_THRESHOLD_FOR_LOADADVANCEXONLYMODE : f32 : (128.0)
+
+/** 20-bits signed: index to access builder.rects_index[]. */
 ImFontAtlasRectId_IndexMask_ :: (0x0007FFFF)
 
+/** 10-bits: entry generation, so each ID is unique and get can safely detected old identifiers. */
 ImFontAtlasRectId_GenerationMask_ :: (0x3FF00000)
 
 ImFontAtlasRectId_GenerationShift_ :: (20)
@@ -4978,7 +5164,7 @@ im_font_atlas_rect_id_make :: fn(index_idx : i32, gen_idx : i32) -> ImFontAtlasR
  */
 ImFontAtlasRectEntry :: struct {
     /**
-     * When Used: ImFontAtlasRectId -> into Rects[]. When unused: index to next unused RectsIndex[] slot to consume
+     * When Used: ImFontAtlasRectId -> into Rects[]. When unused: index to next unused rects_index[] slot to consume
      * free-list.
      */
     target_index : i32,
@@ -5038,17 +5224,14 @@ ImFontAtlasBuilder :: struct {
     /** -1, or record with 0/1 whereas AddFontDefault() picked bitmap or vector font. */
     loaded_font_default_as_vector : i8 = -1,
     baked_pool : ImStableVector[ImFontBaked, 32],
-    /** BakedId --> ImFontBaked* */
+    /** baked_id --> ImFontBaked* */
     baked_map : ImGuiStorage,
     baked_discarded_count : i32,
-    /**
-     * White pixel + mouse cursors. Also happen to be fallback in case of packing failure.; upstream's constructor sets
-     * PackIdLinesTexData = PackIdLineFractTexData = PackIdCornersTexData = -1
-     */
-    pack_id_mouse_cursors       : ImFontAtlasRectId,
-    pack_id_lines_tex_data      : ImFontAtlasRectId,
-    pack_id_line_fract_tex_data : ImFontAtlasRectId,
-    pack_id_corners_tex_data    : ImFontAtlasRectId,
+    /** White pixel + mouse cursors. Also happen to be fallback in case of packing failure. */
+    pack_id_mouse_cursors       : ImFontAtlasRectId = -1,
+    pack_id_lines_tex_data      : ImFontAtlasRectId = -1,
+    pack_id_line_fract_tex_data : ImFontAtlasRectId = -1,
+    pack_id_corners_tex_data    : ImFontAtlasRectId = -1,
     /** UVs for baked anti-aliased lines (u0, u1, v, 1/thickness) */
     tex_uv_lines : ImVec4[IM_DRAWLIST_TEX_LINES_WIDTH_MAX + 1 + IM_DRAWLIST_TEX_LINES_DETAILED_WIDTH_COUNT],
     /** UVs for baked anti-aliased corners (0= fill, 1> stroke thickness) */
