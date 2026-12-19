@@ -98,8 +98,8 @@ FONT_ATLAS_DEFAULT_TEX_CURSOR_DATA :: f32.[
     73, 0, 17, 17, 8, 8, // ImGuiMouseCursor_ResizeNESW
     55, 0, 17, 17, 8, 8, // ImGuiMouseCursor_ResizeNWSE
     91, 0, 17, 22, 5, 0, // ImGuiMouseCursor_Hand
-    0, 3, 12, 19, 0, 0, // ImGuiMouseCursor_Wait       // Arrow + custom code in ImGui::RenderMouseCursor()
-    0, 3, 12, 19, 0, 0, // ImGuiMouseCursor_Progress   // Arrow + custom code in ImGui::RenderMouseCursor()
+    0, 3, 12, 19, 0, 0, // ImGuiMouseCursor_Wait       // Arrow + custom code in render_mouse_cursor()
+    0, 3, 12, 19, 0, 0, // ImGuiMouseCursor_Progress   // Arrow + custom code in render_mouse_cursor()
     109, 0, 13, 15, 6, 7 // ImGuiMouseCursor_NotAllowed
 ]
 
@@ -329,6 +329,29 @@ im_font_atlas_build_update_renderer_has_textures_from_context :: fn(atlas : ptr[
     }
 }
 
+/**
+ * IM_ASSERT_USER_ERROR for the atlas and its loader, which take no `g`: reported through the context that owns the
+ * atlas, as upstream's GImGui would be, or asserted when no context owns it.
+ *
+ * @param expr What's expected to hold.
+ * @param msg What the user did wrong.
+ * @return expr.
+ */
+im_font_atlas_assert_user_error :: fn(
+    atlas : ptr[ImFontAtlas],
+    expr : bool,
+    msg : string,
+    location := #caller_location
+) -> bool {
+    match atlas.owner_context {
+        case Some(ctx) => return im_assert_user_error(ctx, expr, msg, location)
+        case None => {
+            runtime.assert(expr, msg, location)
+            return expr
+        }
+    }
+}
+
 /*
  * Called by NewFrame() for atlases owned by a context.
  * If you manually manage font atlases, you'll need to call this yourself.
@@ -352,7 +375,8 @@ im_font_atlas_update_new_frame :: fn(
     /*
      * Update texture status and discard old textures.
      * (we do this first thing to handle an edge case: if user mistakenly calls ClearFonts()+SetStatus(OK) during
-     *  rendering, it would cause ImFontAtlasBuildMain() to rebuild before tex->Updates[] gets a chance to be cleared)
+     *  rendering, it would cause im_font_atlas_build_main() to rebuild before tex->Updates[] gets a chance to be
+     *  cleared)
      * (if somehow we need to move this back lower in the function, we could manually call the code to clear Updates[]).
      */
     tex_n := cast[usize](0)
@@ -389,19 +413,18 @@ im_font_atlas_update_new_frame :: fn(
             im_font_atlas_build_main(atlas)
         }
     }
-    /*
-     * Legacy backend
-     * Upstream: IM_ASSERT_USER_ERROR, which can be made to only log; here it's always an assert.
-     */
+    // Legacy backend
     if !atlas.renderer_has_textures {
-        assert(
+        _ = im_font_atlas_assert_user_error(
+            atlas,
             atlas.tex_is_built,
             "Backend does not support ImGuiBackendFlags_RendererHasTextures, and font atlas is not built! Update backend OR make sure you called ImGui_ImplXXXX_NewFrame() function for renderer backend, which should call io.Fonts->GetTexDataAsRGBA32() / GetTexDataAsAlpha8()."
         )
     }
     builder :: im_font_atlas_get_builder(atlas)
     if atlas.tex_is_built && builder.preloaded_all_glyphs_ranges {
-        assert(
+        _ = im_font_atlas_assert_user_error(
+            atlas,
             !atlas.renderer_has_textures,
             "Called ImFontAtlas::Build() before ImGuiBackendFlags_RendererHasTextures got set! With new backends: you don't need to call Build()."
         )
@@ -1039,9 +1062,11 @@ font_atlas_add_font_from_file_ttf :: fn(
                 case None => {}
             }
             if !no_load_error {
-                imgui_debug_log_font(font_atlas.owner_context, "While loading '%'\n", filename)
-                // Upstream: IM_ASSERT_USER_ERROR, which can be made to only log; here it's always an assert.
-                assert(false, "Could not load font file!")
+                match font_atlas.owner_context {
+                    case Some(ctx) => imgui_debug_log(ctx, "While loading '%'\n", filename)
+                    case None => {}
+                }
+                _ = im_font_atlas_assert_user_error(font_atlas, false, "Could not load font file!")
             }
             return null
         }
@@ -1728,6 +1753,10 @@ im_font_atlas_build_update_tex_data_corners :: fn(atlas : ptr[mut ImFontAtlas]) 
         )
     }
 
+    /*
+     * Upstream reads atlas->TexData before AddCustomRect(), which can grow the texture: it would then draw into the old
+     * one, which is about to go. This reads it after, and draws into the texture the rectangle is in.
+     */
     // Render
     tex :: im_font_atlas_get_tex_data(atlas)
     y := cast[i32](r.y)
@@ -1829,6 +1858,7 @@ im_font_atlas_build_update_tex_data_lines :: fn(atlas : ptr[mut ImFontAtlas]) {
             "ImFontAtlasBuildUpdateTexDataLines: no room"
         )
     }
+    // Upstream reads atlas->TexData before AddCustomRect(), as the corners' does: the same change
     tex :: im_font_atlas_get_tex_data(atlas)
     rx :: cast[i32](r.x)
     ry :: cast[i32](r.y)
@@ -2186,7 +2216,7 @@ im_font_atlas_build_setup_font_special_glyphs :: fn(
         "ImFontAtlasBuildSetupFontSpecialGlyphs: src isn't one of the font's"
     )
 
-    // Find Fallback character. Actual glyph loaded in GetFontBaked().
+    // Find Fallback character. Actual glyph loaded in font_get_font_baked().
     fallback_chars :: u32.[font.fallback_char, IM_UNICODE_CODEPOINT_INVALID, cast[u32]('?'), cast[u32](' ')]
     if font.fallback_char == 0 {
         for candidate_char in fallback_chars {
@@ -2230,7 +2260,7 @@ im_font_atlas_baked_discard_font_glyph :: fn(
     }
     c :: glyph.codepoint
     assert(font.fallback_char != c && font.ellipsis_char != c, "ImFontAtlasBakedDiscardFontGlyph: a special glyph") // Unsupported for simplicity
-    font_baked_glyph_index(baked, glyph) // Upstream: IM_ASSERT(glyph >= baked->Glyphs.Data && glyph < ...)
+    font_baked_glyph_index(baked, glyph) // Asserts glyph is in baked.glyphs, as upstream does
     at :: cast[usize](c)
     assert(
         at < baked.index_lookup.count && at < baked.index_advance_x.count,
@@ -2263,7 +2293,7 @@ im_font_atlas_baked_add :: fn(
     font_rasterizer_density : f32,
     baked_id : ImGuiID
 ) -> ptr[mut ImFontBaked] {
-    imgui_debug_log_font(atlas.owner_context, "[font] Created baked %.2fpx\n", font_size)
+    imgui_debug_log_font(atlas.owner_context, "[font] Created baked %{.2}px\n", font_size)
     builder :: im_font_atlas_get_builder(atlas)
     blank := ImFontBaked.{}
     baked :: stable_vector_push_back(&builder.baked_pool, &blank)
@@ -2366,7 +2396,7 @@ im_font_atlas_baked_discard :: fn(atlas : ptr[mut ImFontAtlas], font : ptr[mut I
     builder :: im_font_atlas_get_builder(atlas)
     imgui_debug_log_font(
         atlas.owner_context,
-        "[font] Discard baked %.2f for \"%\"\n",
+        "[font] Discard baked %{.2} for \"%\"\n",
         baked.size,
         font_get_debug_name(font)
     )
@@ -2987,7 +3017,8 @@ im_font_atlas_pack_discard_rect :: fn(atlas : ptr[mut ImFontAtlas], id : ImFontA
     )
     index_entry.is_used = 0
     index_entry.target_index = builder.rects_index_free_list_start
-    index_entry.generation += 1
+    // Generation is a 10-bit bitfield upstream: wrap as it does
+    index_entry.generation = (index_entry.generation + 1) & 0x3FF
     if index_entry.generation == 0 {
         index_entry.generation += 1 // Keep non-zero on overflow
     }

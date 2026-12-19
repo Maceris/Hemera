@@ -937,7 +937,7 @@ get_viewport_bg_fg_draw_list :: fn(
     assert(drawlist_no < viewport.bg_fg_draw_lists.count, "ImGui: no such background or foreground draw list")
     draw_list :: viewport.bg_fg_draw_lists[drawlist_no] or_else compute[ptr[mut ImDrawList]] {
             made :: new(ImDrawList)
-            made.data = g.draw_list_shared_data
+            make_draw_list(made, g.draw_list_shared_data)
             made.owner_name = drawlist_name
             viewport.bg_fg_draw_lists[drawlist_no] = made
             give made

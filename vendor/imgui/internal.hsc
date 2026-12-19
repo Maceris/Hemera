@@ -1490,9 +1490,18 @@ IM_DRAWLIST_CIRCLE_AUTO_SEGMENT_MIN :: 4
 
 IM_DRAWLIST_CIRCLE_AUTO_SEGMENT_MAX :: 512
 
-// Upstream's macro IM_DRAWLIST_CIRCLE_AUTO_SEGMENT_CALC(_RAD,_MAXERROR): not generated.
+/** IM_DRAWLIST_CIRCLE_AUTO_SEGMENT_CALC: how many segments keep a circle within max_error of round. */
+im_drawlist_circle_auto_segment_calc :: fn(radius : f32, max_error : f32) -> i32 {
+    segments :: cast[i32](intrinsics.ceil(IM_PI / math.acos(1 - min(max_error, radius) / radius)))
+    even :: ((segments + 1) / 2) * 2
+    return clamp(even, IM_DRAWLIST_CIRCLE_AUTO_SEGMENT_MIN, IM_DRAWLIST_CIRCLE_AUTO_SEGMENT_MAX)
+}
 
-// Upstream's macro IM_DRAWLIST_CIRCLE_AUTO_SEGMENT_CALC_R(_N,_MAXERROR): not generated.
+// Raw equation from im_drawlist_circle_auto_segment_calc rewritten for 'r' and 'error'.
+/** IM_DRAWLIST_CIRCLE_AUTO_SEGMENT_CALC_R: the radius at which n segments are max_error from round. */
+im_drawlist_circle_auto_segment_calc_r :: fn(n : f32, max_error : f32) -> f32 {
+    return max_error / (1 - math.cos(IM_PI / max(n, IM_PI)))
+}
 
 // Upstream's macro IM_DRAWLIST_CIRCLE_AUTO_SEGMENT_CALC_ERROR(_N,_RAD): not generated.
 
@@ -1598,18 +1607,6 @@ ImFontStackData :: struct {
     font_size_before_scaling : f32,
     /** ~~ g.font_size */
     font_size_after_scaling : f32,
-}
-
-/** IM_DRAWLIST_CIRCLE_AUTO_SEGMENT_CALC: how many segments keep a circle within max_error of round. */
-im_drawlist_circle_auto_segment_calc :: fn(radius : f32, max_error : f32) -> i32 {
-    segments :: cast[i32](intrinsics.ceil(IM_PI / math.acos(1 - min(max_error, radius) / radius)))
-    even :: ((segments + 1) / 2) * 2
-    return clamp(even, IM_DRAWLIST_CIRCLE_AUTO_SEGMENT_MIN, IM_DRAWLIST_CIRCLE_AUTO_SEGMENT_MAX)
-}
-
-/** IM_DRAWLIST_CIRCLE_AUTO_SEGMENT_CALC_R: the radius at which n segments are max_error from round. */
-im_drawlist_circle_auto_segment_calc_r :: fn(n : f32, max_error : f32) -> f32 {
-    return max_error / (1 - math.cos(IM_PI / max(n, IM_PI)))
 }
 
 /** How many baked line widths there are: every whole width to WIDTH_MAX, then the detailed ones. */
@@ -3720,7 +3717,11 @@ ImGuiContext :: struct {
     current_pixel_density : f32 = 1.0,
     /** Current window/viewport dpi_scale == current_viewport.dpi_scale */
     current_dpi_scale : f32,
-    draw_list_shared_data : ptr[mut ImDrawListSharedData], // Upstream: ImDrawListSharedData; the spike's, until this is ported
+    /*
+     * Upstream holds an ImDrawListSharedData by value; here it's on the heap, made and freed with the context, since
+     * draw lists keep a pointer to it, and one into a `g` parameter can't be stored.
+     */
+    draw_list_shared_data : ptr[mut ImDrawListSharedData],
     /** Set within end_child */
     within_end_child_id : ImGuiID,
     /** Set within end_popup */
@@ -5807,7 +5808,7 @@ ImFontAtlasRectEntry :: struct {
      * free-list.
      */
     target_index : i32,
-    /** Increased each time the entry is reused for a new rectangle. */
+    /** Increased each time the entry is reused for a new rectangle; 10 bits, upstream's bitfield, 1 to 1023. */
     generation : u32,
     is_used : u32,
 }

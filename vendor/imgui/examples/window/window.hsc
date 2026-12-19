@@ -67,7 +67,7 @@ show :: fn(win #escaping : ptr[mut window.Window]) {
     renderer :: new(imgui_impl_cpu.Renderer)
     defer free(renderer)
     imgui_impl_cpu.init(renderer, &g.io)
-    defer imgui_impl_cpu.shutdown(renderer, &g.platform_io)
+    defer imgui_impl_cpu.shutdown(renderer, &g.io, &g.platform_io)
     atlas :: g.io.fonts or_return void
     cfg := imgui.ImFontConfig.{}
     // The font's data is the program's: the atlas mustn't free it

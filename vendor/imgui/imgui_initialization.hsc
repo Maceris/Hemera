@@ -134,7 +134,7 @@ construct_context :: fn(ctx #escaping : ptr[mut ImGuiContext], shared_font_atlas
     // Upstream: ImGuiInputTextState's constructor makes Stb, as ImGuiStyle's sets the style: here, the context's does
     ctx.input_text_state.stb = new(ImStbTexteditState)
     ctx.style = make_style()
-    // Upstream: ImDrawListSharedData's constructor, here, until the context holds it as upstream's does
+    // ImDrawListSharedData's constructor; the context holds it on the heap (its field says why)
     ctx.draw_list_shared_data = new(ImDrawListSharedData)
     ctx.draw_list_shared_data^ = make_draw_list_shared_data()
 

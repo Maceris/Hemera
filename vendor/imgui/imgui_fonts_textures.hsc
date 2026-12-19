@@ -45,10 +45,10 @@ update_textures_new_frame :: fn(g : ptr[mut ImGuiContext]) {
         else {
             /*
              * (1) If you manage font atlases yourself, e.g. create a ImFontAtlas yourself you need to call
-             *     ImFontAtlasUpdateNewFrame() on it. Otherwise, calling ImGui::CreateContext() without parameter will
+             *     im_font_atlas_update_new_frame() on it. Otherwise, calling ImGui::CreateContext() without parameter will
              *     create an atlas owned by the context.
-             * (2) If you have multiple font atlases, make sure the 'atlas->RendererHasTextures' as specified in the
-             *     ImFontAtlasUpdateNewFrame() call matches for that.
+             * (2) If you have multiple font atlases, make sure the 'atlas.renderer_has_textures' as specified in the
+             *     im_font_atlas_update_new_frame() call matches for that.
              * (3) If you have multiple imgui contexts, they also need to have a matching value for
              *     ImGuiBackendFlags_RendererHasTextures.
              */
@@ -191,15 +191,15 @@ unregister_font_atlas :: fn(g : ptr[mut ImGuiContext], atlas : ptr[mut ImFontAtl
 }
 
 /*
- * Use ImDrawList::_SetTexture(), making our shared g.FontStack[] authoritative against window-local ImDrawList.
- * - Whereas ImDrawList::PushTexture()/PopTexture() is not to be used across Begin() calls.
+ * Use draw_list_set_texture(), making our shared g.font_stack[] authoritative against window-local ImDrawList.
+ * - Whereas draw_list_push_texture()/draw_list_pop_texture() is not to be used across Begin() calls.
  * - Note that we don't propagate current texture id when e.g. Begin()-ing into a new window, we never really did...
  * - Some code paths never really fully worked with multiple atlas textures.
  * - The right-ish solution may be to remove _SetTexture() and make AddText/RenderText lazily call
  *   PushTexture()/PopTexture()
  * the same way AddImage() does, but then all other primitives would also need to? I don't think we should tackle this
  * problem because we have a concrete need and a test bed for multiple atlas textures.
- * FIXME-NEWATLAS-V2: perhaps we can now leverage ImFontAtlasUpdateDrawListsTextures() ?
+ * FIXME-NEWATLAS-V2: perhaps we can now leverage im_font_atlas_update_draw_lists_textures() ?
  */
 /**
  * SetCurrentFont: the font text is drawn with, and its size.
@@ -242,7 +242,7 @@ update_current_font_size :: fn(g : ptr[mut ImGuiContext], restore_font_size_afte
 
     g.style.font_size_base = g.font_size_base
 
-    // Restoring is pretty much only used by PopFont()
+    // Restoring is pretty much only used by pop_font()
     final_size := if restore_font_size_after_scaling > 0.0 { restore_font_size_after_scaling } else { cast[f32](0.0) }
     if final_size == 0.0 {
         final_size = g.font_size_base
@@ -296,6 +296,7 @@ update_current_font_size :: fn(g : ptr[mut ImGuiContext], restore_font_size_afte
                         allow_early_out = false
                         if table.current_column != -1 {
                             column :: cast[usize](table.current_column)
+                            // Bounds: a table's current column is one of its columns
                             if column < table.columns.count {
                                 allow_early_out = !table.columns[column].is_skip_items
                             }
@@ -372,9 +373,7 @@ push_font :: fn(g : ptr[mut ImGuiContext], font_in #escaping : ptr[mut ImFont]?,
 }
 
 pop_font :: fn(g : ptr[mut ImGuiContext]) {
-    // Upstream: IM_ASSERT_USER_ERROR_RET, which can be made to only log; here it's always an assert.
-    if g.font_stack.count == 0 {
-        assert(false, "Calling PopFont() too many times!")
+    if !im_assert_user_error(g, g.font_stack.count > 0, "Calling PopFont() too many times!") {
         return void
     }
     font_stack_data :: runtime.peek(g.font_stack)

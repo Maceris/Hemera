@@ -2217,10 +2217,6 @@ ImGuiStyle :: struct {
     main_scale : f32 = 1.0,
     /** FIXME: Temporary hack until we finish remaining work. */
     next_frame_font_size_base : f32,
-    /*
-     * The spike's own, which its code uses until this is ported as upstream's: then they go.
-     */
-    anti_aliased_lines_use_tex : bool = true,
 }
 
 // Upstream's ImGuiStyle() does more than set fields: make_style.
@@ -3709,11 +3705,11 @@ ImDrawList :: struct {
      * [Internal] anti-alias fringe is scaled by this value, this helps to keep things sharp while zooming at vertex
      * buffer content
      */
-    fringe_scale : f32 = 1,
-    /** [internal] 1.0 / _FringeScale // FIXME: Consider renaming to _PixelDensity. */
-    inv_fringe_scale : f32 = 1,
-    /** [Internal] true if 1/_FringeScale is a whole number, used to select fast path for rendering */
-    fringe_scale_is_integer : bool = true,
+    fringe_scale : f32,
+    /** [internal] 1.0 / fringe_scale // FIXME: Consider renaming to pixel_density. */
+    inv_fringe_scale : f32,
+    /** [Internal] true if 1/fringe_scale is a whole number, used to select fast path for rendering */
+    fringe_scale_is_integer : bool,
     /** Pointer to owner window's name for debugging */
     owner_name : string,
 }
@@ -3774,6 +3770,7 @@ draw_list_path_line_to :: fn(draw_list : ptr[mut ImDrawList], pos : ImVec2) {
 /** PathLineToMergeDuplicate: add a point to the path unless it's the same as the last. */
 draw_list_path_line_to_merge_duplicate :: fn(draw_list : ptr[mut ImDrawList], pos : ImVec2) {
     count :: draw_list.path.count
+    // Upstream compares the points' bytes with memcmp(); as numbers here, 0 and -0 are the same point, a NaN never is
     if count == 0 || draw_list.path[count - 1] != pos {
         array_add(&draw_list.path, pos)
     }

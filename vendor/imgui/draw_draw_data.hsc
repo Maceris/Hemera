@@ -60,11 +60,11 @@ draw_list_splitter_split :: fn(
     draw_list_splitter.count = channels_count
 
     /*
-     * Channels[] (24/32 bytes each) hold storage that we'll swap with draw_list->_CmdBuffer/_IdxBuffer
+     * Channels[] (24/32 bytes each) hold storage that we'll swap with draw_list.cmd_buffer/idx_buffer
      * The content of Channels[0] at this point doesn't matter. We clear it to make state tidy in a debugger but we
      * don't strictly need to.
-     * When we switch to the next channel, we'll copy draw_list->_CmdBuffer/_IdxBuffer into Channels[0] and then
-     * Channels[1] into draw_list->CmdBuffer/_IdxBuffer
+     * When we switch to the next channel, we'll copy draw_list.cmd_buffer/idx_buffer into Channels[0] and then
+     * Channels[1] into draw_list.cmd_buffer/idx_buffer
      */
     for &channel, i in draw_list_splitter.channels {
         if i == 0 {
@@ -85,7 +85,7 @@ draw_list_splitter_split :: fn(
 /** Merge: put the channels back into the draw list in order, merging commands that draw alike; then one channel. */
 draw_list_splitter_merge :: fn(draw_list_splitter : ptr[mut ImDrawListSplitter], draw_list : ptr[mut ImDrawList]) {
     /*
-     * Note that we never use or rely on _Channels.Size because it is merely a buffer that we never shrink back to 0 to
+     * Note that we never use or rely on channels.count because it is merely a buffer that we never shrink back to 0 to
      * keep all sub-buffers ready for use.
      */
     if draw_list_splitter.count <= 1 {
@@ -123,10 +123,10 @@ draw_list_splitter_merge :: fn(draw_list_splitter : ptr[mut ImDrawListSplitter],
 
         if ch.cmd_buffer.count > 0 && has_last_cmd {
             /*
-             * Do not include ImDrawCmd_AreSequentialIdxOffset() in the compare as we rebuild IdxOffset values
+             * Do not include im_draw_cmd_are_sequential_idx_offset() in the compare as we rebuild IdxOffset values
              * ourselves.
              * Manipulating IdxOffset (e.g. by reordering draw commands like done by
-             * RenderDimmedBackgroundBehindWindow()) is not supported within a splitter.
+             * render_dimmed_background_behind_window()) is not supported within a splitter.
              */
             last_cmd :: splitter_last_cmd(draw_list_splitter, draw_list, last_cmd_channel)
             next_cmd :: &ch.cmd_buffer[0]
@@ -302,8 +302,8 @@ add_draw_list_to_draw_data_ex :: fn(
     }
 
     /*
-     * Draw list sanity check. Detect mismatch between PrimReserve() calls and incrementing _VtxCurrentIdx, _VtxWritePtr
-     * etc. May trigger for you if you are using PrimXXX functions incorrectly.
+     * Draw list sanity check. Detect mismatch between draw_list_prim_reserve() calls and incrementing vtx_current_idx,
+     * vtx_write_ptr etc. May trigger for you if you are using PrimXXX functions incorrectly.
      */
     assert(
         draw_list.vtx_buffer.count == 0 || draw_list.vtx_write_ptr == draw_list.vtx_buffer.count,

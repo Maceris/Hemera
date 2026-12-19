@@ -121,7 +121,7 @@ leave_draw_list_shared_data :: fn(draw_list : ptr[mut ImDrawList]) {
 
 /*
  * Initialize before use in a new frame. We always have a command ready in the buffer.
- * In the majority of cases, you would want to call PushClipRect() and PushTexture() after this.
+ * In the majority of cases, you would want to call draw_list_push_clip_rect() and draw_list_push_texture() after this.
  */
 /** _ResetForNewFrame: empty, keeping memory, with one command ready; its shared data has to be set. */
 draw_list_reset_for_new_frame :: fn(draw_list : ptr[mut ImDrawList]) {
@@ -149,7 +149,7 @@ draw_list_reset_for_new_frame :: fn(draw_list : ptr[mut ImDrawList]) {
     array_reset(&draw_list.path)
     draw_list_splitter_clear(&draw_list.splitter)
     array_add(&draw_list.cmd_buffer, ImDrawCmd.{})
-    // Caller needs to bet _SetPixelDensity() as well.
+    // Caller needs to bet draw_list_set_pixel_density() as well.
 }
 
 /** _ClearFreeMemory: give back all of a draw list's memory, leaving it empty. */
@@ -190,7 +190,7 @@ draw_list_clone_output :: fn(draw_list : ptr[ImDrawList]) -> ptr[mut ImDrawList]
 /** AddDrawCmd: start a new command with the current clip rectangle, texture and vertex offset. */
 draw_list_add_draw_cmd :: fn(draw_list : ptr[mut ImDrawList]) {
     draw_cmd := ImDrawCmd.{}
-    draw_cmd.clip_rect = draw_list.cmd_header.clip_rect // Same as calling ImDrawCmd_HeaderCopy()
+    draw_cmd.clip_rect = draw_list.cmd_header.clip_rect // Same as calling im_draw_cmd_header_copy()
     draw_cmd.tex_ref = draw_list.cmd_header.tex_ref
     draw_cmd.vtx_offset = draw_list.cmd_header.vtx_offset
     draw_cmd.idx_offset = cast[u32](draw_list.idx_buffer.count)
@@ -259,6 +259,7 @@ draw_list_add_callback :: fn(
         offset :: draw_list.callbacks_data_buf.count
         curr_cmd.user_callback_data_offset = cast[i32](offset)
         array_resize(&draw_list.callbacks_data_buf, offset + userdata_size)
+        // Bounds: the resize's count is forgotten across the call; userdata_size is more than 0 here
         if offset < draw_list.callbacks_data_buf.count {
             intrinsics.mem_copy(cast[mut rawptr](&draw_list.callbacks_data_buf[offset]), userdata, userdata_size)
         }
@@ -284,6 +285,7 @@ draw_cmd_header_of :: fn(cmd : ptr[ImDrawCmd]) -> ImDrawCmdHeader {
  * clip rectangles compare as numbers, where memcmp() compares bits: 0 and -0 are the same here.
  */
 im_draw_cmd_header_compare :: fn(lhs : ImDrawCmdHeader, rhs : ImDrawCmdHeader) -> i32 {
+    // Upstream memcmp()s the headers' bytes: compared as numbers here (above)
     return if lhs == rhs { 0 } else { 1 }
 }
 
@@ -356,8 +358,8 @@ draw_list_on_changed_texture :: fn(draw_list : ptr[mut ImDrawList]) {
     }
 
     /*
-     * Unlike other _OnChangedXXX functions this may be called by ImFontAtlasUpdateDrawListsTextures() in more locations
-     * so we need to handle this case.
+     * Unlike other _OnChangedXXX functions this may be called by im_font_atlas_update_draw_lists_textures() in more
+     * locations so we need to handle this case.
      */
     if curr_cmd.user_callback != null {
         return void
@@ -380,12 +382,12 @@ draw_list_on_changed_texture :: fn(draw_list : ptr[mut ImDrawList]) {
 /** _OnChangedVtxOffset: restart vertex indexes from 0 in a new command, or retarget the empty last one. */
 draw_list_on_changed_vtx_offset :: fn(draw_list : ptr[mut ImDrawList]) {
     /*
-     * We don't need to compare curr_cmd->VtxOffset != _CmdHeader.VtxOffset because we know it'll be different at the
+     * We don't need to compare curr_cmd.vtx_offset != cmd_header.vtx_offset because we know it'll be different at the
      * time we call this.
      */
     draw_list.vtx_current_idx = 0
     curr_cmd :: current_cmd(draw_list)
-    // IM_ASSERT(curr_cmd->VtxOffset != _CmdHeader.VtxOffset); // See #3349
+    // IM_ASSERT(curr_cmd.vtx_offset != cmd_header.vtx_offset); // See #3349
     if curr_cmd.elem_count != 0 {
         draw_list_add_draw_cmd(draw_list)
         return void
@@ -410,7 +412,7 @@ draw_list_calc_circle_auto_segment_count :: fn(draw_list : ptr[ImDrawList], radi
 
 /*
  * Render-level scissoring. This is passed down to your render function but not used for CPU-side coarse clipping.
- * Prefer using higher-level ImGui::PushClipRect() to affect logic (hit-testing and widget culling)
+ * Prefer using higher-level push_clip_rect() to affect logic (hit-testing and widget culling)
  */
 /** PushClipRect: clip what's drawn to a rectangle, within the current one when intersect_with_current_clip_rect. */
 draw_list_push_clip_rect :: fn(
@@ -523,8 +525,8 @@ draw_list_pop_draw_flag :: fn(draw_list : ptr[mut ImDrawList]) {
 }
 
 /*
- * This is used by ImGui::PushFont()/PopFont(). It works because we never use _TextureIdStack[] elsewhere than in
- * PushTexture()/PopTexture().
+ * This is used by push_font()/pop_font(). It works because we never use texture_stack[] elsewhere than in
+ * draw_list_push_texture()/draw_list_pop_texture().
  */
 /** _SetTexture: swap the texture pushed last for another; one has to have been pushed. */
 draw_list_set_texture :: fn(draw_list : ptr[mut ImDrawList], tex_ref #escaping : ImTextureRef) {
@@ -533,7 +535,7 @@ draw_list_set_texture :: fn(draw_list : ptr[mut ImDrawList], tex_ref #escaping :
     }
     draw_list.cmd_header.tex_ref = tex_ref
     count :: draw_list.texture_stack.count
-    // Bounds: upstream writes back() unchecked; a texture has to have been pushed
+    // ImVector::back()'s assert
     assert(count > 0, "a texture pushed to swap")
     draw_list.texture_stack[count - 1] = tex_ref
     draw_list_on_changed_texture(draw_list)
@@ -553,7 +555,7 @@ draw_list_set_pixel_density :: fn(draw_list : ptr[mut ImDrawList], pixel_density
 
 /*
  * Reserve space for a number of vertices and indices.
- * You must finish filling your reserved data before calling PrimReserve() again, as it may reallocate or
+ * You must finish filling your reserved data before calling draw_list_prim_reserve() again, as it may reallocate or
  * submit the intermediate results. PrimUnreserve() can be used to release unused allocations.
  */
 /** PrimReserve: room for idx_count indexes and vtx_count vertices, counted into the last command; both at least 0. */
@@ -564,9 +566,9 @@ draw_list_prim_reserve :: fn(draw_list : ptr[mut ImDrawList], idx_count : i32, v
         && (draw_list.flags & ImDrawFlags_UseVtxOffset) != 0 {
         /*
          * FIXME: In theory we should be testing that vtx_count <64k here.
-         * In practice, RenderText() relies on reserving ahead for a worst case scenario so it is currently useful for
-         * us to not make that check until we rework the text functions to handle clipping and large horizontal lines
-         * better.
+         * In practice, font_render_text() relies on reserving ahead for a worst case scenario so it is currently useful
+         * for us to not make that check until we rework the text functions to handle clipping and large horizontal
+         * lines better.
          */
         draw_list.cmd_header.vtx_offset = cast[u32](draw_list.vtx_buffer.count)
         draw_list_on_changed_vtx_offset(draw_list)
@@ -584,8 +586,11 @@ draw_list_prim_reserve :: fn(draw_list : ptr[mut ImDrawList], idx_count : i32, v
     draw_list.idx_write_ptr = idx_buffer_old_size
 }
 
-// Release the number of reserved vertices/indices from the end of the last reservation made with PrimReserve().
-/** PrimUnreserve: give back what the last PrimReserve() didn't use; both at least 0. */
+/*
+ * Release the number of reserved vertices/indices from the end of the last reservation made with
+ * draw_list_prim_reserve().
+ */
+/** PrimUnreserve: give back what the last draw_list_prim_reserve() didn't use; both at least 0. */
 draw_list_prim_unreserve :: fn(draw_list : ptr[mut ImDrawList], idx_count : i32, vtx_count : i32) {
     draw_cmd :: current_cmd(draw_list)
     draw_cmd.elem_count -= cast[u32](idx_count)
@@ -598,7 +603,7 @@ draw_list_prim_unreserve :: fn(draw_list : ptr[mut ImDrawList], idx_count : i32,
  * We avoid using the 'do { } while (false)` idiom in those macros as they typically have overhead in debug builds.
  */
 /**
- * IM_APPEND_VTX: write a vertex where PrimReserve() left room, and count it.
+ * IM_APPEND_VTX: write a vertex where draw_list_prim_reserve() left room, and count it.
  *
  * Upstream writes through _VtxWritePtr unchecked, trusting PrimReserve's count; the port checks, and a vertex past
  * what was reserved is dropped rather than written.
@@ -613,7 +618,10 @@ im_append_vtx :: fn(draw_list : ptr[mut ImDrawList], px : f32, py : f32, uv : Im
     draw_list.vtx_current_idx += 1
 }
 
-/** IM_APPEND_TRI: write a triangle's three indexes where PrimReserve() left room, checked as im_append_vtx is. */
+/**
+ * IM_APPEND_TRI: write a triangle's three indexes where draw_list_prim_reserve() left room, checked as im_append_vtx
+ * is.
+ */
 im_append_tri :: fn(draw_list : ptr[mut ImDrawList], a : u32, b : u32, c : u32) {
     at :: draw_list.idx_write_ptr
     indexes : mut ImDrawIdx[] = draw_list.idx_buffer
@@ -706,8 +714,8 @@ draw_list_calculate_center_biased_offset :: fn(draw_list : ptr[ImDrawList], thic
 }
 
 /*
- * Check if R is considered to be worthy rounding. Can be only used within ImDrawList due to use of _FringeScale.
- * FIXME-OPT: Given unused padding space in ImDrawList would it make sense to store 0.25f * _FringeScale?
+ * Check if R is considered to be worthy rounding. Can be only used within ImDrawList due to use of fringe_scale.
+ * FIXME-OPT: Given unused padding space in ImDrawList would it make sense to store 0.25f * fringe_scale?
  */
 /** IM_HAS_ROUNDING: whether a radius is worth rounding with. */
 im_has_rounding :: fn(draw_list : ptr[ImDrawList], rad : f32) -> bool {
@@ -3375,8 +3383,8 @@ draw_list_add_circle :: fn(
     if draw_list.path.count >= 3 {
         /*
          * Calculate distance to the edge of the polygon describing the circle.
-         * This will be used by _AddPolyline() to clamp the inner stroke expansion, to avoid creating rendering
-         * artifacts.
+         * This will be used by draw_list_add_polyline_internal() to clamp the inner stroke expansion, to avoid creating
+         * rendering artifacts.
          */
         unit_apothem :: approx_apothem(cast[i32](draw_list.path.count))
         edge_dist :: radius * unit_apothem
@@ -3476,7 +3484,8 @@ draw_list_add_ngon :: fn(
 
     /*
      * Calculate distance to the edge of the polygon describing the circle.
-     * This will be used by _AddPolyline() to clamp the inner stroke expansion, to avoid creating rendering artifacts.
+     * This will be used by draw_list_add_polyline_internal() to clamp the inner stroke expansion, to avoid creating
+     * rendering artifacts.
      */
     unit_apothem :: approx_apothem(num_segments)
     edge_dist :: radius * unit_apothem
@@ -3745,14 +3754,14 @@ draw_list_add_text_font :: fn(
     if text.count == 0 || im_text_byte_at(text, 0) == 0 {
         return void
     }
-    // No need to strlen() here: font->RenderText() will do it and may early out.
+    // No need to strlen() here: font_render_text() will do it and may early out.
 
     // Pull default font/size from the shared ImDrawListSharedData instance
-    data :: draw_list.data or_else compute[ptr[mut ImDrawListSharedData]] {
-            assert(false, "ImDrawList::AddText: the draw list has no shared data")
-            intrinsics.trap()
-        }
-    font :: font_in or_else data.font or_return void
+    data :: draw_list_data(draw_list)
+    font :: font_in or_else data.font or_else compute[ptr[mut ImFont]] {
+                assert(false, "ImDrawList::AddText: no font given, and none in the shared data")
+                intrinsics.trap()
+            }
     font_size :: if font_size_in == 0.0 { data.font_size } else { font_size_in }
 
     clip_rect := draw_list.cmd_header.clip_rect
@@ -3769,8 +3778,13 @@ draw_list_add_text_font :: fn(
     font_render_text(font, draw_list, font_size, pos, col, clip_rect, text, wrap_width, flags)
 }
 
+/**
+ * AddText: text in the shared data's font and size, its top left at a point, clipped to the list's clip rectangle.
+ *
+ * @param text UTF-8.
+ */
 draw_list_add_text :: fn(draw_list : ptr[mut ImDrawList], pos : ImVec2, col : u32, text : string) {
-    data :: draw_list.data or_return void
+    data :: draw_list_data(draw_list)
     draw_list_add_text_font(draw_list, data.font, data.font_size, pos, col, text)
 }
 
@@ -3925,17 +3939,15 @@ current_cmd :: fn(draw_list : ptr[mut ImDrawList]) -> ptr[mut ImDrawCmd] {
  * default handling is.
  */
 draw_list_error :: fn(draw_list : ptr[ImDrawList], msg : string) {
-    if IMGUI_ERROR_CHECKING_PORTED {
-        match draw_list_data(draw_list).context_ {
-            case Some(ctx) => {
-                if error_log(ctx, msg) {
-                    assert(false, msg)
-                }
-                return void
+    match draw_list_data(draw_list).context_ {
+        case Some(ctx) => {
+            if error_log(ctx, msg) {
+                assert(false, msg)
             }
-            case None => {}
+            return void
         }
-    } // Until Error Checking is ported
+        case None => {}
+    }
     log_error(msg)
     assert(false, msg)
 }

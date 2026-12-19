@@ -100,7 +100,7 @@ render_arrow :: fn(
     pos : ImVec2,
     col : u32,
     dir : ImGuiDir,
-    scale : f32
+    scale : f32 = 1.0
 ) {
     assert(dir != .None, "an arrow's direction")
     dir_index :: cast[usize](dir)
@@ -412,8 +412,8 @@ render_color_rect_with_alpha_checkerboard :: fn(
     alpha : f32,
     grid_step : f32,
     grid_off : ImVec2,
-    rounding : f32,
-    flags : ImDrawFlags
+    rounding : f32 = 0.0,
+    flags : ImDrawFlags = 0
 ) {
     flags := flags
     if (flags & ImDrawFlags_RoundMask_) == 0 {

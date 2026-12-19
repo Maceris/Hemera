@@ -128,7 +128,7 @@ reviewer checks against it; where it doesn't say, ask before inventing.
 | `ImBitArray`, `ImBitVector`, `ImPool`, `ImChunkStream`, `ImStableVector`, `ImSpanAllocator`, `ImGuiStorage`, `ImGuiTextBuffer` | Kept, upstream's names, generic structs where upstream's are templates (`ImPool[T]`, `ImBitArray[BITCOUNT, OFFSET]`) | Their behavior is upstream's own; their methods are named as methods are (Names) |
 | `ImVec2ih` | `i16[2]` | As `ImVec2` is `f32[2]` |
 | `union` | A struct `#union`, its members upstream's | There are four |
-| A bitfield, `ImU32 Count : 8;` | A plain field of the declared type, `count : u32` | Hemera has none; the structs get a little bigger, and nothing reads their layout |
+| A bitfield, `ImU32 Count : 8;` | A plain field of the declared type, `count : u32` | Hemera has none; the structs get a little bigger. Where upstream relies on the width wrapping, like `Generation : 10`, the port masks it (`& 0x3FF`) |
 | An array of pointers that may be null, `ImGuiDockNode* ChildNodes[2]` | `Optional[ptr[mut ImGuiDockNode]][2]` | `T?[2]` doesn't parse |
 | An enum's member upstream gives -1, like `ImGuiDir_None` | A member after the others, `ImGuiDir.None` is 4 | Hemera's enums are unsigned; the member's doc says so |
 | An enum's member whose name starts with a digit, `ImGuiKey_0` | The enum's name without `Im` or `ImGui` first: `ImGuiKey.Key0` | |
@@ -327,7 +327,12 @@ stb_textedit's hooks in `imgui_widgets.cpp` keep the names stb calls them by: `I
   window is only drawn once it's written to); `get_current_window_read` where upstream calls `GetCurrentWindowRead()`,
   and `g.current_window` where upstream reads `g.CurrentWindow`.
 * **Draw lists, the atlas and fonts take no `g`**: a draw list reaches its context through its shared data
-  (`data.context_`), as upstream's do, and the atlas logs through the context it was given.
+  (`data.context_`), as upstream's do, and the atlas logs through the context it was given. A draw list is made with
+  `make_draw_list` (or given its shared data with `draw_list_set_draw_list_shared_data`), never by setting `.data`,
+  which would skip registering it with the shared data. Code with no `g` reports a user error with
+  `im_font_atlas_assert_user_error`.
+* **Where upstream's constructor zeroes a field** (a `memset`, or nothing), the field's default is zero, though the
+  object is always set up before use.
 * **A table is a constant array made by a `#run` function**, and a lookup in it returns the entry by value: a pointer
   into a constant can't be handed out.
 
@@ -365,7 +370,9 @@ hooks, which are function values in the context (`g.test_engine_hooks`), called 
 * **C and C++ build details**: `imconfig.h`'s options (the port is as upstream is with none set, but `ImWchar` is
   32 bits), compiler warnings, debugger hints, `IM_ASSERT` (Hemera's `assert`), and `ImVec2`'s operators.
 * **Upstream's backends.** The port has its own, over what Hemera has.
-* **`stb_truetype`.** Glyphs are drawn with std/fonts and std/canvas; `stb_rect_pack` is ported, as the atlas's packer.
+* **`stb_truetype`, and `stb_decompress` with it.** Glyphs are drawn with std/fonts and std/canvas; `stb_rect_pack` is
+  ported, as the atlas's packer. The default fonts are embedded uncompressed, so `AddFontFromMemoryCompressedTTF` and
+  `AddFontFromMemoryCompressedBase85TTF` stay stubs, and a section counts as ported without what this list leaves out.
 * **The test engine**, as above.
 
 Where upstream fixes a problem the port can't have, the fix is skipped.

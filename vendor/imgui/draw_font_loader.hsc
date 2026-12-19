@@ -13,6 +13,9 @@ import fonts from "std:fonts"
  * Upstream reads fonts with stb_truetype; this loader reads them with std:fonts and rasterizes their outlines with
  * std:canvas, keeping stb_truetype's metrics, oversampling and box prefilter, so glyphs are placed as upstream's are.
  * Font collections (ImFontConfig::FontNo other than 0) aren't read: std:fonts has no TTC.
+ *
+ * Upstream reads what stb_truetype reads; std:fonts reads TrueType outlines only (not CFF's, an 'OTTO' font) and cmap
+ * formats 4 and 12 (stb also reads 0, 6 and 13), so such a font fails to load here, with stbtt_InitFont()'s message.
  */
 
 /** Whether all of this section is ported, so the suite's tests that need it run. */
@@ -53,6 +56,8 @@ stbtt_oversample_shift :: fn(oversample : i32) -> f32 {
 
 /**
  * The bounds of a glyph's outline, in design units, y up: stbtt_GetGlyphBox's, from its points.
+ *
+ * Upstream reads the box the glyf table's header gives; the points' box is the same for a well-made font.
  *
  * @return x0 The left; 0 for a glyph without an outline, as the rest.
  * @return y0 The bottom.
@@ -249,15 +254,24 @@ stbtt_make_glyph_bitmap_prefilter :: fn(
 im_gui_impl_stb_true_type_font_src_init :: fn(atlas : ptr[mut ImFontAtlas], src : ptr[mut ImFontConfig]) -> bool {
     assert(src.font_loader_data == null, "stb_truetype loader: the source is already initialized")
 
-    // Initialize helper structure for font loading and verify that the TTF/OTF data is correct
+    /*
+     * Initialize helper structure for font loading and verify that the TTF/OTF data is correct
+     * Upstream finds font FontNo in a collection (.ttc); std:fonts reads one font, so only 0 is found
+     */
     if src.font_no != 0 {
-        // Upstream: IM_ASSERT_USER_ERROR, which can be made to only log; here it's always an assert.
-        assert(false, "stbtt_GetFontOffsetForIndex(): FontData is incorrect, or FontNo cannot be found.")
+        _ = im_font_atlas_assert_user_error(
+            atlas,
+            false,
+            "stbtt_GetFontOffsetForIndex(): FontData is incorrect, or FontNo cannot be found."
+        )
         return false
     }
     kept :: fonts.open_kept(src.font_data) or_else compute[fonts.KeptFont] {
-            // Upstream: IM_ASSERT_USER_ERROR, which can be made to only log; here it's always an assert.
-            assert(false, "stbtt_InitFont(): failed to parse FontData. It is correct and complete? Check FontDataSize.")
+            _ = im_font_atlas_assert_user_error(
+                atlas,
+                false,
+                "stbtt_InitFont(): failed to parse FontData. It is correct and complete? Check FontDataSize."
+            )
             return false
         }
     bd_font_data :: new(ImGui_ImplStbTrueType_FontSrcData)

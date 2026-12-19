@@ -123,10 +123,6 @@ shaded_verts :: fn(draw_list : ptr[mut ImDrawList], vert_start_idx : i32, vert_e
     start :: min(cast[usize](max(vert_start_idx, 0)), count)
     end :: clamp(cast[usize](max(vert_end_idx, 0)), start, count)
     vtx : mut ImDrawVert[] = draw_list.vtx_buffer
-    // Bounds: start <= end <= count, by the clamps above
-    if end > vtx.count || start > end {
-        return vtx[0..<0]
-    }
     return vtx[start..<end]
 }
 

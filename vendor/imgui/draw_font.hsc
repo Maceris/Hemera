@@ -61,7 +61,7 @@ font_baked_glyph_index :: fn(font_baked : ptr[ImFontBaked], glyph : ptr[ImFontGl
 free_font :: fn(font : ptr[mut ImFont]) {
     font_clear_output_data(font)
     runtime.array_free(&font.sources)
-    runtime.array_free(&font.remap_pairs.data) // Upstream's ImGuiStorage destructor
+    runtime.array_free(&font.remap_pairs.data) // As ImGuiStorage's destructor does
 }
 
 font_clear_output_data :: fn(font : ptr[mut ImFont]) {
@@ -117,7 +117,7 @@ im_font_atlas_baked_add_font_glyph :: fn(
     runtime.array_add(&baked.glyphs, in_glyph^)
     assert(glyph_idx < baked.glyphs.count, "ImFontAtlasBakedAddFontGlyph: the glyph wasn't added")
     glyph :: &baked.glyphs[glyph_idx]
-    assert(baked.glyphs.count < 0xFFFE, "ImFontAtlasBakedAddFontGlyph: too many glyphs") // IndexLookup[] hold 16-bit values and -1/-2 are reserved.
+    assert(baked.glyphs.count < 0xFFFE, "ImFontAtlasBakedAddFontGlyph: too many glyphs") // index_lookup[] hold 16-bit values and -1/-2 are reserved.
 
     // Set UV from packed rectangle
     if glyph.pack_id != ImFontAtlasRectId_Invalid {
@@ -321,7 +321,7 @@ font_baked_find_glyph_no_fallback :: fn(font_baked : ptr[mut ImFontBaked], c : u
     }
     /*
      * This is actually a rare call, not done in hot-loop, so we prioritize not adding extra cruft to
-     * ImFontBaked_BuildLoadGlyph() call sites.
+     * im_font_baked_build_load_glyph() call sites.
      */
     font_baked.load_no_fallback = 1
     glyph :: im_font_baked_build_load_glyph(font_baked, c, null)
@@ -372,13 +372,13 @@ font_is_glyph_in_font :: fn(font : ptr[mut ImFont], c : u32) -> bool {
 }
 
 /*
- * This is manually inlined in CalcTextSizeA() and CalcWordWrapPosition(), with a non-inline call to
- * BuildLoadGlyphGetAdvanceOrFallback().
+ * This is manually inlined in font_calc_text_size_a() and font_calc_word_wrap_position(), with a non-inline call to
+ * build_load_glyph_get_advance_or_fallback().
  */
 font_baked_get_char_advance :: fn(font_baked : ptr[mut ImFontBaked], c : u32) -> f32 {
     at :: cast[usize](c)
     if at < font_baked.index_advance_x.count {
-        // Missing glyphs fitting inside index will have stored FallbackAdvanceX already.
+        // Missing glyphs fitting inside index will have stored fallback_advance_x already.
         x :: font_baked.index_advance_x[at]
         if x >= 0.0 {
             return x
@@ -412,7 +412,7 @@ im_font_atlas_baked_get_id :: fn(font_id : ImGuiID, baked_size : f32, rasterizer
 font_get_font_baked :: fn(font : ptr[mut ImFont], size_in : f32, density_in : f32 = -1.0) -> ptr[mut ImFontBaked]? {
     /*
      * Round font size
-     * - ImGui::PushFont() will already round, but other paths calling GetFontBaked() directly also needs it (e.g.
+     * - push_font() will already round, but other paths calling font_get_font_baked() directly also needs it (e.g.
      *   ImFontAtlasBuildPreloadAllGlyphRanges)
      */
     size :: get_rounded_font_size(size_in)
@@ -999,7 +999,7 @@ font_render_char :: fn(
     v2 := glyph.v1
 
     /*
-     * Always CPU fine clip. Code extracted from RenderText().
+     * Always CPU fine clip. Code extracted from font_render_text().
      * CPU side clipping used to fit text in their frame when the frame is too small. Only does clipping for axis
      * aligned quads.
      */
@@ -1044,7 +1044,7 @@ im_text_find_line_end :: fn(text : string, from : usize) -> usize? {
 
 /*
  * Note: as with every ImDrawList drawing function, this expects that the font atlas texture is bound.
- * DO NOT CALL DIRECTLY THIS WILL CHANGE WILDLY IN 2026. Use ImDrawList::AddText().
+ * DO NOT CALL DIRECTLY THIS WILL CHANGE WILDLY IN 2026. Use draw_list_add_text().
  */
 /**
  * ImFont::RenderText: text's glyphs as textured quads into a draw list.
@@ -1121,9 +1121,9 @@ font_render_text :: fn(
         }
 
         /*
-         * For large text, scan for the last visible line in order to avoid over-reserving in the call to PrimReserve()
-         * Note that very large horizontal line will still be affected by the issue (e.g. a one megabyte string buffer
-         * without a newline will likely crash atm)
+         * For large text, scan for the last visible line in order to avoid over-reserving in the call to
+         * draw_list_prim_reserve() Note that very large horizontal line will still be affected by the issue (e.g. a one
+         * megabyte string buffer without a newline will likely crash atm)
          */
         if text_end - min(s, text_end) > 10000 && !word_wrap_enabled {
             s_end := s
@@ -1148,6 +1148,7 @@ font_render_text :: fn(
         draw_list_prim_reserve(draw_list, cast[i32](idx_count_max), cast[i32](vtx_count_max))
         start_vtx :: draw_list.vtx_write_ptr
         start_idx :: draw_list.idx_write_ptr
+        start_vtx_current_idx :: draw_list.vtx_current_idx
         cmd_count :: draw_list.cmd_buffer.count
         cpu_fine_clip :: (flags & ImDrawTextFlags_CpuFineClip) != 0
 
@@ -1256,7 +1257,11 @@ font_render_text :: fn(
                     // Support for untinted glyphs
                     glyph_col :: if glyph.colored != 0 { col_untinted } else { col }
 
-                    // Upstream inlines PrimRectUV() here, for debug builds' sake
+                    /*
+                     * Upstream inlines draw_list_prim_rect_uv() here, writing through locals it commits at the end,
+                     * for debug builds' sake; this calls it, which moves the draw list's write positions and
+                     * vtx_current_idx as it goes, so the retry below puts vtx_current_idx back.
+                     */
                     draw_list_prim_rect_uv(draw_list, f32.[x1, y1], f32.[x2, y2], f32.[u1, v1], f32.[u2, v2], glyph_col)
                 }
             }
@@ -1268,8 +1273,8 @@ font_render_text :: fn(
         vtx_used :: min(draw_list.vtx_write_ptr - start_vtx, vtx_count_max)
 
         /*
-         * Edge case: calling RenderText() with unloaded glyphs triggering texture change. It doesn't happen via ImGui::
-         * calls because CalcTextSize() is always used.
+         * Edge case: calling font_render_text() with unloaded glyphs triggering texture change. It doesn't happen via
+         * ImGui:: calls because CalcTextSize() is always used.
          */
         if cmd_count != draw_list.cmd_buffer.count {
             assert(
@@ -1278,6 +1283,7 @@ font_render_text :: fn(
             )
             runtime.pop(&draw_list.cmd_buffer)
             draw_list_prim_unreserve(draw_list, cast[i32](idx_count_max), cast[i32](vtx_count_max))
+            draw_list.vtx_current_idx = start_vtx_current_idx
             draw_list_add_draw_cmd(draw_list)
             // IMGUI_DEBUG_LOG("RenderText: cancel and retry to missing glyphs.\n"); // [DEBUG]
             continue

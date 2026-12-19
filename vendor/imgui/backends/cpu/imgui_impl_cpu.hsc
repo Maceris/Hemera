@@ -38,16 +38,22 @@ Renderer :: struct {
  */
 init :: fn(renderer : ptr[mut Renderer], io : ptr[mut imgui.ImGuiIO]) {
     io.backend_renderer_name = "imgui_impl_cpu"
+    io.backend_flags |= imgui.ImGuiBackendFlags_RendererHasVtxOffset // We can honor the ImDrawCmd::VtxOffset field, allowing for large meshes.
     io.backend_flags |= imgui.ImGuiBackendFlags_RendererHasTextures // We can honor ImGuiPlatformIO::Textures[] requests during render.
 }
 
 /**
- * ImGui_ImplXXX_Shutdown: every texture the backend made destroyed, as each's ImTextureData is told, and its state
- * given back.
+ * ImGui_ImplXXX_Shutdown: every texture the backend made destroyed, as each's ImTextureData is told, its state given
+ * back, and the context's IO told there's no renderer.
  *
+ * @param io The context's, which init set up.
  * @param platform_io The context's, whose textures are let go of.
  */
-shutdown :: fn(renderer : ptr[mut Renderer], platform_io : ptr[mut imgui.ImGuiPlatformIO]) {
+shutdown :: fn(
+    renderer : ptr[mut Renderer],
+    io : ptr[mut imgui.ImGuiIO],
+    platform_io : ptr[mut imgui.ImGuiPlatformIO]
+) {
     for tex in platform_io.textures {
         if tex.ref_count == 1 {
             destroy_texture(renderer, tex)
@@ -58,6 +64,9 @@ shutdown :: fn(renderer : ptr[mut Renderer], platform_io : ptr[mut imgui.ImGuiPl
         free(texture)
     }
     runtime.array_free(&renderer.textures)
+
+    io.backend_renderer_name = ""
+    io.backend_flags &= ~(imgui.ImGuiBackendFlags_RendererHasVtxOffset | imgui.ImGuiBackendFlags_RendererHasTextures)
 }
 
 /** The backend's texture drawn by an ID, or null for one it didn't make. */
@@ -155,8 +164,7 @@ update_texture :: fn(renderer : ptr[mut Renderer], tex : ptr[mut imgui.ImTexture
         }
         imgui.texture_data_set_status(tex, .OK)
     }
-    else if tex.status == .WantDestroy {
-        // No frames are in flight on the CPU: it can go now
+    else if tex.status == .WantDestroy && tex.unused_frames > 0 {
         destroy_texture(renderer, tex)
     }
 }
@@ -350,23 +358,57 @@ update_textures :: fn(renderer : ptr[mut Renderer], draw_data : ptr[imgui.ImDraw
     }
 }
 
+/** A vertex moved from ImGui's coordinates into the target's pixels, as upstream's backends' projections move it. */
+to_framebuffer :: fn(v : imgui.ImDrawVert, clip_off : imgui.ImVec2, clip_scale : imgui.ImVec2) -> imgui.ImDrawVert {
+    moved := v
+    moved.pos = (v.pos - clip_off) * clip_scale
+    return moved
+}
+
 /**
- * ImGui_ImplXXX_RenderDrawData: every command of every list, its triangles into the target.
+ * ImGui_ImplXXX_RenderDrawData: every command of every list, its triangles into the target, or its user callback
+ * called.
  *
+ * @param target The framebuffer: draw_data's display_size times its framebuffer_scale, display_pos at its top left.
  * @param renderer The backend's state, whose textures are made and updated as draw_data's textures ask first.
- * @param draw_data From render, its positions in the target's pixels.
+ * @param draw_data From render.
  */
 render_draw_data :: fn(target : ptr[mut Target], renderer : ptr[mut Renderer], draw_data : ptr[imgui.ImDrawData]) {
+    // Avoid rendering when minimized
+    if draw_data.display_size.x <= 0.0 || draw_data.display_size.y <= 0.0 {
+        return void
+    }
+
     update_textures(renderer, draw_data)
+
+    // Will project scissor/clipping rectangles into framebuffer space
+    clip_off :: draw_data.display_pos // (0,0) unless using multi-viewports
+    clip_scale :: draw_data.framebuffer_scale // (1,1) unless using retina display which are often (2,2)
+
     for list in draw_data.cmd_lists {
         vtx :: list.vtx_buffer
         idx :: list.idx_buffer
         for &cmd in list.cmd_buffer {
+            match cmd.user_callback {
+                case Some(callback) => {
+                    // User callback, registered via draw_list_add_callback()
+                    callback(list, cmd)
+                    continue
+                }
+                case None => {}
+            }
+            // Project scissor/clipping rectangles into framebuffer space
             clip :: ClipBox.{
-                x0 = max(cast[i64](intrinsics.floor(cmd.clip_rect.x)), 0),
-                y0 = max(cast[i64](intrinsics.floor(cmd.clip_rect.y)), 0),
-                x1 = min(cast[i64](intrinsics.ceil(cmd.clip_rect.z)), cast[i64](target.width)),
-                y1 = min(cast[i64](intrinsics.ceil(cmd.clip_rect.w)), cast[i64](target.height)),
+                x0 = max(cast[i64](intrinsics.floor((cmd.clip_rect.x - clip_off.x) * clip_scale.x)), 0),
+                y0 = max(cast[i64](intrinsics.floor((cmd.clip_rect.y - clip_off.y) * clip_scale.y)), 0),
+                x1 = min(
+                    cast[i64](intrinsics.ceil((cmd.clip_rect.z - clip_off.x) * clip_scale.x)),
+                    cast[i64](target.width)
+                ),
+                y1 = min(
+                    cast[i64](intrinsics.ceil((cmd.clip_rect.w - clip_off.y) * clip_scale.y)),
+                    cast[i64](target.height)
+                ),
             }
             if clip.x0 >= clip.x1 || clip.y0 >= clip.y1 {
                 continue
@@ -381,7 +423,14 @@ render_draw_data :: fn(target : ptr[mut Target], renderer : ptr[mut Renderer], d
                     b :: cast[usize](idx[at + 1]) + cast[usize](cmd.vtx_offset)
                     c :: cast[usize](idx[at + 2]) + cast[usize](cmd.vtx_offset)
                     if a < vtx.count && b < vtx.count && c < vtx.count {
-                        raster_triangle(target, texture, clip, vtx[a], vtx[b], vtx[c])
+                        raster_triangle(
+                            target,
+                            texture,
+                            clip,
+                            to_framebuffer(vtx[a], clip_off, clip_scale),
+                            to_framebuffer(vtx[b], clip_off, clip_scale),
+                            to_framebuffer(vtx[c], clip_off, clip_scale)
+                        )
                     }
                 }
                 at += 3

@@ -127,6 +127,7 @@ triangulator_init :: fn(
 ) {
     points_count :: points.count
     ptrs_count :: points_count * 2
+    // Bounds: the scratch has room for every point (and points_count * 2 didn't wrap); upstream asserts only the 3
     if points_count < 3 || points_count > ptrs_count || nodes.count < points_count || node_ptrs.count < ptrs_count {
         assert(false, "scratch for every point, and at least 3")
         return void
@@ -333,7 +334,8 @@ triangulator_reclassify_node :: fn(triangulator : ptr[mut ImTriangulator], n1 #e
  * (Reminder: we don't perform any coarse clipping/culling in ImDrawList layer!
  * It is up to the caller to avoid making costly calls that will be outside the visible area.
  * As concave fill is noticeably more expensive than other primitives, be mindful of this...
- * Caller can build AABB of points, and avoid filling if 'draw_list->_CmdHeader.ClipRect.Overlays(points_bb) == false')
+ * Caller can build AABB of points, and avoid filling if 'rect_overlaps(draw_list.cmd_header.clip_rect, points_bb) ==
+ * false')
  */
 /**
  * AddConcavePolyFilled: a simple polygon of any shape, filled, with an anti-aliased fringe when the list's flags have
@@ -497,7 +499,8 @@ triangulator_init_from_scratch :: fn(
 }
 
 /**
- * Write an index where PrimReserve() left room, as upstream writes through _IdxWritePtr. Checked as im_append_tri is.
+ * Write an index where draw_list_prim_reserve() left room, as upstream writes through _IdxWritePtr. Checked as
+ * im_append_tri is.
  */
 write_idx :: fn(draw_list : ptr[mut ImDrawList], idx : u32) {
     at :: draw_list.idx_write_ptr
@@ -509,8 +512,8 @@ write_idx :: fn(draw_list : ptr[mut ImDrawList], idx : u32) {
 }
 
 /**
- * Write a vertex where PrimReserve() left room without counting it in vtx_current_idx, as upstream writes through
- * _VtxWritePtr here and counts them all after. Checked as im_append_vtx is.
+ * Write a vertex where draw_list_prim_reserve() left room without counting it in vtx_current_idx, as upstream writes
+ * through _VtxWritePtr here and counts them all after. Checked as im_append_vtx is.
  */
 write_vtx :: fn(draw_list : ptr[mut ImDrawList], px : f32, py : f32, uv : ImVec2, col : u32) {
     at :: draw_list.vtx_write_ptr

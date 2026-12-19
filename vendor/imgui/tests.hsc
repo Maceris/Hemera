@@ -31,6 +31,8 @@ new_fixture :: fn(flags : ImDrawFlags) -> ptr[mut DrawListFixture] {
     made.data.tex_uv_lines = &made.tex_uv_lines
     make_draw_list(&made.dl, &made.data)
     draw_list_reset_for_new_frame(&made.dl)
+    // As a window's is set each frame: a new list's fringe is 0, as upstream's memset leaves it
+    draw_list_set_pixel_density(&made.dl, 1)
     draw_list_push_clip_rect_full_screen(&made.dl)
     return made
 }

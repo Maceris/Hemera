@@ -167,7 +167,7 @@ main :: fn() {
     array_free(&file)
     imgui_impl_cpu.free_target(target)
     free(target)
-    imgui_impl_cpu.shutdown(renderer, &g.platform_io)
+    imgui_impl_cpu.shutdown(renderer, &g.io, &g.platform_io)
     free(renderer)
     imgui.destroy_context(g)
 }
