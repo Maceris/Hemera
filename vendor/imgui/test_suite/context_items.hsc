@@ -9,9 +9,9 @@ import imgui from ".."
 
 /*
  * The driver's ImGuiTestContext methods that act on windows and items: finding them, clicking, dragging, opening and
- * checking them, menus, combos and popups, reading a widget's value, scrolling, and stand-ins for docking. An item
- * action given a reference as a string first makes the item reachable (item_ref_id): it opens the closed tree nodes on
- * the item's path, and scrolls the item into view, before acting.
+ * checking them, menus, combos and popups, reading a widget's value, and scrolling (docking is in driver_docking.hsc).
+ * An item action given a reference as a string first makes the item reachable (item_ref_id): it opens the closed tree
+ * nodes on the item's path, and scrolls the item into view, before acting.
  */
 
 // [SECTION] Windows
@@ -452,6 +452,9 @@ item_ref_id :: fn(
 ) -> imgui.ImGuiID {
     id := get_id(ctx, ref, ImGuiTestOpFlags_NoError)
     if id != 0 && item_exists_id(ctx, id) {
+        return id
+    }
+    if dock_select_hidden_tab(ctx, ref_path_window_id(ctx, ref)) && item_exists_id(ctx, id) {
         return id
     }
     if open_path_items(ctx, ref) || id == 0 {
@@ -1506,35 +1509,4 @@ scroll_verify_scroll_max :: fn(ctx : ptr[mut ImGuiTestContext], ref : string) {
         report(ctx, "_ScrollVerifyScrollMax: the window's scroll isn't at its steady maximum", ImGuiTestOpFlags_None)
     }
     scroll_to_id(ctx, window.id, .Y, 0)
-}
-
-// [SECTION] Docking
-
-/**
- * Whether the driver's docking actions are ported: dock_into below is a stand-in that records a failure, so a test
- * that docks is gated on this, as it was on docking itself until the library's docking was ported.
- */
-DRIVER_DOCKING_PORTED :: false
-
-/**
- * DockInto(): dock one window into another. A stand-in until the driver's docking is ported: it records a failure
- * (unless NoError), so a test reaching it is gated on DRIVER_DOCKING_PORTED.
- */
-dock_into :: fn(
-    ctx : ptr[mut ImGuiTestContext],
-    src : string,
-    dst : string,
-    split_dir : imgui.ImGuiDir = .None,
-    is_outer : bool = false,
-    flags : ImGuiTestOpFlags = ImGuiTestOpFlags_None
-) {
-    report(ctx, "DockInto: docking isn't ported", flags)
-}
-
-/** DockClear(): undock the windows named. With docking unported, none is docked, so there's nothing to do. */
-dock_clear :: fn(ctx : ptr[mut ImGuiTestContext], window_names : string...) {}
-
-/** WindowIsUndockedOrStandalone(): whether a window is on its own, not docked with others. */
-window_is_undocked_or_standalone :: fn(window : ptr[mut imgui.ImGuiWindow]) -> bool {
-    return window.dock_node == null
 }
