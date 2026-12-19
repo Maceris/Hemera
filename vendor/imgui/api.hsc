@@ -1960,8 +1960,16 @@ ImGuiTableColumnSortSpecs :: struct {
 
 // [SECTION] Helpers: Debug log, memory allocations macros, ImVector<>
 
-im_delete :: fn[T](g : ptr[mut ImGuiContext], p : ptr[mut T]) {
-    not_ported("IM_DELETE isn't ported")
+/**
+ * IM_DELETE: free one T from new. Hemera's types have no destructors, so what p holds is freed by the caller first.
+ *
+ * @param p The T, from new with the context's allocator; nothing happens for null, as upstream's.
+ */
+im_delete :: fn[T](g : ptr[mut ImGuiContext], p : ptr[mut T]?) {
+    match p {
+        case Some(item) => free(item)
+        case None => {}
+    }
 }
 
 // [SECTION] ImGuiStyle
@@ -2931,16 +2939,29 @@ ImGuiTextFilter :: struct {
 }
 
 // Upstream's ImGuiTextFilter() does more than set fields: make_text_filter.
+/**
+ * ImGuiTextFilter::ImGuiTextFilter: a filter, parsed from default_filter.
+ *
+ * @param default_filter The filter's text, as text_filter_build reads it; cut to 255 bytes, input_buf's room.
+ */
 make_text_filter :: fn(default_filter : string = "") -> ImGuiTextFilter {
-    not_ported("ImGuiTextFilter::ImGuiTextFilter isn't ported")
+    filter : ImGuiTextFilter
+    if default_filter.count != 0 {
+        im_strncpy(filter.input_buf, default_filter, filter.input_buf.count)
+        text_filter_build(&filter)
+    }
+    return filter
 }
 
+/** Clear filter */
 text_filter_clear :: fn(g : ptr[mut ImGuiContext], text_filter : ptr[mut ImGuiTextFilter]) {
-    not_ported("ImGuiTextFilter::Clear isn't ported")
+    text_filter.input_buf[0] = 0
+    text_filter_build(text_filter)
 }
 
+/** Useful if you need e.g. an alternative code-path when there are no filters */
 text_filter_is_active :: fn(text_filter : ptr[ImGuiTextFilter]) -> bool {
-    not_ported("ImGuiTextFilter::IsActive isn't ported")
+    return text_filter.items.count != 0
 }
 
 /*
@@ -2951,36 +2972,67 @@ ImGuiTextBuffer :: struct {
     buf : u8[..],
 }
 
+/**
+ * ImGuiTextBuffer::begin: the text, without its zero terminator; "" before anything's appended. It's good until the
+ * buffer next changes.
+ */
 text_buffer_begin :: fn(text_buffer : ptr[ImGuiTextBuffer]) -> string {
-    not_ported("ImGuiTextBuffer::begin isn't ported")
+    count :: text_buffer.buf.count
+    if count == 0 {
+        return ""
+    }
+    return string_of_bytes(text_buffer.buf[0..<count - 1])
 }
 
+/**
+ * ImGuiTextBuffer::end: Buf is zero-terminated, so end() will point on the zero-terminator. The empty rest of the text
+ * at its end, as the port gives upstream's pointers (imgui_helpers_string.hsc).
+ */
 text_buffer_end :: fn(text_buffer : ptr[ImGuiTextBuffer]) -> string {
-    not_ported("ImGuiTextBuffer::end isn't ported")
+    text :: text_buffer_begin(text_buffer)
+    return text[text.count..]
 }
 
+/** ImGuiTextBuffer::size: the text's bytes, not counting the zero terminator. */
 text_buffer_size :: fn(text_buffer : ptr[ImGuiTextBuffer]) -> i32 {
-    not_ported("ImGuiTextBuffer::size isn't ported")
+    return if text_buffer.buf.count != 0 { cast[i32](text_buffer.buf.count - 1) } else { 0 }
 }
 
 text_buffer_empty :: fn(text_buffer : ptr[ImGuiTextBuffer]) -> bool {
-    not_ported("ImGuiTextBuffer::empty isn't ported")
+    return text_buffer.buf.count <= 1
 }
 
+/** ImGuiTextBuffer::clear: no text, the memory freed, as ImVector's clear frees it. */
 text_buffer_clear :: fn(g : ptr[mut ImGuiContext], text_buffer : ptr[mut ImGuiTextBuffer]) {
-    not_ported("ImGuiTextBuffer::clear isn't ported")
+    array_free(&text_buffer.buf)
 }
 
+/**
+ * Similar to resize(0) on ImVector: empty string but don't free buffer.
+ *
+ * @param size The text's new count, at least 0: a shorter text is cut, a longer one padded with zeros.
+ */
 text_buffer_resize :: fn(g : ptr[mut ImGuiContext], text_buffer : ptr[mut ImGuiTextBuffer], size : i32) {
-    not_ported("ImGuiTextBuffer::resize isn't ported")
+    at :: cast[usize](max(size, 0))
+    if text_buffer.buf.count > at {
+        text_buffer.buf[at] = 0
+    }
+    old :: text_buffer.buf.count
+    array_resize(&text_buffer.buf, if at != 0 { at + 1 } else { 0 })
+    // Upstream's resize fills new bytes with 0
+    for i in old..<text_buffer.buf.count {
+        text_buffer.buf[i] = 0
+    }
 }
 
+/** ImGuiTextBuffer::reserve: room for capacity bytes, the zero terminator among them, without changing the text. */
 text_buffer_reserve :: fn(g : ptr[mut ImGuiContext], text_buffer : ptr[mut ImGuiTextBuffer], capacity : i32) {
-    not_ported("ImGuiTextBuffer::reserve isn't ported")
+    array_reserve(&text_buffer.buf, cast[usize](max(capacity, 0)))
 }
 
+/** ImGuiTextBuffer::c_str: the text, as text_buffer_begin; a string needs no terminator. */
 text_buffer_c_str :: fn(text_buffer : ptr[ImGuiTextBuffer]) -> string {
-    not_ported("ImGuiTextBuffer::c_str isn't ported")
+    return text_buffer_begin(text_buffer)
 }
 
 // [Internal] Key+Value for ImGuiStorage
@@ -3019,7 +3071,7 @@ ImGuiStorage :: struct {
  * - Sorted insertion is costly, paid once. A typical frame shouldn't need to insert any new pair.
  */
 storage_clear :: fn(g : ptr[mut ImGuiContext], storage : ptr[mut ImGuiStorage]) {
-    not_ported("ImGuiStorage::Clear isn't ported")
+    array_free(&storage.data)
 }
 
 ImSmallStack_ :: struct[T, Capacity : i32, SZ_T] {
@@ -3121,11 +3173,14 @@ ImColor :: struct {
 
 // FIXME-OBSOLETE: May need to obsolete/cleanup those helpers.
 color_set_hsv :: fn(color : ptr[mut ImColor], h : f32, s : f32, v : f32, a : f32 = 1.0) {
-    not_ported("ImColor::SetHSV isn't ported")
+    color_convert_hsv_to_rgb(h, s, v, &color.value[0], &color.value[1], &color.value[2])
+    color.value[3] = a
 }
 
 color_hsv :: fn(h : f32, s : f32, v : f32, a : f32 = 1.0) -> ImColor {
-    not_ported("ImColor::HSV isn't ported")
+    r, g, b : f32
+    color_convert_hsv_to_rgb(h, s, v, &r, &g, &b)
+    return ImColor.{value = f32.[r, g, b, a]}
 }
 
 /*

@@ -40,10 +40,10 @@ STB_TEXTEDIT_K_SHIFT     :: 0x400000
 input_text :: fn(
     g : ptr[mut ImGuiContext],
     label : string,
-    buf : u8[],
-    flags : ImGuiInputTextFlags,
-    callback : ImGuiInputTextCallback,
-    user_data : rawptr
+    buf : mut u8[],
+    flags : ImGuiInputTextFlags = 0,
+    callback : ImGuiInputTextCallback? = null,
+    user_data : rawptr = null
 ) -> bool {
     not_ported("InputText isn't ported")
 }
@@ -51,11 +51,11 @@ input_text :: fn(
 input_text_multiline :: fn(
     g : ptr[mut ImGuiContext],
     label : string,
-    buf : u8[],
+    buf : mut u8[],
     size : ImVec2,
-    flags : ImGuiInputTextFlags,
-    callback : ImGuiInputTextCallback,
-    user_data : rawptr
+    flags : ImGuiInputTextFlags = 0,
+    callback : ImGuiInputTextCallback? = null,
+    user_data : rawptr = null
 ) -> bool {
     not_ported("InputTextMultiline isn't ported")
 }
@@ -64,10 +64,10 @@ input_text_with_hint :: fn(
     g : ptr[mut ImGuiContext],
     label : string,
     hint : string,
-    buf : u8[],
-    flags : ImGuiInputTextFlags,
-    callback : ImGuiInputTextCallback,
-    user_data : rawptr
+    buf : mut u8[],
+    flags : ImGuiInputTextFlags = 0,
+    callback : ImGuiInputTextCallback? = null,
+    user_data : rawptr = null
 ) -> bool {
     not_ported("InputTextWithHint isn't ported")
 }

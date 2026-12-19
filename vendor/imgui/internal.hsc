@@ -3,6 +3,7 @@ package imgui
 import intrinsics from "base:intrinsics"
 import runtime from "base:runtime"
 import math from "std:math"
+import os from "std:os"
 
 /*
  * Ported from Dear ImGui's imgui_internal.h, Copyright (c) 2014-2026 Omar Cornut, under the MIT license in LICENSE.txt.
@@ -120,9 +121,15 @@ IM_PI : f32 : 3.14159265358979323846
  */
 IM_TABSIZE :: (4)
 
-// Upstream's macro IM_MEMALIGN(_OFF,_ALIGN): not generated.
+/** IM_MEMALIGN: an offset rounded up to a multiple of an alignment, a power of two: IM_MEMALIGN(5,4)=8. */
+im_memalign :: fn(off : i32, align : i32) -> i32 {
+    return (off + (align - 1)) & ~(align - 1)
+}
 
-// Upstream's macro IM_F32_TO_INT8_UNBOUND(_VAL): not generated.
+/** IM_F32_TO_INT8_UNBOUND: a channel from 0 to 1 as 0 to 255, rounded, not saturated; for display purpose. */
+im_f32_to_int8_unbound :: fn(value : f32) -> i32 {
+    return cast[i32](value * 255.0 + (if value >= 0 { 0.5 } else { -0.5 }))
+}
 
 // Upstream's macro IM_F32_TO_INT8_SAT(_VAL): not generated.
 
@@ -157,50 +164,122 @@ im_round :: fn(x : f32) -> f32 {
 
 // [SECTION] Generic helpers
 
+/**
+ * ImQsort: sort count elements of size_of_element bytes each, in place, by compare_func.
+ *
+ * Upstream calls C's qsort; this is a heapsort of the port's own over the same raw memory, so like qsort it isn't
+ * stable: elements that compare equal may end in any order.
+ *
+ * @param base The first element; count * size_of_element bytes from it are read and written. May be anything when
+ *     count is 0 or 1.
+ * @param count How many elements, not bytes.
+ * @param size_of_element Each element's size in bytes, at least 1.
+ * @param compare_func Given two elements' addresses, less than 0 when the first goes first, more than 0 when the
+ *     second does, 0 when either may.
+ */
 im_qsort :: fn(
-    base : rawptr,
+    base : mut rawptr,
     count : usize,
     size_of_element : usize,
     compare_func : (fn(a0 : rawptr, a1 : rawptr) -> i32)
 ) {
-    not_ported("ImQsort isn't ported")
+    if count <= 1 {
+        return void
+    }
+    // A max-heap of the elements, built from the last parent down, then taken apart from the top
+    for start in 0..<count / 2 #reverse {
+        qsort_sift_down(base, start, count, size_of_element, compare_func)
+    }
+    for end in 1..<count #reverse {
+        qsort_swap(base, 0, end, size_of_element)
+        qsort_sift_down(base, 0, end, size_of_element, compare_func)
+    }
+}
+
+/** Move the element at root down a heap of the first count elements until neither child goes after it. */
+qsort_sift_down :: fn(
+    base : mut rawptr,
+    root : usize,
+    count : usize,
+    size_of_element : usize,
+    compare_func : (fn(a0 : rawptr, a1 : rawptr) -> i32)
+) {
+    at := root
+    loop {
+        child := at * 2 + 1
+        if child + 1 < count && compare_func(base + child * size_of_element, base + (child + 1) * size_of_element) < 0 {
+            child += 1
+        }
+        if compare_func(base + at * size_of_element, base + child * size_of_element) >= 0 {
+            return void
+        }
+        qsort_swap(base, at, child, size_of_element)
+        at = child
+    }
+    while at * 2 + 1 < count
+}
+
+/** Swap two elements' bytes. */
+qsort_swap :: fn(base : mut rawptr, a : usize, b : usize, size_of_element : usize) {
+    first :: view_of(cast[ptr[mut u8]](base + a * size_of_element), size_of_element)
+    second :: view_of(cast[ptr[mut u8]](base + b * size_of_element), size_of_element)
+    for i in 0..<size_of_element {
+        kept :: first[i]
+        first[i] = second[i]
+        second[i] = kept
+    }
 }
 
 // Helpers: Bit manipulation
-im_is_power_of_two :: fn(v : i32) -> bool {
-    not_ported("ImIsPowerOfTwo isn't ported")
+im_is_power_of_two :: fn[T](v : T) -> bool {
+    return v != 0 && (v & (v - 1)) == 0
 }
 
 im_is_power_of_two_or_zero :: fn(v : i32) -> bool {
-    not_ported("ImIsPowerOfTwoOrZero isn't ported")
+    return (v & (v - 1)) == 0
 }
 
 im_upper_power_of_two :: fn(v : i32) -> i32 {
-    not_ported("ImUpperPowerOfTwo isn't ported")
+    n := v
+    n -= 1
+    n |= n >> 1
+    n |= n >> 2
+    n |= n >> 4
+    n |= n >> 8
+    n |= n >> 16
+    n += 1
+    return n
 }
 
 im_count_set_bits :: fn(v : u32) -> u32 {
-    not_ported("ImCountSetBits isn't ported")
+    count : u32 = 0
+    bits := v
+    loop {
+        bits = bits & (bits - 1)
+        count += 1
+    }
+    while bits > 0
+    return count
 }
 
-// Upstream's macro ImStrlen: not generated.
+// Upstream's macro ImStrlen: a string's count.
 
 // Upstream's macro ImMemchr: not generated.
 
 im_to_upper :: fn(c : u8) -> u8 {
-    not_ported("ImToUpper isn't ported")
+    return if c >= 'a' && c <= 'z' { c & ~cast[u8](32) } else { c }
 }
 
 im_char_is_blank_a :: fn(c : u8) -> bool {
-    not_ported("ImCharIsBlankA isn't ported")
+    return c == ' ' || c == '\t'
 }
 
 im_char_is_blank_w :: fn(c : u32) -> bool {
-    not_ported("ImCharIsBlankW isn't ported")
+    return c == cast[u32](' ') || c == cast[u32]('\t') || c == 0x3000
 }
 
 im_char_is_xdigit_a :: fn(c : u8) -> bool {
-    not_ported("ImCharIsXdigitA isn't ported")
+    return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'F') || (c >= 'a' && c <= 'f')
 }
 
 // Helpers: High-level text functions (DO NOT USE!!! THIS IS A MINIMAL SUBSET OF LARGER UPCOMING CHANGES)
@@ -217,7 +296,8 @@ ImWcharClass :: enum #backed_by(u32) {
     Other,
 }
 
-ImFileHandle :: alias ptr[mut rawptr]
+/** Upstream's FILE*: a file std:os opened, from im_file_open; ImFileHandle? where upstream's may be NULL. */
+ImFileHandle :: alias os.File
 
 // Upstream's macro ImFabs(X): not generated.
 
@@ -237,45 +317,77 @@ ImFileHandle :: alias ptr[mut rawptr]
 
 // Upstream's macro ImCeil(X): not generated.
 
-im_sign :: fn(x : f32) -> f32 {
-    not_ported("ImSign isn't ported")
+/** ImSign: -1, 0 or 1, by the sign of x; 0 for NaN. Upstream's float and double overloads, one generic. */
+im_sign :: fn[T](x : T) -> T {
+    return if x < 0 { -1 } else if x > 0 { 1 } else { 0 }
 }
 
-// Converge to more precise solution using single step of Newton-Raphson method, repeating increases precision
+/*
+ * Converge to more precise solution using single step of Newton-Raphson method, repeating increases precision
+ * Upstream's is SSE's estimate and a step only with IMGUI_ENABLE_SSE; without, as here, it's 1 / sqrt(x).
+ */
 im_rsqrt_precise :: fn(x : f32) -> f32 {
-    not_ported("ImRsqrtPrecise isn't ported")
+    return 1.0 / intrinsics.square_root(x)
 }
 
+/** ImIsFinite: false for NaN and infinities. */
 im_is_finite :: fn(x : f32) -> bool {
-    not_ported("ImIsFinite isn't ported")
+    return x >= -FLT_MAX && x <= FLT_MAX
 }
 
+/** ImAddClampOverflow: a + b, or mn or mx where the sum would pass them. */
 im_add_clamp_overflow :: fn[T](a : T, b : T, mn : T, mx : T) -> T {
-    not_ported("ImAddClampOverflow isn't ported")
+    if b < 0 && (a < mn - b) {
+        return mn
+    }
+    if b > 0 && (a > mx - b) {
+        return mx
+    }
+    return a + b
 }
 
+/** ImSubClampOverflow: a - b, or mn or mx where the difference would pass them. */
 im_sub_clamp_overflow :: fn[T](a : T, b : T, mn : T, mx : T) -> T {
-    not_ported("ImSubClampOverflow isn't ported")
+    if b > 0 && (a < mn + b) {
+        return mn
+    }
+    if b < 0 && (a > mx + b) {
+        return mx
+    }
+    return a - b
 }
 
+/**
+ * ImMod: a % b, truncated, as C's % and fmod are. Upstream's double overload goes through float (its FIXME); here a
+ * double keeps its precision.
+ */
 im_mod :: fn[T](a : T, b : T) -> T {
-    not_ported("ImMod isn't ported")
+    #if T == f32 || T == f64 {
+        return math.truncated_remainder(a, b)
+    }
+    #else {
+        return a % b
+    }
 }
 
 im_saturate :: fn(f : f32) -> f32 {
-    not_ported("ImSaturate isn't ported")
+    return if f < 0.0 { 0.0 } else if f > 1.0 { 1.0 } else { f }
 }
 
 im_length_sqr :: fn(lhs : ImVec2) -> f32 {
-    not_ported("ImLengthSqr isn't ported")
+    return (lhs.x * lhs.x) + (lhs.y * lhs.y)
 }
 
 im_length_sqr_vec4 :: fn(lhs : ImVec4) -> f32 {
-    not_ported("ImLengthSqr isn't ported")
+    return (lhs.x * lhs.x) + (lhs.y * lhs.y) + (lhs.z * lhs.z) + (lhs.w * lhs.w)
 }
 
 im_inv_length :: fn(lhs : ImVec2, fail_value : f32) -> f32 {
-    not_ported("ImInvLength isn't ported")
+    d :: (lhs.x * lhs.x) + (lhs.y * lhs.y)
+    if d > 0.0 {
+        return im_rsqrt(d)
+    }
+    return fail_value
 }
 
 /** IM_TRUNC: toward zero, as C's (float)(int)x; upstream uses it to keep positions on whole pixels. */
@@ -284,71 +396,90 @@ im_trunc :: fn(x : f32) -> f32 {
 }
 
 im_trunc_vec2 :: fn(v : ImVec2) -> ImVec2 {
-    not_ported("ImTrunc isn't ported")
+    return f32.[cast[f32](cast[i32](v.x)), cast[f32](cast[i32](v.y))]
 }
 
 im_trunc64 :: fn(f : f32) -> f32 {
-    not_ported("ImTrunc64 isn't ported")
+    return cast[f32](cast[i64](f))
 }
 
+/** Decent replacement for floorf() */
 im_floor :: fn(f : f32) -> f32 {
-    not_ported("ImFloor isn't ported")
+    return cast[f32](if f >= 0 || cast[f32](cast[i32](f)) == f { cast[i32](f) } else { cast[i32](f) - 1 })
 }
 
 im_floor_vec2 :: fn(v : ImVec2) -> ImVec2 {
-    not_ported("ImFloor isn't ported")
+    return f32.[im_floor(v.x), im_floor(v.y)]
 }
 
+/** == IM_ROUND(). Positive values only. */
 im_round_positive :: fn(f : f32) -> f32 {
-    not_ported("ImRoundPositive isn't ported")
+    return cast[f32](cast[i32](f + 0.5))
 }
 
+/** Positive values only. */
 im_round_positive64 :: fn(f : f32) -> f32 {
-    not_ported("ImRoundPositive64 isn't ported")
+    return cast[f32](cast[i64](f + 0.5))
 }
 
 im_round_signed :: fn(f : f32) -> f32 {
-    not_ported("ImRoundSigned isn't ported")
+    return cast[f32](cast[i32](if f >= 0.0 { f + 0.5 } else { f - 0.5 }))
 }
 
 im_round_signed_vec2 :: fn(v : ImVec2) -> ImVec2 {
-    not_ported("ImRoundSigned isn't ported")
+    return f32.[im_round_signed(v.x), im_round_signed(v.y)]
 }
 
 im_round_signed64 :: fn(f : f32) -> f32 {
-    not_ported("ImRoundSigned64 isn't ported")
+    return cast[f32](cast[i64](if f >= 0.0 { f + 0.5 } else { f - 0.5 }))
 }
 
+/** Consider using the bit-hack version (search for "0x1p120f"). */
 im_ceil_fast :: fn(f : f32) -> f32 {
-    not_ported("ImCeilFast isn't ported")
+    i :: cast[i32](f)
+    return cast[f32](if f > cast[f32](i) { i + 1 } else { i })
 }
 
 im_mod_positive :: fn(a : i32, b : i32) -> i32 {
-    not_ported("ImModPositive isn't ported")
+    return (a + b) % b
 }
 
 im_dot :: fn(a : ImVec2, b : ImVec2) -> f32 {
-    not_ported("ImDot isn't ported")
+    return a.x * b.x + a.y * b.y
 }
 
 im_rotate :: fn(v : ImVec2, cos_a : f32, sin_a : f32) -> ImVec2 {
-    not_ported("ImRotate isn't ported")
+    return f32.[v.x * cos_a - v.y * sin_a, v.x * sin_a + v.y * cos_a]
 }
 
 im_linear_sweep :: fn(current : f32, target : f32, speed : f32) -> f32 {
-    not_ported("ImLinearSweep isn't ported")
+    if current < target {
+        return min(current + speed, target)
+    }
+    if current > target {
+        return max(current - speed, target)
+    }
+    return current
 }
 
 im_linear_remap_clamp :: fn(s0 : f32, s1 : f32, d0 : f32, d1 : f32, x : f32) -> f32 {
-    not_ported("ImLinearRemapClamp isn't ported")
+    return im_saturate((x - s0) / (s1 - s0)) * (d1 - d0) + d0
 }
 
 im_mul :: fn(lhs : ImVec2, rhs : ImVec2) -> ImVec2 {
-    not_ported("ImMul isn't ported")
+    return f32.[lhs.x * rhs.x, lhs.y * rhs.y]
+}
+
+/** ImIsFloatAboveGuaranteedIntegerPrecision: whether f is past 2^24, where a float no longer holds every integer. */
+im_is_float_above_guaranteed_integer_precision :: fn(f : f32) -> bool {
+    return f <= -16777216 || f >= 16777216
 }
 
 im_exponential_moving_average :: fn(avg : f32, sample : f32, n : i32) -> f32 {
-    not_ported("ImExponentialMovingAverage isn't ported")
+    result := avg
+    result -= result / cast[f32](n)
+    result += sample / cast[f32](n)
+    return result
 }
 
 /** ImIsTruncated: whether a value is already a whole number. */
@@ -358,15 +489,18 @@ im_is_truncated :: fn(x : f32) -> bool {
 
 // Returns true if all parameters are whole numbers.
 im_is_truncated4 :: fn(x : f32, y : f32, z : f32, w : f32) -> bool {
-    not_ported("ImIsTruncated4 isn't ported")
+    return cast[f32](cast[i32](x)) == x
+        && cast[f32](cast[i32](y)) == y
+        && cast[f32](cast[i32](z)) == z
+        && cast[f32](cast[i32](w)) == w
 }
 
 im_triangle_area :: fn(a : ImVec2, b : ImVec2, c : ImVec2) -> f32 {
-    not_ported("ImTriangleArea isn't ported")
+    return abs((a.x * (b.y - c.y)) + (b.x * (c.y - a.y)) + (c.x * (a.y - b.y))) * 0.5
 }
 
 im_triangle_is_clockwise :: fn(a : ImVec2, b : ImVec2, c : ImVec2) -> bool {
-    not_ported("ImTriangleIsClockwise isn't ported")
+    return ((b.x - a.x) * (c.y - b.y)) - ((c.x - b.x) * (b.y - a.y)) > 0.0
 }
 
 ImVec1 :: struct {
@@ -391,39 +525,43 @@ ImRect :: struct {
 }
 
 rect_get_center :: fn(rect : ptr[ImRect]) -> ImVec2 {
-    not_ported("ImRect::GetCenter isn't ported")
+    return f32.[(rect.min.x + rect.max.x) * 0.5, (rect.min.y + rect.max.y) * 0.5]
 }
 
 rect_get_size :: fn(rect : ptr[ImRect]) -> ImVec2 {
-    not_ported("ImRect::GetSize isn't ported")
+    return f32.[rect.max.x - rect.min.x, rect.max.y - rect.min.y]
 }
 
 rect_get_width :: fn(rect : ptr[ImRect]) -> f32 {
-    not_ported("ImRect::GetWidth isn't ported")
+    return rect.max.x - rect.min.x
 }
 
 rect_get_height :: fn(rect : ptr[ImRect]) -> f32 {
-    not_ported("ImRect::GetHeight isn't ported")
+    return rect.max.y - rect.min.y
 }
 
 rect_get_area :: fn(rect : ptr[ImRect]) -> f32 {
-    not_ported("ImRect::GetArea isn't ported")
+    return (rect.max.x - rect.min.x) * (rect.max.y - rect.min.y)
 }
 
+/** Top-left */
 rect_get_tl :: fn(rect : ptr[ImRect]) -> ImVec2 {
-    not_ported("ImRect::GetTL isn't ported")
+    return rect.min
 }
 
+/** Top-right */
 rect_get_tr :: fn(rect : ptr[ImRect]) -> ImVec2 {
-    not_ported("ImRect::GetTR isn't ported")
+    return f32.[rect.max.x, rect.min.y]
 }
 
+/** Bottom-left */
 rect_get_bl :: fn(rect : ptr[ImRect]) -> ImVec2 {
-    not_ported("ImRect::GetBL isn't ported")
+    return f32.[rect.min.x, rect.max.y]
 }
 
+/** Bottom-right */
 rect_get_br :: fn(rect : ptr[ImRect]) -> ImVec2 {
-    not_ported("ImRect::GetBR isn't ported")
+    return rect.max
 }
 
 /** Whether a point is inside a rectangle: min included, max not. */
@@ -432,11 +570,14 @@ rect_contains :: fn(r : ImRect, p : ImVec2) -> bool {
 }
 
 rect_contains_rect :: fn(rect : ptr[ImRect], r : ImRect) -> bool {
-    not_ported("ImRect::Contains isn't ported")
+    return r.min.x >= rect.min.x && r.min.y >= rect.min.y && r.max.x <= rect.max.x && r.max.y <= rect.max.y
 }
 
 rect_contains_with_pad :: fn(rect : ptr[ImRect], p : ImVec2, pad : ImVec2) -> bool {
-    not_ported("ImRect::ContainsWithPad isn't ported")
+    return p.x >= rect.min.x - pad.x
+        && p.y >= rect.min.y - pad.y
+        && p.x < rect.max.x + pad.x
+        && p.y < rect.max.y + pad.y
 }
 
 /** Whether two rectangles share any area. */
@@ -445,42 +586,89 @@ rect_overlaps :: fn(a : ImRect, b : ImRect) -> bool {
 }
 
 rect_add :: fn(rect : ptr[mut ImRect], p : ImVec2) {
-    not_ported("ImRect::Add isn't ported")
+    if rect.min.x > p.x {
+        rect.min.x = p.x
+    }
+    if rect.min.y > p.y {
+        rect.min.y = p.y
+    }
+    if rect.max.x < p.x {
+        rect.max.x = p.x
+    }
+    if rect.max.y < p.y {
+        rect.max.y = p.y
+    }
 }
 
 rect_add_rect :: fn(rect : ptr[mut ImRect], r : ImRect) {
-    not_ported("ImRect::Add isn't ported")
+    if rect.min.x > r.min.x {
+        rect.min.x = r.min.x
+    }
+    if rect.min.y > r.min.y {
+        rect.min.y = r.min.y
+    }
+    if rect.max.x < r.max.x {
+        rect.max.x = r.max.x
+    }
+    if rect.max.y < r.max.y {
+        rect.max.y = r.max.y
+    }
 }
 
 rect_add_x :: fn(rect : ptr[mut ImRect], x : f32) {
-    not_ported("ImRect::AddX isn't ported")
+    if rect.min.x > x {
+        rect.min.x = x
+    }
+    if rect.max.x < x {
+        rect.max.x = x
+    }
 }
 
 rect_add_y :: fn(rect : ptr[mut ImRect], y : f32) {
-    not_ported("ImRect::AddY isn't ported")
+    if rect.min.y > y {
+        rect.min.y = y
+    }
+    if rect.max.y < y {
+        rect.max.y = y
+    }
 }
 
 rect_expand :: fn(rect : ptr[mut ImRect], amount : f32) {
-    not_ported("ImRect::Expand isn't ported")
+    rect.min.x -= amount
+    rect.min.y -= amount
+    rect.max.x += amount
+    rect.max.y += amount
 }
 
 rect_expand_vec2 :: fn(rect : ptr[mut ImRect], amount : ImVec2) {
-    not_ported("ImRect::Expand isn't ported")
+    rect.min.x -= amount.x
+    rect.min.y -= amount.y
+    rect.max.x += amount.x
+    rect.max.y += amount.y
 }
 
 rect_translate :: fn(rect : ptr[mut ImRect], d : ImVec2) {
-    not_ported("ImRect::Translate isn't ported")
+    rect.min.x += d.x
+    rect.min.y += d.y
+    rect.max.x += d.x
+    rect.max.y += d.y
 }
 
 rect_translate_x :: fn(rect : ptr[mut ImRect], dx : f32) {
-    not_ported("ImRect::TranslateX isn't ported")
+    rect.min.x += dx
+    rect.max.x += dx
 }
 
 rect_translate_y :: fn(rect : ptr[mut ImRect], dy : f32) {
-    not_ported("ImRect::TranslateY isn't ported")
+    rect.min.y += dy
+    rect.max.y += dy
 }
 
-/** ImRect::ClipWith: a rectangle cut to what's inside another. */
+/**
+ * ImRect::ClipWith: a rectangle cut to what's inside another. Simple version, may lead to an inverted rectangle, which
+ * is fine for Contains/Overlaps test but not for display. Upstream changes the rectangle in place; the spike's gives a
+ * new one.
+ */
 rect_clip_with :: fn(r : ImRect, clip : ImRect) -> ImRect {
     return ImRect.{
         min = f32.[max(r.min.x, clip.min.x), max(r.min.y, clip.min.y)],
@@ -488,79 +676,161 @@ rect_clip_with :: fn(r : ImRect, clip : ImRect) -> ImRect {
     }
 }
 
+/** Full version, ensure both points are fully clipped. */
 rect_clip_with_full :: fn(rect : ptr[mut ImRect], r : ImRect) {
-    not_ported("ImRect::ClipWithFull isn't ported")
+    rect.min = f32.[clamp(rect.min.x, r.min.x, r.max.x), clamp(rect.min.y, r.min.y, r.max.y)]
+    rect.max = f32.[clamp(rect.max.x, r.min.x, r.max.x), clamp(rect.max.y, r.min.y, r.max.y)]
 }
 
 rect_shrink_clamp :: fn(rect : ptr[mut ImRect], inset_min : ImVec2, inset_max : ImVec2) {
-    not_ported("ImRect::ShrinkClamp isn't ported")
+    rect.min.x = min(rect.min.x + inset_min.x, rect.max.x)
+    rect.min.y = min(rect.min.y + inset_min.y, rect.max.y)
+    rect.max.x = max(rect.max.x - inset_max.x, rect.min.x)
+    rect.max.y = max(rect.max.y - inset_max.y, rect.min.y)
 }
 
 rect_is_inverted :: fn(rect : ptr[ImRect]) -> bool {
-    not_ported("ImRect::IsInverted isn't ported")
+    return rect.min.x > rect.max.x || rect.min.y > rect.max.y
 }
 
 rect_to_vec4 :: fn(rect : ptr[ImRect]) -> ImVec4 {
-    not_ported("ImRect::ToVec4 isn't ported")
+    return f32.[rect.min.x, rect.min.y, rect.max.x, rect.max.y]
 }
 
+/** ImRect::AsVec4: upstream's reinterprets the rectangle in place; a rectangle is laid out as the four floats are. */
 rect_as_vec4 :: fn(rect : ptr[ImRect]) -> ImVec4 {
-    not_ported("ImRect::AsVec4 isn't ported")
+    return cast[ptr[ImVec4]](cast[rawptr](rect))^
 }
 
-// Upstream's macro IM_BITARRAY_TESTBIT(_ARRAY, _N): not generated.
+/*
+ * Upstream's macros IM_BITARRAY_TESTBIT(_ARRAY, _N) and IM_BITARRAY_CLEARBIT(_ARRAY, _N) are the functions below:
+ * with no pointer arithmetic, a bit array is a view of its words, so they're the same.
+ */
 
-// Upstream's macro IM_BITARRAY_CLEARBIT(_ARRAY, _N): not generated.
-
+/**
+ * ImBitArrayGetStorageSizeInBytes: the bytes a bit array of bitcount bits takes, whole 32-bit words.
+ *
+ * @param bitcount How many bits, at least 0.
+ */
 im_bit_array_get_storage_size_in_bytes :: fn(bitcount : i32) -> usize {
-    not_ported("ImBitArrayGetStorageSizeInBytes isn't ported")
+    return cast[usize]((bitcount + 31) >> 5) << 2
 }
 
-im_bit_array_clear_all_bits :: fn(arr : ptr[mut u32], bitcount : i32) {
-    not_ported("ImBitArrayClearAllBits isn't ported")
+/**
+ * ImBitArrayClearAllBits: clear a bit array's first bitcount bits, rounded up to whole words.
+ *
+ * @param arr The words; upstream's ImU32*, a view here so its count bounds what's written.
+ * @param bitcount How many bits, at most 32 times the words there are.
+ */
+im_bit_array_clear_all_bits :: fn(arr : mut u32[], bitcount : i32) {
+    words :: cast[usize]((bitcount + 31) >> 5)
+    for i in 0..<min(words, arr.count) {
+        arr[i] = 0
+    }
 }
 
-im_bit_array_test_bit :: fn(arr : ptr[u32], n : i32) -> bool {
-    not_ported("ImBitArrayTestBit isn't ported")
+/**
+ * ImBitArrayTestBit: whether bit n is set.
+ *
+ * @param arr The words, bit n of the array bit (n & 31) of word n >> 5.
+ * @param n Which bit, from 0 to 32 times the words there are, less 1.
+ */
+im_bit_array_test_bit :: fn(arr : u32[], n : i32) -> bool {
+    word :: cast[usize](n >> 5)
+    // Bounds: upstream reads past the end of a bit array for a bit it doesn't have
+    if n < 0 || word >= arr.count {
+        assert(false, "ImBitArrayTestBit: no such bit")
+        return false
+    }
+    mask :: cast[u32](1) << cast[u32](n & 31)
+    return (arr[word] & mask) != 0
 }
 
-im_bit_array_clear_bit :: fn(arr : ptr[mut u32], n : i32) {
-    not_ported("ImBitArrayClearBit isn't ported")
+/** ImBitArrayClearBit: clear bit n, from 0 to 32 times the words there are, less 1. */
+im_bit_array_clear_bit :: fn(arr : mut u32[], n : i32) {
+    word :: cast[usize](n >> 5)
+    // Bounds: upstream writes past the end of a bit array for a bit it doesn't have
+    if n < 0 || word >= arr.count {
+        assert(false, "ImBitArrayClearBit: no such bit")
+        return void
+    }
+    mask :: cast[u32](1) << cast[u32](n & 31)
+    arr[word] &= ~mask
 }
 
-im_bit_array_set_bit :: fn(arr : ptr[mut u32], n : i32) {
-    not_ported("ImBitArraySetBit isn't ported")
+/** ImBitArraySetBit: set bit n, from 0 to 32 times the words there are, less 1. */
+im_bit_array_set_bit :: fn(arr : mut u32[], n : i32) {
+    word :: cast[usize](n >> 5)
+    // Bounds: upstream writes past the end of a bit array for a bit it doesn't have
+    if n < 0 || word >= arr.count {
+        assert(false, "ImBitArraySetBit: no such bit")
+        return void
+    }
+    mask :: cast[u32](1) << cast[u32](n & 31)
+    arr[word] |= mask
 }
 
-im_bit_array_set_bit_range :: fn(arr : ptr[mut u32], n : i32, n2 : i32) {
-    not_ported("ImBitArraySetBitRange isn't ported")
+/** Works on range [n..n2) */
+im_bit_array_set_bit_range :: fn(arr : mut u32[], n : i32, n2 : i32) {
+    at := n
+    last :: n2 - 1
+    loop {
+        a_mod :: at & 31
+        b_mod :: (if last > (at | 31) { 31 } else { last & 31 }) + 1
+        mask :: cast[u32]((cast[u64](1) << cast[u64](b_mod)) - 1) & ~cast[u32]((cast[u64](1) << cast[u64](a_mod)) - 1)
+        word :: cast[usize](at >> 5)
+        // Bounds: upstream writes past the end of a bit array for bits it doesn't have
+        if at < 0 || word >= arr.count {
+            assert(false, "ImBitArraySetBitRange: no such bits")
+            return void
+        }
+        arr[word] |= mask
+        at = (at + 32) & ~31
+    }
+    while at <= last
 }
 
-/** Name for use in structs */
-ImBitArrayPtr :: alias ptr[mut u32]
+/** Name for use in structs: upstream's ImU32*, a view of the words here, as im_bit_array_test_bit and the rest take. */
+ImBitArrayPtr :: alias mut u32[]
 
+/**
+ * Helper: ImBitArray class (wrapper over ImBitArray functions)
+ * Store 1-bit per value. Upstream's constructor clears every bit, as a new one's zeroed fields do here; OFFSET's
+ * default of 0 can't be written, so every use gives it.
+ */
 ImBitArray :: struct[BITCOUNT : i32, OFFSET : i32] {
     data : u32[(BITCOUNT + 31) >> 5],
 }
 
 bit_array_clear_all_bits :: fn[BITCOUNT : i32, OFFSET : i32](bit_array : ptr[mut ImBitArray[BITCOUNT, OFFSET]]) {
-    not_ported("ImBitArray::ClearAllBits isn't ported")
+    for &word in bit_array.data {
+        word^ = 0
+    }
 }
 
+/** Also upstream's operator[]. */
 bit_array_test_bit :: fn[BITCOUNT : i32, OFFSET : i32](bit_array : ptr[ImBitArray[BITCOUNT, OFFSET]], n : i32) -> bool {
-    not_ported("ImBitArray::TestBit isn't ported")
+    at :: n + OFFSET
+    assert(at >= 0 && at < BITCOUNT, "ImBitArray::TestBit: no such bit")
+    return im_bit_array_test_bit(bit_array.data, at)
 }
 
 bit_array_set_bit :: fn[BITCOUNT : i32, OFFSET : i32](bit_array : ptr[mut ImBitArray[BITCOUNT, OFFSET]], n : i32) {
-    not_ported("ImBitArray::SetBit isn't ported")
+    at :: n + OFFSET
+    assert(at >= 0 && at < BITCOUNT, "ImBitArray::SetBit: no such bit")
+    im_bit_array_set_bit(bit_array.data, at)
 }
 
 bit_array_set_all_bits :: fn[BITCOUNT : i32, OFFSET : i32](bit_array : ptr[mut ImBitArray[BITCOUNT, OFFSET]]) {
-    not_ported("ImBitArray::SetAllBits isn't ported")
+    for &word in bit_array.data {
+        word^ = 0xFFFFFFFF
+    }
 }
 
 bit_array_clear_bit :: fn[BITCOUNT : i32, OFFSET : i32](bit_array : ptr[mut ImBitArray[BITCOUNT, OFFSET]], n : i32) {
-    not_ported("ImBitArray::ClearBit isn't ported")
+    at :: n + OFFSET
+    assert(at >= 0 && at < BITCOUNT, "ImBitArray::ClearBit: no such bit")
+    im_bit_array_clear_bit(bit_array.data, at)
 }
 
 /** Works on range [n..n2) */
@@ -569,7 +839,10 @@ bit_array_set_bit_range :: fn[BITCOUNT : i32, OFFSET : i32](
     n : i32,
     n2 : i32
 ) {
-    not_ported("ImBitArray::SetBitRange isn't ported")
+    at :: n + OFFSET
+    at2 :: n2 + OFFSET
+    assert(at >= 0 && at < BITCOUNT && at2 > at && at2 <= BITCOUNT, "ImBitArray::SetBitRange: no such bits")
+    im_bit_array_set_bit_range(bit_array.data, at, at2)
 }
 
 /*
@@ -581,24 +854,44 @@ ImBitVector :: struct {
 }
 
 bit_vector_create :: fn(bit_vector : ptr[mut ImBitVector], sz : i32) {
-    not_ported("ImBitVector::Create isn't ported")
+    array_resize(bit_vector_words(bit_vector), cast[usize]((sz + 31) >> 5))
+    for &word in bit_vector.storage {
+        word^ = 0
+    }
 }
 
 bit_vector_clear :: fn(g : ptr[mut ImGuiContext], bit_vector : ptr[mut ImBitVector]) {
-    not_ported("ImBitVector::Clear isn't ported")
+    array_free(bit_vector_words(bit_vector))
+}
+
+/*
+ * Hemera: a generic's instance for ImGuiID[..], an alias of u32[..], is taken for u32[..] too, with the alias's types,
+ * so array_resize and array_free on a u32[..] are rejected once the package has used them on an ImGuiID[..]. The
+ * storage is given to them as the alias it is.
+ */
+bit_vector_words :: fn(bit_vector : ptr[mut ImBitVector]) -> ptr[mut ImGuiID[..]] {
+    return cast[ptr[mut ImGuiID[..]]](cast[mut rawptr](&bit_vector.storage))
 }
 
 bit_vector_test_bit :: fn(bit_vector : ptr[ImBitVector], n : i32) -> bool {
-    not_ported("ImBitVector::TestBit isn't ported")
+    assert(n < cast[i32](bit_vector.storage.count << 5), "ImBitVector::TestBit: no such bit")
+    return im_bit_array_test_bit(bit_vector.storage, n)
 }
 
 bit_vector_set_bit :: fn(bit_vector : ptr[mut ImBitVector], n : i32) {
-    not_ported("ImBitVector::SetBit isn't ported")
+    assert(n < cast[i32](bit_vector.storage.count << 5), "ImBitVector::SetBit: no such bit")
+    im_bit_array_set_bit(bit_vector.storage, n)
 }
 
 bit_vector_clear_bit :: fn(bit_vector : ptr[mut ImBitVector], n : i32) {
-    not_ported("ImBitVector::ClearBit isn't ported")
+    assert(n < cast[i32](bit_vector.storage.count << 5), "ImBitVector::ClearBit: no such bit")
+    im_bit_array_clear_bit(bit_vector.storage, n)
 }
+
+/*
+ * Helper: ImSpan<>
+ * Pointing to a span of data we don't own: a view, T[] (README, Types), so it has no functions of its own.
+ */
 
 /*
  * Helper: ImSpanAllocator<>
@@ -608,7 +901,7 @@ bit_vector_clear_bit :: fn(bit_vector : ptr[mut ImBitVector], n : i32) {
  */
 ImSpanAllocator :: struct[CHUNKS : i32] {
     /** The arena, set by span_allocator_set_arena_base_ptr; upstream's char*, raw memory rather than text. */
-    base_ptr : rawptr,
+    base_ptr : mut rawptr,
     curr_off : i32,
     curr_idx : i32,
     offsets  : i32[CHUNKS],
@@ -621,40 +914,54 @@ span_allocator_reserve :: fn[CHUNKS : i32](
     sz : usize,
     a : i32 = 4
 ) {
-    not_ported("ImSpanAllocator::Reserve isn't ported")
+    assert(n == span_allocator.curr_idx && n < CHUNKS, "ImSpanAllocator::Reserve: chunks are reserved in order")
+    // Bounds: a negative n, which the assert above doesn't rule out when curr_idx is
+    if n < 0 {
+        return void
+    }
+    span_allocator.curr_off = im_memalign(span_allocator.curr_off, a)
+    span_allocator.offsets[n] = span_allocator.curr_off
+    span_allocator.sizes[n] = cast[i32](sz)
+    span_allocator.curr_idx += 1
+    span_allocator.curr_off += cast[i32](sz)
 }
 
 span_allocator_get_arena_size_in_bytes :: fn[CHUNKS : i32](span_allocator : ptr[mut ImSpanAllocator[CHUNKS]]) -> i32 {
-    not_ported("ImSpanAllocator::GetArenaSizeInBytes isn't ported")
+    return span_allocator.curr_off
 }
 
 span_allocator_set_arena_base_ptr :: fn[CHUNKS : i32](
     span_allocator : ptr[mut ImSpanAllocator[CHUNKS]],
-    base_ptr : rawptr
+    base_ptr #escaping : mut rawptr
 ) {
-    not_ported("ImSpanAllocator::SetArenaBasePtr isn't ported")
+    span_allocator.base_ptr = base_ptr
 }
 
 span_allocator_get_span_ptr_begin :: fn[CHUNKS : i32](
     span_allocator : ptr[mut ImSpanAllocator[CHUNKS]],
     n : i32
-) -> rawptr {
-    not_ported("ImSpanAllocator::GetSpanPtrBegin isn't ported")
+) -> mut rawptr {
+    assert(n >= 0 && n < CHUNKS && span_allocator.curr_idx == CHUNKS, "ImSpanAllocator::GetSpanPtrBegin: no such span")
+    return span_allocator.base_ptr + cast[usize](span_allocator.offsets[n])
 }
 
 span_allocator_get_span_ptr_end :: fn[CHUNKS : i32](
     span_allocator : ptr[mut ImSpanAllocator[CHUNKS]],
     n : i32
-) -> rawptr {
-    not_ported("ImSpanAllocator::GetSpanPtrEnd isn't ported")
+) -> mut rawptr {
+    assert(n >= 0 && n < CHUNKS && span_allocator.curr_idx == CHUNKS, "ImSpanAllocator::GetSpanPtrEnd: no such span")
+    return span_allocator.base_ptr + cast[usize](span_allocator.offsets[n] + span_allocator.sizes[n])
 }
 
+/** ImSpanAllocator::GetSpan: span n, as a view of whole Ts; the span's view can change the arena's elements. */
 span_allocator_get_span :: fn[CHUNKS : i32, T](
     span_allocator : ptr[mut ImSpanAllocator[CHUNKS]],
     n : i32,
-    span : ptr[mut T[]]
+    span : ptr[mut (mut T[])]
 ) {
-    not_ported("ImSpanAllocator::GetSpan isn't ported")
+    begin :: span_allocator_get_span_ptr_begin(span_allocator, n)
+    end :: span_allocator_get_span_ptr_end(span_allocator, n)
+    span^ = view_of(cast[ptr[mut T]](begin), (cast[usize](end) - cast[usize](begin)) / size_of(T))
 }
 
 /*
@@ -666,27 +973,52 @@ span_allocator_get_span :: fn[CHUNKS : i32, T](
 ImStableVector :: struct[T, BLOCKSIZE : i32] {
     size : i32,
     capacity : i32,
+    /** Each block's first item, from new_array, BLOCKSIZE items long. */
     blocks : ptr[mut T][..],
 }
 
 /** ~ImStableVector frees every block: whoever frees one calls this, or stable_vector_clear. */
 free_stable_vector :: fn[T, BLOCKSIZE : i32](stable_vector : ptr[mut ImStableVector[T, BLOCKSIZE]]) {
-    not_ported("ImStableVector::~ImStableVector isn't ported")
+    for block in stable_vector.blocks {
+        free_array(view_of(block, cast[usize](BLOCKSIZE)))
+    }
+    array_free(&stable_vector.blocks)
 }
 
 stable_vector_clear :: fn[T, BLOCKSIZE : i32](
     g : ptr[mut ImGuiContext],
     stable_vector : ptr[mut ImStableVector[T, BLOCKSIZE]]
 ) {
-    not_ported("ImStableVector::clear isn't ported")
+    stable_vector.size = 0
+    stable_vector.capacity = 0
+    // Upstream's clear_delete
+    free_stable_vector(stable_vector)
 }
 
 stable_vector_resize :: fn[T, BLOCKSIZE : i32](stable_vector : ptr[mut ImStableVector[T, BLOCKSIZE]], new_size : i32) {
-    not_ported("ImStableVector::resize isn't ported")
+    if new_size > stable_vector.capacity {
+        stable_vector_reserve(stable_vector, new_size)
+    }
+    stable_vector.size = new_size
 }
 
 stable_vector_reserve :: fn[T, BLOCKSIZE : i32](stable_vector : ptr[mut ImStableVector[T, BLOCKSIZE]], new_cap : i32) {
-    not_ported("ImStableVector::reserve isn't ported")
+    capacity :: im_memalign(new_cap, BLOCKSIZE)
+    old_count :: stable_vector.capacity / BLOCKSIZE
+    new_count :: capacity / BLOCKSIZE
+    if new_count <= old_count {
+        return void
+    }
+    // Upstream's IM_ALLOC leaves a block's items as they were; new_array gives them their defaults
+    for n in old_count..<new_count {
+        block, error :: new_array(T, cast[usize](BLOCKSIZE))
+        if error != null || block.count == 0 {
+            assert(false, "ImStableVector::reserve: out of memory")
+            return void
+        }
+        array_add(&stable_vector.blocks, &block[0])
+    }
+    stable_vector.capacity = capacity
 }
 
 /** ImStableVector::operator[] */
@@ -694,16 +1026,44 @@ stable_vector_at :: fn[T, BLOCKSIZE : i32](
     stable_vector : ptr[mut ImStableVector[T, BLOCKSIZE]],
     i : i32
 ) -> ptr[mut T] {
-    not_ported("ImStableVector::operator[] isn't ported")
+    assert(i >= 0 && i < stable_vector.size, "ImStableVector::operator[]: no such item")
+    block :: cast[usize](i / BLOCKSIZE)
+    // Bounds: an item past the blocks reserved, which size never is
+    if block >= stable_vector.blocks.count {
+        assert(false, "ImStableVector::operator[]: no block for the item")
+    }
+    items :: view_of(stable_vector.blocks[min(block, stable_vector.blocks.count - 1)], cast[usize](BLOCKSIZE))
+    item :: cast[usize](i % BLOCKSIZE)
+    // Bounds: i % BLOCKSIZE is below BLOCKSIZE, the view's count, which the checks don't connect
+    if item >= items.count {
+        assert(false, "ImStableVector::operator[]: no such item")
+    }
+    return &items[min(item, items.count - 1)]
 }
 
 stable_vector_push_back :: fn[T, BLOCKSIZE : i32](
     stable_vector : ptr[mut ImStableVector[T, BLOCKSIZE]],
     v : ptr[T]
 ) -> ptr[mut T] {
-    not_ported("ImStableVector::push_back isn't ported")
+    i :: stable_vector.size
+    assert(i >= 0, "ImStableVector::push_back: a size below 0")
+    if stable_vector.size == stable_vector.capacity {
+        stable_vector_reserve(stable_vector, stable_vector.capacity + BLOCKSIZE)
+    }
+    stable_vector.size += 1
+    item :: stable_vector_at(stable_vector, i)
+    item^ = v^
+    return item
 }
 
+/*
+ * Helper: ImPool<>
+ * Basic keyed storage for contiguous instances, slow/amortized insertion, O(1) indexable, O(Log N) queries by ID over
+ * a dense/hot buffer, Honor constructor/destructor. Add/remove invalidate all pointers. Indexes have the same lifetime
+ * as the associated object.
+ * Upstream's destructors run as items are removed and cleared; Hemera's types have none, so whoever owns what an item
+ * holds frees it first.
+ */
 ImPoolIdx :: alias i32
 
 ImPool :: struct[T] {
@@ -718,113 +1078,207 @@ ImPool :: struct[T] {
 }
 
 pool_get_by_key :: fn[T](pool : ptr[mut ImPool[T]], key : ImGuiID) -> ptr[mut T]? {
-    not_ported("ImPool::GetByKey isn't ported")
+    idx :: storage_get_int(&pool.map, key, -1)
+    return if idx != -1 { pool_get_by_index(pool, idx) } else { null }
 }
 
 pool_get_by_index :: fn[T](pool : ptr[mut ImPool[T]], n : ImPoolIdx) -> ptr[mut T] {
-    not_ported("ImPool::GetByIndex isn't ported")
+    at :: cast[usize](n)
+    assert(n >= 0 && at < pool.buf.count, "ImPool::GetByIndex: no such item")
+    // Bounds: the assert's at < count, which the checks don't carry past the call
+    return &pool.buf[min(at, pool.buf.count - 1)]
 }
 
 pool_get_or_add_by_key :: fn[T](pool : ptr[mut ImPool[T]], key : ImGuiID) -> ptr[mut T] {
-    not_ported("ImPool::GetOrAddByKey isn't ported")
+    p_idx :: storage_get_int_ref(&pool.map, key, -1)
+    if p_idx^ != -1 {
+        return pool_get_by_index(pool, p_idx^)
+    }
+    p_idx^ = pool.free_idx
+    return pool_add(pool)
 }
 
 pool_clear :: fn[T](g : ptr[mut ImGuiContext], pool : ptr[mut ImPool[T]]) {
-    not_ported("ImPool::Clear isn't ported")
+    storage_clear(g, &pool.map)
+    array_free(&pool.buf)
+    pool.free_idx = 0
+    pool.alive_count = 0
 }
 
 pool_add :: fn[T](pool : ptr[mut ImPool[T]]) -> ptr[mut T] {
-    not_ported("ImPool::Add isn't ported")
+    idx :: pool.free_idx
+    if cast[usize](idx) == pool.buf.count {
+        array_resize(&pool.buf, pool.buf.count + 1)
+        pool.free_idx += 1
+    }
+    else {
+        // A removed item's first four bytes hold the next free index, as pool_remove_index left them
+        pool.free_idx = cast[ptr[i32]](cast[rawptr](pool_get_by_index(pool, idx)))^
+    }
+    item :: pool_get_by_index(pool, idx)
+    item^ = T.{}
+    pool.alive_count += 1
+    return item
 }
 
 pool_reserve :: fn[T](pool : ptr[mut ImPool[T]], capacity : i32) {
-    not_ported("ImPool::Reserve isn't ported")
+    array_reserve(&pool.buf, cast[usize](capacity))
+    array_reserve(&pool.map.data, cast[usize](capacity))
 }
 
 /*
  * To iterate a ImPool: for (int n = 0; n < pool.GetMapSize(); n++) if (T* t = pool.TryGetMapData(n)) { ... }
  * Can be avoided if you know .Remove() has never been called on the pool, or AliveCount == GetMapSize()
  */
+/** Number of active/alive items in the pool (for display purpose) */
 pool_get_alive_count :: fn[T](pool : ptr[ImPool[T]]) -> i32 {
-    not_ported("ImPool::GetAliveCount isn't ported")
+    return pool.alive_count
 }
 
+/**
+ * It is the map we need iterate to find valid items, since we don't have "alive" storage anywhere
+ */
 pool_get_map_size :: fn[T](pool : ptr[ImPool[T]]) -> i32 {
-    not_ported("ImPool::GetMapSize isn't ported")
+    return cast[i32](pool.map.data.count)
 }
 
 pool_get_buf_size :: fn[T](pool : ptr[ImPool[T]]) -> i32 {
-    not_ported("ImPool::GetBufSize isn't ported")
+    return cast[i32](pool.buf.count)
 }
 
 pool_get_index :: fn[T](pool : ptr[ImPool[T]], p : ptr[T]) -> ImPoolIdx {
-    not_ported("ImPool::GetIndex isn't ported")
+    assert(pool_contains(pool, p), "ImPool::GetIndex: not one of the pool's items")
+    return cast[ImPoolIdx]((cast[usize](p) - pool_data_address(pool)) / size_of(T))
 }
 
 pool_contains :: fn[T](pool : ptr[ImPool[T]], p : ptr[T]) -> bool {
-    not_ported("ImPool::Contains isn't ported")
+    data :: pool_data_address(pool)
+    at :: cast[usize](p)
+    return at >= data && at < data + pool.buf.count * size_of(T)
+}
+
+/** The address of the pool's first item, 0 before it has memory. The port's own. */
+pool_data_address :: fn[T](pool : ptr[ImPool[T]]) -> usize {
+    return cast[usize](cast[ptr[runtime.ResizableArray]](cast[rawptr](&pool.buf)).data)
 }
 
 /** ImPool::Remove(ImGuiID key, const T* p) */
 pool_remove :: fn[T](pool : ptr[mut ImPool[T]], key : ImGuiID, p : ptr[T]) {
-    not_ported("ImPool::Remove isn't ported")
+    pool_remove_index(pool, key, pool_get_index(pool, p))
 }
 
 /** ImPool::Remove(ImGuiID key, ImPoolIdx idx) */
 pool_remove_index :: fn[T](pool : ptr[mut ImPool[T]], key : ImGuiID, idx : ImPoolIdx) {
-    not_ported("ImPool::Remove isn't ported")
+    item :: pool_get_by_index(pool, idx)
+    cast[ptr[mut i32]](cast[mut rawptr](item))^ = pool.free_idx
+    pool.free_idx = idx
+    storage_set_int(&pool.map, key, -1)
+    pool.alive_count -= 1
 }
 
 pool_try_get_map_data :: fn[T](pool : ptr[mut ImPool[T]], n : ImPoolIdx) -> ptr[mut T]? {
-    not_ported("ImPool::TryGetMapData isn't ported")
+    at :: cast[usize](n)
+    assert(n >= 0 && at < pool.map.data.count, "ImPool::TryGetMapData: no such entry")
+    // Bounds: the assert's at < count
+    if at >= pool.map.data.count {
+        return null
+    }
+    idx :: pool.map.data[at].val_i
+    if idx == -1 {
+        return null
+    }
+    return pool_get_by_index(pool, idx)
 }
 
+/*
+ * Helper: ImChunkStream<>
+ * Build and iterate a contiguous stream of variable-sized structures.
+ * This is used by Settings to store persistent data while reducing allocation count.
+ * We store the chunk size first, and align the final size on 4-byte boundaries.
+ * The tedious/zealous amount of casting is to avoid -Wcast-align warnings.
+ */
 ImChunkStream :: struct[T] {
     buf : u8[..],
 }
 
+/** The bytes before each chunk, its size. */
+CHUNK_STREAM_HDR_SZ : usize : 4
+
 chunk_stream_clear :: fn[T](g : ptr[mut ImGuiContext], chunk_stream : ptr[mut ImChunkStream[T]]) {
-    not_ported("ImChunkStream::clear isn't ported")
+    array_free(&chunk_stream.buf)
 }
 
 chunk_stream_empty :: fn[T](chunk_stream : ptr[ImChunkStream[T]]) -> bool {
-    not_ported("ImChunkStream::empty isn't ported")
+    return chunk_stream.buf.count == 0
 }
 
 chunk_stream_size :: fn[T](chunk_stream : ptr[ImChunkStream[T]]) -> i32 {
-    not_ported("ImChunkStream::size isn't ported")
+    return cast[i32](chunk_stream.buf.count)
 }
 
+/**
+ * ImChunkStream::alloc_chunk: room for a T of sz bytes at the end, zeroed; it isn't given T's defaults, as upstream's
+ * caller placement-news it. Every chunk's pointer is invalidated, as the stream may move.
+ */
 chunk_stream_alloc_chunk :: fn[T](chunk_stream : ptr[mut ImChunkStream[T]], sz : usize) -> ptr[mut T] {
-    not_ported("ImChunkStream::alloc_chunk isn't ported")
+    size :: cast[usize](im_memalign(cast[i32](CHUNK_STREAM_HDR_SZ + sz), 4))
+    off :: chunk_stream.buf.count
+    array_resize(&chunk_stream.buf, off + size)
+    data :: runtime.resizable(&chunk_stream.buf).data
+    cast[ptr[mut i32]](cast[mut rawptr](data + off))^ = cast[i32](size)
+    return cast[ptr[mut T]](cast[mut rawptr](data + off + CHUNK_STREAM_HDR_SZ))
 }
 
+/**
+ * ImChunkStream::begin: the first chunk, or null for an empty stream. Upstream tests for no memory rather than none
+ * used, the same thing as its clear frees the memory.
+ */
 chunk_stream_begin :: fn[T](chunk_stream : ptr[mut ImChunkStream[T]]) -> ptr[mut T]? {
-    not_ported("ImChunkStream::begin isn't ported")
+    if chunk_stream.buf.count == 0 {
+        return null
+    }
+    return cast[ptr[mut T]](cast[mut rawptr](runtime.resizable(&chunk_stream.buf).data + CHUNK_STREAM_HDR_SZ))
 }
 
 chunk_stream_next_chunk :: fn[T](chunk_stream : ptr[mut ImChunkStream[T]], p : ptr[mut T]) -> ptr[mut T]? {
-    not_ported("ImChunkStream::next_chunk isn't ported")
+    off :: cast[usize](chunk_stream_offset_from_ptr(chunk_stream, p))
+    next :: off + cast[usize](chunk_stream_chunk_size(chunk_stream, p))
+    if next == chunk_stream.buf.count + CHUNK_STREAM_HDR_SZ {
+        return null
+    }
+    assert(next < chunk_stream.buf.count, "ImChunkStream::next_chunk: past the end")
+    return chunk_stream_ptr_from_offset(chunk_stream, cast[i32](next))
 }
 
 chunk_stream_chunk_size :: fn[T](chunk_stream : ptr[mut ImChunkStream[T]], p : ptr[T]) -> i32 {
-    not_ported("ImChunkStream::chunk_size isn't ported")
+    return cast[ptr[i32]](cast[rawptr](p) - CHUNK_STREAM_HDR_SZ)^
 }
 
+/** ImChunkStream::end: just past the last chunk, which isn't one to read; null before the stream has memory. */
 chunk_stream_end :: fn[T](chunk_stream : ptr[mut ImChunkStream[T]]) -> ptr[mut T]? {
-    not_ported("ImChunkStream::end isn't ported")
+    data :: runtime.resizable(&chunk_stream.buf).data
+    if data == null {
+        return null
+    }
+    return cast[ptr[mut T]](cast[mut rawptr](data + chunk_stream.buf.count))
 }
 
 chunk_stream_offset_from_ptr :: fn[T](chunk_stream : ptr[mut ImChunkStream[T]], p : ptr[T]) -> i32 {
-    not_ported("ImChunkStream::offset_from_ptr isn't ported")
+    data :: cast[usize](runtime.resizable(&chunk_stream.buf).data)
+    at :: cast[usize](p)
+    assert(at >= data + CHUNK_STREAM_HDR_SZ && at < data + chunk_stream.buf.count, "ImChunkStream: not a chunk of it")
+    return cast[i32](at - data)
 }
 
 chunk_stream_ptr_from_offset :: fn[T](chunk_stream : ptr[mut ImChunkStream[T]], off : i32) -> ptr[mut T] {
-    not_ported("ImChunkStream::ptr_from_offset isn't ported")
+    assert(off >= 4 && cast[usize](off) < chunk_stream.buf.count, "ImChunkStream::ptr_from_offset: no such chunk")
+    return cast[ptr[mut T]](cast[mut rawptr](runtime.resizable(&chunk_stream.buf).data + cast[usize](off)))
 }
 
 chunk_stream_swap :: fn[T](chunk_stream : ptr[mut ImChunkStream[T]], rhs : ptr[mut ImChunkStream[T]]) {
-    not_ported("ImChunkStream::swap isn't ported")
+    kept :: rhs.buf
+    rhs.buf = chunk_stream.buf
+    chunk_stream.buf = kept
 }
 
 /*
@@ -838,25 +1292,79 @@ ImGuiTextIndex :: struct {
 }
 
 text_index_clear :: fn(g : ptr[mut ImGuiContext], text_index : ptr[mut ImGuiTextIndex]) {
-    not_ported("ImGuiTextIndex::clear isn't ported")
+    array_free(&text_index.offsets)
+    text_index.end_offset = 0
 }
 
 text_index_size :: fn(text_index : ptr[mut ImGuiTextIndex]) -> i32 {
-    not_ported("ImGuiTextIndex::size isn't ported")
+    return cast[i32](text_index.offsets.count)
 }
 
+/**
+ * ImGuiTextIndex::get_line_begin: where line n starts.
+ *
+ * @param base The text indexed, from its first byte.
+ * @param n The line, from 0 to text_index_size less 1; 0 for a text with no lines.
+ * @return The rest of base from the line's first byte, upstream's pointer as the port gives one (README, Writing the
+ *     Code); base.count less its count is the offset.
+ */
 text_index_get_line_begin :: fn(text_index : ptr[mut ImGuiTextIndex], base : string, n : i32) -> string {
-    not_ported("ImGuiTextIndex::get_line_begin isn't ported")
+    off :: if text_index.offsets.count != 0 { text_index_offset(text_index, n) } else { 0 }
+    return string_rest(base, off)
 }
 
+/**
+ * ImGuiTextIndex::get_line_end: where line n ends, at its '\n' or at the end of what's indexed.
+ *
+ * @param base The text indexed, from its first byte.
+ * @param n The line, from 0 to text_index_size less 1.
+ * @return The rest of base from the line's end, its '\n' first; base.count less its count is the offset.
+ */
 text_index_get_line_end :: fn(text_index : ptr[mut ImGuiTextIndex], base : string, n : i32) -> string {
-    not_ported("ImGuiTextIndex::get_line_end isn't ported")
+    next :: cast[usize](n + 1)
+    off :: if n + 1 >= 0 && next < text_index.offsets.count {
+        text_index_offset(text_index, n + 1) - 1
+    }
+    else {
+        text_index.end_offset
+    }
+    return string_rest(base, off)
+}
+
+/** The offset line n starts at, which has to be one of the index's. */
+text_index_offset :: fn(text_index : ptr[ImGuiTextIndex], n : i32) -> i32 {
+    at :: cast[usize](n)
+    assert(n >= 0 && at < text_index.offsets.count, "ImGuiTextIndex: no such line")
+    // Bounds: the assert's at < count
+    if at >= text_index.offsets.count {
+        return 0
+    }
+    return text_index.offsets[at]
+}
+
+/**
+ * The rest of a text from a byte offset: upstream's text + off, as a string. The port's own.
+ *
+ * @param text The text.
+ * @param off The offset, from 0 to text.count; past either end, the nearest is taken, as upstream would read memory
+ *     that isn't the text's.
+ * @return text from off to its end; its count is text.count less off.
+ */
+string_rest :: fn(text : string, off : i32) -> string {
+    at :: cast[usize](max(off, 0))
+    if at >= text.count {
+        return text[text.count..]
+    }
+    return text[at..]
 }
 
 // [Internal] Types
 ImGuiTextFilterItem :: struct {
-    /** Pointer within parent's buffer */
-    begin : string,
+    /**
+     * Offset within parent's buffer, its input_buf. Upstream's is a pointer into it, which a copy of the filter, as
+     * make_text_filter gives, would leave pointing into the old one's.
+     */
+    begin : i32,
     /** Length of text (non-zero terminated) */
     len : i32,
     /** Number of consecutive items forming an end chain. >0 when beginning of an AND chain, =0 otherwise. */
@@ -879,16 +1387,41 @@ ImGuiPackedDate :: struct {
     day : u16,
 }
 
+/** ImGuiPackedDate(int yyyymmdd): Pack; upstream's bitfields keep the low 7, 4 and 5 bits, as these do. */
+make_packed_date :: fn(yyyymmdd : i32) -> ImGuiPackedDate {
+    return ImGuiPackedDate.{
+        year = cast[u16](((yyyymmdd / 10000) - 2000) & 0x7F),
+        month = cast[u16](((yyyymmdd / 100) % 100) & 0x0F),
+        day = cast[u16]((yyyymmdd % 100) & 0x1F),
+    }
+}
+
 packed_date_is_valid :: fn(packed_date : ptr[mut ImGuiPackedDate]) -> bool {
-    not_ported("ImGuiPackedDate::IsValid isn't ported")
+    return packed_date.year != 0 && packed_date.month != 0 && packed_date.day != 0
 }
 
+/** Unpack */
 packed_date_unpack :: fn(packed_date : ptr[ImGuiPackedDate]) -> i32 {
-    not_ported("ImGuiPackedDate::Unpack isn't ported")
+    if packed_date.year != 0 && packed_date.month != 0 && packed_date.day != 0 {
+        return ((cast[i32](packed_date.year) + 2000) * 10000)
+            + (cast[i32](packed_date.month) * 100)
+            + cast[i32](packed_date.day)
+    }
+    return 0
 }
 
+/** FIXME-OPT: Stupid but enough for what we do with it. */
 packed_date_subtract_months :: fn(packed_date : ptr[mut ImGuiPackedDate], m : i32) {
-    not_ported("ImGuiPackedDate::SubtractMonths isn't ported")
+    left := m
+    loop {
+        // Upstream's 7-bit year wraps below 0, as these bits do
+        if packed_date.month == 1 {
+            packed_date.year = (packed_date.year - 1) & 0x7F
+        }
+        packed_date.month = if packed_date.month == 1 { 12 } else { packed_date.month - 1 }
+        left -= 1
+    }
+    while left > 0
 }
 
 /** ImRsqrt: one over the square root; upstream's precise form, as Hemera's square root is correctly rounded. */
@@ -4917,8 +5450,10 @@ get_foreground_draw_list_window :: fn(g : ptr[mut ImGuiContext], window : ptr[mu
     not_ported("ImGui::GetForegroundDrawList isn't ported")
 }
 
+/** ImGui::LocalizeGetMsg: the text registered for key, or "*Missing Text*" when there's none. */
 localize_get_msg :: fn(g : ptr[mut ImGuiContext], key : ImGuiLocKey) -> string {
-    not_ported("ImGui::LocalizeGetMsg isn't ported")
+    msg :: g.localization_table[cast[usize](key)]
+    return msg or_else "*Missing Text*"
 }
 
 // #ifndef IMGUI_DISABLE_OBSOLETE_FUNCTIONS

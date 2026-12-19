@@ -189,11 +189,8 @@ item_queries_read_the_last_item #test :: fn(t : ptr[mut testing.T]) -> testing.O
     return .Ok
 }
 
-/**
- * Whether ImRect's methods (internal.hsc's helpers, another agent's this wave) are ported: EndGroup and
- * GetItemRectSize use GetSize. Set true when they land.
- */
-RECT_HELPERS_PORTED :: false
+/** Whether ImRect's methods (internal.hsc's helpers) are ported: EndGroup and GetItemRectSize use GetSize. */
+RECT_HELPERS_PORTED :: true
 
 groups_are_one_item #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     if !RECT_HELPERS_PORTED {
@@ -224,7 +221,11 @@ groups_are_one_item #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     end_group(g)
     testing.expect_eq(t, window.dc.indent.x, g.style.window_padding.x, "and puts the indent back")
     testing.expect_eq(t, g.group_stack.count, 0, "none open")
-    testing.expect_eq(t, get_item_rect_size(g), f32.[5, 5], "get_item_rect_size: the last item's")
+    /*
+     * item_size adds no item, so the last item is still the first group, whose bottom upstream's EndGroup takes in
+     * (LastItemData.Rect.Max, its workaround for #7543): the second group is as tall as the first.
+     */
+    testing.expect_eq(t, get_item_rect_size(g), f32.[5, 20 + spacing.y], "get_item_rect_size: the last item's")
     end_layout_frame(g)
     return .Ok
 }

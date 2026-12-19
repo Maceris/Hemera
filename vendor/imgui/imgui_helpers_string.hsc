@@ -1,99 +1,357 @@
 package imgui
 
+import intrinsics from "base:intrinsics"
+import runtime from "base:runtime"
+import text_buffer from "std:text_buffer"
+
 /*
  * Ported from Dear ImGui's imgui.cpp, Copyright (c) 2014-2026 Omar Cornut, under the MIT license in LICENSE.txt.
  *
- * imgui.cpp's section MISC HELPERS/UTILITIES (String, Format, Hash functions)
- * : its functions, stubs until they're ported.
+ * imgui.cpp's section MISC HELPERS/UTILITIES (String, Format, Hash functions).
+ *
+ * Upstream's helpers that give a pointer into a text give a string here: the rest of the text from where the pointer
+ * would point, so the offset is the text's count less the result's. One that gives NULL for nothing found gives
+ * a string? that's null. One that's given a pointer into a text as well as its start (ImStrbol) is given the rest from
+ * there in its place. A text that upstream reads to its zero terminator ends at the string's end, or at a zero byte
+ * before it, as a terminator in a buffer would.
  */
 
 /** Whether all of this section is ported, so the suite's tests that need it run. */
-IMGUI_HELPERS_STRING_PORTED :: false
+IMGUI_HELPERS_STRING_PORTED :: true
 
 // [SECTION] MISC HELPERS/UTILITIES (String, Format, Hash functions)
+
+/**
+ * A text's byte at an index, or 0 at its end and past it, as upstream reads a zero-terminated string. The port's own.
+ */
+str_char_at :: fn(text : string, at : usize) -> u8 {
+    return if at < text.count { cast[u8](text[at]) } else { 0 }
+}
 
 /*
  * Consider using _stricmp/_strnicmp under Windows or strcasecmp/strncasecmp. We don't actually use either
  * ImStricmp/ImStrnicmp in the codebase any more.
  */
-/** Case insensitive compare. */
+/**
+ * Case insensitive compare.
+ *
+ * @return The first byte that differs, in str2 less in str1, as upstream's, both uppercased as ASCII; 0 when they're
+ *     the same text.
+ */
 im_stricmp :: fn(str1 : string, str2 : string) -> i32 {
-    not_ported("ImStricmp isn't ported")
+    at : usize = 0
+    loop {
+        d :: cast[i32](im_to_upper(str_char_at(str2, at))) - cast[i32](im_to_upper(str_char_at(str1, at)))
+        if d != 0 || str_char_at(str1, at) == 0 {
+            return d
+        }
+        at += 1
+    }
 }
 
-/** Case insensitive compare to a certain count. */
+/**
+ * Case insensitive compare to a certain count.
+ *
+ * @return As im_stricmp, over at most count bytes; 0 when count is 0.
+ */
 im_strnicmp :: fn(str1 : string, str2 : string, count : usize) -> i32 {
-    not_ported("ImStrnicmp isn't ported")
+    d : i32 = 0
+    at : usize = 0
+    loop {
+        d = cast[i32](im_to_upper(str_char_at(str2, at))) - cast[i32](im_to_upper(str_char_at(str1, at)))
+        if d != 0 || str_char_at(str1, at) == 0 {
+            break
+        }
+        at += 1
+    }
+    while at < count
+    return d
 }
 
-/** Copy to a certain count and always zero terminate (strncpy doesn't). */
-im_strncpy :: fn(dst : u8[], src : string, count : usize) {
-    not_ported("ImStrncpy isn't ported")
+/**
+ * Copy to a certain count and always zero terminate (strncpy doesn't).
+ *
+ * @param dst Where the text goes; upstream's char*, writable here.
+ * @param src The text, copied up to count - 1 bytes or a zero byte in it, whichever comes first.
+ * @param count The bytes of dst written, at most dst.count: the text, then zeros to the last, which is always one.
+ *     Nothing is written when it's 0.
+ */
+im_strncpy :: fn(dst : mut u8[], src : string, count : usize) {
+    n :: min(count, dst.count)
+    if n < 1 {
+        return void
+    }
+    // FIXME-OPT: strncpy not only doesn't guarantee 0-termination, it also always writes the whole array
+    copying := true
+    for i in 0..<n - 1 {
+        c :: str_char_at(src, i)
+        if c == 0 {
+            copying = false
+        }
+        dst[i] = if copying { c } else { 0 }
+    }
+    dst[n - 1] = 0
 }
 
-/** Duplicate a string. */
-im_strdup :: fn(g : ptr[mut ImGuiContext], str : string) -> u8[] {
-    not_ported("ImStrdup isn't ported")
+/**
+ * Duplicate a string.
+ *
+ * @return A copy from the context's allocator with a zero after it, as upstream's, count + 1 bytes, the caller's to
+ *     give to free_array.
+ */
+im_strdup :: fn(g : ptr[mut ImGuiContext], str : string) -> mut u8[] {
+    len :: str.count
+    buf, error :: new_array(u8, len + 1)
+    if error != null || buf.count < len + 1 {
+        assert(false, "ImStrdup: out of memory")
+        return buf
+    }
+    for i in 0..<len {
+        buf[i] = cast[u8](str[i])
+    }
+    buf[len] = 0
+    return buf
 }
 
-/** Duplicate a chunk of memory. */
-im_memdup :: fn(g : ptr[mut ImGuiContext], src : rawptr, size : usize) -> rawptr {
-    not_ported("ImMemdup isn't ported")
+/**
+ * Duplicate a chunk of memory.
+ *
+ * @return size bytes from the context's allocator, a copy of src's, the caller's to give back as
+ *     free_array(view_of(cast[ptr[u8]](copy), size)); null for a size of 0.
+ */
+im_memdup :: fn(g : ptr[mut ImGuiContext], src : rawptr, size : usize) -> mut rawptr {
+    dst, error :: new_array(u8, size)
+    if error != null || dst.count == 0 {
+        return null
+    }
+    intrinsics.mem_copy(cast[mut rawptr](&dst[0]), src, size)
+    return cast[mut rawptr](&dst[0])
 }
 
-/** Copy in provided buffer, recreate buffer if needed. */
-im_strdupcpy :: fn(g : ptr[mut ImGuiContext], dst : u8[], p_dst_size : ptr[mut usize], str : string) -> u8[] {
-    not_ported("ImStrdupcpy isn't ported")
+/**
+ * Copy in provided buffer, recreate buffer if needed.
+ *
+ * @param dst A buffer from im_strdup or this, or empty: freed and replaced when the text and its zero don't fit.
+ * @param p_dst_size dst's size where it's kept apart from it, updated when dst is replaced; null to take dst.count,
+ *     upstream's ImStrlen(dst) + 1 as dst is always a whole buffer here.
+ * @param str The text.
+ * @return The buffer holding str and a zero after it: dst, or a new one from the context's allocator.
+ */
+im_strdupcpy :: fn(g : ptr[mut ImGuiContext], dst : mut u8[], p_dst_size : ptr[mut usize]?, str : string) -> mut u8[] {
+    dst_buf_size :: match p_dst_size {
+        case Some(p) => p^
+        case None => dst.count
+    }
+    src_size :: str.count + 1
+    buf := dst
+    if dst_buf_size < src_size || dst.count < src_size {
+        free_array(dst)
+        made, error :: new_array(u8, src_size)
+        if error != null {
+            assert(false, "ImStrdupcpy: out of memory")
+        }
+        buf = made
+        match p_dst_size {
+            case Some(p) => p^ = src_size
+            case None => {}
+        }
+    }
+    // Bounds: buf holds the text and its zero, as its size was checked or it was made so
+    if buf.count < src_size {
+        return buf
+    }
+    for i in 0..<str.count {
+        buf[i] = cast[u8](str[i])
+    }
+    buf[str.count] = 0
+    return buf
 }
 
-/** Find first occurrence of 'c' in string range. */
-im_strchr_range :: fn(str : string, c : u8) -> string {
-    not_ported("ImStrchrRange isn't ported")
+/**
+ * Find first occurrence of 'c' in string range.
+ *
+ * @return The rest of str from c's first occurrence, or null when it has none.
+ */
+im_strchr_range :: fn(str : string, c : u8) -> string? {
+    for byte, i in str {
+        if cast[u8](byte) == c {
+            return str[i..]
+        }
+    }
+    return null
 }
 
-/** Computer string length (ImWchar string) */
-im_strlen_w :: fn(str : ptr[u32]) -> i32 {
-    not_ported("ImStrlenW isn't ported")
+/**
+ * Computer string length (ImWchar string)
+ *
+ * @param str The characters; upstream's zero-terminated pointer, a view here.
+ * @return How many come before the first 0, or all of them when there's none.
+ */
+im_strlen_w :: fn(str : u32[]) -> i32 {
+    // return (int)wcslen((const wchar_t*)str);  // FIXME-OPT: Could use this when wchar_t are 16-bit
+    n : i32 = 0
+    for c in str {
+        if c == 0 {
+            break
+        }
+        n += 1
+    }
+    return n
 }
 
 // Find end-of-line. Return pointer will point to either first \n, either str_end.
-/** End end-of-line */
+/**
+ * End end-of-line
+ *
+ * @return The rest of str from its first '\n', or the empty rest at its end when it has none.
+ */
 im_streol_range :: fn(str : string) -> string {
-    not_ported("ImStreolRange isn't ported")
+    return im_strchr_range(str, '\n') or_else str[str.count..]
 }
 
-/** Find beginning-of-line */
+/**
+ * Find beginning-of-line
+ *
+ * @param buf_mid_line The rest of buf_begin from somewhere in it, as the port gives upstream's pointer: its last
+ *     buf_mid_line.count bytes.
+ * @param buf_begin The whole text, from its start.
+ * @return The rest of buf_begin from the start of the line buf_mid_line is in: just after the '\n' before it, or the
+ *     whole text.
+ */
 im_strbol :: fn(buf_mid_line : string, buf_begin : string) -> string {
-    not_ported("ImStrbol isn't ported")
+    assert(buf_mid_line.count <= buf_begin.count, "ImStrbol: buf_mid_line isn't in buf_begin")
+    at := buf_begin.count - min(buf_mid_line.count, buf_begin.count)
+    loop {
+        // Bounds: at is above 0 and at most buf_begin.count throughout, which the checks don't carry
+        if at - 1 >= buf_begin.count || buf_begin[at - 1] == '\n' {
+            break
+        }
+        at -= 1
+    }
+    while at > 0
+    return buf_begin[min(at, buf_begin.count)..]
 }
 
-/** Find a substring in a string range. */
-im_stristr :: fn(haystack : string, needle : string) -> string {
-    not_ported("ImStristr isn't ported")
+/**
+ * Find a substring in a string range.
+ *
+ * @param haystack The text searched.
+ * @param needle The text looked for, compared without case as ASCII; upstream's needle_end of NULL, to its
+ *     terminator, is the whole string.
+ * @return The rest of haystack from needle's first occurrence, or null when there's none, as for an empty needle.
+ */
+im_stristr :: fn(haystack : string, needle : string) -> string? {
+    un0 :: im_to_upper(str_char_at(needle, 0))
+    for at in 0..<haystack.count {
+        if im_to_upper(cast[u8](haystack[at])) == un0 {
+            b : usize = 1
+            a := at + 1
+            loop {
+                if im_to_upper(str_char_at(haystack, a)) != im_to_upper(str_char_at(needle, b)) {
+                    break
+                }
+                a += 1
+                b += 1
+            }
+            while b < needle.count
+            if b == needle.count {
+                return haystack[at..]
+            }
+        }
+    }
+    return null
 }
 
 /*
  * Trim str by offsetting contents when there's leading data + writing a \0 at the trailing position. We use this in
  * situation where the cost is negligible.
  */
-/** Remove leading and trailing blanks from a buffer. */
-im_str_trim_blanks :: fn(str : u8[]) {
-    not_ported("ImStrTrimBlanks isn't ported")
+/**
+ * Remove leading and trailing blanks from a buffer.
+ *
+ * @param str A zero-terminated text in a buffer, or one that fills it; upstream's char*, writable here. The text left
+ *     starts it, zero-terminated where there's room for the zero.
+ */
+im_str_trim_blanks :: fn(str : mut u8[]) {
+    p : usize = 0
+    // Leading blanks
+    loop {
+        p += 1
+    }
+    while p < str.count && (str[p] == ' ' || str[p] == '\t')
+    p_start :: p
+    // Find end of string
+    loop {
+        p += 1
+    }
+    while p < str.count && str[p] != 0
+    // Trailing blanks
+    loop {
+        p -= 1
+    }
+    while p > p_start && p - 1 < str.count && (str[p - 1] == ' ' || str[p - 1] == '\t')
+    // Copy memory if we had leading blanks
+    len :: p - p_start
+    if p_start != 0 {
+        for i in 0..<len {
+            if p_start + i < str.count && i < str.count {
+                str[i] = str[p_start + i]
+            }
+        }
+    }
+    // Zero terminate
+    if len < str.count {
+        str[len] = 0
+    }
 }
 
-/** Find first non-blank character. */
+/**
+ * Find first non-blank character.
+ *
+ * @return The rest of str from its first byte that isn't a space or a tab; the empty rest at its end when there's
+ *     none.
+ */
 im_str_skip_blank :: fn(str : string) -> string {
-    not_ported("ImStrSkipBlank isn't ported")
+    for c, i in str {
+        if c != ' ' && c != '\t' {
+            return str[i..]
+        }
+    }
+    return str[str.count..]
 }
 
-im_format_string_to_temp_buffer :: fn(
-    g : ptr[mut ImGuiContext],
-    out_buf : string[],
-    out_buf_end : string[],
-    format_string : string,
-    args : any...
-) {
-    not_ported("ImFormatStringToTempBuffer isn't ported")
+/*
+ * ImFormatString and ImFormatStringV aren't ported: Hemera's format strings and std's text_buffer.append_format do
+ * what they do (README, Writing the Code).
+ */
+
+/*
+ * FIXME: Should rework API toward allowing multiple in-flight temp buffers (easier and safer for caller)
+ * by making the caller acquire a temp buffer token, with either explicit or destructor release, e.g.
+ *  ImGuiTempBufferToken token;
+ *  ImFormatStringToTempBuffer(token, ...);
+ */
+/**
+ * ImFormatStringToTempBuffer and ImFormatStringToTempBufferV: format text into g.temp_buffer. Upstream gives its
+ * start and end through out parameters; a string here, both at once.
+ *
+ * @param format_string A format string in Hemera's syntax (docs/format_strings.md). "%" with a string value isn't
+ *     formatted, as upstream skips formatting for "%s": the value is given back as it is. Upstream's other shortcut,
+ *     "%.*s", has no counterpart, as a precision is written in the format.
+ * @param args The values.
+ * @return The text: in g.temp_buffer, good until the next call, cut short where the buffer is full; or the string
+ *     value itself, for "%".
+ */
+im_format_string_to_temp_buffer :: fn(g : ptr[mut ImGuiContext], format_string : string, args : any...) -> string {
+    if format_string == "%" && args.count == 1 && args[0].type == string {
+        // Skip formatting when using "%s"
+        return cast[ptr[string]](args[0].data)^
+    }
+    buf := text_buffer.make(g.temp_buffer)
+    // Upstream's ImFormatStringV leaves room for a terminator, which a string doesn't need
+    text_buffer.append_format(&buf, format_string, args)
+    // The text, as the buffer's own memory rather than through the local text buffer
+    return string_of_bytes(g.temp_buffer[0..<min(buf.count, g.temp_buffer.count)])
 }
 
 // Upstream's static: static const ImU32 GCrc32LookupTable[256] =
@@ -153,8 +411,19 @@ im_hash_str :: fn(label : string, seed : ImGuiID) -> ImGuiID {
  * Skip to the "###" marker if any. We don't skip past to match the behavior of GetID()
  * FIXME-OPT: This is not designed to be optimal. Use with care.
  */
+/**
+ * ImHashSkipUncontributingPrefix: what of a label goes into its ID.
+ *
+ * @return The rest of label after its last "###", or all of it when it has none.
+ */
 im_hash_skip_uncontributing_prefix :: fn(label : string) -> string {
-    not_ported("ImHashSkipUncontributingPrefix isn't ported")
+    result : usize = 0
+    for c, i in label {
+        if c == '#' && str_char_at(label, i + 1) == '#' && str_char_at(label, i + 2) == '#' {
+            result = i + 3
+        }
+    }
+    return label[min(result, label.count)..]
 }
 
 /** GCrc32LookupTable: CRC32c, as SSE 4.2's crc32 instructions compute it, so IDs match upstream's. */
