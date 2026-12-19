@@ -3,25 +3,38 @@ package imgui
 /*
  * Ported from Dear ImGui's imgui.cpp, Copyright (c) 2014-2026 Omar Cornut, under the MIT license in LICENSE.txt.
  *
- * imgui.cpp's section RENDER HELPERS
- * : its functions, stubs until they're ported.
+ * imgui.cpp's section RENDER HELPERS. The text helpers draw through the spike's one-font atlas (g.atlas, and
+ * draw_list_add_text_font's spike signature) until FONTS lands: upstream's draw with g.font through
+ * ImDrawList::AddText. RenderTextWrapped and RenderTextEllipsis wait on that (AddText's wrap width,
+ * ImFont::CalcTextSizeA and RenderChar), and RenderMouseCursor on the draw list's ImTextureRef and the atlas's mouse
+ * cursor data.
  */
 
 /** Whether all of this section is ported, so the suite's tests that need it run. */
 IMGUI_RENDER_HELPERS_PORTED :: false
 
-// [SECTION] RENDER HELPERS
+/*
+ * [SECTION] RENDER HELPERS
+ * Some of those (internal) functions are currently quite a legacy mess - their signature and behavior will change,
+ * we need a nicer separation between low-level functions and high-level functions relying on the ImGui context.
+ * Also see imgui_draw.cpp for some more which have been reworked to not rely on ImGui:: context.
+ */
 
-/** FindRenderedTextEnd: a label up to its "##", which is hidden. */
+/**
+ * FindRenderedTextEnd: where a label's shown part ends, at its first "##" (what follows is only for its ID).
+ *
+ * @param text The label's bytes.
+ * @return The index of the first '#' of the "##", or text.count when there's none.
+ */
 find_rendered_text_end :: fn(text : u8[]) -> usize {
-    at := cast[usize](0)
+    text_display_end := cast[usize](0)
     loop {
-        if text[at] == '#' && at + 1 < text.count && text[at + 1] == '#' {
-            return at
+        if text[text_display_end] == '#' && text_display_end + 1 < text.count && text[text_display_end + 1] == '#' {
+            return text_display_end
         }
-        at += 1
+        text_display_end += 1
     }
-    while at < text.count
+    while text_display_end < text.count
     return text.count
 }
 
@@ -29,23 +42,36 @@ find_rendered_text_end :: fn(text : u8[]) -> usize {
  * Internal ImGui functions to render text
  * RenderText***() functions calls ImDrawList::AddText() calls ImBitmapFont::RenderText()
  */
-/** RenderText: text in the current window, its "##" part hidden. */
-render_text :: fn(g : ptr[mut ImGuiContext], pos : ImVec2, text : string) {
+/**
+ * RenderText: text drawn in the current window at a position, in the style's text colour.
+ *
+ * @param pos Its top left, in screen coordinates.
+ * @param hide_text_after_hash Whether a "##" and what follows it is left out, as labels have it.
+ */
+render_text :: fn(g : ptr[mut ImGuiContext], pos : ImVec2, text : string, hide_text_after_hash : bool = true) {
+    window :: get_current_window(g)
     bytes :: string_bytes(text)
-    end :: find_rendered_text_end(bytes)
-    if end == 0 {
+
+    // Hide anything after a '##' string
+    text_display_end :: if hide_text_after_hash { find_rendered_text_end(bytes) } else { bytes.count }
+    if text_display_end == 0 {
         return void
     }
+
     draw_list_add_text_font(
-        &get_current_window(g).draw_list,
+        &window.draw_list,
         g.atlas,
         g.font_size,
         pos,
         get_color_u32(g, .Text),
-        bytes[0..<end]
+        bytes[0..<text_display_end]
     )
+    if g.log_enabled {
+        log_rendered_text(g, &pos, string_of_bytes(bytes[0..<text_display_end]))
+    }
 }
 
+/** RenderTextWrapped: text drawn wrapped at a width; waits on FONTS (AddText's wrap width). */
 render_text_wrapped :: fn(g : ptr[mut ImGuiContext], pos : ImVec2, text : string, wrap_width : f32) {
     not_ported("RenderTextWrapped isn't ported")
 }
@@ -58,69 +84,102 @@ render_text_wrapped :: fn(g : ptr[mut ImGuiContext], pos : ImVec2, text : string
  * clipping it's not very valuable presently. Next time function will take better advantage of the render function
  * taking size into account for coarse clipping. DOES NOT CALL LogRenderedText(), unlike RenderTextClipped!!!
  */
+/**
+ * RenderTextClippedEx: text drawn aligned in a rectangle, cut on the CPU to a clip rectangle when it doesn't fit.
+ *
+ * @param text Drawn as it is, "##" included.
+ * @param text_size_if_known Its size, or null to measure it.
+ * @param align 0 to 1 across and down: 0 at the left or top, 0.5 in the middle.
+ * @param clip_rect Where it's cut, or null for pos_min to pos_max.
+ */
 render_text_clipped_ex :: fn(
     g : ptr[mut ImGuiContext],
     draw_list : ptr[mut ImDrawList],
     pos_min : ImVec2,
     pos_max : ImVec2,
     text : string,
-    text_size_if_known : ptr[ImVec2],
-    align : ImVec2,
-    clip_rect : ptr[ImRect]
+    text_size_if_known : ptr[ImVec2]? = null,
+    align : ImVec2 = f32.[0, 0],
+    clip_rect : ptr[ImRect]? = null
 ) {
-    not_ported("RenderTextClippedEx isn't ported")
-}
-
-/**
- * RenderTextClipped: text aligned within a rectangle, cut to it or to a clip rectangle when it doesn't fit.
- *
- * @param align 0 to 1 across and down: 0 at the left or top, 0.5 in the middle.
- * @param clip_rect Where it's cut, or null for the rectangle it's in.
- */
-render_text_clipped :: fn(
-    g : ptr[mut ImGuiContext],
-    pos_min : ImVec2,
-    pos_max : ImVec2,
-    text : string,
-    align : ImVec2,
-    clip_rect : ImRect?
-) {
-    bytes :: string_bytes(text)
-    end :: find_rendered_text_end(bytes)
-    if end == 0 {
+    if text.count == 0 {
         return void
     }
-    shown :: bytes[0..<end]
+
+    // Perform CPU side clipping for single clipped element to avoid using scissor state
     pos := pos_min
-    measured :: font_calc_text_size_a(g.atlas, g.font_size, shown)
-    text_size :: f32.[im_trunc(measured.x + 0.99999), measured.y]
-    clip :: clip_rect or_else ImRect.{pos_min, pos_max}
-    need_clipping := pos.x + text_size.x >= clip.max.x || pos.y + text_size.y >= clip.max.y
-    if clip_rect != null {
-        need_clipping = need_clipping || pos.x < clip.min.x || pos.y < clip.min.y
+    text_size :: match text_size_if_known {
+        case Some(known) => known^
+        case None => calc_text_size(g, text, false)
     }
+
+    clip_min :: match clip_rect {
+        case Some(clip) => clip.min
+        case None => pos_min
+    }
+    clip_max :: match clip_rect {
+        case Some(clip) => clip.max
+        case None => pos_max
+    }
+    need_clipping := pos.x + text_size.x >= clip_max.x || pos.y + text_size.y >= clip_max.y
+    if clip_rect != null {
+        // If we had no explicit clipping rectangle then pos==clip_min
+        need_clipping = need_clipping || pos.x < clip_min.x || pos.y < clip_min.y
+    }
+
+    /*
+     * Align whole block. We should defer that to the better rendering function when we'll have support for individual
+     * line alignment.
+     */
     if align.x > 0 {
         pos.x = max(pos.x, pos.x + (pos_max.x - pos.x - text_size.x) * align.x)
     }
     if align.y > 0 {
         pos.y = max(pos.y, pos.y + (pos_max.y - pos.y - text_size.y) * align.y)
     }
-    dl :: &get_current_window(g).draw_list
+
+    // Render
+    bytes :: string_bytes(text)
     col :: get_color_u32(g, .Text)
     if need_clipping {
-        font_render_text(
-            dl,
-            g.atlas,
-            g.font_size,
-            pos,
-            col,
-            f32.[clip.min.x, clip.min.y, clip.max.x, clip.max.y],
-            shown,
-            true
-        )
+        fine_clip_rect :: f32.[clip_min.x, clip_min.y, clip_max.x, clip_max.y]
+        font_render_text(draw_list, g.atlas, g.font_size, pos, col, fine_clip_rect, bytes, true)
     }
     else {
-        draw_list_add_text_font(dl, g.atlas, g.font_size, pos, col, shown)
+        draw_list_add_text_font(draw_list, g.atlas, g.font_size, pos, col, bytes)
+    }
+}
+
+/**
+ * RenderTextClipped: a label drawn aligned in a rectangle in the current window, its "##" part hidden, cut to a clip
+ * rectangle when it doesn't fit.
+ *
+ * @param text_size_if_known The shown part's size, or null to measure it.
+ * @param align 0 to 1 across and down: 0 at the left or top, 0.5 in the middle.
+ * @param clip_rect Where it's cut, or null for pos_min to pos_max.
+ */
+render_text_clipped :: fn(
+    g : ptr[mut ImGuiContext],
+    pos_min : ImVec2,
+    pos_max : ImVec2,
+    text : string,
+    text_size_if_known : ptr[ImVec2]? = null,
+    align : ImVec2 = f32.[0, 0],
+    clip_rect : ptr[ImRect]? = null
+) {
+    // Hide anything after a '##' string
+    bytes :: string_bytes(text)
+    text_display_end :: find_rendered_text_end(bytes)
+    text_len :: text_display_end
+    if text_len == 0 {
+        return void
+    }
+
+    window :: get_current_window(g)
+    shown :: string_of_bytes(bytes[0..<text_display_end])
+    render_text_clipped_ex(g, &window.draw_list, pos_min, pos_max, shown, text_size_if_known, align, clip_rect)
+    if g.log_enabled {
+        log_rendered_text(g, &pos_min, shown)
     }
 }
 
@@ -131,6 +190,7 @@ render_text_clipped :: fn(
  * Button appears, but we don't want the ellipsis to move. (BREAKING) On 2025/04/16 we removed the 'float clip_max_x'
  * parameters which was preceding 'float ellipsis_max' and was the same value for 99% of users.
  */
+/** RenderTextEllipsis: text cut with "..." when it doesn't fit; waits on FONTS (ImFont::CalcTextSizeA, RenderChar). */
 render_text_ellipsis :: fn(
     g : ptr[mut ImGuiContext],
     draw_list : ptr[mut ImDrawList],
@@ -139,48 +199,148 @@ render_text_ellipsis :: fn(
     ellipsis_max_x : f32,
     text : string,
     text_end_full : string,
-    text_size_if_known : ptr[ImVec2]
+    text_size_if_known : ptr[ImVec2]? = null
 ) {
     not_ported("RenderTextEllipsis isn't ported")
 }
 
 // Render a rectangle shaped with optional rounding and borders
-/** RenderFrame: a filled frame, with a border when the style has one. */
+/**
+ * RenderFrame: a filled rectangle in the current window, with the style's frame border (and its shadow) when it has
+ * one.
+ *
+ * @param borders Whether the border is drawn.
+ * @param rounding Its corners' radius, in pixels.
+ */
 render_frame :: fn(
     g : ptr[mut ImGuiContext],
     p_min : ImVec2,
     p_max : ImVec2,
     fill_col : u32,
     borders : bool = true,
-    rounding : f32 = 0
+    rounding : f32 = 0.0
 ) {
-    dl :: &get_current_window(g).draw_list
-    draw_list_add_rect_filled(dl, p_min, p_max, fill_col, rounding)
+    window :: get_current_window(g)
+    draw_list_add_rect_filled(&window.draw_list, p_min, p_max, fill_col, rounding)
     border_size :: g.style.frame_border_size
     if borders && border_size > 0 {
-        draw_list_add_rect(dl, p_min + 1, p_max + 1, get_color_u32(g, .BorderShadow), rounding, border_size)
-        draw_list_add_rect(dl, p_min, p_max, get_color_u32(g, .Border), rounding, border_size)
+        draw_list_add_rect(
+            &window.draw_list,
+            p_min + f32.[1, 1],
+            p_max + f32.[1, 1],
+            get_color_u32(g, .BorderShadow),
+            rounding,
+            border_size
+        )
+        draw_list_add_rect(&window.draw_list, p_min, p_max, get_color_u32(g, .Border), rounding, border_size)
     }
 }
 
-render_frame_border :: fn(g : ptr[mut ImGuiContext], p_min : ImVec2, p_max : ImVec2, rounding : f32) {
-    not_ported("RenderFrameBorder isn't ported")
+/** RenderFrameBorder: the style's frame border (and its shadow) around a rectangle, when it has one. */
+render_frame_border :: fn(g : ptr[mut ImGuiContext], p_min : ImVec2, p_max : ImVec2, rounding : f32 = 0.0) {
+    window :: get_current_window(g)
+    border_size :: g.style.frame_border_size
+    if border_size > 0 {
+        draw_list_add_rect(
+            &window.draw_list,
+            p_min + f32.[1, 1],
+            p_max + f32.[1, 1],
+            get_color_u32(g, .BorderShadow),
+            rounding,
+            border_size
+        )
+        draw_list_add_rect(&window.draw_list, p_min, p_max, get_color_u32(g, .Border), rounding, border_size)
+    }
 }
 
+/** RenderColorComponentMarker: a strip of colour at a rectangle's left, the style's colour marker size wide. */
 render_color_component_marker :: fn(g : ptr[mut ImGuiContext], bb : ImRect, col : u32, rounding : f32) {
-    not_ported("RenderColorComponentMarker isn't ported")
+    if bb.min.x + 1 >= bb.max.x {
+        return void
+    }
+    window :: get_current_window(g)
+    render_rect_filled_in_range_h(
+        &window.draw_list,
+        bb,
+        col,
+        bb.min.x,
+        min(bb.min.x + g.style.color_marker_size, bb.max.x),
+        rounding
+    )
 }
 
+/**
+ * RenderNavCursor: the navigation cursor's rectangle around an item, when it's the navigated one and the cursor shows.
+ *
+ * @param rounding Its corners' radius, in pixels; below 0 for the style's frame rounding.
+ */
 render_nav_cursor :: fn(
     g : ptr[mut ImGuiContext],
     bb : ImRect,
     id : ImGuiID,
-    flags : ImGuiNavRenderCursorFlags,
-    rounding : f32
+    flags : ImGuiNavRenderCursorFlags = ImGuiNavRenderCursorFlags_None,
+    rounding : f32 = -1.0
 ) {
-    not_ported("RenderNavCursor isn't ported")
+    if id != g.nav_id {
+        return void
+    }
+    if !g.nav_cursor_visible && (flags & ImGuiNavRenderCursorFlags_AlwaysDraw) == 0 {
+        return void
+    }
+    if id == g.last_item_data.id && (g.last_item_data.item_flags & ImGuiItemFlags_NoNav) != 0 {
+        return void
+    }
+
+    /*
+     * We don't early out on 'window->Flags & ImGuiWindowFlags_NoNavInputs' because it would be inconsistent with
+     * other code directly checking NavCursorVisible. Instead we aim for NavCursorVisible to always be false.
+     */
+    window :: get_current_window(g)
+    if window.dc.nav_hide_highlight_one_frame {
+        return void
+    }
+
+    // Upstream's ImGuiNavRenderCursorFlags_NoRounding is obsolete, so not ported.
+    corner := rounding
+    if corner < 0 {
+        corner = g.style.frame_rounding
+    }
+
+    display_rect := rect_clip_with(bb, window.clip_rect)
+    scale_factor :: get_scale(g) // FIXME-DPI
+    thickness :: im_trunc(max(cast[f32](2), 1.5 * scale_factor))
+    if (flags & ImGuiNavRenderCursorFlags_Compact) != 0 {
+        draw_list_add_rect(
+            &window.draw_list,
+            display_rect.min,
+            display_rect.max,
+            get_color_u32(g, .NavCursor),
+            corner,
+            thickness
+        )
+    }
+    else {
+        distance :: im_trunc(3 + thickness * 0.5)
+        rect_expand_vec2(&display_rect, f32.[distance, distance])
+        fully_visible :: rect_contains_rect(&window.clip_rect, display_rect)
+        if !fully_visible {
+            draw_list_push_clip_rect(&window.draw_list, display_rect.min, display_rect.max)
+        }
+        draw_list_add_rect(
+            &window.draw_list,
+            display_rect.min,
+            display_rect.max,
+            get_color_u32(g, .NavCursor),
+            corner,
+            thickness
+        )
+        if !fully_visible {
+            draw_list_pop_clip_rect(&window.draw_list)
+        }
+    }
 }
 
+/** RenderMouseCursor: a software mouse cursor drawn; waits on the draw list's ImTextureRef and the atlas's cursors. */
 render_mouse_cursor :: fn(
     g : ptr[mut ImGuiContext],
     base_pos : ImVec2,

@@ -1040,7 +1040,7 @@ ImGuiStyleVarInfo :: struct {
 }
 
 style_var_info_get_var_ptr :: fn(style_var_info : ptr[ImGuiStyleVarInfo], parent : rawptr) -> rawptr {
-    not_ported("ImGuiStyleVarInfo::GetVarPtr isn't ported")
+    return parent + cast[usize](style_var_info.offset)
 }
 
 // Stacked color modifier, backup of modified data so we can restore it
@@ -3860,10 +3860,6 @@ ImGuiWindowTempData :: struct {
     item_width_stack : f32[..],
     /** Store text wrap pos to restore (attention: .back() is not == text_wrap_pos) */
     text_wrap_pos_stack : f32[..],
-    /*
-     * The spike's own, which its code uses until this is ported as upstream's: then they go.
-     */
-    indent_x : f32,
 }
 
 // Storage for one window

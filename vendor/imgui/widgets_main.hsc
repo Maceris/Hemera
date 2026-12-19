@@ -32,7 +32,7 @@ WIDGETS_MAIN_PORTED :: false
  */
 button_behavior :: fn(g : ptr[mut ImGuiContext], bb : ImRect, id : ImGuiID) -> ButtonState {
     window :: get_current_window(g)
-    state := ButtonState.{hovered = item_hoverable(g, bb, id)}
+    state := ButtonState.{hovered = item_hoverable(g, bb, id, g.last_item_data.item_flags)}
     if state.hovered && g.io.mouse_clicked[0] {
         set_active_id(g, id, window)
         focus_window(g, window)
@@ -68,7 +68,7 @@ button :: fn(g : ptr[mut ImGuiContext], label : string, size_arg : ImVec2 = f32.
         return false
     }
     style :: &g.style
-    id :: window_get_id(window, label)
+    id :: window_get_id(g, window, label)
     label_size :: calc_text_size(g, label, true)
     pos := window.dc.cursor_pos
     if window.dc.curr_line_text_base_offset > style.frame_padding.y {
@@ -104,8 +104,9 @@ button :: fn(g : ptr[mut ImGuiContext], label : string, size_arg : ImVec2 = f32.
         bb.min + style.frame_padding,
         bb.max - style.frame_padding,
         label,
+        &label_size,
         style.button_text_align,
-        bb
+        &bb
     )
     return state.pressed
 }

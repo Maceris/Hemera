@@ -225,10 +225,10 @@ lays_out_and_clicks_a_button #test :: fn(t : ptr[mut testing.T]) -> testing.Outc
     centre :: (b.min + b.max) * 0.5
     hover :: run_frame(g, centre, false)
     testing.expect(t, !hover.pressed, "hovering doesn't press")
-    testing.expect_eq(t, g.hovered_id, window_get_id(window, "Click me"), "but it is hovered")
+    testing.expect_eq(t, g.hovered_id, window_get_id(g, window, "Click me"), "but it is hovered")
     held :: run_frame(g, centre, true)
     testing.expect(t, !held.pressed, "nor does holding")
-    testing.expect_eq(t, g.active_id, window_get_id(window, "Click me"), "it's active while held")
+    testing.expect_eq(t, g.active_id, window_get_id(g, window, "Click me"), "it's active while held")
     released :: run_frame(g, centre, false)
     testing.expect(t, released.pressed, "letting go over it presses it")
     testing.expect_eq(t, g.active_id, 0, "and it's let go")

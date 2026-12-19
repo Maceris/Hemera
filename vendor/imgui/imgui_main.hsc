@@ -1,5 +1,6 @@
 package imgui
 
+import intrinsics from "base:intrinsics"
 import runtime from "base:runtime"
 import fonts from "std:fonts"
 
@@ -53,35 +54,150 @@ clear_active_id :: fn(g : ptr[mut ImGuiContext]) {
     set_active_id(g, 0, null)
 }
 
+/** SetHoveredID: the hovered item's ID this frame, its hover timers restarted when it wasn't hovered last frame. */
 set_hovered_id :: fn(g : ptr[mut ImGuiContext], id : ImGuiID) {
-    not_ported("SetHoveredID isn't ported")
+    g.hovered_id = id
+    g.hovered_id_allow_overlap = false
+    if id != 0 && g.hovered_id_previous_frame != id {
+        g.hovered_id_timer = 0
+        g.hovered_id_not_active_timer = 0
+    }
 }
 
+/** GetHoveredID: the hovered item's ID, this frame's or else last frame's; 0 for none. */
 get_hovered_id :: fn(g : ptr[mut ImGuiContext]) -> ImGuiID {
-    not_ported("GetHoveredID isn't ported")
+    return if g.hovered_id != 0 { g.hovered_id } else { g.hovered_id_previous_frame }
 }
 
+/** MarkItemEdited: the last item (of this ID) changed its value, for IsItemEdited and IsItemDeactivatedAfterEdit. */
 mark_item_edited :: fn(g : ptr[mut ImGuiContext], id : ImGuiID) {
-    not_ported("MarkItemEdited isn't ported")
+    /*
+     * This marking is to be able to provide info for IsItemDeactivatedAfterEdit().
+     * ActiveId might have been released by the time we call this (as in the typical press/release button behavior) but
+     * still need to fill the data.
+     */
+
+    /*
+     * IM_ASSERT(g.LastItemData.ID == id); // Failing cases include: "widgets_inputtext_scrolling",
+     * "widgets_inputtext_multiline_status", "widgets_selectable_input" = case of e.g TempInputText() overlayed manually
+     * with different ID (#2718)
+     */
+    g.last_item_data.status_flags |= ImGuiItemStatusFlags_EditedInternal
+    if (g.last_item_data.item_flags & ImGuiItemFlags_NoMarkEdited) != 0 {
+        return void
+    }
+    g.last_item_data.status_flags |= ImGuiItemStatusFlags_Edited
+
+    if g.active_id == id || g.active_id == 0 {
+        // FIXME: Can't we fully rely on LastItemData yet?
+        g.any_id_has_been_edited_this_frame = true
+        g.active_id_has_been_edited_this_frame = true
+        g.active_id_has_been_edited_before = true
+    }
+    if g.deactivated_item_data.id == id {
+        g.deactivated_item_data.has_been_edited_before = true
+    }
+
+    /*
+     * We accept a MarkItemEdited() on drag and drop targets (see
+     * https://github.com/ocornut/imgui/issues/1875#issuecomment-978243343) We accept 'ActiveIdPreviousFrame == id' for
+     * InputText() returning an edit after it has been taken ActiveId away (#4714) FIXME: This assert is getting a bit
+     * meaningless over time. It helped detect some unusual use cases but eventually it is becoming an unnecessary
+     * restriction.
+     */
+    assert(
+        g.drag_drop_active
+            || g.active_id == id
+            || g.active_id == 0
+            || g.deactivated_item_data.id == id
+            || g.active_id_previous_frame == id
+            || g.nav_just_moved_to_id != 0
+            || (g.current_multi_select != null && g.box_select_state.is_active),
+        "an item marked edited is the active one, or was"
+    )
 }
 
+/**
+ * IsWindowContentHoverable: whether a window's contents can be hovered: not when a modal, or a popup (unless the flags
+ * allow it), is open above it, nor when the mouse is over another viewport.
+ */
 is_window_content_hoverable :: fn(
     g : ptr[mut ImGuiContext],
     window : ptr[mut ImGuiWindow],
-    flags : ImGuiHoveredFlags
+    flags : ImGuiHoveredFlags = ImGuiHoveredFlags_None
 ) -> bool {
-    not_ported("IsWindowContentHoverable isn't ported")
+    /*
+     * An active popup disable hovering on other windows (apart from its own children)
+     * FIXME-OPT: This could be cached/stored within the window.
+     */
+    focused_root_window_or_null :: match g.nav_window {
+        case Some(nav_window) => nav_window.root_window_dock_tree
+        case None => null
+    }
+    match focused_root_window_or_null {
+        case Some(focused_root_window) => {
+            if focused_root_window.was_active && focused_root_window != window.root_window_dock_tree {
+                /*
+                 * For the purpose of those flags we differentiate "standard popup" from "modal popup"
+                 * NB: The 'else' is important because Modal windows are also Popups.
+                 */
+                want_inhibit := false
+                if (focused_root_window.flags & ImGuiWindowFlags_Modal) != 0 {
+                    want_inhibit = true
+                }
+                else if (focused_root_window.flags & ImGuiWindowFlags_Popup) != 0
+                    && (flags & ImGuiHoveredFlags_AllowWhenBlockedByPopup) == 0 {
+                    want_inhibit = true
+                }
+
+                // Inhibit hover unless the window is within the stack of our modal/popup
+                if want_inhibit {
+                    if !is_window_within_begin_stack_of(window.root_window or_else window, focused_root_window) {
+                        return false
+                    }
+                }
+            }
+        }
+        case None => {}
+    }
+
+    // Filter by viewport
+    if window.viewport != g.mouse_viewport {
+        moving_root_window :: match g.moving_window {
+            case Some(moving_window) => moving_window.root_window_dock_tree
+            case None => null
+        }
+        if g.moving_window == null || window.root_window_dock_tree != moving_root_window {
+            return false
+        }
+    }
+
+    return true
 }
 
+/** CalcDelayFromHoveredFlags: the hover delay the flags ask for, the style's, in seconds; 0 for none. */
 calc_delay_from_hovered_flags :: fn(g : ptr[mut ImGuiContext], flags : ImGuiHoveredFlags) -> f32 {
-    not_ported("CalcDelayFromHoveredFlags isn't ported")
+    if (flags & ImGuiHoveredFlags_DelayNormal) != 0 {
+        return g.style.hover_delay_normal
+    }
+    if (flags & ImGuiHoveredFlags_DelayShort) != 0 {
+        return g.style.hover_delay_short
+    }
+    return 0
 }
 
+/** ApplyHoverFlagsForTooltip: a tooltip's hover flags, the style's shared ones under the caller's, whose delay wins. */
 apply_hover_flags_for_tooltip :: fn(
     user_flags : ImGuiHoveredFlags,
-    shared_flags : ImGuiHoveredFlags
+    shared_flags_in : ImGuiHoveredFlags
 ) -> ImGuiHoveredFlags {
-    not_ported("ApplyHoverFlagsForTooltip isn't ported")
+    // Allow instance flags to override shared flags
+    shared_flags := shared_flags_in
+    if (user_flags & (ImGuiHoveredFlags_DelayNone | ImGuiHoveredFlags_DelayShort | ImGuiHoveredFlags_DelayNormal))
+        != 0 {
+        shared_flags &= ~(ImGuiHoveredFlags_DelayNone | ImGuiHoveredFlags_DelayShort | ImGuiHoveredFlags_DelayNormal)
+    }
+    return user_flags | shared_flags
 }
 
 /*
@@ -90,8 +206,157 @@ apply_hover_flags_for_tooltip :: fn(
  *   Text() item still returns true with IsItemHovered()
  * - this should work even for non-interactive items that have no ID, so we cannot use LastItemId
  */
-is_item_hovered :: fn(g : ptr[mut ImGuiContext], flags : ImGuiHoveredFlags) -> bool {
-    not_ported("IsItemHovered isn't ported")
+/**
+ * IsItemHovered: whether the last item is hovered by the mouse (or focused by navigation, when that's in use), and
+ * nothing the flags don't allow is in the way.
+ *
+ * @param flags_in ImGuiHoveredFlags_AllowedMaskForIsItemHovered's flags only; others are an error (ErrorLog).
+ */
+is_item_hovered :: fn(g : ptr[mut ImGuiContext], flags_in : ImGuiHoveredFlags = ImGuiHoveredFlags_None) -> bool {
+    window :: get_current_window(g)
+    flags := flags_in
+    if !((flags & ~ImGuiHoveredFlags_AllowedMaskForIsItemHovered) == 0) {
+        if error_log(g, "Invalid flags for IsItemHovered()!") {
+            assert(false, "Invalid flags for IsItemHovered()!")
+        }
+    }
+
+    if g.nav_highlight_item_under_nav && g.nav_cursor_visible && (flags & ImGuiHoveredFlags_NoNavOverride) == 0 {
+        if !is_item_focused(g) {
+            return false
+        }
+        if (g.last_item_data.item_flags & ImGuiItemFlags_Disabled) != 0
+            && (flags & ImGuiHoveredFlags_AllowWhenDisabled) == 0 {
+            return false
+        }
+
+        if (flags & ImGuiHoveredFlags_ForTooltip) != 0 {
+            flags = apply_hover_flags_for_tooltip(flags, g.style.hover_flags_for_tooltip_nav)
+        }
+    }
+    else {
+        // Test for bounding box overlap, as updated as ItemAdd()
+        status_flags :: g.last_item_data.status_flags
+        if (status_flags & ImGuiItemStatusFlags_HoveredRect) == 0 {
+            return false
+        }
+
+        if (flags & ImGuiHoveredFlags_ForTooltip) != 0 {
+            flags = apply_hover_flags_for_tooltip(flags, g.style.hover_flags_for_tooltip_mouse)
+        }
+
+        /*
+         * Done with rectangle culling so we can perform heavier checks now
+         * Test if we are hovering the right window (our window could be behind another window)
+         * [2021/03/02] Reworked / reverted the revert, finally. Note we want e.g. BeginGroup/ItemAdd/EndGroup to work
+         * as well. (#3851) [2017/10/16] Reverted commit 344d48be3 and testing RootWindow instead. I believe it is
+         * correct to NOT test for RootWindow but this leaves us unable to use IsItemHovered() after EndChild() itself.
+         * Until a solution is found I believe reverting to the test from 2017/09/27 is safe since this was the test
+         * that has been running for a long while.
+         */
+        if g.hovered_window != window && (status_flags & ImGuiItemStatusFlags_HoveredWindow) == 0 {
+            if (flags & ImGuiHoveredFlags_AllowWhenOverlappedByWindow) == 0 {
+                return false
+            }
+        }
+
+        // Test if another item is active (e.g. being dragged)
+        id :: g.last_item_data.id
+        if (flags & ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) == 0 {
+            if g.active_id != 0 && g.active_id != id && !g.active_id_allow_overlap && !g.active_id_from_shortcut {
+                /*
+                 * When ActiveId == MoveId it means that either:
+                 * - (1) user clicked on void _or_ an item with no id, which triggers moving window (ActiveId is set
+                 *   even when window has _NoMove flag)
+                 *   - the (id == 0) test handles it, however, IsItemHovered() will leak between id==0 items (mostly
+                 *     visible when using _NoMove). // FIXME: May be fixed.
+                 * - (2) user clicked a disabled item. UpdateMouseMovingWindowEndFrame() uses ActiveId == MoveId to
+                 *   avoid interference with item logic + sets ActiveIdDisabledId.
+                 */
+                cancel_is_hovered := true
+                if g.active_id == window.move_id && (id == 0 || g.active_id_disabled_id == id) {
+                    cancel_is_hovered = false
+                }
+                // When ActiveId == TabId it means user clicked docking tab for the window.
+                if g.active_id == window.tab_id {
+                    cancel_is_hovered = false
+                }
+                if cancel_is_hovered {
+                    return false
+                }
+            }
+        }
+
+        /*
+         * Test if interactions on this window are blocked by an active popup or modal.
+         * The ImGuiHoveredFlags_AllowWhenBlockedByPopup flag will be tested here.
+         */
+        if !is_window_content_hoverable(g, window, flags)
+            && (g.last_item_data.item_flags & ImGuiItemFlags_NoWindowHoverableCheck) == 0 {
+            return false
+        }
+
+        // Test if the item is disabled
+        if (g.last_item_data.item_flags & ImGuiItemFlags_Disabled) != 0
+            && (flags & ImGuiHoveredFlags_AllowWhenDisabled) == 0 {
+            return false
+        }
+
+        /*
+         * Special handling for calling after Begin() which represent the title bar or tab.
+         * When the window is skipped/collapsed (SkipItems==true) that last item (always ->MoveId submitted by Begin)
+         * will never be overwritten so we need to detect the case.
+         */
+        if id == window.move_id && window.write_accessed {
+            return false
+        }
+
+        // Test if using AllowOverlap and overlapped
+        if (g.last_item_data.item_flags & ImGuiItemFlags_AllowOverlap) != 0 && id != 0 {
+            if (flags & ImGuiHoveredFlags_AllowWhenOverlappedByItem) == 0 {
+                if g.hovered_id_previous_frame != g.last_item_data.id {
+                    return false
+                }
+            }
+        }
+    }
+
+    /*
+     * Handle hover delay
+     * (some ideas: https://www.nngroup.com/articles/timing-exposing-content)
+     */
+    delay :: calc_delay_from_hovered_flags(g, flags)
+    if delay > 0 || (flags & ImGuiHoveredFlags_Stationary) != 0 {
+        hover_delay_id :: if g.last_item_data.id != 0 {
+            g.last_item_data.id
+        }
+        else {
+            window_get_id_from_pos(window, g.last_item_data.rect.min)
+        }
+        if (flags & ImGuiHoveredFlags_NoSharedDelay) != 0 && g.hover_item_delay_id_previous_frame != hover_delay_id {
+            g.hover_item_delay_timer = 0
+        }
+        g.hover_item_delay_id = hover_delay_id
+
+        /*
+         * When changing hovered item we requires a bit of stationary delay before activating hover timer,
+         * but once unlocked on a given item we also moving.
+         */
+        /*
+         * if (g.HoverDelayTimer >= delay && (g.HoverDelayTimer - g.IO.DeltaTime < delay || g.MouseStationaryTimer -
+         * g.IO.DeltaTime < g.Style.HoverStationaryDelay)) { IMGUI_DEBUG_LOG("HoverDelayTimer = %f/%f,
+         * MouseStationaryTimer = %f\n", g.HoverDelayTimer, delay, g.MouseStationaryTimer); }
+         */
+        if (flags & ImGuiHoveredFlags_Stationary) != 0 && g.hover_item_unlocked_stationary_id != hover_delay_id {
+            return false
+        }
+
+        if g.hover_item_delay_timer < delay {
+            return false
+        }
+    }
+
+    return true
 }
 
 /*
@@ -104,24 +369,127 @@ is_item_hovered :: fn(g : ptr[mut ImGuiContext], flags : ImGuiHoveredFlags) -> b
  * - Rare: otherwise you may pass 'item_flags = 0' (ImGuiItemFlags_None) unless you want to benefit from special
  *   behavior handled by ItemHoverable.
  */
-/** ItemHoverable: whether the mouse is over an item and nothing else has it; sets the hovered ID when so. */
-item_hoverable :: fn(g : ptr[mut ImGuiContext], bb : ImRect, id : ImGuiID) -> bool {
+/**
+ * ItemHoverable: whether the mouse is over an item in the hovered window and nothing else has it; sets the hovered ID
+ * (SetHoveredID) when so, even for a disabled item, which then gives false.
+ *
+ * @param id The item's ID; 0 tests the hover without setting it.
+ * @param item_flags The item's flags, g.last_item_data.item_flags after an ItemAdd.
+ */
+item_hoverable :: fn(g : ptr[mut ImGuiContext], bb : ImRect, id : ImGuiID, item_flags : ImGuiItemFlags) -> bool {
     window :: get_current_window(g)
-    if !is_window(g.hovered_window, window) {
+
+    /*
+     * Detect ID conflicts
+     * (this is specifically done here by comparing on hover because it allows us a detection of duplicates that is
+     * algorithmically extra cheap, 1 u32 compare per item. No O(log N) lookup whatsoever)
+     */
+    if id != 0 && g.hovered_id_previous_frame == id && (item_flags & ImGuiItemFlags_AllowDuplicateId) == 0 {
+        g.hovered_id_previous_frame_item_count += 1
+        if g.debug_draw_id_conflicts_id == id {
+            draw_list_add_rect(
+                &window.draw_list,
+                bb.min - f32.[1, 1],
+                bb.max + f32.[1, 1],
+                im_col32(255, 0, 0, 255),
+                0,
+                2
+            )
+        }
+    }
+
+    if g.hovered_window != window {
         return false
     }
     if !is_mouse_hovering_rect(g, bb.min, bb.max) {
         return false
     }
-    if g.hovered_id != 0 && g.hovered_id != id {
+
+    if g.hovered_id != 0 && g.hovered_id != id && !g.hovered_id_allow_overlap {
         return false
     }
-    if g.active_id != 0 && g.active_id != id {
+    if g.active_id != 0 && g.active_id != id && !g.active_id_allow_overlap {
+        if !g.active_id_from_shortcut {
+            return false
+        }
+    }
+
+    // We are done with rectangle culling so we can perform heavier checks now.
+    if (item_flags & ImGuiItemFlags_NoWindowHoverableCheck) == 0
+        && !is_window_content_hoverable(g, window, ImGuiHoveredFlags_None) {
+        g.hovered_id_is_disabled = true
         return false
     }
+
+    /*
+     * We exceptionally allow this function to be called with id==0 to allow using it for easy high-level
+     * hover test in widgets code. We could also decide to split this function is two.
+     */
     if id != 0 {
-        g.hovered_id = id
+        // Drag source doesn't report as hovered
+        if g.drag_drop_active
+            && g.drag_drop_payload.source_id == id
+            && (g.drag_drop_source_flags & ImGuiDragDropFlags_SourceNoDisableHover) == 0 {
+            return false
+        }
+
+        set_hovered_id(g, id)
+
+        /*
+         * AllowOverlap mode (rarely used) requires previous frame HoveredId to be null or to match.
+         * This allows using patterns where a later submitted widget overlaps a previous one. Generally perceived as a
+         * front-to-back hit-test.
+         */
+        if (item_flags & ImGuiItemFlags_AllowOverlap) != 0 {
+            g.hovered_id_allow_overlap = true
+            if g.hovered_id_previous_frame != id {
+                return false
+            }
+        }
+
+        /*
+         * Display shortcut (only works with mouse)
+         * (ImGuiItemStatusFlags_HasShortcut in LastItemData denotes we want a tooltip)
+         */
+        if id == g.last_item_data.id
+            && (g.last_item_data.status_flags & ImGuiItemStatusFlags_HasShortcut) != 0
+            && g.active_id != id {
+            if is_item_hovered(g, ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_DelayNormal) {
+                set_tooltip(g, "%", get_key_chord_name(g, g.last_item_data.shortcut))
+            }
+        }
     }
+
+    // When disabled we'll return false but still set HoveredId
+    if (item_flags & ImGuiItemFlags_Disabled) != 0 {
+        // Release active id if turning disabled
+        if g.active_id == id && id != 0 {
+            clear_active_id(g)
+        }
+        g.hovered_id_is_disabled = true
+        return false
+    }
+
+    if id != 0 {
+        /*
+         * [DEBUG] Item Picker tool!
+         * We perform the check here because reaching is path is rare (1~ time a frame),
+         * making the cost of this tool near-zero! We could get better call-stack and support picking non-hovered
+         * items if we performed the test in ItemAdd(), but that would incur a bigger runtime cost.
+         */
+        if g.debug_item_picker_active && g.hovered_id_previous_frame == id {
+            draw_list_add_rect(get_foreground_draw_list_window(g, window), bb.min, bb.max, im_col32(255, 255, 0, 255))
+        }
+        if g.debug_item_picker_break_id == id {
+            // Upstream breaks into the debugger (IM_DEBUG_BREAK) and goes on; Hemera has no such break, so this traps
+            intrinsics.trap()
+        }
+    }
+
+    if g.nav_highlight_item_under_nav && (item_flags & ImGuiItemFlags_NoNavDisableMouseHover) == 0 {
+        return false
+    }
+
     return true
 }
 
@@ -129,14 +497,27 @@ item_hoverable :: fn(g : ptr[mut ImGuiContext], bb : ImRect, id : ImGuiID) -> bo
  * FIXME: This is inlined/duplicated in ItemAdd()
  * FIXME: The id != 0 path is not used by our codebase, may get rid of it?
  */
+/**
+ * IsClippedEx: whether an item's rectangle is outside the current window's clip rectangle, and needn't be processed.
+ */
 is_clipped_ex :: fn(g : ptr[mut ImGuiContext], bb : ImRect, id : ImGuiID) -> bool {
-    not_ported("IsClippedEx isn't ported")
+    window :: get_current_window(g)
+    if !rect_overlaps(bb, window.clip_rect) {
+        if id == 0
+            || (id != g.active_id && id != g.active_id_previous_frame && id != g.nav_id && id != g.nav_activate_id) {
+            if !g.item_unclip_by_log {
+                return true
+            }
+        }
+    }
+    return false
 }
 
 /*
  * This is also inlined in ItemAdd()
  * Note: if ImGuiItemStatusFlags_HasDisplayRect is set, user needs to set g.LastItemData.DisplayRect.
  */
+/** SetLastItemData: the last item's data set, for code that submits an item without ItemAdd. */
 set_last_item_data :: fn(
     g : ptr[mut ImGuiContext],
     item_id : ImGuiID,
@@ -144,23 +525,66 @@ set_last_item_data :: fn(
     status_flags : ImGuiItemStatusFlags,
     item_rect : ImRect
 ) {
-    not_ported("SetLastItemData isn't ported")
+    g.last_item_data.id = item_id
+    g.last_item_data.item_flags = item_flags
+    g.last_item_data.status_flags = status_flags
+    g.last_item_data.rect = item_rect
+    g.last_item_data.nav_rect = item_rect
 }
 
+/** SetLastItemDataForWindow: the last item made a window's title bar (or its dock tab), as Begin leaves it. */
 set_last_item_data_for_window :: fn(g : ptr[mut ImGuiContext], window : ptr[mut ImGuiWindow], rect : ImRect) {
-    not_ported("SetLastItemDataForWindow isn't ported")
+    if window.dock_is_active {
+        set_last_item_data(
+            g,
+            window.move_id,
+            g.current_item_flags,
+            window.dc.dock_tab_item_status_flags,
+            window.dc.dock_tab_item_rect
+        )
+    }
+    else {
+        set_last_item_data(g, window.move_id, g.current_item_flags, window.dc.window_item_status_flags, rect)
+    }
 }
 
+/** SetLastItemDataForChildWindowItem: the last item made a child window, as EndChild leaves it in its parent. */
 set_last_item_data_for_child_window_item :: fn(
     g : ptr[mut ImGuiContext],
     window : ptr[mut ImGuiWindow],
     rect : ImRect
 ) {
-    not_ported("SetLastItemDataForChildWindowItem isn't ported")
+    set_last_item_data(g, window.child_id, g.current_item_flags, window.dc.child_item_status_flags, rect)
 }
 
-calc_wrap_width_for_pos :: fn(g : ptr[mut ImGuiContext], pos : ImVec2, wrap_pos_x : f32) -> f32 {
-    not_ported("CalcWrapWidthForPos isn't ported")
+/**
+ * CalcWrapWidthForPos: how wide text starting at a position can be before it wraps, at least 1 pixel.
+ *
+ * @param wrap_pos_x_in Where it wraps, in pixels from the window's left (scrolled); 0 for the work rectangle's right
+ *     edge; below 0 for no wrapping, which gives 0.
+ */
+calc_wrap_width_for_pos :: fn(g : ptr[mut ImGuiContext], pos : ImVec2, wrap_pos_x_in : f32) -> f32 {
+    if wrap_pos_x_in < 0 {
+        return 0
+    }
+
+    window :: get_current_window(g)
+    wrap_pos_x := wrap_pos_x_in
+    if wrap_pos_x == 0 {
+        /*
+         * We could decide to setup a default wrapping max point for auto-resizing windows,
+         * or have auto-wrap (with unspecified wrapping pos) behave as a ContentSize extending function?
+         * if (window->Hidden && (window->Flags & ImGuiWindowFlags_AlwaysAutoResize))
+         *     wrap_pos_x = ImMax(window->WorkRect.Min.x + g.FontSize * 10.0f, window->WorkRect.Max.x);
+         * else
+         */
+        wrap_pos_x = window.work_rect.max.x
+    }
+    else if wrap_pos_x > 0 {
+        wrap_pos_x += window.pos.x - window.scroll.x // wrap_pos_x is provided is window local space
+    }
+
+    return max(wrap_pos_x - pos.x, cast[f32](1))
 }
 
 // IM_ALLOC() == ImGui::MemAlloc()
@@ -555,45 +979,80 @@ find_hovered_window_ex :: fn(
     not_ported("FindHoveredWindowEx isn't ported")
 }
 
+/** IsItemActive: whether the last item is the active one (held, or being edited). */
 is_item_active :: fn(g : ptr[mut ImGuiContext]) -> bool {
-    not_ported("IsItemActive isn't ported")
+    if g.active_id != 0 {
+        return g.active_id == g.last_item_data.id
+    }
+    return false
 }
 
+/** IsItemActivated: whether the last item became the active one this frame. */
 is_item_activated :: fn(g : ptr[mut ImGuiContext]) -> bool {
-    not_ported("IsItemActivated isn't ported")
+    if g.active_id != 0 {
+        if g.active_id == g.last_item_data.id && g.active_id_previous_frame != g.last_item_data.id {
+            return true
+        }
+    }
+    return false
 }
 
+/** IsItemDeactivated: whether the last item stopped being the active one this frame. */
 is_item_deactivated :: fn(g : ptr[mut ImGuiContext]) -> bool {
-    not_ported("IsItemDeactivated isn't ported")
+    if (g.last_item_data.status_flags & ImGuiItemStatusFlags_HasDeactivated) != 0 {
+        return (g.last_item_data.status_flags & ImGuiItemStatusFlags_Deactivated) != 0
+    }
+    return g.deactivated_item_data.id == g.last_item_data.id
+        && g.last_item_data.id != 0
+        && g.deactivated_item_data.elapse_frame >= g.frame_count
 }
 
 /*
  * Since 1.92.9: consider using NoLiveEdit flags if all you need to that values are not written bo backing variable
  * while typing.
  */
+/** IsItemDeactivatedAfterEdit: whether the last item stopped being active this frame, having changed its value. */
 is_item_deactivated_after_edit :: fn(g : ptr[mut ImGuiContext]) -> bool {
-    not_ported("IsItemDeactivatedAfterEdit isn't ported")
+    return is_item_deactivated(g) && g.deactivated_item_data.has_been_edited_before
 }
 
 // == (GetItemID() == GetFocusID() && GetFocusID() != 0)
+/** IsItemFocused: whether the last item has the keyboard/gamepad navigation's focus. */
 is_item_focused :: fn(g : ptr[mut ImGuiContext]) -> bool {
-    not_ported("IsItemFocused isn't ported")
+    if g.nav_id != g.last_item_data.id || g.nav_id == 0 {
+        return false
+    }
+
+    /*
+     * Special handling for the dummy item after Begin() which represents the title bar or tab.
+     * When the window is collapsed (SkipItems==true) that last item will never be overwritten so we need to detect the
+     * case.
+     */
+    window :: get_current_window(g)
+    if g.last_item_data.id == window.id && window.write_accessed {
+        return false
+    }
+
+    return true
 }
 
+/** IsItemDisabled: whether the last item was submitted disabled (BeginDisabled). */
 is_item_disabled :: fn(g : ptr[mut ImGuiContext]) -> bool {
-    not_ported("IsItemDisabled isn't ported")
+    return (g.last_item_data.item_flags & ImGuiItemFlags_Disabled) != 0
 }
 
 /*
  * Important: this can be useful but it is NOT equivalent to the behavior of e.g.Button()!
  * Most widgets have specific reactions based on mouse-up/down state, mouse position etc.
  */
-is_item_clicked :: fn(g : ptr[mut ImGuiContext], mouse_button : ImGuiMouseButton) -> bool {
-    not_ported("IsItemClicked isn't ported")
+/** IsItemClicked: whether a mouse button was clicked this frame over the last item. */
+is_item_clicked :: fn(g : ptr[mut ImGuiContext], mouse_button : ImGuiMouseButton = .Left) -> bool {
+    return is_mouse_clicked(g, mouse_button, false) && is_item_hovered(g, ImGuiHoveredFlags_None)
 }
 
+/** IsItemToggledOpen: whether the last item (a tree node or collapsing header) was opened or closed this frame. */
 is_item_toggled_open :: fn(g : ptr[mut ImGuiContext]) -> bool {
-    not_ported("IsItemToggledOpen isn't ported")
+    return (g.last_item_data.status_flags & ImGuiItemStatusFlags_ToggledOpen) != 0
 }
 
 /*
@@ -604,8 +1063,11 @@ is_item_toggled_open :: fn(g : ptr[mut ImGuiContext]) -> bool {
  * and user code is in charge of altering selection in ways we cannot predict.
  * Prefer using 'if (IsItemClicked() && !IsItemToggledOpen())' for a manual reimplementation of selection.
  */
+/** IsItemToggledSelection: whether the last item's selection changed this frame, inside BeginMultiSelect only. */
 is_item_toggled_selection :: fn(g : ptr[mut ImGuiContext]) -> bool {
-    not_ported("IsItemToggledSelection isn't ported")
+    // Can only be used inside a BeginMultiSelect()/EndMultiSelect()
+    assert(g.current_multi_select != null, "inside BeginMultiSelect()/EndMultiSelect()")
+    return (g.last_item_data.status_flags & ImGuiItemStatusFlags_ToggledSelection) != 0
 }
 
 /*
@@ -613,24 +1075,29 @@ is_item_toggled_selection :: fn(g : ptr[mut ImGuiContext]) -> bool {
  * app, you should not use this function! Use the 'io.WantCaptureMouse' boolean for that!
  * Refer to FAQ entry "How can I tell whether to dispatch mouse/keyboard to Dear ImGui or my application?" for details.
  */
+/** IsAnyItemHovered: whether any item is hovered, this frame or last. */
 is_any_item_hovered :: fn(g : ptr[mut ImGuiContext]) -> bool {
-    not_ported("IsAnyItemHovered isn't ported")
+    return g.hovered_id != 0 || g.hovered_id_previous_frame != 0
 }
 
+/** IsAnyItemActive: whether any item is active. */
 is_any_item_active :: fn(g : ptr[mut ImGuiContext]) -> bool {
-    not_ported("IsAnyItemActive isn't ported")
+    return g.active_id != 0
 }
 
+/** IsAnyItemFocused: whether any item has the navigation focus, with the navigation cursor showing. */
 is_any_item_focused :: fn(g : ptr[mut ImGuiContext]) -> bool {
-    not_ported("IsAnyItemFocused isn't ported")
+    return g.nav_id != 0 && g.nav_cursor_visible
 }
 
+/** IsItemVisible: whether the last item wasn't clipped. */
 is_item_visible :: fn(g : ptr[mut ImGuiContext]) -> bool {
-    not_ported("IsItemVisible isn't ported")
+    return (g.last_item_data.status_flags & ImGuiItemStatusFlags_Visible) != 0
 }
 
+/** IsItemEdited: whether the last item changed its value this frame. */
 is_item_edited :: fn(g : ptr[mut ImGuiContext]) -> bool {
-    not_ported("IsItemEdited isn't ported")
+    return (g.last_item_data.status_flags & ImGuiItemStatusFlags_Edited) != 0
 }
 
 /*
@@ -638,8 +1105,9 @@ is_item_edited :: fn(g : ptr[mut ImGuiContext]) -> bool {
  * This works by requiring HoveredId to match for two subsequent frames,
  * so if a following items overwrite it our interactions will naturally be disabled.
  */
+/** SetNextItemAllowOverlap: the next item may be overlapped by items submitted after it. */
 set_next_item_allow_overlap :: fn(g : ptr[mut ImGuiContext]) {
-    not_ported("SetNextItemAllowOverlap isn't ported")
+    g.next_item_data.item_flags_set |= ImGuiItemFlags_AllowOverlap
 }
 
 /*
@@ -647,28 +1115,42 @@ set_next_item_allow_overlap :: fn(g : ptr[mut ImGuiContext]) {
  * FIXME: It might be undesirable that this will likely disable KeyOwner-aware shortcuts systems. Consider a more
  * fine-tuned version if needed?
  */
+/**
+ * SetActiveIdUsingAllKeyboardKeys: the active item takes every key and the navigation directions, while it's active.
+ */
 set_active_id_using_all_keyboard_keys :: fn(g : ptr[mut ImGuiContext]) {
-    not_ported("SetActiveIdUsingAllKeyboardKeys isn't ported")
+    assert(g.active_id != 0, "an item is active")
+    g.active_id_using_nav_dir_mask = (1 << cast[u32](ImGuiDir.Left))
+        | (1 << cast[u32](ImGuiDir.Right))
+        | (1 << cast[u32](ImGuiDir.Up))
+        | (1 << cast[u32](ImGuiDir.Down))
+    g.active_id_using_all_keyboard_keys = true
+    nav_move_request_cancel(g)
 }
 
+/** GetItemID: the last item's ID, 0 for one without. */
 get_item_id :: fn(g : ptr[mut ImGuiContext]) -> ImGuiID {
-    not_ported("GetItemID isn't ported")
+    return g.last_item_data.id
 }
 
+/** GetItemRectMin: the last item's top left, in screen coordinates. */
 get_item_rect_min :: fn(g : ptr[mut ImGuiContext]) -> ImVec2 {
-    not_ported("GetItemRectMin isn't ported")
+    return g.last_item_data.rect.min
 }
 
+/** GetItemRectMax: the last item's bottom right, in screen coordinates. */
 get_item_rect_max :: fn(g : ptr[mut ImGuiContext]) -> ImVec2 {
-    not_ported("GetItemRectMax isn't ported")
+    return g.last_item_data.rect.max
 }
 
+/** GetItemRectSize: the last item's size, in pixels. */
 get_item_rect_size :: fn(g : ptr[mut ImGuiContext]) -> ImVec2 {
-    not_ported("GetItemRectSize isn't ported")
+    return rect_get_size(&g.last_item_data.rect)
 }
 
+/** GetItemFlags: the last item's item flags. */
 get_item_flags :: fn(g : ptr[mut ImGuiContext]) -> ImGuiItemFlags {
-    not_ported("GetItemFlags isn't ported")
+    return g.last_item_data.item_flags
 }
 
 /*
@@ -1163,14 +1645,26 @@ begin :: fn(g : ptr[mut ImGuiContext], name : string, flags : ImGuiWindowFlags =
     if window.title_bar_height > 0 {
         text_min :: title_bar_rect.min + f32.[style.frame_padding.x, 0]
         text_max :: title_bar_rect.max - f32.[style.frame_padding.x, 0]
-        render_text_clipped(g, text_min, text_max, name, style.window_title_align, null)
+        render_text_clipped(g, text_min, text_max, name, null, style.window_title_align)
     }
+
+    /*
+     * The contents' rectangles, as upstream's Begin sets them for a window without scrollbars or an explicit content
+     * size: GetContentRegionAvail, and so CalcItemSize's negative sizes, measure to their right and bottom.
+     */
+    window.content_region_rect.min = window.pos
+        + f32.[style.window_padding.x, window.title_bar_height + style.window_padding.y]
+    window.content_region_rect.max = window.content_region_rect.min
+        + window.size
+        - f32.[style.window_padding.x * 2, window.title_bar_height + style.window_padding.y * 2]
+    window.work_rect = window.content_region_rect
 
     // The layout cursor, at the top left of the contents
     dc :: &window.dc
-    dc.indent_x = style.window_padding.x
+    dc.indent.x = style.window_padding.x
+    dc.layout_type = .Vertical
     dc.cursor_start_pos = f32.[
-        im_trunc(window.pos.x + dc.indent_x),
+        im_trunc(window.pos.x + dc.indent.x),
         im_trunc(window.pos.y + window.title_bar_height + style.window_padding.y)
     ]
     dc.cursor_pos = dc.cursor_start_pos
@@ -1206,12 +1700,35 @@ end :: fn(g : ptr[mut ImGuiContext]) {
     g.current_window = if count > 0 { g.window_stack[count - 1] } else { null }
 }
 
+/**
+ * PushItemFlag: an item flag set or cleared for the items after this, until PopItemFlag.
+ *
+ * @param option The flag, or flags.
+ * @param enabled Whether it's set, or cleared.
+ */
 push_item_flag :: fn(g : ptr[mut ImGuiContext], option : ImGuiItemFlags, enabled : bool) {
-    not_ported("PushItemFlag isn't ported")
+    item_flags := g.current_item_flags
+    assert(item_flags == runtime.peek(g.item_flags_stack[..]), "the current item flags are the stack's top")
+    if enabled {
+        item_flags |= option
+    }
+    else {
+        item_flags &= ~option
+    }
+    g.current_item_flags = item_flags
+    array_add(&g.item_flags_stack, item_flags)
 }
 
+/** PopItemFlag: the item flags before the last PushItemFlag back; an error (ErrorLog) when there was none. */
 pop_item_flag :: fn(g : ptr[mut ImGuiContext]) {
-    not_ported("PopItemFlag isn't ported")
+    if !(g.item_flags_stack.count > 1) {
+        if error_log(g, "Calling PopItemFlag() too many times!") {
+            assert(false, "Calling PopItemFlag() too many times!")
+        }
+        return void
+    }
+    _ = runtime.pop(&g.item_flags_stack)
+    g.current_item_flags = runtime.peek(g.item_flags_stack[..])
 }
 
 /*
@@ -1227,12 +1744,40 @@ pop_item_flag :: fn(g : ptr[mut ImGuiContext]) {
  * to reformulate your code to avoid making those calls)
  * - Note: mixing up BeginDisabled() and PushItemFlag(ImGuiItemFlags_Disabled) is currently NOT SUPPORTED.
  */
-begin_disabled :: fn(g : ptr[mut ImGuiContext], disabled : bool) {
-    not_ported("BeginDisabled isn't ported")
+/**
+ * BeginDisabled: the items until EndDisabled disabled, and drawn faded by the style's disabled alpha.
+ *
+ * @param disabled Whether they are; false changes nothing, but still needs its EndDisabled.
+ */
+begin_disabled :: fn(g : ptr[mut ImGuiContext], disabled : bool = true) {
+    was_disabled :: (g.current_item_flags & ImGuiItemFlags_Disabled) != 0
+    if !was_disabled && disabled {
+        g.disabled_alpha_backup = g.style.alpha
+        g.style.alpha *= g.style.disabled_alpha // PushStyleVar(ImGuiStyleVar_Alpha, g.Style.Alpha * g.Style.DisabledAlpha);
+    }
+    if was_disabled || disabled {
+        g.current_item_flags |= ImGuiItemFlags_Disabled
+    }
+    array_add(&g.item_flags_stack, g.current_item_flags) // FIXME-OPT: can we simply skip this and use DisabledStackSize?
+    g.disabled_stack_size += 1
 }
 
+/** EndDisabled: the BeginDisabled before it ended; an error (ErrorLog) when there was none. */
 end_disabled :: fn(g : ptr[mut ImGuiContext]) {
-    not_ported("EndDisabled isn't ported")
+    if !(g.disabled_stack_size > 0) {
+        if error_log(g, "Calling EndDisabled() too many times!") {
+            assert(false, "Calling EndDisabled() too many times!")
+        }
+        return void
+    }
+    g.disabled_stack_size -= 1
+    was_disabled :: (g.current_item_flags & ImGuiItemFlags_Disabled) != 0
+    // PopItemFlag();
+    _ = runtime.pop(&g.item_flags_stack)
+    g.current_item_flags = runtime.peek(g.item_flags_stack[..])
+    if was_disabled && (g.current_item_flags & ImGuiItemFlags_Disabled) == 0 {
+        g.style.alpha = g.disabled_alpha_backup // PopStyleVar();
+    }
 }
 
 /*
@@ -1240,21 +1785,48 @@ end_disabled :: fn(g : ptr[mut ImGuiContext]) {
  * name. Ideally we would use a shared e.g. BeginDisabled()->BeginDisabledEx() but earlier needs to be optimal.
  * The whole code for this is awkward, will reevaluate if we find a way to implement SetNextItemDisabled().
  */
+/** BeginDisabledOverrideReenable: the items until its End enabled again, inside a disabled block. */
 begin_disabled_override_reenable :: fn(g : ptr[mut ImGuiContext]) {
-    not_ported("BeginDisabledOverrideReenable isn't ported")
+    assert((g.current_item_flags & ImGuiItemFlags_Disabled) != 0, "inside a disabled block")
+    assert(g.current_window_stack.count > 0, "inside a window")
+    g.current_window_stack[g.current_window_stack.count - 1].disabled_override_reenable_alpha_backup = g.style.alpha
+    g.style.alpha = g.disabled_alpha_backup
+    g.current_item_flags &= ~ImGuiItemFlags_Disabled
+    array_add(&g.item_flags_stack, g.current_item_flags)
+    g.disabled_stack_size += 1
 }
 
+/** EndDisabledOverrideReenable: the block BeginDisabledOverrideReenable began ended, disabled again. */
 end_disabled_override_reenable :: fn(g : ptr[mut ImGuiContext]) {
-    not_ported("EndDisabledOverrideReenable isn't ported")
+    assert(g.disabled_stack_size > 0, "inside BeginDisabledOverrideReenable")
+    g.disabled_stack_size -= 1
+    _ = runtime.pop(&g.item_flags_stack)
+    g.current_item_flags = runtime.peek(g.item_flags_stack[..])
+    g.style.alpha = runtime.peek(g.current_window_stack[..]).disabled_override_reenable_alpha_backup
 }
 
 // ATTENTION THIS IS IN LEGACY LOCAL SPACE.
-push_text_wrap_pos :: fn(g : ptr[mut ImGuiContext], wrap_local_pos_x : f32) {
-    not_ported("PushTextWrapPos isn't ported")
+/**
+ * PushTextWrapPos: where text after this wraps, until PopTextWrapPos.
+ *
+ * @param wrap_local_pos_x In pixels from the window's left, scrolled; 0 for the window's right edge, below 0 for none.
+ */
+push_text_wrap_pos :: fn(g : ptr[mut ImGuiContext], wrap_local_pos_x : f32 = 0.0) {
+    window :: get_current_window(g)
+    array_add(&window.dc.text_wrap_pos_stack, window.dc.text_wrap_pos)
+    window.dc.text_wrap_pos = wrap_local_pos_x
 }
 
+/** PopTextWrapPos: the text wrap position before the last PushTextWrapPos back; an error (ErrorLog) when none. */
 pop_text_wrap_pos :: fn(g : ptr[mut ImGuiContext]) {
-    not_ported("PopTextWrapPos isn't ported")
+    window :: get_current_window(g)
+    if !(window.dc.text_wrap_pos_stack.count > 0) {
+        if error_log(g, "Calling PopTextWrapPos() too many times!") {
+            assert(false, "Calling PopTextWrapPos() too many times!")
+        }
+        return void
+    }
+    window.dc.text_wrap_pos = runtime.pop(&window.dc.text_wrap_pos_stack)
 }
 
 get_combined_root_window :: fn(
