@@ -345,7 +345,10 @@ Hemera idioms that come up translating upstream's C++:
 
 * A vector literal is `f32.[x, y]`: `ImVec2.[x, y]` reads as an array of `ImVec2`, and an untyped `.[x, y]` isn't
   accepted.
-* `while (c) { ... }` is `loop { ... } while c` or a `for`; a backward loop is `for i in 0..<n #reverse`.
+* `while (c) { ... }` is `loop { ... } while c` (which checks `c` before each pass) or a `for`; `do { ... } while (c)`
+  is `loop #at_least_once { ... } while c`; a backward loop is `for i in 0..<n #reverse`. `#elif` is `#else_if`.
+* `ImMin`, `ImMax` and `ImLerp` on vectors are std's `linalg.minimum`, `linalg.maximum` and `linalg.lerp`, not
+  helpers of the port's own.
 * `if (T* p = f())` is `p := f() or_else ...` or a `match`; `or_else break` and `or_else return` don't compile, and a
   `match` can't be the right-hand side of an assignment or of `&&`, so those become a `match` statement.
 * Two values written together in a format are `%1%2`, since `%%` is a literal `%`.
@@ -367,6 +370,13 @@ renders the open frame, starts the next and runs the GUI function. Items are fou
 hooks, which are function values in the context (`g.test_engine_hooks`), called where upstream's
 `IMGUI_TEST_ENGINE_ITEM_ADD`, `_ITEM_INFO` and `_LOG` are; a null hook is skipped. The driver's own tests are in
 `test_suite/driver_tests.hsc`.
+
+A driver method does all its upstream counterpart is asked to: `window_resize` focuses the window and checks the grip
+is hovered before it drags, as the suite expects, since a shortcut that happens to pass leaves a test checking
+nothing. A test's `needs` names every section whose functions it reaches, the widgets it draws included (and
+`Scrollbar`, through any resize or scroll), not one gate for the file. A test relying on Ctrl sets
+`config_mac_osx_behaviors = false`, since upstream defaults it to true on macOS. The port's own tests share their
+fixtures through `test_fixtures.hsc`.
 
 ## What Isn't Ported
 

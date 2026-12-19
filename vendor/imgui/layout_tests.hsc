@@ -6,7 +6,7 @@ import testing from "std:testing"
 /*
  * Tests of the ID STACK, ITEM SUBMISSION, LAYOUT, SCROLLING, STYLING and RENDER HELPERS sections, and of the item
  * functions of MAIN CODE ported with them, upstream's behavior as the expectation. Each runs inside a window of a frame
- * of tests.hsc's UiFixture.
+ * of test_fixtures.hsc's UiFixture.
  */
 
 /** A frame begun, with a window "Layout", 300 by 200 at (20, 20), begun in it; end it with end_layout_frame. */

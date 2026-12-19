@@ -4,7 +4,7 @@ import testing from "std:testing"
 
 /*
  * Tests of MAIN CODE's windows: Begin and End, child windows, the window setters, collapsing and resizing, upstream's
- * behavior as the expectation. Each runs frames of tests.hsc's UiFixture.
+ * behavior as the expectation. Each runs frames of test_fixtures.hsc's UiFixture.
  */
 
 /** A frame with the mouse where asked: a window "W", at (20, 20) the first time, holding a line of text. */
@@ -193,7 +193,6 @@ resizes_by_its_corner_grip #test :: fn(t : ptr[mut testing.T]) -> testing.Outcom
         window.size_full.x == size_before.x + 40 && window.size_full.y == size_before.y + 30,
         "dragged larger"
     )
-    testing.note(t, "size before %, after %, click offset %", size_before, window.size_full, g.active_id_click_offset)
     testing.expect(t, window.auto_fit_frames_x <= 0 && window.auto_fit_frames_y <= 0, "and no longer fitted")
     return .Ok
 }

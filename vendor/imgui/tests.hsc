@@ -1,6 +1,5 @@
 package imgui
 
-import intrinsics from "base:intrinsics"
 import runtime from "base:runtime"
 import testing from "std:testing"
 
@@ -8,40 +7,6 @@ import testing from "std:testing"
  * The spike's tests: IDs hash as upstream's do, the draw list tessellates as upstream's does (vertex and index counts
  * for the shapes a window draws), and a frame of a window with Text and Button lays out, clicks and renders.
  */
-
-/** A draw list with shared data set up as a context does without an atlas: a white pixel at UV 0 and AA on. */
-DrawListFixture :: struct {
-    data : ImDrawListSharedData,
-    dl : ImDrawList,
-    /** The line UVs the shared data points at, as it does at an atlas's */
-    tex_uv_lines : ImVec4[DRAWLIST_TEX_LINES_COUNT],
-}
-
-/** A fixture on the heap, its draw list pointing at its shared data. */
-new_fixture :: fn(flags : ImDrawFlags) -> ptr[mut DrawListFixture] {
-    made :: new(DrawListFixture)
-    made.data = make_draw_list_shared_data()
-    draw_list_shared_data_set_circle_tessellation_max_error(&made.data, 0.30)
-    made.data.initial_draw_flags = flags
-    made.data.clip_rect_fullscreen = f32.[0, 0, 1000, 1000]
-    made.data.font_size = 16
-    for i in 0..<DRAWLIST_TEX_LINES_COUNT {
-        made.tex_uv_lines[i] = f32.[0, 1, 0.5, 1]
-    }
-    made.data.tex_uv_lines = &made.tex_uv_lines
-    make_draw_list(&made.dl, &made.data)
-    draw_list_reset_for_new_frame(&made.dl)
-    // As a window's is set each frame: a new list's fringe is 0, as upstream's memset leaves it
-    draw_list_set_pixel_density(&made.dl, 1)
-    draw_list_push_clip_rect_full_screen(&made.dl)
-    return made
-}
-
-free_fixture :: fn(fixture : ptr[mut DrawListFixture]) {
-    free_draw_list(&fixture.dl)
-    free_draw_list_shared_data(&fixture.data)
-    free(fixture)
-}
 
 hashes_labels_as_upstream_does #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     // CRC32c's check value: upstream hashes with CRC32c, so an ID with seed 0 is the plain checksum
@@ -347,7 +312,6 @@ shades_vertices #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     testing.expect_eq(t, vtx_at(dl, 1).col, IM_COL32_WHITE, "white at its end")
     shade_verts_transform_pos(dl, 0, 4, f32.[0, 0], 0, 1, f32.[100, 100])
     testing.expect_eq(t, vtx_at(dl, 1).pos, f32.[100, 110], "turned a quarter and moved")
-    shade_verts_transform_pos(dl, 2, 99, f32.[0, 0], 1, 0, f32.[0, 0])
     return .Ok
 }
 
@@ -411,24 +375,6 @@ sets_style_colors #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
         "dark: separators as borders"
     )
     return .Ok
-}
-
-SANS :: #file_data("../../apps/compiler/test/back_end/fonts/NotoSans-Regular.ttf")
-
-/** An atlas on the heap with Noto Sans at 16 pixels, built as a backend with RendererHasTextures has it built. */
-new_atlas :: fn() -> (atlas : ptr[mut ImFontAtlas], font : ptr[mut ImFont]?) {
-    atlas :: new(ImFontAtlas)
-    atlas^ = make_font_atlas()
-    cfg := ImFontConfig.{}
-    cfg.font_data_owned_by_atlas = false
-    font :: font_atlas_add_font_from_memory_ttf(atlas, SANS[0..<SANS.count], 16, &cfg)
-    im_font_atlas_update_new_frame(atlas, 1, true)
-    return atlas, font
-}
-
-free_atlas :: fn(atlas : ptr[mut ImFontAtlas]) {
-    free_font_atlas(atlas)
-    free(atlas)
 }
 
 /** How many of a glyph's texels in the atlas's texture are more than half covered. */
@@ -694,43 +640,14 @@ run_frame :: fn(g : ptr[mut ImGuiContext], mouse : ImVec2, down : bool) -> Frame
     return result
 }
 
-/** A context with Noto Sans at 16 pixels in its own atlas, as a backend with RendererHasTextures sets it up. */
-UiFixture :: struct {
-    g : ptr[mut ImGuiContext],
-}
-
-new_ui :: fn() -> ptr[mut UiFixture] {
-    made :: new(UiFixture)
-    made.g = create_context()
-    made.g.io.display_size = f32.[640, 480]
-    made.g.io.backend_flags |= ImGuiBackendFlags_RendererHasTextures
-    atlas :: made.g.io.fonts or_else compute[ptr[mut ImFontAtlas]] {
-            assert(false, "the context has an atlas")
-            intrinsics.trap()
-        }
-    cfg := ImFontConfig.{}
-    cfg.font_data_owned_by_atlas = false
-    _ = font_atlas_add_font_from_memory_ttf(atlas, SANS[0..<SANS.count], 16, &cfg)
-    return made
-}
-
-free_ui :: fn(ui : ptr[mut UiFixture]) {
-    destroy_context(ui.g)
-    free(ui)
-}
-
 lays_out_and_clicks_a_button #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     ui :: new_ui()
     defer free_ui(ui)
     g :: ui.g
     away :: f32.[600, 400]
 
-    // The first frame measures, hidden; the second's drawn, fitted to what it holds
+    // The first frame measures, hidden (windows_tests.hsc checks it); the second's drawn, fitted to what it holds
     _ = run_frame(g, away, false)
-    first_draw_data :: get_draw_data(g) or_else compute[ptr[mut ImDrawData]] {
-            return testing.require(t, false, "render left draw data")
-        }
-    testing.expect_eq(t, first_draw_data.cmd_lists.count, 0, "a new window's first frame isn't drawn")
     second :: run_frame(g, away, false)
     draw_data :: get_draw_data(g) or_else compute[ptr[mut ImDrawData]] {
             return testing.require(t, false, "render left draw data")

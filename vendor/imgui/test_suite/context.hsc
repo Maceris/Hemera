@@ -423,6 +423,9 @@ make_ui_context :: fn(engine #escaping : ptr[mut ImGuiTestEngine]) -> ptr[mut im
     g.io.display_size = DISPLAY_SIZE
     g.io.delta_time = FRAME_DELTA_TIME
     g.io.config_flags |= imgui.ImGuiConfigFlags_NavEnableKeyboard | imgui.ImGuiConfigFlags_DockingEnable
+    // The suite's tests send gamepad keys without SetInputMode(.Gamepad) (window_size_auto_with_manual_resize)
+    g.io.config_flags |= imgui.ImGuiConfigFlags_NavEnableGamepad
+    g.io.backend_flags |= imgui.ImGuiBackendFlags_HasGamepad
     g.test_engine = engine
     g.test_engine_hook_items = true
     g.test_engine_hooks = imgui.ImGuiTestEngineHooks.{
@@ -876,7 +879,8 @@ window_info_id :: fn(
         text_buffer.append_format(&suffix, "%{08X}", id)
         hex :: text_buffer.as_string(&suffix)
         for window in g.windows {
-            name :: string_of_bytes(window.name)
+            // The name up to its terminating 0, as upstream's strings end
+            name :: imgui.window_name(window)
             if window.parent_window != null && strings.ends_with(name, hex) && name.count > hex.count {
                 at :: name.count - hex.count - 1
                 // Bounds: at is below name.count, as name.count > hex.count
@@ -969,10 +973,13 @@ window_resize :: fn(ctx : ptr[mut ImGuiTestContext], ref : string, size : imgui.
         item_double_click_id(ctx, grip)
         return void
     }
-    corner :: window.pos + window.size - f32.[4, 4]
-    mouse_move_to_pos(ctx, corner)
+    // To the grip, as an item: its window focused first, so no other window covers it
+    if !mouse_move_item(ctx, grip) {
+        report(ctx, "WindowResize: the window has no resize grip", ImGuiTestOpFlags_None)
+        return void
+    }
     mouse_down(ctx)
-    mouse_move_to_pos(ctx, corner + size - window.size)
+    mouse_move_to_pos(ctx, ctx.mouse_pos + size - window.size)
     mouse_up(ctx)
 }
 
@@ -1180,7 +1187,8 @@ mouse_move_item :: fn(
     g :: ctx.ui_context
     all_flags :: flags | ctx.op_flags
     info := item_info_id(ctx, id, flags)
-    if info.id == 0 {
+    is_item :: info.id != 0
+    if !is_item {
         // A window's own ID isn't an item: move over the window
         info = window_info_id(ctx, id, flags)
         if info.id == 0 {
@@ -1217,8 +1225,11 @@ mouse_move_item :: fn(
         pos.y = rect.max.y - 1
     }
     mouse_move_to_pos(ctx, pos)
-    if (all_flags & ImGuiTestOpFlags_NoCheckHoveredId) == 0 && g.hovered_id != 0 && g.hovered_id != info.id {
-        report(ctx, "MouseMove: another item is hovered", flags)
+    // An item has to be hovered once the mouse is over it; over a window, only no other item may be
+    if (all_flags & ImGuiTestOpFlags_NoCheckHoveredId) == 0
+        && g.hovered_id != info.id
+        && (is_item || g.hovered_id != 0) {
+        report(ctx, "MouseMove: the item isn't hovered", flags)
     }
     return true
 }

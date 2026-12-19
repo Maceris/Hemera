@@ -406,12 +406,16 @@ im_sub_clamp_overflow :: fn[T](a : T, b : T, mn : T, mx : T) -> T {
 }
 
 /**
- * ImMod: a % b, truncated, as C's % and fmod are. Upstream's double overload goes through float (its FIXME); here a
- * double keeps its precision.
+ * ImMod: a % b, truncated, as C's % and fmod are. A double goes through float, as upstream's overload does (its
+ * FIXME).
  */
 im_mod :: fn[T](a : T, b : T) -> T {
-    #if T == f32 || T == f64 {
+    #if T == f32 {
         return math.truncated_remainder(a, b)
+    }
+    #else_if T == f64 {
+        // FIXME
+        return cast[f64](math.truncated_remainder(cast[f32](a), cast[f32](b)))
     }
     #else {
         return a % b

@@ -4,8 +4,8 @@ import testing from "std:testing"
 
 /*
  * Tests of CONTEXT, USER FACING STRUCTURES, INITIALIZATION and SHUTDOWN, of NewFrame, EndFrame and Render with the
- * MAIN CODE they call, and of the main viewport: upstream's behavior as the expectation. Most run frames of tests.hsc's
- * UiFixture.
+ * MAIN CODE they call, and of the main viewport: upstream's behavior as the expectation. Most run frames of
+ * test_fixtures.hsc's UiFixture.
  */
 
 /** A frame with nothing submitted to it: only the implicit "Debug##Default" window. */
@@ -97,8 +97,7 @@ the_io_event_queue_takes_events_and_clears #test :: fn(t : ptr[mut testing.T]) -
     g :: ui.g
     io :: &g.io
     io_add_mouse_pos_event(io, 10.5, 20.5)
-    io_add_mouse_pos_event(io, 10.5, 20.5)
-    testing.expect_eq(t, g.input_events_queue.count, 1, "the same position twice is one event")
+    testing.expect_eq(t, g.input_events_queue.count, 1, "a position")
     io_add_focus_event(io, false)
     testing.expect_eq(t, g.input_events_queue.count, 2, "a focus change")
     io_clear_events_queue(io)

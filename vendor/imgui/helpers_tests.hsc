@@ -10,23 +10,6 @@ import testing from "std:testing"
  * is upstream's behavior, worked out from its code.
  */
 
-/** A context with only what the helpers use: a temp buffer of temp_size bytes. Free it with free_helpers_context. */
-new_helpers_context :: fn(temp_size : usize = 3 * 1024 + 1) -> ptr[mut ImGuiContext] {
-    g :: new(ImGuiContext)
-    array_resize(&g.temp_buffer, temp_size)
-    return g
-}
-
-free_helpers_context :: fn(g : ptr[mut ImGuiContext]) {
-    array_free(&g.temp_buffer)
-    free(g)
-}
-
-/** Whether a float is within 0.0001 of what's expected. */
-expect_near :: fn(t : ptr[mut testing.T], actual : f32, expected : f32, message : string) -> bool {
-    return testing.expect_within(t, actual, expected - 0.0001, expected + 0.0001, message)
-}
-
 /** A byte of a view, or -1 past its end. */
 byte_at :: fn(bytes : u8[], at : usize) -> i32 {
     return if at < bytes.count { cast[i32](bytes[at]) } else { -1 }
@@ -51,11 +34,11 @@ or_null :: fn(text : string?) -> string {
 
 compares_strings_without_case #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     testing.expect_eq(t, im_stricmp("Hello", "hELLO"), 0, "the same but for case")
-    testing.expect_eq(t, im_stricmp("abc", "abd"), 1, "str2's byte less str1's, upper-cased")
-    testing.expect_eq(t, im_stricmp("abc", "ab"), -67, "a shorter str2 compares its end, 0, with 'C'")
+    testing.expect_eq(t, im_stricmp("abc", "abd"), -1, "str1's byte less str2's, upper-cased")
+    testing.expect_eq(t, im_stricmp("abc", "ab"), 67, "a shorter str2 compares its end, 0, with 'C'")
     testing.expect_eq(t, im_stricmp("", ""), 0, "two empty texts")
     testing.expect_eq(t, im_strnicmp("abcX", "ABCy", 3), 0, "the first 3 the same")
-    testing.expect_eq(t, im_strnicmp("abcX", "ABCy", 4), 1, "the 4th, 'Y' less 'X'")
+    testing.expect_eq(t, im_strnicmp("abcX", "ABCy", 4), -1, "the 4th, 'X' less 'Y'")
     testing.expect_eq(t, im_strnicmp("a", "b", 0), 0, "nothing compared")
     return .Ok
 }

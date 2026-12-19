@@ -35,13 +35,13 @@ str_char_at :: fn(text : string, at : usize) -> u8 {
 /**
  * Case insensitive compare.
  *
- * @return The first byte that differs, in str2 less in str1, as upstream's, both uppercased as ASCII; 0 when they're
+ * @return The first byte that differs, in str1 less in str2, as upstream's, both uppercased as ASCII; 0 when they're
  *     the same text.
  */
 im_stricmp :: fn(str1 : string, str2 : string) -> i32 {
     at : usize = 0
     loop {
-        d :: cast[i32](im_to_upper(str_char_at(str2, at))) - cast[i32](im_to_upper(str_char_at(str1, at)))
+        d :: cast[i32](im_to_upper(str_char_at(str1, at))) - cast[i32](im_to_upper(str_char_at(str2, at)))
         if d != 0 || str_char_at(str1, at) == 0 {
             return d
         }
@@ -58,7 +58,7 @@ im_strnicmp :: fn(str1 : string, str2 : string, count : usize) -> i32 {
     d : i32 = 0
     at : usize = 0
     loop {
-        d = cast[i32](im_to_upper(str_char_at(str2, at))) - cast[i32](im_to_upper(str_char_at(str1, at)))
+        d = cast[i32](im_to_upper(str_char_at(str1, at))) - cast[i32](im_to_upper(str_char_at(str2, at)))
         if d != 0 || str_char_at(str1, at) == 0 {
             break
         }

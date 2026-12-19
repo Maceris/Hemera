@@ -5,7 +5,7 @@ import testing from "std:testing"
 /*
  * Tests of the INPUTS and WINDOW FOCUS sections, and the input queue of the USER FACING STRUCTURES section's ImGuiIO:
  * events queued through io_add_*_event as a backend gives them, and what new_frame makes of them, upstream's behavior
- * as the expectation. Each runs on tests.hsc's UiFixture.
+ * as the expectation. Each runs on test_fixtures.hsc's UiFixture.
  */
 
 /** A frame with no windows: begun, checked by the caller, then ended with render. */
@@ -164,6 +164,8 @@ reads_mods_and_names_chords #test :: fn(t : ptr[mut testing.T]) -> testing.Outco
     ui :: new_ui()
     defer free_ui(ui)
     g :: ui.g
+    // Ctrl as Ctrl: on macOS upstream swaps it with Super by default
+    g.io.config_mac_osx_behaviors = false
 
     io_add_key_event(&g.io, cast[ImGuiKey](ImGuiMod_Ctrl), true)
     io_add_key_event(&g.io, .S, true)
@@ -264,6 +266,8 @@ routes_shortcuts_to_the_best_owner #test :: fn(t : ptr[mut testing.T]) -> testin
     ui :: new_ui()
     defer free_ui(ui)
     g :: ui.g
+    // Ctrl as Ctrl: on macOS upstream swaps it with Super by default
+    g.io.config_mac_osx_behaviors = false
     FIRST :: cast[ImGuiID](0x1111)
     SECOND :: cast[ImGuiID](0x2222)
     ctrl_s :: ImGuiMod_Ctrl | cast[ImGuiKeyChord](ImGuiKey.S)
@@ -383,8 +387,8 @@ focuses_windows_in_order #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome 
     testing.expect(t, g.nav_window == null, "no window has focus")
     testing.expect(t, is_window(window_at(g.windows_focus_order, 2), two), "the order as it was")
 
-    // A click on a window focuses it, and brings it to the front
-    io_add_mouse_pos_event(&g.io, 30, 25)
+    // A click on a window's title bar, past its collapse button, focuses it, and brings it to the front
+    io_add_mouse_pos_event(&g.io, 50, 25)
     io_add_mouse_button_event(&g.io, 0, true)
     two_windows_frame(g)
     testing.expect(t, is_window(g.nav_window, one), "One clicked, so focused")
