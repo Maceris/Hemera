@@ -2274,12 +2274,7 @@ inputs_routing_shortcut_no_owners_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> 
 inputs_routing_shortcut_no_owners_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     vars :: get_vars[InputRoutingVars](ctx)
     set_ref(ctx, "Test Window")
-    /*
-     * Upstream's ItemClick("") has no flags. Begin reports the window as an item of its own ID, so the driver's
-     * mouse_move_item takes it for an item and wants it hovered, which a window never is (g.HoveredId stays 0 over its
-     * empty space): NoCheckHoveredId until the driver checks a window's own item as it does a window.
-     */
-    item_click(ctx, "", .Left, ImGuiTestOpFlags_NoCheckHoveredId)
+    item_click(ctx, "")
     key_press(ctx, imgui.ImGuiMod_Ctrl | key(.W))
     im_check_eq(ctx, vars.pressed_count[0], 1)?
     vars.steal_owner = true

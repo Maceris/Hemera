@@ -1254,8 +1254,7 @@ widgets_hover_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     _ = imgui.begin(g, "Test Window", flags = NO_SAVED | imgui.ImGuiWindowFlags_AlwaysAutoResize)
 
     _ = imgui.begin_child(g, "Child", f32.[100, 100], imgui.ImGuiChildFlags_Borders)
-    // Upstream: vars.Pos, which the port's ImGuiTestGenericVars lacks
-    vars.vec2 = imgui.get_cursor_screen_pos(g)
+    vars.pos = imgui.get_cursor_screen_pos(g)
     imgui.dummy(g, f32.[10, 10])
     _ = imgui.button(g, "button")
     vars.id = imgui.get_item_id(g)
@@ -1275,7 +1274,7 @@ widgets_hover_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     set_ref(ctx, "Test Window")
 
     // move on child's void
-    mouse_move_to_pos(ctx, vars.vec2)
+    mouse_move_to_pos(ctx, vars.pos)
     im_check(ctx, vars.bool_1 == true)?
     im_check(ctx, vars.bool_2 == false)?
 
@@ -1663,7 +1662,6 @@ widgets_status_inputtext_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.
             continue
         }
 
-        // Upstream logs vars.UseMixedValue, which the port's ImGuiTestGenericVars lacks
         log_info(
             ctx,
             "STEP %: is_enter_keep_active %, is_temp_apply_on_deactivate %, is_multiline %, is_mixedvalue %",
@@ -1671,7 +1669,7 @@ widgets_status_inputtext_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.
             is_enter_keep_active,
             is_temp_apply_on_deactivate,
             is_multiline,
-            is_mixedvalue
+            vars.use_mixed_value
         )
         io.config_input_text_enter_keep_active = is_enter_keep_active
         vars.str_1[0] = 0
@@ -2490,12 +2488,11 @@ widgets_status_multicomponent_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> test
     g :: ctx.ui_context
     vars :: &ctx.generic_vars
     _ = imgui.begin(g, "Test Window", flags = NO_SAVED | imgui.ImGuiWindowFlags_AlwaysAutoResize)
-    // Upstream: vars.InputTextFlags, which the port's ImGuiTestGenericVars lacks: vars.int_1 holds them
     _ = imgui.checkbox_flags(
         g,
         "ImGuiInputTextFlags_EnterReturnsTrue",
-        &vars.int_1,
-        cast[i32](imgui.ImGuiInputTextFlags_EnterReturnsTrue)
+        &vars.input_text_flags,
+        imgui.ImGuiInputTextFlags_EnterReturnsTrue
     )
     use_liveedit :: vars.bool_1
     imgui.push_item_flag(g, imgui.ImGuiItemFlags_LiveEditOnInput, use_liveedit)
@@ -2504,7 +2501,7 @@ widgets_status_multicomponent_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> test
         "Field",
         cast[ptr[mut f32[4]]](cast[rawptr](&vars.float_array)),
         "%{.3}",
-        cast[imgui.ImGuiInputTextFlags](cast[u32](vars.int_1))
+        vars.input_text_flags
     )
     imgui.pop_item_flag(g)
     test_generic_item_status_query_inc(g, &vars.status, ret)
@@ -2525,10 +2522,15 @@ widgets_status_multicomponent_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> tes
     for step_liveedit in 0..<2 {
         for step in 0..<2 {
             test_generic_vars_clear(vars)
-            vars.int_1 = if step == 0 { 0 } else { cast[i32](imgui.ImGuiInputTextFlags_EnterReturnsTrue) }
+            vars.input_text_flags = if step == 0 {
+                imgui.ImGuiInputTextFlags_None
+            }
+            else {
+                imgui.ImGuiInputTextFlags_EnterReturnsTrue
+            }
             vars.bool_1 = step_liveedit == 0
             use_liveedit :: vars.bool_1
-            enter_returns_true :: (cast[u32](vars.int_1) & cast[u32](imgui.ImGuiInputTextFlags_EnterReturnsTrue)) != 0
+            enter_returns_true :: (vars.input_text_flags & imgui.ImGuiInputTextFlags_EnterReturnsTrue) != 0
             yield(ctx)
 
             // Testing activation/deactivation flags
@@ -6043,8 +6045,25 @@ widgets_text_wrapped_2 #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     needs(t, WIDGET_TESTS_PORTED && imgui.WIDGETS_TEXT_PORTED && imgui.WIDGETS_LAYOUT_PORTED)?
     return run_test(
         t,
-        ImGuiTest.{category = "widgets", name = "widgets_text_wrapped_2", gui_func = widgets_text_wrapped_2_gui}
+        ImGuiTest.{
+            category = "widgets",
+            name = "widgets_text_wrapped_2",
+            gui_func = widgets_text_wrapped_2_gui,
+            prior_gui_func = widgets_text_wrapped_2_prior_gui,
+        }
     )
+}
+
+/**
+ * The "Test Window" widgets_text_wrapped leaves, which this test relies on in upstream's one context: its TextWrapped
+ * wraps at the window's width from the first frame, where a window new on that frame has no width yet.
+ */
+widgets_text_wrapped_2_prior_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
+    g :: ctx.ui_context
+    imgui.set_next_window_size(g, f32.[g.font_size * 15, imgui.get_text_line_height_with_spacing(g) * 8], .Always)
+    _ = imgui.begin(g, "Test Window", flags = NO_SAVED | imgui.ImGuiWindowFlags_NoTitleBar)
+    imgui.end(g)
+    return .Ok
 }
 
 widgets_text_wrapped_2_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
@@ -7192,6 +7211,12 @@ MultiSelectTestVars :: struct {
     arg_variant : i32,
 }
 
+/** ~MultiSelectTestVars(): free what its selections hold. */
+free_multi_select_test_vars :: fn(vars : ptr[mut MultiSelectTestVars]) {
+    runtime.array_free(&vars.selection_0.storage.data)
+    runtime.array_free(&vars.selection_1.storage.data)
+}
+
 multiselect_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     g :: ctx.ui_context
     vars :: get_vars[MultiSelectTestVars](ctx)
@@ -7553,7 +7578,7 @@ widgets_multiselect_1_selectables #test :: fn(t : ptr[mut testing.T]) -> testing
             && imgui.WIDGETS_LAYOUT_PORTED
             && imgui.IMGUI_LIST_CLIPPER_PORTED
     )?
-    return run_test_with_vars_escaping(
+    return run_test_with_vars(
         t,
         ImGuiTest.{
             category = "widgets",
@@ -7561,7 +7586,8 @@ widgets_multiselect_1_selectables #test :: fn(t : ptr[mut testing.T]) -> testing
             gui_func = multiselect_gui,
             test_func = multiselect_test,
         },
-        MultiSelectTestVars.{arg_variant = 0}
+        MultiSelectTestVars.{arg_variant = 0},
+        free_multi_select_test_vars
     )
 }
 
@@ -7576,7 +7602,7 @@ widgets_multiselect_2_treenode #test :: fn(t : ptr[mut testing.T]) -> testing.Ou
             && imgui.IMGUI_LIST_CLIPPER_PORTED
             && imgui.WIDGETS_TREE_NODE_PORTED
     )?
-    return run_test_with_vars_escaping(
+    return run_test_with_vars(
         t,
         ImGuiTest.{
             category = "widgets",
@@ -7584,7 +7610,8 @@ widgets_multiselect_2_treenode #test :: fn(t : ptr[mut testing.T]) -> testing.Ou
             gui_func = multiselect_gui,
             test_func = multiselect_test,
         },
-        MultiSelectTestVars.{arg_variant = 1}
+        MultiSelectTestVars.{arg_variant = 1},
+        free_multi_select_test_vars
     )
 }
 
@@ -7592,7 +7619,7 @@ widgets_multiselect_2_treenode #test :: fn(t : ptr[mut testing.T]) -> testing.Ou
 
 widgets_multiselect_3_multiple #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     needs(t, MULTISELECT_TESTS_PORTED && imgui.WIDGETS_TEXT_PORTED)?
-    return run_test_with_vars_escaping(
+    return run_test_with_vars(
         t,
         ImGuiTest.{
             category = "widgets",
@@ -7600,7 +7627,8 @@ widgets_multiselect_3_multiple #test :: fn(t : ptr[mut testing.T]) -> testing.Ou
             gui_func = widgets_multiselect_3_multiple_gui,
             test_func = widgets_multiselect_3_multiple_test,
         },
-        MultiSelectTestVars.{}
+        MultiSelectTestVars.{},
+        free_multi_select_test_vars
     )
 }
 
@@ -7665,7 +7693,7 @@ widgets_multiselect_3_multiple_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> te
 /** Test mouse-right click on unfocused window. */
 widgets_multiselect_unfocused #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     needs(t, MULTISELECT_TESTS_PORTED && DEMO_PORTED)?
-    return run_test_with_vars_escaping(
+    return run_test_with_vars(
         t,
         ImGuiTest.{
             category = "widgets",
@@ -7673,7 +7701,8 @@ widgets_multiselect_unfocused #test :: fn(t : ptr[mut testing.T]) -> testing.Out
             gui_func = widgets_multiselect_basic_loop_gui,
             test_func = widgets_multiselect_unfocused_test,
         },
-        MultiSelectTestVars.{}
+        MultiSelectTestVars.{},
+        free_multi_select_test_vars
     )
 }
 
@@ -7715,7 +7744,7 @@ widgets_multiselect_unfocused_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> tes
 /** Test Enter key behaviors. */
 widgets_multiselect_enter #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     needs(t, MULTISELECT_TESTS_PORTED)?
-    return run_test_with_vars_escaping(
+    return run_test_with_vars(
         t,
         ImGuiTest.{
             category = "widgets",
@@ -7723,7 +7752,8 @@ widgets_multiselect_enter #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome
             gui_func = widgets_multiselect_basic_loop_gui,
             test_func = widgets_multiselect_enter_test,
         },
-        MultiSelectTestVars.{}
+        MultiSelectTestVars.{},
+        free_multi_select_test_vars
     )
 }
 
@@ -7760,7 +7790,7 @@ widgets_multiselect_enter_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing
 /** Test interleaving collapsing_header() between selection items. */
 widgets_multiselect_disjoint #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     needs(t, MULTISELECT_TESTS_PORTED && imgui.WIDGETS_TREE_NODE_PORTED)?
-    return run_test_with_vars_escaping(
+    return run_test_with_vars(
         t,
         ImGuiTest.{
             category = "widgets",
@@ -7768,7 +7798,8 @@ widgets_multiselect_disjoint #test :: fn(t : ptr[mut testing.T]) -> testing.Outc
             gui_func = widgets_multiselect_disjoint_gui,
             test_func = widgets_multiselect_disjoint_test,
         },
-        MultiSelectTestVars.{}
+        MultiSelectTestVars.{},
+        free_multi_select_test_vars
     )
 }
 
@@ -7840,7 +7871,7 @@ widgets_multiselect_disjoint_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> test
 /** Test range-select with no RangeSource. */
 widgets_multiselect_nosrc #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     needs(t, MULTISELECT_TESTS_PORTED)?
-    return run_test_with_vars_escaping(
+    return run_test_with_vars(
         t,
         ImGuiTest.{
             category = "widgets",
@@ -7848,7 +7879,8 @@ widgets_multiselect_nosrc #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome
             gui_func = widgets_multiselect_basic_loop_gui,
             test_func = widgets_multiselect_nosrc_test,
         },
-        MultiSelectTestVars.{}
+        MultiSelectTestVars.{},
+        free_multi_select_test_vars
     )
 }
 
@@ -7869,7 +7901,7 @@ widgets_multiselect_nosrc_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing
 /** Test range-select with ImGuiMultiSelectFlags_SingleSelect flag (previously ImGuiMultiSelectFlags_NoMultiSelect). */
 widgets_multiselect_singleselect #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     needs(t, MULTISELECT_TESTS_PORTED)?
-    return run_test_with_vars_escaping(
+    return run_test_with_vars(
         t,
         ImGuiTest.{
             category = "widgets",
@@ -7877,7 +7909,8 @@ widgets_multiselect_singleselect #test :: fn(t : ptr[mut testing.T]) -> testing.
             gui_func = widgets_multiselect_singleselect_gui,
             test_func = widgets_multiselect_singleselect_test,
         },
-        MultiSelectTestVars.{}
+        MultiSelectTestVars.{},
+        free_multi_select_test_vars
     )
 }
 
@@ -7937,7 +7970,7 @@ widgets_multiselect_singleselect_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> 
  */
 widgets_multiselect_nested #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     needs(t, MULTISELECT_TESTS_PORTED && imgui.IMGUI_POPUPS_PORTED)?
-    return run_test_with_vars_escaping(
+    return run_test_with_vars(
         t,
         ImGuiTest.{
             category = "widgets",
@@ -7945,7 +7978,8 @@ widgets_multiselect_nested #test :: fn(t : ptr[mut testing.T]) -> testing.Outcom
             gui_func = widgets_multiselect_nested_gui,
             test_func = widgets_multiselect_nested_test,
         },
-        MultiSelectTestVars.{}
+        MultiSelectTestVars.{},
+        free_multi_select_test_vars
     )
 }
 
@@ -7987,7 +8021,7 @@ widgets_multiselect_nested_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testin
 /** Test validity of ImGuiMultiSelectIO data. */
 widgets_multiselect_io_lifetime #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     needs(t, MULTISELECT_TESTS_PORTED)?
-    return run_test_with_vars_escaping(
+    return run_test_with_vars(
         t,
         ImGuiTest.{
             category = "widgets",
@@ -7995,7 +8029,8 @@ widgets_multiselect_io_lifetime #test :: fn(t : ptr[mut testing.T]) -> testing.O
             gui_func = widgets_multiselect_io_lifetime_gui,
             test_func = widgets_multiselect_io_lifetime_test,
         },
-        MultiSelectTestVars.{}
+        MultiSelectTestVars.{},
+        free_multi_select_test_vars
     )
 }
 
@@ -8386,10 +8421,15 @@ BoxSelectTestVars :: struct {
     frozen_headers     : bool,
 }
 
+/** ~BoxSelectTestVars(): free what its selection holds. */
+free_box_select_test_vars :: fn(vars : ptr[mut BoxSelectTestVars]) {
+    runtime.array_free(&vars.selection.storage.data)
+}
+
 /** Test box-selection in table with decorations (#7970, #7821, #8250, #9307). */
 widgets_multiselect_boxselect_2 #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     needs(t, MULTISELECT_TESTS_PORTED && TABLE_SECTIONS_PORTED)?
-    return run_test_with_vars_escaping(
+    return run_test_with_vars(
         t,
         ImGuiTest.{
             category = "widgets",
@@ -8397,7 +8437,8 @@ widgets_multiselect_boxselect_2 #test :: fn(t : ptr[mut testing.T]) -> testing.O
             gui_func = widgets_multiselect_boxselect_2_gui,
             test_func = widgets_multiselect_boxselect_2_test,
         },
-        BoxSelectTestVars.{}
+        BoxSelectTestVars.{},
+        free_box_select_test_vars
     )
 }
 
@@ -8609,14 +8650,15 @@ widgets_multiselect_cell_width_loss #test :: fn(t : ptr[mut testing.T]) -> testi
             && imgui.WIDGETS_TEXT_PORTED
             && imgui.IMGUI_LIST_CLIPPER_PORTED
     )?
-    return run_test_with_vars_escaping(
+    return run_test_with_vars(
         t,
         ImGuiTest.{
             category = "widgets",
             name = "widgets_multiselect_cell_width_loss",
             gui_func = widgets_multiselect_cell_width_loss_gui,
         },
-        MultiSelectTestVars.{}
+        MultiSelectTestVars.{},
+        free_multi_select_test_vars
     )
 }
 
@@ -8786,29 +8828,6 @@ widgets_multiselect_cell_width_loss2_test :: fn(ctx : ptr[mut ImGuiTestContext])
 
 // [SECTION] widgets_typingselect
 
-/**
- * widgets_typingselect's variables. Upstream uses the multi-select tests' MultiSelectTestVars, of which this test only
- * reads Selection0.
- */
-TypingSelectTestVars :: struct {
-    /*
-     * Selection0, an ImGuiSelectionBasicStorage, as bytes: run_test_with_vars refuses variables holding pointers (its
-     * vars parameter isn't #escaping), and the storage holds user_data. typing_select_selection gives it.
-     */
-    selection_0_bytes : u64[(size_of(imgui.ImGuiSelectionBasicStorage) + 7) / 8],
-    selection_0_made : bool,
-}
-
-/** vars.Selection0: the selection, made the first time it's asked for. */
-typing_select_selection :: fn(vars : ptr[mut TypingSelectTestVars]) -> ptr[mut imgui.ImGuiSelectionBasicStorage] {
-    selection :: cast[ptr[mut imgui.ImGuiSelectionBasicStorage]](cast[rawptr](&vars.selection_0_bytes))
-    if !vars.selection_0_made {
-        selection^ = imgui.ImGuiSelectionBasicStorage.{}
-        vars.selection_0_made = true
-    }
-    return selection
-}
-
 /** TypingSelectTestFuncs::GetItemName(). */
 typing_select_get_item_name :: fn(n : i32) -> string {
     return EXAMPLE_NAMES[cast[usize](n) % EXAMPLE_NAMES.count]
@@ -8845,14 +8864,15 @@ widgets_typingselect #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
             gui_func = widgets_typingselect_gui,
             test_func = widgets_typingselect_test,
         },
-        TypingSelectTestVars.{}
+        MultiSelectTestVars.{},
+        free_multi_select_test_vars
     )
 }
 
 widgets_typingselect_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     g :: ctx.ui_context
-    vars :: get_vars[TypingSelectTestVars](ctx)
-    selection :: typing_select_selection(vars)
+    vars :: get_vars[MultiSelectTestVars](ctx)
+    selection :: &vars.selection_0
     _ = imgui.begin(g, "Test Window", flags = NO_SAVED | imgui.ImGuiWindowFlags_AlwaysAutoResize)
     items_count :: cast[i32](EXAMPLE_NAMES.count)
     ms_io := imgui.begin_multi_select(g, imgui.ImGuiMultiSelectFlags_None, selection.size, items_count)
@@ -8907,8 +8927,8 @@ widgets_typingselect_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outco
 
 widgets_typingselect_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     g :: ctx.ui_context
-    vars :: get_vars[TypingSelectTestVars](ctx)
-    selection :: typing_select_selection(vars)
+    vars :: get_vars[MultiSelectTestVars](ctx)
+    selection :: &vars.selection_0
     set_ref(ctx, "Test Window")
     item_click(ctx, typing_select_get_item_name(1)) // "Arugula"
     im_check(ctx, selection_is_only(selection, 1))?
@@ -9193,7 +9213,7 @@ is_slider_test_data_type :: fn(data_type : imgui.ImGuiDataType) -> bool {
 
 /** A slider's label in widgets_slider_ranges: its type's name, then + or - for an inverted range. */
 slider_range_label :: fn(storage : mut u8[], info : ptr[imgui.ImGuiDataTypeInfo], invert_range : bool) -> string {
-    return format_into(storage, "%%", info.name, if invert_range { "-" } else { "+" })
+    return format_into(storage, "%1%2", info.name, if invert_range { "-" } else { "+" })
 }
 
 /** Test sliders with inverted ranges. */

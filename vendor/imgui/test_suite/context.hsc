@@ -19,71 +19,105 @@ import imgui from ".."
  * no coroutine. Items are found through Dear ImGui's test engine hooks (g.test_engine_hooks), which record each item's
  * ID, rectangle and status as it's added.
  *
+ * The driver is four files: this one has the tests, the hooks, the context, frames, references and checks;
+ * context_items.hsc acts on windows and items; context_input.hsc has the mouse, the keyboard, typing, navigation and
+ * the clipboard; suite_helpers.hsc has what the suite's tests share that isn't a context method.
+ *
  * References are paths of IDs separated by "/", hashed as push_id would: "Window/Item" from the reference set_ref set,
- * "//Window/Item" from nothing, "//$FOCUSED/Item" from the focused window, "$$5" the integer 5 as push_id_int hashes
- * it, "\/" a slash inside a name, and "**" + "/Item" an item anywhere in the window or its child windows.
+ * "//Window/Item" from nothing, "//$FOCUSED/Item" from the focused window, "/Item" from the reference's window, "$$5"
+ * the integer 5 as push_id_int hashes it, "$$(ptr)0x1234" a pointer as push_id_ptr hashes it, "\/" a slash inside a
+ * name, "\$" a dollar sign that starts no literal, and "**" + "/Item" an item anywhere below the window (or ID) before
+ * the "**", child windows included.
  */
 
 // [SECTION] Flags and settings
 
 /** ImGuiTestFlags: how a test runs. */
 ImGuiTestFlags :: distinct alias u32
+
 ImGuiTestFlags_None : ImGuiTestFlags : 0
+
 /** Don't run the GUI function on the warm-up frames before the test function: the first frame is frame 0. */
 ImGuiTestFlags_NoGuiWarmUp : ImGuiTestFlags : 1 << 0
+
 /** Don't end when the test function returns: run frames until finish is called. */
 ImGuiTestFlags_NoAutoFinish : ImGuiTestFlags : 1 << 1
+
 /** Don't warn about state the GUI function left unbalanced (Begin without End): the driver recovers it either way. */
 ImGuiTestFlags_NoRecoveryWarnings : ImGuiTestFlags : 1 << 2
+
 /** Needs multiple viewports: skipped until they're ported. */
 ImGuiTestFlags_RequireViewports : ImGuiTestFlags : 1 << 3
 
 /** ImGuiTestOpFlags: how an action on an item goes. */
 ImGuiTestOpFlags :: distinct alias u32
+
 ImGuiTestOpFlags_None : ImGuiTestOpFlags : 0
+
 /** Don't record a failure when the item isn't found: the action is skipped, and ItemInfo gives an ID of 0. */
 ImGuiTestOpFlags_NoError : ImGuiTestOpFlags : 1 << 0
+
 /** Don't focus the item's window before moving to it, so popups over it stay open. */
 ImGuiTestOpFlags_NoFocusWindow : ImGuiTestOpFlags : 1 << 1
+
 /** Don't check, after moving the mouse to an item, that it's the hovered one. */
 ImGuiTestOpFlags_NoCheckHoveredId : ImGuiTestOpFlags : 1 << 2
+
 /** Don't uncollapse the window set_ref names. */
 ImGuiTestOpFlags_NoAutoUncollapse : ImGuiTestOpFlags : 1 << 3
+
 /** Don't run a frame after the action. */
 ImGuiTestOpFlags_NoYield : ImGuiTestOpFlags : 1 << 4
+
 /** Don't scroll the item into view first. */
 ImGuiTestOpFlags_NoScroll : ImGuiTestOpFlags : 1 << 5
+
 /** Move to the item's left edge, not its middle. */
 ImGuiTestOpFlags_MoveToEdgeL : ImGuiTestOpFlags : 1 << 6
+
 /** Move to the item's right edge. */
 ImGuiTestOpFlags_MoveToEdgeR : ImGuiTestOpFlags : 1 << 7
+
 /** Move to the item's top edge. */
 ImGuiTestOpFlags_MoveToEdgeU : ImGuiTestOpFlags : 1 << 8
+
 /** Move to the item's bottom edge. */
 ImGuiTestOpFlags_MoveToEdgeD : ImGuiTestOpFlags : 1 << 9
+
 /** Don't wait for a moving window to stop before acting. Every move is a teleport here, so it changes nothing. */
 ImGuiTestOpFlags_NoWaitWhenMoving : ImGuiTestOpFlags : 1 << 10
 
 /** The GUI function's warm-up frames, numbered -2 and -1, before frame 0 and the test function. */
 WARM_UP_FRAMES :: 2
+
+/** How many frames a test's prior_gui_func runs, enough for a window it makes to be fitted and settle. */
+PRIOR_GUI_FRAMES :: 2
 /** Each frame's io.delta_time, in seconds, unless sleep_no_skip asks for another. */
 FRAME_DELTA_TIME : f32 : 1.0 / 60.0
+
 /** How many frames item_info waits for an item it hasn't seen yet. */
 ITEM_WAIT_FRAMES :: 4
+
 /** How many frames a NoAutoFinish test runs, past its test function, before it's failed for never calling finish. */
 FINISH_WAIT_FRAMES :: 600
+
 /** The display a test's context has, in pixels, as upstream's suite app has. */
 DISPLAY_SIZE :: f32.[1280, 800]
+
 /** The default font's size, in pixels: upstream's ProggyClean is 13. */
 FONT_SIZE : f32 : 13
 
 /** Whether the demo window (imgui_demo.cpp) is ported: a test with no GUI function of its own runs over it upstream. */
 DEMO_PORTED :: false
+
 /**
  * Whether the IO event queue the driver's mouse and keyboard go through is ported: the io_add_*_event functions, which
  * came with the inputs section.
  */
 DRIVER_INPUT_PORTED :: imgui.IMGUI_INPUTS_PORTED
+
+/** Whether keyboard and gamepad navigation, which nav_move_to and item_nav_activate go through, is ported. */
+DRIVER_NAV_PORTED :: imgui.IMGUI_NAVIGATION_PORTED
 
 /** Whether multiple viewports are ported, for ImGuiTestFlags_RequireViewports. */
 VIEWPORTS_PORTED :: imgui.IMGUI_VIEWPORTS_PORTED
@@ -107,6 +141,13 @@ ImGuiTest :: struct {
     gui_func : ImGuiTestFunc?,
     /** Run once, after the warm-up frames; null for a test that's only a GUI function. */
     test_func : ImGuiTestFunc?,
+    /**
+     * The port's own, not upstream's: what the suite's earlier tests leave in the one context upstream's engine runs
+     * them all in, which a test relies on (a window they made, at a size they gave it). Run for PRIOR_GUI_FRAMES
+     * frames before the warm-up frames, then a frame with no GUI, so what it made is left as an earlier test leaves
+     * it: there, but not submitted. Null for none, which almost every test is: a context of its own starts empty.
+     */
+    prior_gui_func : ImGuiTestFunc?,
 }
 
 /**
@@ -169,6 +210,26 @@ test_generic_item_status_query_set :: fn(
     test_generic_item_status_query_inc(g, status, ret_val)
 }
 
+/** ImGuiTestGenericItemStatus::Draw(): show the counts, a line of text each, in the current window. */
+test_generic_item_status_draw :: fn(g : ptr[mut imgui.ImGuiContext], status : ptr[ImGuiTestGenericItemStatus]) {
+    imgui.text(
+        g,
+        "Ret: %, Hovered: %, Active: %, Focused: %",
+        status.ret_value,
+        status.hovered,
+        status.active,
+        status.focused
+    )
+    imgui.text(g, "Clicked: %, Visible: %, Edited: %", status.clicked, status.visible, status.edited)
+    imgui.text(
+        g,
+        "Activated: %, Deactivated: %, DeactivatedAfterEdit: %",
+        status.activated,
+        status.deactivated,
+        status.deactivated_after_edit
+    )
+}
+
 /** 1 for true, 0 for false. */
 count_of :: fn(value : bool) -> i32 {
     return if value { 1 } else { 0 }
@@ -176,42 +237,54 @@ count_of :: fn(value : bool) -> i32 {
 
 /** ImGuiTestGenericVars: variables any test can use, reset for each test (ctx.generic_vars). */
 ImGuiTestGenericVars :: struct {
-    step          : i32,
-    count         : i32,
-    dock_id       : imgui.ImGuiID,
-    owner_id      : imgui.ImGuiID,
-    width         : f32,
-    pivot         : imgui.ImVec2,
-    item_size     : imgui.ImVec2,
-    window_size   : imgui.ImVec2,
-    window_flags  : imgui.ImGuiWindowFlags,
-    table_flags   : imgui.ImGuiTableFlags,
-    popup_flags   : imgui.ImGuiPopupFlags,
-    input_flags   : imgui.ImGuiInputFlags,
-    status        : ImGuiTestGenericItemStatus,
-    show_window_1 : bool,
-    show_window_2 : bool,
-    use_clipper   : bool,
-    use_viewports : bool,
-    bool_1        : bool,
-    bool_2        : bool,
-    bool_array    : bool[16],
-    int_1         : i32,
-    int_2         : i32,
-    int_array     : i32[16],
-    float_1       : f32,
-    float_2       : f32,
-    float_array   : f32[16],
-    vec2          : imgui.ImVec2,
-    vec4          : imgui.ImVec4,
-    vec4_array    : imgui.ImVec4[16],
-    color_1       : imgui.ImVec4,
-    color_2       : imgui.ImVec4,
-    id            : imgui.ImGuiID,
-    id_array      : imgui.ImGuiID[16],
+    step     : i32,
+    count    : i32,
+    dock_id  : imgui.ImGuiID,
+    owner_id : imgui.ImGuiID,
+    width    : f32,
+    /** A position, in screen pixels unless the test says otherwise. */
+    pos         : imgui.ImVec2,
+    pivot       : imgui.ImVec2,
+    item_size   : imgui.ImVec2,
+    window_size : imgui.ImVec2,
+    /** A condition for set_next_window_pos and the like; .None, which they take as .Always. */
+    cond             : imgui.ImGuiCond = .None,
+    window_flags     : imgui.ImGuiWindowFlags,
+    table_flags      : imgui.ImGuiTableFlags,
+    popup_flags      : imgui.ImGuiPopupFlags,
+    input_flags      : imgui.ImGuiInputFlags,
+    input_text_flags : imgui.ImGuiInputTextFlags,
+    status           : ImGuiTestGenericItemStatus,
+    show_window_1    : bool,
+    show_window_2    : bool,
+    use_clipper      : bool,
+    use_viewports    : bool,
+    /** Whether a test's widgets show a mixed value (ImGuiItemFlags_MixedValue). */
+    use_mixed_value : bool,
+    bool_1          : bool,
+    bool_2          : bool,
+    bool_array      : bool[16],
+    int_1           : i32,
+    int_2           : i32,
+    int_array       : i32[16],
+    float_1         : f32,
+    float_2         : f32,
+    float_array     : f32[16],
+    vec2            : imgui.ImVec2,
+    vec4            : imgui.ImVec4,
+    vec4_array      : imgui.ImVec4[16],
+    color_1         : imgui.ImVec4,
+    color_2         : imgui.ImVec4,
+    id              : imgui.ImGuiID,
+    id_array        : imgui.ImGuiID[16],
     /** A text buffer, as upstream's char Str1[256]. */
     str_1 : u8[256],
     str_2 : u8[256],
+}
+
+/** ImGuiTestGenericVars::Clear(): every generic variable back to its first value. */
+test_generic_vars_clear :: fn(vars : ptr[mut ImGuiTestGenericVars]) {
+    vars^ = ImGuiTestGenericVars.{}
 }
 
 // [SECTION] Items
@@ -252,6 +325,15 @@ test_item_info_debug_label :: fn(info : ptr[ImGuiTestItemInfo]) -> string {
 ImGuiTestEngine :: struct {
     /** Every item seen, by its ID. */
     items : maps.HashMap[imgui.ImGuiID, ImGuiTestItemInfo, maps.hash_integer[imgui.ImGuiID]],
+    /** Whether get_id_wildcard is matching the items submitted (wildcard_match_item), for the frame it runs. */
+    wildcard_active : bool,
+    /** What it matches: the path after the "**", a copy, its first wildcard_rest_count bytes (cut at its size). */
+    wildcard_rest : u8[256],
+    wildcard_rest_count : usize,
+    /** The ID of the path before the "**"; 0 for anywhere. */
+    wildcard_root_id : imgui.ImGuiID,
+    /** The first item that matched; 0 until one does. */
+    wildcard_found_id : imgui.ImGuiID,
 }
 
 /** The item an ID names, if one was ever seen: good until another item is added. */
@@ -288,6 +370,9 @@ hook_item_add :: fn(
         case Some(window) => {
             info.rect_clipped = clip_rect(bb, window.clip_rect)
             info.nav_layer = window.dc.nav_layer_current
+            if engine.wildcard_active {
+                wildcard_match_item(engine, window, id)
+            }
         }
         case None => {}
     }
@@ -396,7 +481,11 @@ ImGuiTestContext :: struct {
 
 /**
  * Make the context a test runs in: the default font (ProggyClean, in the context's own atlas), upstream's suite
- * settings, and the driver's hooks. There's no renderer: the atlas's textures are left as they're asked for.
+ * settings, the driver's hooks, and a clipboard of the test's own, in memory and empty, never the user's, as upstream's
+ * engine gives each test. There's no renderer: the atlas's textures are left as they're asked for.
+ *
+ * @param engine Where the hooks record items; kept by the context until it's destroyed.
+ * @return The context, on the heap; destroy_context frees it, with the clipboard's text.
  */
 make_ui_context :: fn(engine #escaping : ptr[mut ImGuiTestEngine]) -> ptr[mut imgui.ImGuiContext] {
     g :: imgui.create_context()
@@ -420,6 +509,9 @@ make_ui_context :: fn(engine #escaping : ptr[mut ImGuiTestEngine]) -> ptr[mut im
     // The suite's tests send gamepad keys without SetInputMode(.Gamepad) (window_size_auto_with_manual_resize)
     g.io.config_flags |= imgui.ImGuiConfigFlags_NavEnableGamepad
     g.io.backend_flags |= imgui.ImGuiBackendFlags_HasGamepad
+    // The clipboard's text is kept in g.clipboard_handler_data, which the context frees with itself
+    g.platform_io.platform_get_clipboard_text_fn = test_clipboard_get_text
+    g.platform_io.platform_set_clipboard_text_fn = test_clipboard_set_text
     g.test_engine = engine
     g.test_engine_hook_items = true
     g.test_engine_hooks = imgui.ImGuiTestEngineHooks.{
@@ -434,11 +526,13 @@ make_ui_context :: fn(engine #escaping : ptr[mut ImGuiTestEngine]) -> ptr[mut im
 /**
  * IM_REGISTER_TEST and the run that follows: run a test in a context of its own. The GUI function runs on warm-up
  * frames -2 and -1 (unless ImGuiTestFlags_NoGuiWarmUp) and frame 0, then the test function runs, then one more frame
- * ends it; with ImGuiTestFlags_NoAutoFinish, frames run until finish is called.
+ * ends it; with ImGuiTestFlags_NoAutoFinish, frames run until finish is called. A test with a prior_gui_func runs it
+ * first, as ImGuiTest says.
  *
  * @param t The #test function's state, which every failure the test's checks record is passed on to.
  * @param test The test, its strings constants and its functions named ones, as IM_REGISTER_TEST's are.
- * @return Ok, or Failed if a check failed; the failures are in t either way.
+ * @return Ok, or Failed if a check failed (the failures are in t either way); a skip, without running it, for a test
+ *     that needs multiple viewports.
  */
 run_test :: fn(t : ptr[mut testing.T], test #escaping : ImGuiTest) -> testing.Outcome {
     return run_test_with_vars(t, test, ImGuiTestNoVars.{})
@@ -453,10 +547,20 @@ ImGuiTestNoVars :: struct {}
  *
  * @param t The #test function's state.
  * @param test The test.
- * @param vars The variables' first values, as upstream's struct's defaults; copied, so they hold no pointers.
+ * @param vars The variables' first values, as upstream's struct's defaults. They may hold pointers, to the heap or to
+ *     constants, as what they point to outlives the run; the copy is freed after it, and what it holds with it if
+ *     free_vars is given.
+ * @param free_vars Upstream's destructor of the variables' type: frees what the copy holds (an
+ *     ImGuiSelectionBasicStorage's storage, say), after the test's last frame and before its context is destroyed.
+ *     Null when they hold nothing to free.
  * @return As run_test's.
  */
-run_test_with_vars :: fn[V](t : ptr[mut testing.T], test #escaping : ImGuiTest, vars : V) -> testing.Outcome {
+run_test_with_vars :: fn[V](
+    t : ptr[mut testing.T],
+    test #escaping : ImGuiTest,
+    vars #escaping : V,
+    free_vars : (fn(vars : ptr[mut V]))? = null
+) -> testing.Outcome {
     if (test.flags & ImGuiTestFlags_RequireViewports) != 0 && !VIEWPORTS_PORTED {
         return testing.skip(t, "needs multiple viewports, which aren't ported")
     }
@@ -469,6 +573,10 @@ run_test_with_vars :: fn[V](t : ptr[mut testing.T], test #escaping : ImGuiTest, 
     ctx.ui_context = make_ui_context(engine)
     ctx.test = test
     ctx.vars = own_vars
+    match test.prior_gui_func {
+        case Some(prior_gui_func) => run_prior_gui_func(ctx, prior_gui_func)
+        case None => {}
+    }
     ctx.first_gui_frame = true
     ctx.frame_count = if (test.flags & ImGuiTestFlags_NoGuiWarmUp) != 0 { -1 } else { -WARM_UP_FRAMES - 1 }
     loop {
@@ -494,6 +602,10 @@ run_test_with_vars :: fn[V](t : ptr[mut testing.T], test #escaping : ImGuiTest, 
     if ctx.frame_open {
         imgui.render(ctx.ui_context)
     }
+    match free_vars {
+        case Some(free_own_vars) => free_own_vars(own_vars)
+        case None => {}
+    }
     imgui.destroy_context(ctx.ui_context)
     maps.map_free(&engine.items)
     free(engine)
@@ -501,6 +613,19 @@ run_test_with_vars :: fn[V](t : ptr[mut testing.T], test #escaping : ImGuiTest, 
     free(own_vars)
     free(ctx)
     return testing.outcome_of(passed)
+}
+
+/**
+ * Run a test's prior_gui_func for PRIOR_GUI_FRAMES frames, then a frame with no GUI, as ImGuiTest says, leaving the
+ * test's own GUI function to run next. Its frames aren't the test's: frame_count and first_gui_frame are as before.
+ */
+run_prior_gui_func :: fn(ctx : ptr[mut ImGuiTestContext], prior_gui_func : ImGuiTestFunc) {
+    gui_func :: ctx.test.gui_func
+    ctx.test.gui_func = prior_gui_func
+    yield(ctx, PRIOR_GUI_FRAMES)
+    ctx.test.gui_func = null
+    yield(ctx)
+    ctx.test.gui_func = gui_func
 }
 
 /**
@@ -566,6 +691,11 @@ is_warm_up_gui_frame :: fn(ctx : ptr[ImGuiTestContext]) -> bool {
 /** IsGuiFuncOnly(): whether the test has a GUI function and no test function. */
 is_gui_func_only :: fn(ctx : ptr[ImGuiTestContext]) -> bool {
     return ctx.test.gui_func != null && ctx.test.test_func == null
+}
+
+/** IsError(): whether a check of the test has failed (is_error is Hemera's). */
+test_is_error :: fn(ctx : ptr[ImGuiTestContext]) -> bool {
+    return ctx.t.failure_count > 0
 }
 
 /** LogInfo(): a line for the test's log, at debug level so a passing run stays quiet. */
@@ -654,29 +784,94 @@ sleep :: fn(ctx : ptr[mut ImGuiTestContext], seconds : f32) {
     sleep_no_skip(ctx, seconds, ctx.frame_delta_time)
 }
 
+/** SleepStandard(): the pause between a test's steps, there for a watching user; here, a frame. */
+sleep_standard :: fn(ctx : ptr[mut ImGuiTestContext]) {
+    yield(ctx)
+}
+
+/** SleepShort(): a shorter pause, a frame here too. */
+sleep_short :: fn(ctx : ptr[mut ImGuiTestContext]) {
+    yield(ctx)
+}
+
+/**
+ * Yield(), with the open frame's draw callbacks run as a renderer backend runs them while drawing it: render the open
+ * frame, call every command's user callback in order, then start the next frame as yield does. While a callback runs,
+ * draw_callback_test_context gives it the test's context.
+ */
+yield_with_draw_callbacks :: fn(ctx : ptr[mut ImGuiTestContext]) {
+    g :: ctx.ui_context
+    if ctx.frame_open {
+        imgui.render(g)
+        ctx.frame_open = false
+        match imgui.get_draw_data(g) {
+            case Some(draw_data) => {
+                // The callbacks reach the context through io.user_data, which the suite's tests leave alone
+                previous_user_data :: g.io.user_data
+                g.io.user_data = ctx.heap_self
+                for list in draw_data.cmd_lists {
+                    for i in 0..<list.cmd_buffer.count {
+                        // A callback may change the list: check each index anew
+                        if i >= list.cmd_buffer.count {
+                            break
+                        }
+                        cmd :: &list.cmd_buffer[i]
+                        match cmd.user_callback {
+                            case Some(callback) => callback(list, cmd)
+                            case None => {}
+                        }
+                    }
+                }
+                g.io.user_data = previous_user_data
+            }
+            case None => {}
+        }
+    }
+    yield(ctx)
+}
+
+/**
+ * The test's context, for a draw callback yield_with_draw_callbacks runs, from the draw list it's in; null if the list
+ * has no Dear ImGui context or none is running callbacks.
+ */
+draw_callback_test_context :: fn(parent_list : ptr[imgui.ImDrawList]) -> ptr[mut ImGuiTestContext]? {
+    data :: parent_list.data or_return null
+    g :: data.context_ or_return null
+    if g.io.user_data == null {
+        return null
+    }
+    return cast[ptr[mut ImGuiTestContext]](g.io.user_data)
+}
+
 // [SECTION] References
 
-/** SetRef(): the reference relative paths start from; if it's a window, uncollapse it (unless NoAutoUncollapse). */
+/**
+ * SetRef(): the reference relative paths start from, from nothing (a leading "//" changes nothing), so "" clears it to
+ * 0; if it names a window, uncollapse it (unless NoAutoUncollapse).
+ */
 set_ref :: fn(ctx : ptr[mut ImGuiTestContext], ref : string) {
-    ctx.ref_id = get_id_seed(ctx, ref, 0)
-    ctx.ref_window_id = ctx.ref_id
-    match imgui.find_window_by_id(ctx.ui_context, ctx.ref_id) {
-        case Some(window) => uncollapse_ref_window(ctx, window)
-        case None => ctx.ref_window_id = 0
-    }
+    set_ref_id(ctx, get_id_seed(ctx, ref, 0))
 }
 
-/** SetRef(ImGuiWindow*): a window as the reference. */
+/** SetRef(ImGuiWindow*): a window as the reference, uncollapsed (unless NoAutoUncollapse). */
 set_ref_window :: fn(ctx : ptr[mut ImGuiTestContext], window : ptr[mut imgui.ImGuiWindow]) {
-    ctx.ref_id = window.id
-    ctx.ref_window_id = window.id
-    uncollapse_ref_window(ctx, window)
+    set_ref_id(ctx, window.id)
 }
 
-/** SetRef(ImGuiID): an ID as the reference. */
+/** SetRef(ImGuiID): an ID as the reference; if it's a window's, uncollapse it (unless NoAutoUncollapse). */
 set_ref_id :: fn(ctx : ptr[mut ImGuiTestContext], id : imgui.ImGuiID) {
     ctx.ref_id = id
     ctx.ref_window_id = 0
+    if id == 0 {
+        return void
+    }
+    match imgui.find_window_by_id(ctx.ui_context, id) {
+        case Some(window) => {
+            ctx.ref_window_id = id
+            uncollapse_ref_window(ctx, window)
+        }
+        case None => {}
+    }
 }
 
 /** Uncollapse the window set_ref named, unless the test asked not to. */
@@ -686,17 +881,34 @@ uncollapse_ref_window :: fn(ctx : ptr[mut ImGuiTestContext], window : ptr[mut im
     }
 }
 
-/** GetID(): a reference's ID, relative paths from the current reference. */
-get_id :: fn(ctx : ptr[mut ImGuiTestContext], ref : string) -> imgui.ImGuiID {
-    return get_id_seed(ctx, ref, ctx.ref_id)
+/** GetID(): a reference's ID, relative paths from the current reference, as get_id_seed resolves it. */
+get_id :: fn(
+    ctx : ptr[mut ImGuiTestContext],
+    ref : string,
+    flags : ImGuiTestOpFlags = ImGuiTestOpFlags_None
+) -> imgui.ImGuiID {
+    return get_id_seed(ctx, ref, ctx.ref_id, flags)
 }
 
 /**
- * GetID(ref, seed_ref): a reference's ID, relative paths from seed. A path starting with "//" starts from nothing,
- * "//$FOCUSED" from the focused window, and "/" from the reference's window; "$$n" is the integer n; "\/" is a slash
- * in a name. A "**" segment is resolved against the items seen, waiting a few frames for one.
+ * GetID(ref, seed_ref): a reference's ID, relative paths from seed, as the header says paths go. A "**" segment is
+ * resolved against the items being submitted, which may run frames (get_id_wildcard).
+ *
+ * @param ctx The test's context.
+ * @param ref The reference; "" is seed itself.
+ * @param seed The ID a relative path starts from; 0 for none.
+ * @param flags NoError: don't record a failure when "//$FOCUSED" has no window or a wildcard matches nothing.
+ * @param child_windows Whether a segment naming a child window continues from the child window's own ID, as hash_path
+ *     does given a context: for a window's reference (window_info), not an item's.
+ * @return The ID; 0 for a wildcard that matches nothing.
  */
-get_id_seed :: fn(ctx : ptr[mut ImGuiTestContext], ref : string, seed : imgui.ImGuiID) -> imgui.ImGuiID {
+get_id_seed :: fn(
+    ctx : ptr[mut ImGuiTestContext],
+    ref : string,
+    seed : imgui.ImGuiID,
+    flags : ImGuiTestOpFlags = ImGuiTestOpFlags_None,
+    child_windows : bool = false
+) -> imgui.ImGuiID {
     path := ref
     id := seed
     if strings.starts_with(path, "//$FOCUSED") {
@@ -704,7 +916,7 @@ get_id_seed :: fn(ctx : ptr[mut ImGuiTestContext], ref : string, seed : imgui.Im
         id = 0
         match ctx.ui_context.nav_window {
             case Some(window) => id = window.id
-            case None => testing.fail(&ctx.t, "//$FOCUSED with no window focused")
+            case None => report(ctx, "//$FOCUSED with no window focused", flags)
         }
     }
     else if strings.starts_with(path, "//") {
@@ -715,53 +927,141 @@ get_id_seed :: fn(ctx : ptr[mut ImGuiTestContext], ref : string, seed : imgui.Im
         path = strings.slice(path, 1, path.count)
         id = ctx.ref_window_id
     }
-    match strings.find(path, "**/") {
-        case Some(
-            at
-        ) => return get_id_wildcard(ctx, strings.slice(path, 0, at), strings.slice(path, at + 3, path.count), id)
+    match find_wildcard(path) {
+        case Some(at) => {
+            rest :: if at + 3 <= path.count { strings.slice(path, at + 3, path.count) } else { "" }
+            return get_id_wildcard(ctx, strings.slice(path, 0, at), rest, id, flags)
+        }
         case None => {}
+    }
+    if child_windows {
+        return hash_path(path, id, ctx.ui_context)
     }
     return hash_path(path, id)
 }
 
-/** A path's ID from a seed: each segment hashed onto the last, as push_id would. */
-hash_path :: fn(path : string, seed : imgui.ImGuiID) -> imgui.ImGuiID {
+/**
+ * Where a path's wildcard segment starts: a "**" that is a whole segment, the path's start or after a "/", and
+ * followed by a "/" or the path's end. Null if there's none.
+ */
+find_wildcard :: fn(path : string) -> usize? {
+    bytes :: string_bytes(path)
+    for c, i in bytes {
+        if c != 0x2A || i + 1 >= bytes.count || bytes[i + 1] != 0x2A {
+            continue
+        }
+        starts_segment :: i == 0 || (bytes[i - 1] == 0x2F && (i < 2 || bytes[i - 2] != 0x5C))
+        ends_segment :: i + 2 == bytes.count || bytes[i + 2] == 0x2F
+        if starts_segment && ends_segment {
+            return i
+        }
+    }
+    return null
+}
+
+/**
+ * ImHashDecoratedPath(): a reference's ID as the driver hashes it, from seed, without a context: a leading "//" starts
+ * from nothing, then each segment is hashed onto the last, as hash_path does. Wildcards and "//$FOCUSED" need a
+ * context: get_id.
+ */
+im_hash_decorated_path :: fn(path : string, seed : imgui.ImGuiID = 0) -> imgui.ImGuiID {
+    if strings.starts_with(path, "//") {
+        return hash_path(strings.slice(path, 2, path.count), 0)
+    }
+    return hash_path(path, seed)
+}
+
+/**
+ * A path's ID from a seed, with no wildcard: each "/"-separated segment hashed onto the last, as push_id would, and an
+ * empty segment (a trailing "/", say) adding nothing. "\/" is a slash in a segment and "\$" a dollar sign; a segment
+ * starting with an unescaped "$$" is a literal (hash_segment).
+ *
+ * @param path The path, without a leading "//" or "//$FOCUSED" (get_id_seed takes those off).
+ * @param seed The ID the path starts from; 0 for none.
+ * @param g If given, a segment naming a child window, by the ID BeginChild gave it in its parent, continues from the
+ *     child window's own ID, as the items in it are hashed: "Parent/Child/Grandchild" names a window two levels down.
+ *     Null to hash the path as it is.
+ * @return The ID.
+ */
+hash_path :: fn(path : string, seed : imgui.ImGuiID, g : ptr[mut imgui.ImGuiContext]? = null) -> imgui.ImGuiID {
     id := seed
     bytes :: string_bytes(path)
     segment : u8[256]
     length : usize = 0
+    // Whether the segment's first two bytes came from "\$", so it isn't a literal
+    escaped_start := false
     i : usize = 0
     loop {
-        c :: bytes[i]
-        if c == 0x5C && i + 1 < bytes.count && bytes[i + 1] == 0x2F {
-            if length < segment.count {
-                segment[length] = 0x2F
-                length += 1
+        if i == bytes.count || bytes[i] == 0x2F {
+            id = hash_segment(segment[0..<length], id, !escaped_start)
+            match g {
+                case Some(context) => {
+                    match find_child_window(context, id) {
+                        case Some(child) => id = child.id
+                        case None => {}
+                    }
+                }
+                case None => {}
             }
-            i += 2
+            length = 0
+            escaped_start = false
+            i += 1
             continue
         }
-        if c == 0x2F {
-            id = hash_segment(segment[0..<length], id)
-            length = 0
+        c := bytes[i]
+        if c == 0x5C && i + 1 < bytes.count && (bytes[i + 1] == 0x2F || bytes[i + 1] == 0x24) {
+            c = bytes[i + 1]
+            if c == 0x24 && length < 2 {
+                escaped_start = true
+            }
+            i += 1
         }
-        else if length < segment.count {
+        if length < segment.count {
             segment[length] = c
             length += 1
         }
         i += 1
     }
-    while i < bytes.count
-    return hash_segment(segment[0..<length], id)
+    while i <= bytes.count
+    return id
 }
 
-/** One segment's ID from a seed: nothing for an empty one, "$$n" as push_id_int hashes n, a name as push_id does. */
-hash_segment :: fn(segment : u8[], seed : imgui.ImGuiID) -> imgui.ImGuiID {
+/** The child window BeginChild made with an ID in its parent (its child_id), if there's one; null otherwise. */
+find_child_window :: fn(g : ptr[mut imgui.ImGuiContext], child_id : imgui.ImGuiID) -> ptr[mut imgui.ImGuiWindow]? {
+    if child_id == 0 {
+        return null
+    }
+    for window in g.windows {
+        if (window.flags & imgui.ImGuiWindowFlags_ChildWindow) != 0 && window.child_id == child_id {
+            return window
+        }
+    }
+    return null
+}
+
+/**
+ * One segment's ID from a seed: nothing for an empty one; if literal_allowed, "$$n" as push_id_int hashes the integer
+ * n (decimal, a leading "-" for a negative one) and "$$(ptr)0xN" as push_id_ptr hashes the pointer N (hexadecimal, its
+ * eight bytes); anything else as push_id hashes a name ("###" restarting the hash, as there).
+ */
+hash_segment :: fn(segment : u8[], seed : imgui.ImGuiID, literal_allowed : bool = true) -> imgui.ImGuiID {
     if segment.count == 0 {
         return seed
     }
     text :: string_of_bytes(segment)
-    if strings.starts_with(text, "$$") {
+    if literal_allowed && segment.count >= 9 && strings.starts_with(text, "$$(ptr)0x") {
+        value : u64 = 0
+        for c in segment[9..<segment.count] {
+            value = value * 16 + hex_digit_value(c)
+        }
+        // As push_id_ptr hashes it: the pointer's eight bytes, little-endian
+        data : u8[8]
+        for k in 0..<8 {
+            data[k] = cast[u8]((value >> (cast[u64](k) * 8)) & 0xFF)
+        }
+        return imgui.im_hash_data(data[0..<8], seed)
+    }
+    if literal_allowed && strings.starts_with(text, "$$") {
         n : i32 = 0
         negative := false
         for c, i in segment {
@@ -788,46 +1088,142 @@ hash_segment :: fn(segment : u8[], seed : imgui.ImGuiID) -> imgui.ImGuiID {
     return imgui.im_hash_str(text, seed)
 }
 
+/** A hexadecimal digit's value, either case: 0 to 15; 0 for a byte that isn't one. */
+hex_digit_value :: fn(c : u8) -> u64 {
+    if c >= 0x30 && c <= 0x39 {
+        return cast[u64](c - 0x30)
+    }
+    if c >= 0x41 && c <= 0x46 {
+        return cast[u64](c - 0x41) + 10
+    }
+    if c >= 0x61 && c <= 0x66 {
+        return cast[u64](c - 0x61) + 10
+    }
+    return 0
+}
+
 /**
- * A wildcard reference, base then a "**" segment then rest: rest's item in base's window or any of its child windows,
- * or in any window if base is empty and there's no seed, found among the items added last frame. Waits a few frames
- * for one.
+ * A wildcard reference, base then a "**" segment then rest: the item (or window) rest names below base, at any depth
+ * of the ID stack and in any child window. An item matches if its ID is rest hashed onto an ID of the stack it was
+ * submitted in (its window's own included), and base's ID is that ID, one below it in the stack, or a window the item
+ * is in; with base "" and no seed, any item matches. rest naming base's own window (or, with no base, a window) is that
+ * window. Items are matched as they're submitted, over up to ITEM_WAIT_FRAMES frames.
+ *
+ * @param base The path before the "**", hashed from seed; "" for seed itself.
+ * @param rest The path after it, with no wildcard; "" for base itself.
+ * @param flags NoError: don't record a failure when nothing matches.
+ * @return The ID found; 0 if nothing matched.
  */
 get_id_wildcard :: fn(
     ctx : ptr[mut ImGuiTestContext],
     base : string,
     rest : string,
-    seed : imgui.ImGuiID
+    seed : imgui.ImGuiID,
+    flags : ImGuiTestOpFlags = ImGuiTestOpFlags_None
 ) -> imgui.ImGuiID {
     g :: ctx.ui_context
     root_id :: hash_path(base, seed)
-    for attempt in 0..=ITEM_WAIT_FRAMES {
-        root :: imgui.find_window_by_id(g, root_id)
-        for window in g.windows {
-            match root {
-                case Some(r) => {
-                    if root_window_of(window) != root_window_of(r) {
-                        continue
-                    }
+    if rest.count == 0 {
+        return root_id
+    }
+    // rest naming a window: a window, not an item
+    window_id :: hash_path(rest, root_id)
+    if imgui.find_window_by_id(g, window_id) != null {
+        return window_id
+    }
+    // Without a frame, if the item is right below a window of base's tree and was submitted this frame or the last
+    root_window :: imgui.find_window_by_id(g, root_id)
+    for window in g.windows {
+        match root_window {
+            case Some(r) => {
+                if !is_window_within(window, r) {
+                    continue
                 }
-                case None => {}
             }
-            id :: hash_path(rest, window.id)
-            match engine_find_item(ctx.engine, id) {
-                case Some(info) => {
-                    if info.timestamp_main >= g.frame_count - 1 {
-                        return id
-                    }
+            case None => {
+                if root_id != 0 {
+                    break
                 }
-                case None => {}
             }
         }
-        if attempt < ITEM_WAIT_FRAMES {
-            yield(ctx)
+        id :: hash_path(rest, window.id)
+        if current_item(ctx, id) != null {
+            return id
         }
     }
-    report(ctx, "no item matches the wildcard reference", ImGuiTestOpFlags_None)
+    engine :: ctx.engine
+    rest_bytes :: string_bytes(rest)
+    engine.wildcard_rest_count = min(rest_bytes.count, engine.wildcard_rest.count)
+    for i in 0..<engine.wildcard_rest_count {
+        engine.wildcard_rest[i] = rest_bytes[i]
+    }
+    for attempt in 0..<ITEM_WAIT_FRAMES {
+        engine.wildcard_root_id = root_id
+        engine.wildcard_found_id = 0
+        engine.wildcard_active = true
+        // The frame open now has its items submitted already: match over the next whole one
+        yield(ctx)
+        engine.wildcard_active = false
+        if engine.wildcard_found_id != 0 {
+            return engine.wildcard_found_id
+        }
+    }
+    report(ctx, "no item matches the wildcard reference", flags)
     return 0
+}
+
+/**
+ * While get_id_wildcard looks: whether an item submitted now, in the current window with its ID stack as it is,
+ * matches the wildcard, as get_id_wildcard says; the first that does is kept.
+ */
+wildcard_match_item :: fn(engine : ptr[mut ImGuiTestEngine], window : ptr[mut imgui.ImGuiWindow], id : imgui.ImGuiID) {
+    if engine.wildcard_found_id != 0 {
+        return void
+    }
+    root_id :: engine.wildcard_root_id
+    // Below the root if it's the window, or a window the window is in
+    under_root := root_id == 0 || window.id == root_id
+    parent := window.parent_window
+    loop {
+        match parent {
+            case Some(p) => {
+                under_root = p.id == root_id
+                parent = p.parent_window
+            }
+            case None => break
+        }
+    }
+    while !under_root
+    rest :: string_of_bytes(engine.wildcard_rest[0..<min(engine.wildcard_rest_count, engine.wildcard_rest.count)])
+    count :: window.id_stack.count
+    for i in 0..<count {
+        stack_id :: window.id_stack[i]
+        if stack_id == root_id {
+            under_root = true
+        }
+        if under_root && hash_path(rest, stack_id) == id {
+            engine.wildcard_found_id = id
+            return void
+        }
+    }
+}
+
+/** Whether a window is another, or a child window in it at any depth (its parent_window chain). */
+is_window_within :: fn(window : ptr[mut imgui.ImGuiWindow], outer : ptr[mut imgui.ImGuiWindow]) -> bool {
+    current : ptr[mut imgui.ImGuiWindow]? = window
+    loop {
+        match current {
+            case Some(w) => {
+                if w == outer {
+                    return true
+                }
+                current = w.parent_window
+            }
+            case None => return false
+        }
+    }
+    while true
+    return false
 }
 
 /** A window's root window, or itself if it's one. */
@@ -835,7 +1231,12 @@ root_window_of :: fn(window : ptr[mut imgui.ImGuiWindow]) -> ptr[mut imgui.ImGui
     return window.root_window or_else window
 }
 
-/** Record a failure for an action, unless its flags say not to. */
+/**
+ * Record a failure for an action, unless flags or the context's op_flags have NoError.
+ *
+ * @param message What went wrong, a constant.
+ * @param flags The action's flags.
+ */
 report :: fn(
     ctx : ptr[mut ImGuiTestContext],
     message : string,
@@ -847,581 +1248,6 @@ report :: fn(
     }
 }
 
-// [SECTION] Windows
-
-/** GetWindowByRef(): the window a reference names; "" for the current reference. */
-get_window_by_ref :: fn(ctx : ptr[mut ImGuiTestContext], ref : string) -> ptr[mut imgui.ImGuiWindow]? {
-    return imgui.find_window_by_id(ctx.ui_context, get_id(ctx, ref))
-}
-
-/**
- * WindowInfo(): a window by reference, a child window as well: "Parent/Child" names the child window Parent's
- * BeginChild("Child") makes, whose own ID isn't the path's. Its id and window are set; id is 0 if there's none.
- */
-window_info :: fn(
-    ctx : ptr[mut ImGuiTestContext],
-    ref : string,
-    flags : ImGuiTestOpFlags = ImGuiTestOpFlags_None
-) -> ImGuiTestItemInfo {
-    return window_info_id(ctx, get_id(ctx, ref), flags)
-}
-
-/** WindowInfo(ImGuiID): a window by ID, or the child window whose ID within its parent that is. */
-window_info_id :: fn(
-    ctx : ptr[mut ImGuiTestContext],
-    id : imgui.ImGuiID,
-    flags : ImGuiTestOpFlags = ImGuiTestOpFlags_None
-) -> ImGuiTestItemInfo {
-    g :: ctx.ui_context
-    found := imgui.find_window_by_id(g, id)
-    if found == null {
-        // A child window is named "Parent/Name_XXXXXXXX", or "Parent/XXXXXXXX", by its ID within its parent
-        storage : u8[16]
-        suffix := text_buffer.make(storage)
-        text_buffer.append_format(&suffix, "%{08X}", id)
-        hex :: text_buffer.as_string(&suffix)
-        for window in g.windows {
-            // The name up to its terminating 0, as upstream's strings end
-            name :: imgui.window_name(window)
-            if window.parent_window != null && strings.ends_with(name, hex) && name.count > hex.count {
-                at :: name.count - hex.count - 1
-                // Bounds: at is below name.count, as name.count > hex.count
-                if at < window.name.count && (window.name[at] == 0x5F || window.name[at] == 0x2F) {
-                    found = window
-                    break
-                }
-            }
-        }
-    }
-    match found {
-        case Some(window) => return window_item_info(window)
-        case None => {
-            report(ctx, "no window has that reference", flags)
-            return ImGuiTestItemInfo.{}
-        }
-    }
-}
-
-/** A window as an item: its ID, and its rectangle. */
-window_item_info :: fn(window : ptr[mut imgui.ImGuiWindow]) -> ImGuiTestItemInfo {
-    rect :: imgui.ImRect.{min = window.pos, max = window.pos + window.size}
-    return ImGuiTestItemInfo.{id = window.id, window = window, rect_full = rect, rect_clipped = rect}
-}
-
-/** The window a reference names, recording a failure if there's none. */
-require_window :: fn(ctx : ptr[mut ImGuiTestContext], ref : string) -> ptr[mut imgui.ImGuiWindow]? {
-    window :: window_info(ctx, ref).window
-    return window
-}
-
-/** GetWindowTitlebarPoint(): a point on a window's title bar, past its collapse button. */
-get_window_titlebar_point :: fn(ctx : ptr[mut ImGuiTestContext], ref : string) -> imgui.ImVec2 {
-    window :: require_window(ctx, ref) or_return f32.[0, 0]
-    height :: window.title_bar_height
-    x :: min(height * 2, max(window.size.x * 0.5, window.size.x - height * 0.5))
-    return window.pos + f32.[x, height * 0.5]
-}
-
-/** WindowFocus(): focus a window, as clicking it would. */
-window_focus :: fn(ctx : ptr[mut ImGuiTestContext], ref : string) {
-    window :: require_window(ctx, ref) or_return void
-    window_focus_window(ctx, window)
-}
-
-/** WindowFocus(ImGuiID). */
-window_focus_id :: fn(ctx : ptr[mut ImGuiTestContext], id : imgui.ImGuiID) {
-    window :: window_info_id(ctx, id).window or_return void
-    window_focus_window(ctx, window)
-}
-
-/** WindowFocus(ImGuiWindow*). */
-window_focus_window :: fn(ctx : ptr[mut ImGuiTestContext], window #escaping : ptr[mut imgui.ImGuiWindow]) {
-    imgui.focus_window(ctx.ui_context, window)
-    yield(ctx)
-}
-
-/** WindowCollapse(): collapse or uncollapse a window with its title bar's button, checking it took. */
-window_collapse :: fn(ctx : ptr[mut ImGuiTestContext], ref : string, collapsed : bool) {
-    window :: require_window(ctx, ref) or_return void
-    window_collapse_window(ctx, window, collapsed)
-}
-
-/** WindowCollapse(ImGuiID). */
-window_collapse_id :: fn(ctx : ptr[mut ImGuiTestContext], id : imgui.ImGuiID, collapsed : bool) {
-    window :: window_info_id(ctx, id).window or_return void
-    window_collapse_window(ctx, window, collapsed)
-}
-
-/** WindowCollapse(ImGuiWindow*). */
-window_collapse_window :: fn(ctx : ptr[mut ImGuiTestContext], window : ptr[mut imgui.ImGuiWindow], collapsed : bool) {
-    if window.collapsed == collapsed {
-        return void
-    }
-    flags :: ctx.op_flags
-    ctx.op_flags |= ImGuiTestOpFlags_NoAutoUncollapse
-    item_click_id(ctx, imgui.im_hash_str("#COLLAPSE", window.id))
-    ctx.op_flags = flags
-    _ = testing.expect_eq(&ctx.t, window.collapsed, collapsed, "WindowCollapse: the window is collapsed as asked")
-}
-
-/**
- * WindowResize(): resize a window by dragging its lower right grip; a size of 0 on both axes double-clicks the grip
- * instead, fitting the window to its contents. A size below the window's least is clamped by it, as a user's drag is.
- */
-window_resize :: fn(ctx : ptr[mut ImGuiTestContext], ref : string, size : imgui.ImVec2) {
-    window :: require_window(ctx, ref) or_return void
-    grip :: imgui.get_window_resize_handle_id(window, 7)
-    if size.x == 0 && size.y == 0 {
-        item_double_click_id(ctx, grip)
-        return void
-    }
-    // To the grip, as an item: its window focused first, so no other window covers it
-    if !mouse_move_item(ctx, grip) {
-        report(ctx, "WindowResize: the window has no resize grip", ImGuiTestOpFlags_None)
-        return void
-    }
-    mouse_down(ctx)
-    mouse_move_to_pos(ctx, ctx.mouse_pos + size - window.size)
-    mouse_up(ctx)
-}
-
-/** MenuClick(): click each menu of a path in turn, "Menu/Submenu/Item", the last the item clicked. */
-menu_click :: fn(ctx : ptr[mut ImGuiTestContext], ref : string) {
-    path := ref
-    prefix := ""
-    if strings.starts_with(path, "//$FOCUSED/") {
-        path = strings.slice(path, 11, path.count)
-        prefix = "//$FOCUSED/"
-    }
-    else if strings.starts_with(path, "//") {
-        path = strings.slice(path, 2, path.count)
-        prefix = "//"
-    }
-    storage : u8[512]
-    first := true
-    start : usize = 0
-    loop {
-        end :: strings.find(path, "/", start) or_else path.count
-        segment :: strings.slice(path, start, end)
-        start = end + 1
-        item := text_buffer.make(storage)
-        text_buffer.append(&item, if first { prefix } else { "//$FOCUSED/" })
-        text_buffer.append(&item, segment)
-        item_ref :: text_buffer.as_string(&item)
-        info :: item_info(ctx, item_ref)
-        if info.id == 0 {
-            return void
-        }
-        // An open menu is entered by hovering; clicking it again would close it
-        if (info.status_flags & imgui.ImGuiItemStatusFlags_Opened) != 0 {
-            mouse_move(ctx, item_ref)
-        }
-        else {
-            item_click(ctx, item_ref)
-        }
-        first = false
-    }
-    while start <= path.count
-}
-
-// [SECTION] Items
-
-/**
- * ItemInfo(): what the hooks recorded about an item, waiting a few frames for it to be added. Its id is 0, and a
- * failure is recorded unless flags has NoError, if it isn't.
- */
-item_info :: fn(
-    ctx : ptr[mut ImGuiTestContext],
-    ref : string,
-    flags : ImGuiTestOpFlags = ImGuiTestOpFlags_None
-) -> ImGuiTestItemInfo {
-    return item_info_id(ctx, get_id(ctx, ref), flags)
-}
-
-/** ItemInfo(ImGuiID). */
-item_info_id :: fn(
-    ctx : ptr[mut ImGuiTestContext],
-    id : imgui.ImGuiID,
-    flags : ImGuiTestOpFlags = ImGuiTestOpFlags_None
-) -> ImGuiTestItemInfo {
-    if id != 0 {
-        for attempt in 0..=ITEM_WAIT_FRAMES {
-            match current_item(ctx, id) {
-                case Some(info) => return info
-                case None => {}
-            }
-            if attempt < ITEM_WAIT_FRAMES {
-                yield(ctx)
-            }
-        }
-    }
-    report(ctx, "ItemInfo: no item has that reference", flags)
-    return ImGuiTestItemInfo.{}
-}
-
-/** The item with an ID, if it was added this frame or the last. */
-current_item :: fn(ctx : ptr[mut ImGuiTestContext], id : imgui.ImGuiID) -> ImGuiTestItemInfo? {
-    info :: engine_find_item(ctx.engine, id) or_return null
-    if info.timestamp_main >= 0 && info.timestamp_main >= ctx.ui_context.frame_count - 1 {
-        return info^
-    }
-    return null
-}
-
-/** ItemExists(): whether an item was added this frame or the last, without waiting for it. */
-item_exists :: fn(ctx : ptr[mut ImGuiTestContext], ref : string) -> bool {
-    return item_exists_id(ctx, get_id(ctx, ref))
-}
-
-/** ItemExists(ImGuiID). */
-item_exists_id :: fn(ctx : ptr[mut ImGuiTestContext], id : imgui.ImGuiID) -> bool {
-    return current_item(ctx, id) != null
-}
-
-/** ItemClick(): move the mouse to an item and click it. */
-item_click :: fn(
-    ctx : ptr[mut ImGuiTestContext],
-    ref : string,
-    button : imgui.ImGuiMouseButton = .Left,
-    flags : ImGuiTestOpFlags = ImGuiTestOpFlags_None
-) {
-    item_click_id(ctx, get_id(ctx, ref), button, flags)
-}
-
-/** ItemClick(ImGuiID). */
-item_click_id :: fn(
-    ctx : ptr[mut ImGuiTestContext],
-    id : imgui.ImGuiID,
-    button : imgui.ImGuiMouseButton = .Left,
-    flags : ImGuiTestOpFlags = ImGuiTestOpFlags_None
-) {
-    if !mouse_move_item(ctx, id, flags) {
-        return void
-    }
-    mouse_click(ctx, button)
-}
-
-/** ItemDoubleClick(): move the mouse to an item and double-click it. */
-item_double_click :: fn(
-    ctx : ptr[mut ImGuiTestContext],
-    ref : string,
-    flags : ImGuiTestOpFlags = ImGuiTestOpFlags_None
-) {
-    item_double_click_id(ctx, get_id(ctx, ref), flags)
-}
-
-/** ItemDoubleClick(ImGuiID). */
-item_double_click_id :: fn(
-    ctx : ptr[mut ImGuiTestContext],
-    id : imgui.ImGuiID,
-    flags : ImGuiTestOpFlags = ImGuiTestOpFlags_None
-) {
-    if !mouse_move_item(ctx, id, flags) {
-        return void
-    }
-    mouse_double_click(ctx)
-}
-
-/** ItemDragWithDelta(): press an item, drag it by delta and let go. */
-item_drag_with_delta :: fn(ctx : ptr[mut ImGuiTestContext], ref : string, delta : imgui.ImVec2) {
-    item_drag_with_delta_id(ctx, get_id(ctx, ref), delta)
-}
-
-/** ItemDragWithDelta(ImGuiID). */
-item_drag_with_delta_id :: fn(ctx : ptr[mut ImGuiTestContext], id : imgui.ImGuiID, delta : imgui.ImVec2) {
-    if !mouse_move_item(ctx, id) {
-        return void
-    }
-    mouse_drag_with_delta(ctx, delta)
-}
-
-/** ItemOpen(): open a tree node, collapsing header or menu, if it isn't open. */
-item_open :: fn(ctx : ptr[mut ImGuiTestContext], ref : string, flags : ImGuiTestOpFlags = ImGuiTestOpFlags_None) {
-    item_set_opened(ctx, ref, true, flags)
-}
-
-/** ItemClose(): close one, if it's open. */
-item_close :: fn(ctx : ptr[mut ImGuiTestContext], ref : string, flags : ImGuiTestOpFlags = ImGuiTestOpFlags_None) {
-    item_set_opened(ctx, ref, false, flags)
-}
-
-/** Open or close an openable item by clicking it, if it isn't already, checking it took. */
-item_set_opened :: fn(ctx : ptr[mut ImGuiTestContext], ref : string, opened : bool, flags : ImGuiTestOpFlags) {
-    info :: item_info(ctx, ref, flags)
-    if info.id == 0 {
-        return void
-    }
-    if ((info.status_flags & imgui.ImGuiItemStatusFlags_Opened) != 0) == opened {
-        return void
-    }
-    item_click_id(ctx, info.id, .Left, flags)
-    after :: item_info_id(ctx, info.id, flags)
-    if ((after.status_flags & imgui.ImGuiItemStatusFlags_Opened) != 0) != opened {
-        report(ctx, "ItemOpen/ItemClose: the item isn't as asked after clicking it", flags)
-    }
-}
-
-// [SECTION] Mouse
-
-/**
- * MouseMove(): move the mouse over an item: its window focused first (unless NoFocusWindow), and the item's middle,
- * or an edge the flags ask for. Checks that the item is the one hovered, unless NoCheckHoveredId.
- */
-mouse_move :: fn(ctx : ptr[mut ImGuiTestContext], ref : string, flags : ImGuiTestOpFlags = ImGuiTestOpFlags_None) {
-    mouse_move_id(ctx, get_id(ctx, ref), flags)
-}
-
-/** MouseMove(ImGuiID). */
-mouse_move_id :: fn(
-    ctx : ptr[mut ImGuiTestContext],
-    id : imgui.ImGuiID,
-    flags : ImGuiTestOpFlags = ImGuiTestOpFlags_None
-) {
-    _ = mouse_move_item(ctx, id, flags)
-}
-
-/** MouseMove(ImGuiID), and whether there was such an item (or window) to move to: what the item actions go on from. */
-mouse_move_item :: fn(
-    ctx : ptr[mut ImGuiTestContext],
-    id : imgui.ImGuiID,
-    flags : ImGuiTestOpFlags = ImGuiTestOpFlags_None
-) -> bool {
-    g :: ctx.ui_context
-    all_flags :: flags | ctx.op_flags
-    info := item_info_id(ctx, id, flags)
-    /*
-     * Begin registers a window's own ID as an item for the test engine, but nothing hovers it: it's moved over as a
-     * window
-     */
-    is_item :: info.id != 0 && imgui.find_window_by_id(g, id) == null
-    if !is_item {
-        // A window's own ID isn't an item: move over the window
-        info = window_info_id(ctx, id, flags)
-        if info.id == 0 {
-            return false
-        }
-    }
-    match info.window {
-        case Some(window) => {
-            if (all_flags & ImGuiTestOpFlags_NoFocusWindow) == 0 && !is_focused_tree(g, window) {
-                window_focus_window(ctx, root_window_of(window))
-                refreshed :: current_item(ctx, info.id)
-                if refreshed != null {
-                    info = refreshed or_else info
-                }
-            }
-            // A window that just appeared is placed and fitted by its next Begin: read the item where it settles
-            if window.appearing {
-                yield(ctx)
-                refreshed :: current_item(ctx, info.id)
-                if refreshed != null {
-                    info = refreshed or_else info
-                }
-            }
-        }
-        case None => {}
-    }
-    rect := info.rect_clipped
-    if rect.max.x <= rect.min.x || rect.max.y <= rect.min.y {
-        rect = info.rect_full
-    }
-    pos := (rect.min + rect.max) * 0.5
-    if (all_flags & ImGuiTestOpFlags_MoveToEdgeL) != 0 {
-        pos.x = rect.min.x + 1
-    }
-    if (all_flags & ImGuiTestOpFlags_MoveToEdgeR) != 0 {
-        pos.x = rect.max.x - 1
-    }
-    if (all_flags & ImGuiTestOpFlags_MoveToEdgeU) != 0 {
-        pos.y = rect.min.y + 1
-    }
-    if (all_flags & ImGuiTestOpFlags_MoveToEdgeD) != 0 {
-        pos.y = rect.max.y - 1
-    }
-    mouse_move_to_pos(ctx, pos)
-    /*
-     * An item has to be hovered once the mouse is over it; over a window, only no other item may be. While another
-     * item is active (held), nothing else is hovered: the mouse is moved without the check.
-     */
-    if (all_flags & ImGuiTestOpFlags_NoCheckHoveredId) == 0
-        && (g.active_id == 0 || g.active_id == info.id)
-        && g.hovered_id != info.id
-        && (is_item || g.hovered_id != 0) {
-        report(ctx, "MouseMove: the item isn't hovered", flags)
-    }
-    return true
-}
-
-/** Whether a window is in the focused window's tree, so moving to it needn't focus it. */
-is_focused_tree :: fn(g : ptr[mut imgui.ImGuiContext], window : ptr[mut imgui.ImGuiWindow]) -> bool {
-    match g.nav_window {
-        case Some(focused) => return root_window_of(focused) == root_window_of(window)
-        case None => return false
-    }
-}
-
-/** MouseMoveToPos(): move the mouse to a point, in screen pixels, and run a frame. */
-mouse_move_to_pos :: fn(ctx : ptr[mut ImGuiTestContext], pos : imgui.ImVec2) {
-    mouse_teleport_to_pos(ctx, pos)
-}
-
-/** MouseTeleportToPos(): move the mouse to a point at once, and run a frame unless NoYield. */
-mouse_teleport_to_pos :: fn(
-    ctx : ptr[mut ImGuiTestContext],
-    pos : imgui.ImVec2,
-    flags : ImGuiTestOpFlags = ImGuiTestOpFlags_None
-) {
-    ctx.mouse_pos = pos
-    imgui.io_add_mouse_pos_event(&ctx.ui_context.io, pos.x, pos.y)
-    if ((flags | ctx.op_flags) & ImGuiTestOpFlags_NoYield) == 0 {
-        yield(ctx)
-    }
-}
-
-/** MouseSetViewport(): the viewport the mouse is over. There's one viewport until viewports are ported. */
-mouse_set_viewport :: fn(ctx : ptr[mut ImGuiTestContext], window : ptr[mut imgui.ImGuiWindow]) {}
-
-/**
- * MouseDown(): press a button where the mouse is, and run a frame. It never makes a double click with a click before.
- */
-mouse_down :: fn(ctx : ptr[mut ImGuiTestContext], button : imgui.ImGuiMouseButton = .Left) {
-    g :: ctx.ui_context
-    index :: cast[usize](button)
-    // As if a while had passed since an earlier click, without running the frames
-    if g.time - g.io.mouse_clicked_time[index] < cast[f64](g.io.mouse_double_click_time) {
-        g.io.mouse_clicked_time[index] = g.time - cast[f64](g.io.mouse_double_click_time) - 1
-    }
-    mouse_button_event(ctx, button, true)
-    yield(ctx)
-}
-
-/** MouseUp(): let go of a button, and run a frame. */
-mouse_up :: fn(ctx : ptr[mut ImGuiTestContext], button : imgui.ImGuiMouseButton = .Left) {
-    mouse_button_event(ctx, button, false)
-    yield(ctx)
-}
-
-/** Queue a button's event. */
-mouse_button_event :: fn(ctx : ptr[mut ImGuiTestContext], button : imgui.ImGuiMouseButton, down : bool) {
-    g :: ctx.ui_context
-    imgui.io_add_mouse_button_event(&g.io, cast[i32](button), down)
-}
-
-/** MouseClick(): press and let go of a button where the mouse is, a frame each. */
-mouse_click :: fn(ctx : ptr[mut ImGuiTestContext], button : imgui.ImGuiMouseButton = .Left) {
-    mouse_down(ctx, button)
-    mouse_up(ctx, button)
-    /*
-     * What the click did shows a frame later: a collapse or a scroll it asked for is applied at the next Begin, and
-     * the focus a closed popup had goes back at the next NewFrame
-     */
-    yield(ctx)
-}
-
-/** MouseClickMulti(): click count times quickly, so the clicks count as one multi-click. */
-mouse_click_multi :: fn(ctx : ptr[mut ImGuiTestContext], button : imgui.ImGuiMouseButton, count : i32) {
-    for n in 0..<count {
-        if n == 0 {
-            mouse_down(ctx, button)
-        }
-        else {
-            mouse_button_event(ctx, button, true)
-            yield(ctx)
-        }
-        mouse_up(ctx, button)
-    }
-}
-
-/** MouseDoubleClick(): two clicks, quickly. */
-mouse_double_click :: fn(ctx : ptr[mut ImGuiTestContext], button : imgui.ImGuiMouseButton = .Left) {
-    mouse_click_multi(ctx, button, 2)
-}
-
-/** MouseDragWithDelta(): press the left button where the mouse is, move by delta, and let go. */
-mouse_drag_with_delta :: fn(ctx : ptr[mut ImGuiTestContext], delta : imgui.ImVec2) {
-    start :: ctx.mouse_pos
-    mouse_down(ctx)
-    mouse_move_to_pos(ctx, start + delta)
-    mouse_up(ctx)
-}
-
-// [SECTION] Keyboard
-
-/** KeyDown(): press a key or chord, its modifiers first, as a backend would, and run a frame. */
-key_down :: fn(ctx : ptr[mut ImGuiTestContext], key_chord : imgui.ImGuiKeyChord) {
-    key_chord_events(ctx, key_chord, true)
-    yield(ctx)
-}
-
-/** KeyUp(): let go of a key or chord, its modifiers last, and run a frame. */
-key_up :: fn(ctx : ptr[mut ImGuiTestContext], key_chord : imgui.ImGuiKeyChord) {
-    key_chord_events(ctx, key_chord, false)
-    yield(ctx)
-}
-
-/** KeyPress(): press and let go of a key or chord, count times, a frame for each. */
-key_press :: fn(ctx : ptr[mut ImGuiTestContext], key_chord : imgui.ImGuiKeyChord, count : i32 = 1) {
-    for repeat in 0..<count {
-        key_down(ctx, key_chord)
-        key_up(ctx, key_chord)
-    }
-}
-
-/** The key of a single key, as a chord: KeyPress(ImGuiKey_Enter) is key_press(ctx, key(.Enter)). */
-key :: fn(k : imgui.ImGuiKey) -> imgui.ImGuiKeyChord {
-    return cast[imgui.ImGuiKeyChord](cast[u32](k))
-}
-
-/**
- * Queue a chord's events: its modifiers, as both the modifier and its left key, then its key; the reverse to let go.
- */
-key_chord_events :: fn(ctx : ptr[mut ImGuiTestContext], key_chord : imgui.ImGuiKeyChord, down : bool) {
-    io :: &ctx.ui_context.io
-    mods :: key_chord & imgui.ImGuiMod_Mask_
-    k :: cast[imgui.ImGuiKey](cast[u32](key_chord & ~imgui.ImGuiMod_Mask_))
-    if !down && k != .None {
-        imgui.io_add_key_event(io, k, false)
-    }
-    if (mods & imgui.ImGuiMod_Ctrl) != 0 {
-        imgui.io_add_key_event(io, .ReservedForModCtrl, down)
-        imgui.io_add_key_event(io, .LeftCtrl, down)
-    }
-    if (mods & imgui.ImGuiMod_Shift) != 0 {
-        imgui.io_add_key_event(io, .ReservedForModShift, down)
-        imgui.io_add_key_event(io, .LeftShift, down)
-    }
-    if (mods & imgui.ImGuiMod_Alt) != 0 {
-        imgui.io_add_key_event(io, .ReservedForModAlt, down)
-        imgui.io_add_key_event(io, .LeftAlt, down)
-    }
-    if (mods & imgui.ImGuiMod_Super) != 0 {
-        imgui.io_add_key_event(io, .ReservedForModSuper, down)
-        imgui.io_add_key_event(io, .LeftSuper, down)
-    }
-    if down && k != .None {
-        imgui.io_add_key_event(io, k, true)
-    }
-}
-
-/** SetInputMode(): act on items with the mouse, or with navigation (keyboard or gamepad). */
-set_input_mode :: fn(ctx : ptr[mut ImGuiTestContext], input_mode : imgui.ImGuiInputSource) {
-    g :: ctx.ui_context
-    ctx.input_mode = input_mode
-    if input_mode == .Mouse {
-        imgui.io_add_mouse_pos_event(&g.io, ctx.mouse_pos.x, ctx.mouse_pos.y)
-        g.nav_cursor_visible = false
-    }
-    else {
-        if input_mode == .Gamepad {
-            g.io.config_flags |= imgui.ImGuiConfigFlags_NavEnableGamepad
-            g.io.backend_flags |= imgui.ImGuiBackendFlags_HasGamepad
-        }
-        g.nav_input_source = input_mode
-        g.nav_cursor_visible = true
-    }
-    yield(ctx)
-}
-
 // [SECTION] Checks
 
 /*
@@ -1429,7 +1255,7 @@ set_input_mode :: fn(ctx : ptr[mut ImGuiTestContext], input_mode : imgui.ImGuiIn
  * as upstream's returns; the _no_ret forms go on. Each failure points at the line that checked.
  */
 
-/** IM_CHECK(): a condition that has to hold. */
+/** IM_CHECK():a condition that has to hold. */
 im_check :: fn(ctx : ptr[mut ImGuiTestContext], condition : bool, location := #caller_location) -> testing.Outcome {
     return testing.require(&ctx.t, condition, "IM_CHECK", location)
 }
@@ -1473,6 +1299,11 @@ im_check_ne :: fn[V](
     return testing.require_ne(&ctx.t, actual, unexpected, "IM_CHECK_NE", location)
 }
 
+/** IM_CHECK_NE_NO_RET(). */
+im_check_ne_no_ret :: fn[V](ctx : ptr[mut ImGuiTestContext], actual : V, unexpected : V, location := #caller_location) {
+    _ = testing.expect_ne(&ctx.t, actual, unexpected, "IM_CHECK_NE_NO_RET", location)
+}
+
 /** IM_CHECK_LT(). */
 im_check_lt :: fn[V](
     ctx : ptr[mut ImGuiTestContext],
@@ -1483,6 +1314,11 @@ im_check_lt :: fn[V](
     return testing.require_lt(&ctx.t, actual, bound, "IM_CHECK_LT", location)
 }
 
+/** IM_CHECK_LT_NO_RET(). */
+im_check_lt_no_ret :: fn[V](ctx : ptr[mut ImGuiTestContext], actual : V, bound : V, location := #caller_location) {
+    _ = testing.expect_lt(&ctx.t, actual, bound, "IM_CHECK_LT_NO_RET", location)
+}
+
 /** IM_CHECK_LE(). */
 im_check_le :: fn[V](
     ctx : ptr[mut ImGuiTestContext],
@@ -1491,6 +1327,11 @@ im_check_le :: fn[V](
     location := #caller_location
 ) -> testing.Outcome {
     return testing.require_le(&ctx.t, actual, bound, "IM_CHECK_LE", location)
+}
+
+/** IM_CHECK_LE_NO_RET(). */
+im_check_le_no_ret :: fn[V](ctx : ptr[mut ImGuiTestContext], actual : V, bound : V, location := #caller_location) {
+    _ = testing.expect_le(&ctx.t, actual, bound, "IM_CHECK_LE_NO_RET", location)
 }
 
 /** IM_CHECK_GT(). */
@@ -1516,4 +1357,74 @@ im_check_ge :: fn[V](
     location := #caller_location
 ) -> testing.Outcome {
     return testing.require_ge(&ctx.t, actual, bound, "IM_CHECK_GE", location)
+}
+
+/** IM_CHECK_GE_NO_RET(). */
+im_check_ge_no_ret :: fn[V](ctx : ptr[mut ImGuiTestContext], actual : V, bound : V, location := #caller_location) {
+    _ = testing.expect_ge(&ctx.t, actual, bound, "IM_CHECK_GE_NO_RET", location)
+}
+
+/** IM_CHECK_STR_EQ(): two strings equal, byte for byte. */
+im_check_str_eq :: fn(
+    ctx : ptr[mut ImGuiTestContext],
+    actual : string,
+    expected : string,
+    location := #caller_location
+) -> testing.Outcome {
+    return testing.require_eq(&ctx.t, actual, expected, "IM_CHECK_STR_EQ", location)
+}
+
+/** IM_CHECK_STR_EQ_NO_RET(). */
+im_check_str_eq_no_ret :: fn(
+    ctx : ptr[mut ImGuiTestContext],
+    actual : string,
+    expected : string,
+    location := #caller_location
+) {
+    _ = testing.expect_eq(&ctx.t, actual, expected, "IM_CHECK_STR_EQ_NO_RET", location)
+}
+
+/** How near IM_CHECK_FLOAT_EQ wants two floats: f32's epsilon. */
+FLOAT_EQ_EPSILON : f32 : 1.1920929e-7
+
+/** IM_CHECK_FLOAT_EQ(): two floats equal but for rounding, within 1e-5 of the larger one's magnitude (at least 1). */
+im_check_float_eq :: fn(
+    ctx : ptr[mut ImGuiTestContext],
+    actual : f32,
+    expected : f32,
+    location := #caller_location
+) -> testing.Outcome {
+    tolerance :: 1e-5 * max(1.0, max(abs(actual), abs(expected)))
+    if abs(actual - expected) <= tolerance {
+        return .Ok
+    }
+    return testing.require_eq(&ctx.t, actual, expected, "IM_CHECK_FLOAT_EQ", location)
+}
+
+/** IM_CHECK_FLOAT_NE(): two floats further apart than FLOAT_EQ_EPSILON. */
+im_check_float_ne :: fn(
+    ctx : ptr[mut ImGuiTestContext],
+    actual : f32,
+    unexpected : f32,
+    location := #caller_location
+) -> testing.Outcome {
+    return testing.require(&ctx.t, abs(actual - unexpected) > FLOAT_EQ_EPSILON, "IM_CHECK_FLOAT_NE", location)
+}
+
+/** IM_CHECK_FLOAT_NEAR_EQ(): two floats at most epsilon apart. */
+im_check_float_near_eq :: fn(
+    ctx : ptr[mut ImGuiTestContext],
+    actual : f32,
+    expected : f32,
+    epsilon : f32,
+    location := #caller_location
+) -> testing.Outcome {
+    return testing.require_within(
+        &ctx.t,
+        actual,
+        expected - epsilon,
+        expected + epsilon,
+        "IM_CHECK_FLOAT_NEAR_EQ",
+        location
+    )
 }

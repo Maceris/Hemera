@@ -37,7 +37,7 @@ Update these and this table together whenever a sync lands, so the next one know
 | `backends/window` | `imgui_impl_window`, imported from `vendor:imgui/backends/window` | A platform backend that gives a std/window window's input to ImGuiIO's queue, and its size and frame time; from `backends/imgui_impl_win32.cpp` |
 | `examples/spike` | `spike` | A program that draws two windows through the CPU backend into an image |
 | `examples/window` | `imgui_window` | The same, in a window, shown with std/window's `present`, its input through the window backend |
-| `test_suite` | `imgui_test_suite` | The test engine's `imgui_test_suite`, a file to each of its files (`imgui_tests_core.hsc`), over a driver of the port's own (`context.hsc`), with the suite's `LICENSE.txt` |
+| `test_suite` | `imgui_test_suite` | The test engine's `imgui_test_suite`, a file to each of its files (`imgui_tests_core.hsc`), over a driver of the port's own (`context*.hsc`, `suite_helpers.hsc`), with the suite's `LICENSE.txt` |
 | `tools` | | Scripts for the skeleton and for syncs (below) |
 | `LICENSE.txt` | | Upstream's MIT license, which the port is under too |
 
@@ -369,9 +369,11 @@ Hemera idioms that come up translating upstream's C++:
 with its GUI and test functions, and starts with `needs(t, ...)?` until the sections it uses are ported. Run it with
 `hemera --test test_suite` here; a run passes, and its skipped count is what's left.
 
-The engine those tests run on isn't MIT, so the driver in `context.hsc` is the port's own: the `ImGuiTestContext`
-methods the tests call, snake case, the context first (`ctx->ItemClick("OK")` is `item_click(ctx, "OK")`, and
-`ctx->ItemClick(id)` is `item_click_id(ctx, id)`). A test drives the frames itself, so there are no coroutines: `yield`
+The engine those tests run on isn't MIT, so the driver is the port's own: `context.hsc` runs tests,
+`context_items.hsc` and `context_input.hsc` act on windows, items and input, and `suite_helpers.hsc` holds what tests
+share. It has the `ImGuiTestContext` methods the tests call, snake case, the context first (`ctx->ItemClick("OK")` is
+`item_click(ctx, "OK")`, and `ctx->ItemClick(id)` is `item_click_id(ctx, id)`). A test drives the frames itself, so
+there are no coroutines: `yield`
 renders the open frame, starts the next and runs the GUI function. Items are found through upstream's test engine
 hooks, which are function values in the context (`g.test_engine_hooks`), called where upstream's
 `IMGUI_TEST_ENGINE_ITEM_ADD`, `_ITEM_INFO` and `_LOG` are; a null hook is skipped. The driver's own tests are in

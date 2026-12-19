@@ -64,9 +64,6 @@ other_axis :: fn(axis : imgui.ImGuiAxis) -> imgui.ImGuiAxis {
     return if axis == .X { .Y } else { .X }
 }
 
-/** A size callback that changes nothing, where upstream passes none. */
-size_callback_none :: fn(data : ptr[mut imgui.ImGuiSizeCallbackData]) {}
-
 /** An axis as an index into an ImVec2. */
 axis_index :: fn(axis : imgui.ImGuiAxis) -> usize {
     return if axis == .Y { 1 } else { 0 }
@@ -716,14 +713,7 @@ window_size_unrounded_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outc
     {
         imgui.set_next_window_pos(g, viewport_pos + f32.[401.0, 103.0], .Appearing)
         imgui.set_next_window_size(g, f32.[348.48, 400.0], .Appearing)
-        // Upstream passes no callback; the parameter isn't optional yet, and one that changes nothing is the same
-        imgui.set_next_window_size_constraints(
-            g,
-            f32.[475.200012, 0.0],
-            f32.[475.200012, 100.4],
-            size_callback_none,
-            null
-        )
+        imgui.set_next_window_size_constraints(g, f32.[475.200012, 0.0], f32.[475.200012, 100.4], null, null)
         _ = imgui.begin(g, "Issue 2530", flags = NO_SAVED)
         pos :: imgui.get_window_pos(g)
         size :: imgui.get_window_size(g)
@@ -2105,18 +2095,12 @@ window_popup_focus2_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcom
     if imgui.button(g, "Open Modal Popup 1") {
         _ = imgui.open_popup(g, "Popup1", imgui.ImGuiPopupFlags_None)
     }
-    /*
-     * Upstream passes p_open NULL, for no close button; the parameter isn't optional yet. Pass null once it is:
-     * until then the modals have a close button, which the test doesn't click.
-     */
-    open_1 := true
-    open_2 := true
-    if imgui.begin_popup_modal(g, "Popup1", &open_1, NO_SAVED) {
+    if imgui.begin_popup_modal(g, "Popup1", null, NO_SAVED) {
         if imgui.button(g, "Open Modal Popup 2") {
             _ = imgui.open_popup(g, "Popup2", imgui.ImGuiPopupFlags_None)
         }
         imgui.set_next_window_size(g, f32.[100, 100])
-        if imgui.begin_popup_modal(g, "Popup2", &open_2, NO_SAVED) {
+        if imgui.begin_popup_modal(g, "Popup2", null, NO_SAVED) {
             imgui.text(g, "Click anywhere")
             if imgui.is_mouse_clicked(g, .Left, false) {
                 imgui.close_current_popup(g)
@@ -2253,7 +2237,7 @@ window_popup_close_above_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.O
     if imgui.button(g, "Open modal", f32.[0, 0]) {
         _ = imgui.open_popup(g, "Modal", imgui.ImGuiPopupFlags_None)
     }
-    if begin_popup_modal_no_close(g, "Modal", imgui.ImGuiWindowFlags_None) {
+    if imgui.begin_popup_modal(g, "Modal", null, imgui.ImGuiWindowFlags_None) {
         if imgui.button(g, "Open popup1", f32.[0, 0]) {
             _ = imgui.open_popup(g, "Popup1", imgui.ImGuiPopupFlags_None)
         }
@@ -2319,7 +2303,7 @@ window_popup_close_with_void_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testi
     if imgui.button(g, "Open modal", f32.[0, 0]) {
         _ = imgui.open_popup(g, "Modal", imgui.ImGuiPopupFlags_None)
     }
-    if begin_popup_modal_no_close(g, "Modal", imgui.ImGuiWindowFlags_None) {
+    if imgui.begin_popup_modal(g, "Modal", null, imgui.ImGuiWindowFlags_None) {
         if imgui.button(g, "Open popup", f32.[0, 0]) {
             _ = imgui.open_popup(g, "Popup", imgui.ImGuiPopupFlags_None)
         }
@@ -2459,7 +2443,7 @@ window_popup_on_void_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outco
         _ = imgui.open_popup(g, "Modal", imgui.ImGuiPopupFlags_None)
         vars.bool_2 = false
     }
-    if begin_popup_modal_no_close(g, "Modal", imgui.ImGuiWindowFlags_None) {
+    if imgui.begin_popup_modal(g, "Modal", null, imgui.ImGuiWindowFlags_None) {
         _ = imgui.selectable(g, "Close", false, imgui.ImGuiSelectableFlags_None, f32.[0, 0])
         imgui.end_popup(g)
     }
@@ -2652,7 +2636,7 @@ window_popup_menu_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome 
     }
 
     popup_open :: if vars.use_modal {
-        begin_popup_modal_no_close(g, "Menu Popup", imgui.ImGuiWindowFlags_MenuBar)
+        imgui.begin_popup_modal(g, "Menu Popup", null, imgui.ImGuiWindowFlags_MenuBar)
     }
     else {
         imgui.begin_popup(g, "Menu Popup", imgui.ImGuiWindowFlags_MenuBar)
@@ -2822,7 +2806,7 @@ window_popup_want_capture_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.
     }
 
     imgui.set_next_window_pos(g, imgui.get_window_pos(g) + f32.[imgui.get_window_width(g), 0.0])
-    if begin_popup_modal_no_close(g, "Modal", imgui.ImGuiWindowFlags_None) {
+    if imgui.begin_popup_modal(g, "Modal", null, imgui.ImGuiWindowFlags_None) {
         imgui.text_unformatted(g, "...")
         imgui.end_popup(g)
     }
@@ -2965,7 +2949,7 @@ window_popup_nested_interruptions_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> 
     imgui.set_next_window_pos(g, pos, .Appearing)
 
     is_open := if vars.is_modal_popup[0] {
-        begin_popup_modal_no_close(g, "Popup1", NO_SAVED | imgui.ImGuiWindowFlags_AlwaysAutoResize)
+        imgui.begin_popup_modal(g, "Popup1", null, NO_SAVED | imgui.ImGuiWindowFlags_AlwaysAutoResize)
     }
     else {
         imgui.begin_popup(g, "Popup1", NO_SAVED | imgui.ImGuiWindowFlags_AlwaysAutoResize)
@@ -3017,7 +3001,7 @@ window_popup_nested_interruptions_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> 
 
         flags_2 :: NO_SAVED | imgui.ImGuiWindowFlags_AlwaysAutoResize | imgui.ImGuiWindowFlags_MenuBar
         is_open = if vars.is_modal_popup[1] {
-            begin_popup_modal_no_close(g, "Popup2", flags_2)
+            imgui.begin_popup_modal(g, "Popup2", null, flags_2)
         }
         else {
             imgui.begin_popup(g, "Popup2", flags_2)
@@ -3368,14 +3352,14 @@ window_popup_nested_interruptions_2_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -
     if imgui.button(g, "Open Modal 1", f32.[0, 0]) {
         _ = imgui.open_popup(g, "Modal 1", imgui.ImGuiPopupFlags_None)
     }
-    if begin_popup_modal_no_close(g, "Modal 1", imgui.ImGuiWindowFlags_None) {
+    if imgui.begin_popup_modal(g, "Modal 1", null, imgui.ImGuiWindowFlags_None) {
         if imgui.button(g, "Open Modal 2", f32.[0, 0]) {
             _ = imgui.open_popup(g, "Modal 2", imgui.ImGuiPopupFlags_None)
         }
         if imgui.button(g, "Close", f32.[0, 0]) {
             imgui.close_current_popup(g)
         }
-        if begin_popup_modal_no_close(g, "Modal 2", imgui.ImGuiWindowFlags_None) {
+        if imgui.begin_popup_modal(g, "Modal 2", null, imgui.ImGuiWindowFlags_None) {
             if imgui.button(g, "Close", f32.[0, 0]) {
                 imgui.close_current_popup(g)
             }
@@ -3424,7 +3408,7 @@ window_popup_nested_begin_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.
         _ = imgui.open_popup(g, "Popup", imgui.ImGuiPopupFlags_None)
     }
 
-    if begin_popup_modal_no_close(g, "Popup", imgui.ImGuiWindowFlags_None) {
+    if imgui.begin_popup_modal(g, "Popup", null, imgui.ImGuiWindowFlags_None) {
         imgui.text(g, "Hello from popup")
 
         popup_rect :: imgui.window_rect(imgui.get_current_window(g))
@@ -3484,7 +3468,7 @@ window_popup_reopen_with_mouse_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> tes
 
     _ = imgui.button(g, "Open Modal", f32.[0, 0])
     _ = imgui.open_popup_on_item_click(g, "Modal", imgui.ImGuiPopupFlags_MouseButtonRight)
-    if begin_popup_modal_no_close(g, "Modal", imgui.ImGuiWindowFlags_None) {
+    if imgui.begin_popup_modal(g, "Modal", null, imgui.ImGuiWindowFlags_None) {
         if imgui.is_key_pressed(g, .Escape, true) {
             imgui.close_current_popup(g)
         }
@@ -3656,7 +3640,7 @@ window_modal_begin_after_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.O
     g :: ctx.ui_context
     _ = imgui.begin(g, "Test Window 1", null, NO_SAVED)
     _ = imgui.open_popup(g, "Popup", imgui.ImGuiPopupFlags_None)
-    if begin_popup_modal_no_close(g, "Popup", imgui.ImGuiWindowFlags_None) {
+    if imgui.begin_popup_modal(g, "Popup", null, imgui.ImGuiWindowFlags_None) {
         imgui.end_popup(g)
     }
     _ = imgui.begin(g, "Test Window 2", null, NO_SAVED)
@@ -3694,7 +3678,7 @@ window_modal_bounds_exceeding_work_area_gui :: fn(ctx : ptr[mut ImGuiTestContext
 
     // Upstream's IMGUI_HAS_VIEWPORT
     imgui.set_next_window_viewport(g, imgui.main_viewport_p(g).id)
-    if begin_popup_modal_no_close(g, "Modal", NO_SAVED) {
+    if imgui.begin_popup_modal(g, "Modal", null, NO_SAVED) {
         imgui.dummy(g, f32.[1.0, imgui.get_io(g).display_size.y * 1.5])
         imgui.end_popup(g)
     }
@@ -5200,32 +5184,23 @@ window_move_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
 
 // [SECTION] window_pos_pivot
 
-/** window_pos_pivot's variables: upstream's generic Pos, Cond, Pivot and ShowWindow1, which the port's lack. */
-WindowPosPivotVars :: struct {
-    pos           : imgui.ImVec2,
-    cond          : imgui.ImGuiCond = .None,
-    pivot         : imgui.ImVec2,
-    show_window_1 : bool,
-}
-
 /** Test explicit window positioning. */
 window_pos_pivot #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     needs(t, WINDOW_TESTS_PORTED && imgui.WIDGETS_MAIN_PORTED && imgui.IMGUI_POPUPS_PORTED && DRIVER_INPUT_PORTED)?
-    return run_test_with_vars(
+    return run_test(
         t,
         ImGuiTest.{
             category = "window",
             name = "window_pos_pivot",
             gui_func = window_pos_pivot_gui,
             test_func = window_pos_pivot_test,
-        },
-        WindowPosPivotVars.{}
+        }
     )
 }
 
 window_pos_pivot_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     g :: ctx.ui_context
-    vars :: get_vars[WindowPosPivotVars](ctx)
+    vars :: &ctx.generic_vars
     if vars.show_window_1 == false {
         return .Ok
     }
@@ -5237,12 +5212,7 @@ window_pos_pivot_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
         _ = imgui.open_popup(g, "Pivot Popup", imgui.ImGuiPopupFlags_None)
     }
     imgui.set_next_window_pos(g, vars.pos, vars.cond, vars.pivot)
-    /*
-     * Upstream passes p_open NULL, for no close button; the parameter isn't optional yet. Pass null once it is: until
-     * then the modal has a close button, which the test doesn't click.
-     */
-    open := true
-    if imgui.begin_popup_modal(g, "Pivot Popup", &open, imgui.ImGuiWindowFlags_AlwaysAutoResize | NO_SAVED) {
+    if imgui.begin_popup_modal(g, "Pivot Popup", null, imgui.ImGuiWindowFlags_AlwaysAutoResize | NO_SAVED) {
         imgui.text_unformatted(g, "Lorem ipsum dolor sit amet")
         if imgui.button(g, "Close") {
             imgui.close_current_popup(g)
@@ -5255,7 +5225,7 @@ window_pos_pivot_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
 
 window_pos_pivot_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     g :: ctx.ui_context
-    vars :: get_vars[WindowPosPivotVars](ctx)
+    vars :: &ctx.generic_vars
     vars.show_window_1 = true
     vars.cond = .Always
     yield(ctx)
@@ -9114,7 +9084,6 @@ misc_clipboard #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
 
 misc_clipboard_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     g :: ctx.ui_context
-    test_clipboard_init(ctx)
     // By specs, the testing system should provide an empty clipboard (we don't want user clipboard leaking into tests!)
     clipboard_text := imgui.get_clipboard_text(g)
     im_check_str_eq(ctx, clipboard_text, "")?
@@ -10068,10 +10037,6 @@ misc_log_functions_check :: fn(
 
 misc_log_functions_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     g :: ctx.ui_context
-    // The engine's clipboard, which LogToClipboard() writes to
-    if is_first_gui_frame(ctx) {
-        test_clipboard_init(ctx)
-    }
     _ = imgui.begin(g, "Test Window", null, NO_SAVED | imgui.ImGuiWindowFlags_AlwaysAutoResize)
 
     // Button
@@ -10432,7 +10397,6 @@ demo_cov_auto_open #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
 
 demo_cov_auto_open_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     g :: ctx.ui_context
-    test_clipboard_init(ctx)
     set_ref(ctx, "Dear ImGui Demo")
     g.debug_log_flags &= ~imgui.ImGuiDebugLogFlags_OutputToTTY
 
@@ -10521,7 +10485,6 @@ demo_cov_002 #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
 
 demo_cov_002_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     g :: ctx.ui_context
-    test_clipboard_init(ctx)
 
     set_ref(ctx, "Dear ImGui Demo")
     item_open(ctx, "Layout & Scrolling")
@@ -11625,11 +11588,15 @@ testengine_ref_tables_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Out
 /** Test auto-opening intermediary openable items automatically. */
 testengine_ref_auto_open #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     needs(t, WINDOW_TESTS_PORTED && imgui.WIDGETS_MAIN_PORTED && imgui.WIDGETS_TREE_NODE_PORTED && DRIVER_INPUT_PORTED)?
-    /*
-     * The driver's item actions don't open the closed tree nodes on an item's path to find it, as upstream's do, so
-     * this test of that can't pass yet.
-     */
-    return testing.skip(t, "the driver's item actions don't open the tree nodes on an item's path (auto-open)")
+    return run_test(
+        t,
+        ImGuiTest.{
+            category = "testengine",
+            name = "testengine_ref_auto_open",
+            gui_func = testengine_ref_auto_open_gui,
+            test_func = testengine_ref_auto_open_test,
+        }
+    )
 }
 
 testengine_ref_auto_open_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
@@ -11910,11 +11877,15 @@ testengine_hover_zero_size_main_layer #test :: fn(t : ptr[mut testing.T]) -> tes
             && imgui.IMGUI_POPUPS_PORTED
             && DRIVER_INPUT_PORTED
     )?
-    /*
-     * The button is clipped out of the window: upstream's item actions make room for such an item (resizing its window)
-     * before acting on it; the driver's don't, so the checks after item_click can't hold yet.
-     */
-    return testing.skip(t, "the driver's item actions don't bring a clipped item into view")
+    return run_test(
+        t,
+        ImGuiTest.{
+            category = "testengine",
+            name = "testengine_hover_zero_size_main_layer",
+            gui_func = testengine_hover_zero_size_main_layer_gui,
+            test_func = testengine_hover_zero_size_main_layer_test,
+        }
+    )
 }
 
 testengine_hover_zero_size_main_layer_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
@@ -12233,11 +12204,14 @@ testengine_hash_002_paths_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing
 
 /** Test "$$xxxx" literals encoders. */
 testengine_hash_003_scalar_literals #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    /*
-     * Driver bug: context.hsc's hash_path only unescapes a slash: the escaped dollars of "\\$$42" and "$\\$42" keep
-     * their backslash instead of hashing as "$$42", and "$$(ptr)0x123FFF" isn't decoded as a pointer literal.
-     */
-    return testing.skip(t, "driver bug: hash_path doesn't unescape a dollar or decode $$(ptr) literals")
+    return run_test(
+        t,
+        ImGuiTest.{
+            category = "testengine",
+            name = "testengine_hash_003_scalar_literals",
+            test_func = testengine_hash_003_scalar_literals_test,
+        }
+    )
 }
 
 testengine_hash_003_scalar_literals_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
