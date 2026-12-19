@@ -18,8 +18,8 @@ HEIGHT :: 300
 
 /** A frame of the demo, the mouse where asked; gives back where the button is. */
 frame :: fn(g : ptr[mut imgui.ImGuiContext], mouse : imgui.ImVec2, down : bool, clicks : ptr[mut i32]) -> imgui.ImRect {
-    g.io.mouse_pos = mouse
-    g.io.mouse_down[0] = down
+    imgui.io_add_mouse_pos_event(&g.io, mouse.x, mouse.y)
+    imgui.io_add_mouse_button_event(&g.io, 0, down)
     imgui.new_frame(g)
     button_rect := imgui.ImRect.{}
 

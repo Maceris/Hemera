@@ -296,7 +296,7 @@ font_render_text :: fn(
     // The worst case reserved; what isn't used is given back
     vtx_count_max :: text.count * 4
     idx_count_max :: text.count * 6
-    draw_list_prim_reserve(dl, idx_count_max, vtx_count_max)
+    draw_list_prim_reserve(dl, cast[i32](idx_count_max), cast[i32](vtx_count_max))
     start_vtx :: dl.vtx_write_ptr
     start_idx :: dl.idx_write_ptr
 
@@ -362,7 +362,7 @@ font_render_text :: fn(
     vtx_used :: dl.vtx_write_ptr - start_vtx
     draw_list_prim_unreserve(
         dl,
-        idx_count_max - min(idx_used, idx_count_max),
-        vtx_count_max - min(vtx_used, vtx_count_max)
+        cast[i32](idx_count_max - min(idx_used, idx_count_max)),
+        cast[i32](vtx_count_max - min(vtx_used, vtx_count_max))
     )
 }

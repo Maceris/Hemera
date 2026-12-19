@@ -15,11 +15,12 @@ import os from "std:os"
 ImVec2ih :: alias i16[2]
 
 /** C's float.h and limits.h values upstream uses. */
-FLT_MAX  : f32 : 3.40282347e38
-FLT_MIN  : f32 : 1.17549435e-38
-INT_MAX  : i32 : 0x7FFFFFFF
-INT_MIN  : i32 : -0x7FFFFFFF - 1
-UINT_MAX : u32 : 0xFFFFFFFF
+FLT_MAX     : f32 : 3.40282347e38
+FLT_MIN     : f32 : 1.17549435e-38
+FLT_EPSILON : f32 : 1.19209290e-07
+INT_MAX     : i32 : 0x7FFFFFFF
+INT_MIN     : i32 : -0x7FFFFFFF - 1
+UINT_MAX    : u32 : 0xFFFFFFFF
 
 /**
  * The body of a function not ported yet: it ends the program, through the context's assertion handler, saying which.
@@ -99,7 +100,53 @@ ImGuiTableDrawChannelIdx :: alias u16
  */
 IMGUI_PAYLOAD_TYPE_WINDOW :: "_IMWINDOW"
 
-// Upstream's macros IMGUI_DEBUG_PRINTF and IMGUI_DEBUG_LOG_ERROR..IMGUI_DEBUG_LOG_VIEWPORT: not generated.
+/*
+ * Upstream's macros IMGUI_DEBUG_PRINTF and IMGUI_DEBUG_LOG_ACTIVEID..IMGUI_DEBUG_LOG_VIEWPORT: not generated but those
+ * below.
+ */
+
+/**
+ * IMGUI_DEBUG_LOG (imgui.h's): a line to the debug log, through debug_log. Until DEBUG LOG WINDOW is ported, nothing.
+ *
+ * @param format_string Hemera's format, a % for each of args.
+ */
+imgui_debug_log :: fn(g : ptr[mut ImGuiContext], format_string : string, args : any...) {
+    // Until DEBUG LOG WINDOW is ported
+    if IMGUI_DEBUG_LOG_PORTED {
+        debug_log(g, format_string, args)
+    }
+}
+
+/** IMGUI_DEBUG_LOG_ERROR: logged when g.debug_log_flags has EventError, else counted in g.debug_log_skipped_errors. */
+imgui_debug_log_error :: fn(g : ptr[mut ImGuiContext], format_string : string, args : any...) {
+    if (g.debug_log_flags & ImGuiDebugLogFlags_EventError) != 0 {
+        imgui_debug_log(g, format_string, args)
+    }
+    else {
+        g.debug_log_skipped_errors += 1
+    }
+}
+
+/** IMGUI_DEBUG_LOG_FOCUS: logged when g.debug_log_flags has EventFocus. */
+imgui_debug_log_focus :: fn(g : ptr[mut ImGuiContext], format_string : string, args : any...) {
+    if (g.debug_log_flags & ImGuiDebugLogFlags_EventFocus) != 0 {
+        imgui_debug_log(g, format_string, args)
+    }
+}
+
+/** IMGUI_DEBUG_LOG_IO: logged when g.debug_log_flags has EventIO. */
+imgui_debug_log_io :: fn(g : ptr[mut ImGuiContext], format_string : string, args : any...) {
+    if (g.debug_log_flags & ImGuiDebugLogFlags_EventIO) != 0 {
+        imgui_debug_log(g, format_string, args)
+    }
+}
+
+/** IMGUI_DEBUG_LOG_INPUTROUTING: logged when g.debug_log_flags has EventInputRouting. */
+imgui_debug_log_inputrouting :: fn(g : ptr[mut ImGuiContext], format_string : string, args : any...) {
+    if (g.debug_log_flags & ImGuiDebugLogFlags_EventInputRouting) != 0 {
+        imgui_debug_log(g, format_string, args)
+    }
+}
 
 // Upstream's macro IM_ASSERT_PARANOID(_EXPR): not generated.
 
@@ -1472,9 +1519,9 @@ ImDrawListSharedData :: struct {
     /** UV of white pixel in the atlas (== font_atlas.tex_uv_white_pixel) */
     tex_uv_white_pixel : ImVec2,
     /** UV of anti-aliased lines in the atlas (== font_atlas.builder.tex_uv_lines) */
-    tex_uv_lines : ImVec4[DRAWLIST_TEX_LINES_COUNT], // Upstream: ptr[ImVec4]?; the spike's, until this is ported
+    tex_uv_lines : ptr[ImVec4[DRAWLIST_TEX_LINES_COUNT]]?, // Upstream: const ImVec4*; a pointer to the builder's whole array, so indexing it is bounds checked
     /** UV of rounded corner (== font_atlas.builder.tex_uv_corners) */
-    tex_uv_corners : ptr[ImVec4]?,
+    tex_uv_corners : ptr[ImVec4[DRAWLIST_TEX_CORNERS_COUNT]]?, // Upstream: const ImVec4*; as tex_uv_lines
     /** Current font atlas */
     font_atlas : ptr[mut ImFontAtlas]?,
     /** Current font (used for simplified AddText overload) */
@@ -1509,15 +1556,17 @@ ImDrawListSharedData :: struct {
     /** Precomputed segment count for given radius before we calculate it dynamically (to avoid calculation overhead) */
     circle_segment_counts : u8[64],
     /*
-     * The spike's own, which its code uses until this is ported as upstream's: then they go.
+     * The port's own scratch. Upstream reinterprets temp_buffer's memory as floats (the squared lengths
+     * _AddPolyline() and AddConvexPolyFilled() keep after the normals) and as ImTriangulator's nodes and node pointers;
+     * Hemera can't view one array's memory as another type's without raw pointers, which the bounds checks can't
+     * follow, so each has an array of its own type.
      */
-    /** The texture shapes are drawn with: the atlas. */
-    texture : ImTextureID,
-    /** Flags every draw list starts its frame with (anti-aliasing, from the style). */
-    initial_flags : ImDrawFlags,
-    /** Scratch for normals and squared segment lengths. */
-    temp_normals : ImVec2[..],
-    temp_lengths : f32[..],
+    /** Squared segment lengths, beside the normals in temp_buffer. */
+    temp_sqr_lengths : f32[..],
+    /** ImTriangulator's nodes. */
+    temp_triangulator_nodes : ImTriangulatorNode[..],
+    /** ImTriangulator's ears then reflexes, points_count of each. */
+    temp_triangulator_node_ptrs : Optional[ptr[mut ImTriangulatorNode]][..],
 }
 
 // Upstream's ImDrawListSharedData() does more than set fields: make_draw_list_shared_data.
@@ -1559,6 +1608,9 @@ im_drawlist_circle_auto_segment_calc_r :: fn(n : f32, max_error : f32) -> f32 {
 
 /** How many baked line widths there are: every whole width to WIDTH_MAX, then the detailed ones. */
 DRAWLIST_TEX_LINES_COUNT :: IM_DRAWLIST_TEX_LINES_WIDTH_MAX + 1 + IM_DRAWLIST_TEX_LINES_DETAILED_WIDTH_COUNT
+
+/** How many baked corners there are: each rounding to ROUNDING_MAX, for each thickness to THICKNESS_MAX. */
+DRAWLIST_TEX_CORNERS_COUNT :: IM_DRAWLIST_TEX_CORNERS_ROUNDING_MAX * IM_DRAWLIST_TEX_CORNERS_THICKNESS_MAX
 
 // [SECTION] Style support
 
@@ -3290,7 +3342,7 @@ viewport_p_update_work_rect :: fn(viewport_p : ptr[mut ImGuiViewportP]) {
  * asymmetry)
  */
 viewport_p_get_main_rect :: fn(viewport_p : ptr[ImGuiViewportP]) -> ImRect {
-    not_ported("ImGuiViewportP::GetMainRect isn't ported")
+    return ImRect.{viewport_p.pos, viewport_p.pos + viewport_p.size}
 }
 
 viewport_p_get_work_rect :: fn(viewport_p : ptr[ImGuiViewportP]) -> ImRect {
@@ -3432,11 +3484,25 @@ ImGuiLocEntry :: struct {
 
 // [SECTION] Error handling, State recovery support
 
-// Upstream's macro IM_ASSERT_USER_ERROR(_EXPR,_MSG): not generated.
-
-// Upstream's macro IM_ASSERT_USER_ERROR_RET(_EXPR,_MSG): not generated.
-
-// Upstream's macro IM_ASSERT_USER_ERROR_RETV(_EXPR,_RETV,_MSG): not generated.
+/**
+ * IM_ASSERT_USER_ERROR: a recoverable user error. When expr is false it's logged by error_log, which also says whether
+ * to assert, as io.config_error_recovery_enable_assert asks.
+ *
+ * Upstream's IM_ASSERT_USER_ERROR_RET and IM_ASSERT_USER_ERROR_RETV are this and a return at the call site:
+ * `if !im_assert_user_error(g, expr, msg) { return void }`.
+ *
+ * @param expr What's expected to hold.
+ * @param msg What the user did wrong, as the log and the assertion say it.
+ * @return expr.
+ */
+im_assert_user_error :: fn(g : ptr[mut ImGuiContext], expr : bool, msg : string, location := #caller_location) -> bool {
+    if !expr {
+        if error_log(g, msg) {
+            runtime.assert(expr, msg, location)
+        }
+    }
+    return expr
+}
 
 /** Function signature for g.error_callback */
 ImGuiErrorCallback :: alias fn(ctx : ptr[mut ImGuiContext], user_data : rawptr, msg : string)
@@ -5483,43 +5549,63 @@ item_size_rect :: fn(g : ptr[mut ImGuiContext], bb : ImRect, text_baseline_y : f
  * FIXME: Eventually we should aim to move e.g. IsActiveIdUsingKey() into IsKeyXXX functions.
  */
 is_named_key :: fn(key : ImGuiKey) -> bool {
-    not_ported("ImGui::IsNamedKey isn't ported")
+    return cast[u32](key) >= ImGuiKey_NamedKey_BEGIN && cast[u32](key) < ImGuiKey_NamedKey_END
 }
 
 is_named_key_or_mod :: fn(key : ImGuiKey) -> bool {
-    not_ported("ImGui::IsNamedKeyOrMod isn't ported")
+    k :: cast[u32](key)
+    return (k >= ImGuiKey_NamedKey_BEGIN && k < ImGuiKey_NamedKey_END)
+        || k == cast[u32](ImGuiMod_Ctrl)
+        || k == cast[u32](ImGuiMod_Shift)
+        || k == cast[u32](ImGuiMod_Alt)
+        || k == cast[u32](ImGuiMod_Super)
 }
 
 is_legacy_key :: fn(key : ImGuiKey) -> bool {
-    not_ported("ImGui::IsLegacyKey isn't ported")
+    return cast[u32](key) >= ImGuiKey_LegacyNativeKey_BEGIN && cast[u32](key) < ImGuiKey_LegacyNativeKey_END
 }
 
 is_keyboard_key :: fn(key : ImGuiKey) -> bool {
-    not_ported("ImGui::IsKeyboardKey isn't ported")
+    return cast[u32](key) >= ImGuiKey_Keyboard_BEGIN && cast[u32](key) < cast[u32](ImGuiKey_Keyboard_END)
 }
 
 is_gamepad_key :: fn(key : ImGuiKey) -> bool {
-    not_ported("ImGui::IsGamepadKey isn't ported")
+    return cast[u32](key) >= cast[u32](ImGuiKey_Gamepad_BEGIN) && cast[u32](key) < ImGuiKey_Gamepad_END
 }
 
 is_mouse_key :: fn(key : ImGuiKey) -> bool {
-    not_ported("ImGui::IsMouseKey isn't ported")
+    return cast[u32](key) >= cast[u32](ImGuiKey_Mouse_BEGIN) && cast[u32](key) < ImGuiKey_Mouse_END
 }
 
 is_alias_key :: fn(key : ImGuiKey) -> bool {
-    not_ported("ImGui::IsAliasKey isn't ported")
+    return cast[u32](key) >= cast[u32](ImGuiKey_Aliases_BEGIN) && cast[u32](key) < ImGuiKey_Aliases_END
 }
 
 is_lr_mod_key :: fn(key : ImGuiKey) -> bool {
-    not_ported("ImGui::IsLRModKey isn't ported")
+    return cast[u32](key) >= cast[u32](ImGuiKey.LeftCtrl) && cast[u32](key) <= cast[u32](ImGuiKey.RightSuper)
 }
 
+/** ConvertSingleModFlagToKey: a single ImGuiMod_ flag, passed as a key, to the key that holds its state. */
 convert_single_mod_flag_to_key :: fn(key : ImGuiKey) -> ImGuiKey {
-    not_ported("ImGui::ConvertSingleModFlagToKey isn't ported")
+    k :: cast[u32](key)
+    if k == cast[u32](ImGuiMod_Ctrl) {
+        return .ReservedForModCtrl
+    }
+    if k == cast[u32](ImGuiMod_Shift) {
+        return .ReservedForModShift
+    }
+    if k == cast[u32](ImGuiMod_Alt) {
+        return .ReservedForModAlt
+    }
+    if k == cast[u32](ImGuiMod_Super) {
+        return .ReservedForModSuper
+    }
+    return key
 }
 
 mouse_button_to_key :: fn(button : ImGuiMouseButton) -> ImGuiKey {
-    not_ported("ImGui::MouseButtonToKey isn't ported")
+    assert(cast[u32](button) < ImGuiMouseButton_COUNT, "ImGui: a mouse button past ImGuiMouseButton_COUNT")
+    return cast[ImGuiKey](cast[u32](ImGuiKey.MouseLeft) + cast[u32](button))
 }
 
 is_active_id_using_nav_dir :: fn(g : ptr[mut ImGuiContext], dir : ImGuiDir) -> bool {
@@ -5527,7 +5613,10 @@ is_active_id_using_nav_dir :: fn(g : ptr[mut ImGuiContext], dir : ImGuiDir) -> b
 }
 
 get_key_owner_data :: fn(g : ptr[mut ImGuiContext], key : ImGuiKey) -> ptr[mut ImGuiKeyOwnerData] {
-    not_ported("ImGui::GetKeyOwnerData isn't ported")
+    named :: if (cast[u32](key) & cast[u32](ImGuiMod_Mask_)) != 0 { convert_single_mod_flag_to_key(key) } else { key }
+    index :: cast[u32](named) - ImGuiKey_NamedKey_BEGIN
+    assert(index < ImGuiKey_NamedKey_COUNT, "ImGui: a key that isn't a named key")
+    return &g.keys_owner_data[index]
 }
 
 dock_node_get_root_node :: fn(node : ptr[mut ImGuiDockNode]) -> ptr[mut ImGuiDockNode] {
@@ -5554,8 +5643,9 @@ dock_builder_get_central_node :: fn(g : ptr[mut ImGuiContext], node_id : ImGuiID
     not_ported("ImGui::DockBuilderGetCentralNode isn't ported")
 }
 
+// Focus scope we are outputting into, set by push_focus_scope()
 get_current_focus_scope :: fn(g : ptr[mut ImGuiContext]) -> ImGuiID {
-    not_ported("ImGui::GetCurrentFocusScope isn't ported")
+    return g.current_focus_scope_id
 }
 
 get_box_select_state :: fn(g : ptr[mut ImGuiContext], id : ImGuiID) -> ptr[mut ImGuiBoxSelectState]? {

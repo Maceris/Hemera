@@ -47,7 +47,7 @@ get_top_most_and_visible_popup_modal :: fn(g : ptr[mut ImGuiContext]) -> ptr[mut
  * - FindBlockingModal(NULL) == NULL is generally equivalent to GetTopMostPopupModal() == NULL.
  * Only difference is here we check for ->Active/WasActive but it may be unnecessary.
  */
-find_blocking_modal :: fn(g : ptr[mut ImGuiContext], window : ptr[mut ImGuiWindow]) -> ptr[mut ImGuiWindow]? {
+find_blocking_modal :: fn(g : ptr[mut ImGuiContext], window : ptr[mut ImGuiWindow]?) -> ptr[mut ImGuiWindow]? {
     not_ported("FindBlockingModal isn't ported")
 }
 
@@ -80,7 +80,7 @@ open_popup_ex :: fn(g : ptr[mut ImGuiContext], id : ImGuiID, popup_flags : ImGui
  */
 close_popups_over_window :: fn(
     g : ptr[mut ImGuiContext],
-    ref_window : ptr[mut ImGuiWindow],
+    ref_window : ptr[mut ImGuiWindow]?,
     restore_focus_to_window_under_popup : bool
 ) {
     not_ported("ClosePopupsOverWindow isn't ported")

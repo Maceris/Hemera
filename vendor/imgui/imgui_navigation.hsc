@@ -21,8 +21,25 @@ set_nav_cursor_visible_after_move :: fn(g : ptr[mut ImGuiContext]) {
     not_ported("SetNavCursorVisibleAfterMove isn't ported")
 }
 
-set_nav_window :: fn(g : ptr[mut ImGuiContext], window : ptr[mut ImGuiWindow]) {
-    not_ported("SetNavWindow isn't ported")
+/**
+ * SetNavWindow: the window keyboard and gamepad navigation, and keyboard input, go to; any navigation request is
+ * dropped.
+ *
+ * @param window The window; none for no window.
+ */
+set_nav_window :: fn(g : ptr[mut ImGuiContext], window #escaping : ptr[mut ImGuiWindow]?) {
+    if g.nav_window != window {
+        imgui_debug_log_focus(g, "[focus] SetNavWindow(\"%\")\n", match window {
+            case Some(it) => string_of_bytes(it.name)
+            case None => "<NULL>"
+        })
+        g.nav_window = window
+        g.nav_last_valid_selection_user_data = ImGuiSelectionUserData_Invalid
+    }
+    g.nav_init_request = false
+    g.nav_move_submitted = false
+    g.nav_move_scoring_items = false
+    nav_update_any_request_flag(g)
 }
 
 nav_highlight_activated :: fn(g : ptr[mut ImGuiContext], id : ImGuiID) {
@@ -167,8 +184,33 @@ nav_save_last_child_nav_window_into_parent :: fn(nav_window : ptr[mut ImGuiWindo
  * Restore the last focused child.
  * Call when we are expected to land on the Main Layer (0) after FocusWindow()
  */
-nav_restore_last_child_nav_window :: fn(window : ptr[mut ImGuiWindow]) -> ptr[mut ImGuiWindow]? {
-    not_ported("NavRestoreLastChildNavWindow isn't ported")
+nav_restore_last_child_nav_window :: fn(window #escaping : ptr[mut ImGuiWindow]) -> ptr[mut ImGuiWindow]? {
+    match window.nav_last_child_nav_window {
+        case Some(last_child) => {
+            if last_child.was_active {
+                return last_child
+            }
+        }
+        case None => {}
+    }
+    // Until DOCKING is ported
+    if IMGUI_DOCKING_PORTED {
+        match window.dock_node_as_host {
+            case Some(dock_node) => {
+                match dock_node.tab_bar {
+                    case Some(tab_bar) => {
+                        match tab_bar_find_most_recently_selected_tab_for_active_window(tab_bar) {
+                            case Some(tab) => return tab.window
+                            case None => {}
+                        }
+                    }
+                    case None => {}
+                }
+            }
+            case None => {}
+        }
+    }
+    return window
 }
 
 nav_restore_layer :: fn(g : ptr[mut ImGuiContext], layer : ImGuiNavLayer) {
@@ -176,7 +218,14 @@ nav_restore_layer :: fn(g : ptr[mut ImGuiContext], layer : ImGuiNavLayer) {
 }
 
 nav_update_any_request_flag :: fn(g : ptr[mut ImGuiContext]) {
-    not_ported("NavUpdateAnyRequestFlag isn't ported")
+    /*
+     * Upstream also has || (IMGUI_DEBUG_NAV_SCORING && g.nav_window != NULL): a debugging switch, off, that isn't
+     * ported
+     */
+    g.nav_any_request = g.nav_move_scoring_items || g.nav_init_request
+    if g.nav_any_request {
+        assert(g.nav_window != null, "ImGui: a navigation request with no navigation window")
+    }
 }
 
 // This needs to be called before we submit any widget (aka in or before Begin)

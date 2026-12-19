@@ -33,15 +33,16 @@ Update these and this table together whenever a sync lands, so the next one know
 | `package_info.hsc` | `imgui` | The commit and version followed |
 | `tests.hsc` | `imgui` | The port's own tests, run with `hemera --test` |
 | `backends/cpu` | `imgui_impl_cpu`, imported from `vendor:imgui/backends/cpu` | A renderer that draws `ImDrawData` into BGRA pixels, with no GPU (the port's own; upstream has none) |
+| `backends/window` | `imgui_impl_window`, imported from `vendor:imgui/backends/window` | A platform backend that gives a std/window window's input to ImGuiIO's queue, and its size and frame time; from `backends/imgui_impl_win32.cpp` |
 | `examples/spike` | `spike` | A program that draws two windows through the CPU backend into an image |
-| `examples/window` | `imgui_window` | The same, in a window, shown with std/window's `present` |
+| `examples/window` | `imgui_window` | The same, in a window, shown with std/window's `present`, its input through the window backend |
 | `tools` | | Scripts for the skeleton and for syncs (below) |
 | `LICENSE.txt` | | Upstream's MIT license, which the port is under too |
 
 Every function upstream has is here from the start, most as a stub (Writing the Code), so code can call what isn't
 ported yet. Each section's file has a constant named for the file, `IMGUI_POPUPS_PORTED`, false until all of it is.
 
-Planned: `backends/window` (std/window's input into ImGuiIO's queue) and `backends/vulkan` (over `vendor:vulkan`);
+Planned: `backends/vulkan` (over `vendor:vulkan`);
 `demo`, from `imgui_demo.cpp`; and `test_suite`, from the test engine's `imgui_test_suite` (MIT), with its own small
 driver, since the engine itself is under a different license and isn't copied or translated.
 

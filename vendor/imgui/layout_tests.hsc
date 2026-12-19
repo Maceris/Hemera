@@ -11,7 +11,7 @@ import testing from "std:testing"
 
 /** A frame begun, with a window "Layout", 300 by 200 at (20, 20), begun in it; end it with end_layout_frame. */
 begin_layout_frame :: fn(g : ptr[mut ImGuiContext]) -> ptr[mut ImGuiWindow] {
-    g.io.mouse_pos = f32.[600, 400]
+    io_add_mouse_pos_event(&g.io, 600, 400)
     new_frame(g)
     set_next_window_pos(g, f32.[20, 20], ImGuiCond.FirstUseEver)
     set_next_window_size(g, f32.[300, 200])
@@ -172,7 +172,7 @@ item_queries_read_the_last_item #test :: fn(t : ptr[mut testing.T]) -> testing.O
     centre :: (second.button.min + second.button.max) * 0.5
 
     // Hovering the button: its frame's queries, asked right after it
-    g.io.mouse_pos = centre
+    io_add_mouse_pos_event(&g.io, centre.x, centre.y)
     new_frame(g)
     set_next_window_pos(g, f32.[20, 20], ImGuiCond.FirstUseEver)
     _ = begin(g, "Spike")

@@ -788,10 +788,13 @@ new_frame :: fn(g : ptr[mut ImGuiContext]) {
     g.time += cast[f64](g.io.delta_time)
     g.frame_count += 1
 
+    // Process input queue (trickle as many events as possible), turn events into writes to IO structure
+    array_reset(&g.input_events_trail)
+    update_input_events(g, g.io.config_input_trickle_event_queue)
+
     data :: g.draw_list_shared_data
-    data.texture = g.atlas.texture
     data.tex_uv_white_pixel = g.atlas.tex_uv_white_pixel
-    data.tex_uv_lines = g.atlas.tex_uv_lines
+    data.tex_uv_lines = &g.atlas.tex_uv_lines
     data.clip_rect_fullscreen = f32.[0, 0, g.io.display_size.x, g.io.display_size.y]
     draw_list_shared_data_set_circle_tessellation_max_error(data, g.style.circle_tessellation_max_error)
     flags := ImDrawFlags_None
@@ -801,7 +804,7 @@ new_frame :: fn(g : ptr[mut ImGuiContext]) {
     if g.style.anti_aliased_fill {
         flags |= ImDrawFlags_AAFill
     }
-    data.initial_flags = flags
+    data.initial_draw_flags = flags
 
     // Last frame's hovered and active IDs: an active one no item kept alive is let go
     g.hovered_id_previous_frame = g.hovered_id
@@ -812,10 +815,17 @@ new_frame :: fn(g : ptr[mut ImGuiContext]) {
     g.active_id_previous_frame = g.active_id
     g.active_id_is_alive = 0
 
+    // Update keyboard input state
+    update_keyboard_inputs(g)
+
+    // Update mouse input state
     update_mouse_inputs(g)
     update_mouse_moving_window_new_frame(g)
     g.hovered_window = find_hovered_window(g)
     g.io.want_capture_mouse = g.hovered_window != null || g.active_id != 0
+
+    // Mouse wheel scrolling, scale
+    update_mouse_wheel(g)
 
     for window in g.windows {
         window.was_active = window.active
@@ -921,6 +931,13 @@ render :: fn(g : ptr[mut ImGuiContext]) -> ptr[ImDrawData] {
     assert(g.window_stack.count == 0, "ImGui: a Begin without its End")
     update_mouse_moving_window_end_frame(g)
     g.within_frame_scope = false
+
+    // Upstream's end_frame: clear Input data for next frame
+    g.io.mouse_pos_prev = g.io.mouse_pos
+    g.io.app_focus_lost = false
+    g.io.mouse_wheel = 0.0
+    g.io.mouse_wheel_h = 0.0
+    array_reset(input_queue_characters_of(&g.io))
     draw_data :: &g.draw_data
     array_reset(&draw_data.cmd_lists)
     draw_data.total_idx_count = 0
@@ -938,8 +955,8 @@ render :: fn(g : ptr[mut ImGuiContext]) -> ptr[ImDrawData] {
             continue
         }
         array_add(&draw_data.cmd_lists, dl)
-        draw_data.total_idx_count += dl.idx_buffer.count
-        draw_data.total_vtx_count += dl.vtx_buffer.count
+        draw_data.total_idx_count += cast[i32](dl.idx_buffer.count)
+        draw_data.total_vtx_count += cast[i32](dl.vtx_buffer.count)
     }
     draw_data.valid = true
     return draw_data
@@ -1211,8 +1228,10 @@ find_window_by_id :: fn(g : ptr[mut ImGuiContext], id : ImGuiID) -> ptr[mut ImGu
     return null
 }
 
+/** FindWindowByName: the window by a name, as begin hashes it; none when there's none. */
 find_window_by_name :: fn(g : ptr[mut ImGuiContext], name : string) -> ptr[mut ImGuiWindow]? {
-    not_ported("FindWindowByName isn't ported")
+    id :: im_hash_str(name, 0)
+    return find_window_by_id(g, id)
 }
 
 apply_window_settings :: fn(
@@ -1518,6 +1537,8 @@ begin :: fn(g : ptr[mut ImGuiContext], name : string, flags : ImGuiWindowFlags =
         "ImGui: a window Begun twice in one frame isn't supported in the spike"
     )
     first_use :: window.last_frame_active == -1
+    // Upstream's begin: the spike's first_use is upstream's window_just_created
+    update_window_in_focus_order_list(g, window, first_use, flags)
     window.flags = flags
     window.last_frame_active = g.frame_count
     window.active = true
@@ -1577,7 +1598,7 @@ begin :: fn(g : ptr[mut ImGuiContext], name : string, flags : ImGuiWindowFlags =
     // Draw: background, title bar, border, title
     dl :: &window.draw_list
     draw_list_reset_for_new_frame(dl)
-    draw_list_push_texture(dl, g.atlas.texture)
+    draw_list_push_texture(dl, ImTextureRef.{tex_id = g.atlas.texture})
     draw_list_push_clip_rect_full_screen(dl)
     rounding :: style.window_rounding
     border_size :: style.window_border_size
@@ -2089,8 +2110,55 @@ is_in_nav_focus_route :: fn(g : ptr[mut ImGuiContext], focus_scope_id : ImGuiID)
     not_ported("IsInNavFocusRoute isn't ported")
 }
 
+/** SetNavFocusScope: the focus scope navigation's in, and the route of scopes from it out, which shortcuts go by. */
 set_nav_focus_scope :: fn(g : ptr[mut ImGuiContext], focus_scope_id : ImGuiID) {
-    not_ported("SetNavFocusScope isn't ported")
+    g.nav_focus_scope_id = focus_scope_id
+    // Invalidate
+    array_reset(&g.nav_focus_route)
+    if focus_scope_id == 0 {
+        return void
+    }
+    nav_window :: match g.nav_window {
+        case Some(it) => it
+        case None => {
+            assert(false, "ImGui: set_nav_focus_scope with no navigation window")
+            return void
+        }
+    }
+
+    // Store current path (in reverse order)
+    if focus_scope_id == g.current_focus_scope_id {
+        // Top of focus stack contains local focus scopes inside current window
+        current_window_id :: match g.current_window {
+            case Some(it) => it.id
+            case None => 0
+        }
+        for n in 0..<g.focus_scope_stack.count #reverse {
+            if g.focus_scope_stack[n].window_id != current_window_id {
+                break
+            }
+            array_add(&g.nav_focus_route, g.focus_scope_stack[n])
+        }
+    }
+    else if focus_scope_id == nav_window.nav_root_focus_scope_id {
+        array_add(&g.nav_focus_route, ImGuiFocusScopeData.{id = focus_scope_id, window_id = nav_window.id})
+    }
+    else {
+        return void
+    }
+
+    // Then follow on manually set ParentWindowForFocusRoute field (#6798)
+    window_or_none := nav_window.parent_window_for_focus_route
+    loop {
+        window :: match window_or_none {
+            case Some(it) => it
+            case None => break
+        }
+        array_add(&g.nav_focus_route, ImGuiFocusScopeData.{id = window.nav_root_focus_scope_id, window_id = window.id})
+        window_or_none = window.parent_window_for_focus_route
+    }
+    // Maximum depth is technically 251 as per calc_routing_score(): 254 - 3
+    assert(g.nav_focus_route.count < 100, "ImGui: a focus route over 100 scopes deep")
 }
 
 // Focus = move navigation cursor, set scrolling, set focus window.

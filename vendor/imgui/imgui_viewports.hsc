@@ -41,7 +41,7 @@ find_viewport_by_platform_handle :: fn(g : ptr[mut ImGuiContext], platform_handl
 
 set_current_viewport :: fn(
     g : ptr[mut ImGuiContext],
-    current_window : ptr[mut ImGuiWindow],
+    current_window : ptr[mut ImGuiWindow]?,
     viewport : ptr[mut ImGuiViewportP]
 ) {
     not_ported("SetCurrentViewport isn't ported")

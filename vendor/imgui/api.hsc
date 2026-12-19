@@ -2600,7 +2600,7 @@ ImGuiIO :: struct {
      * right buttons. Other buttons allow us to track if the mouse is being used by your application + available to user
      * as a convenience via IsMouse** API.
      */
-    mouse_down : bool[ImGuiMouseButton_COUNT], // Upstream: bool[5]; the spike's, until this is ported
+    mouse_down : bool[5],
     /**
      * Mouse wheel Vertical: 1 unit scrolls about 5 lines text. >0 scrolls Up, <0 scrolls Down. Hold Shift to turn
      * vertical scroll into horizontal scroll.
@@ -2650,22 +2650,22 @@ ImGuiIO :: struct {
      */
     mouse_pos_prev : ImVec2 = f32.[-FLT_MAX, -FLT_MAX],
     /** Position at time of clicking */
-    mouse_clicked_pos : ImVec2[ImGuiMouseButton_COUNT], // Upstream: ImVec2[5]; the spike's, until this is ported
+    mouse_clicked_pos : ImVec2[5],
     /** Time of last click (used to figure out double-click) */
-    mouse_clicked_time : f64[ImGuiMouseButton_COUNT] = f64.[-1000, -1000, -1000, -1000, -1000], // Upstream: f64[5]; the spike's, until this is ported
+    mouse_clicked_time : f64[5],
     /** Mouse button went from !Down to Down (same as mouse_clicked_count[x] != 0) */
-    mouse_clicked : bool[ImGuiMouseButton_COUNT], // Upstream: bool[5]; the spike's, until this is ported
+    mouse_clicked : bool[5],
     /** Has mouse button been double-clicked? (same as mouse_clicked_count[x] == 2) */
     mouse_double_clicked : bool[5],
     /**
      * == 0 (not clicked), == 1 (same as mouse_clicked[]), == 2 (double-clicked), == 3 (triple-clicked) etc. when going
      * from !Down to Down
      */
-    mouse_clicked_count : u16[ImGuiMouseButton_COUNT], // Upstream: u16[5]; the spike's, until this is ported
+    mouse_clicked_count : u16[5],
     /** Count successive number of clicks. Stays valid after mouse release. Reset after another click is done. */
-    mouse_clicked_last_count : u16[ImGuiMouseButton_COUNT], // Upstream: u16[5]; the spike's, until this is ported
+    mouse_clicked_last_count : u16[5],
     /** Mouse button went from Down to !Down */
-    mouse_released : bool[ImGuiMouseButton_COUNT], // Upstream: bool[5]; the spike's, until this is ported
+    mouse_released : bool[5],
     /**
      * Time of last released (rarely used! but useful to handle delayed single-click when trying to disambiguate them
      * from double-click).
@@ -2686,9 +2686,9 @@ ImGuiIO :: struct {
     /** (OSX) Set to true when the current click was a Ctrl+Click that spawned a simulated right click */
     mouse_ctrl_left_as_right_click : bool,
     /** Duration the mouse button has been down (0.0f == just clicked) */
-    mouse_down_duration : f32[ImGuiMouseButton_COUNT] = f32.[-1, -1, -1, -1, -1], // Upstream: f32[5]; the spike's, until this is ported
+    mouse_down_duration : f32[5] = f32.[-1, -1, -1, -1, -1],
     /** Previous time the mouse button has been down */
-    mouse_down_duration_prev : f32[ImGuiMouseButton_COUNT] = f32.[-1, -1, -1, -1, -1], // Upstream: f32[5]; the spike's, until this is ported
+    mouse_down_duration_prev : f32[5] = f32.[-1, -1, -1, -1, -1],
     /** Maximum distance, absolute, on each axis, of how much mouse has traveled from the clicking point */
     mouse_drag_max_distance_abs : ImVec2[5],
     /** Squared maximum distance of how much mouse has traveled from the clicking point (used for moving thresholds) */
@@ -3078,6 +3078,37 @@ ImSmallStack_ :: struct[T, Capacity : i32, SZ_T] {
     /** FIXME: should evolve into using heap, e.g union {} with T* HeapData + add SZ_T Capacity. */
     local_data : T[Capacity],
     size : SZ_T,
+}
+
+/** ImSmallStack_::clear: empty it. */
+small_stack_clear :: fn[T, Capacity : i32, SZ_T](small_stack : ptr[mut ImSmallStack_[T, Capacity, SZ_T]]) {
+    small_stack.size = 0
+}
+
+/** ImSmallStack_::back: the value pushed last; it mustn't be empty. */
+small_stack_back :: fn[T, Capacity : i32, SZ_T](small_stack : ptr[ImSmallStack_[T, Capacity, SZ_T]]) -> T {
+    size :: cast[usize](small_stack.size)
+    assert(size > 0 && size <= cast[usize](Capacity), "back of an empty ImSmallStack_")
+    return small_stack.local_data[size - 1]
+}
+
+/** ImSmallStack_::push_back: push a value; it mustn't be full. */
+small_stack_push_back :: fn[T, Capacity : i32, SZ_T](small_stack : ptr[mut ImSmallStack_[T, Capacity, SZ_T]], v : T) {
+    size :: cast[usize](small_stack.size)
+    assert(size < cast[usize](Capacity), "push_back on a full ImSmallStack_")
+    small_stack.local_data[size] = v
+    small_stack.size += 1
+}
+
+/** ImSmallStack_::pop_back: drop the value pushed last; it mustn't be empty. */
+small_stack_pop_back :: fn[T, Capacity : i32, SZ_T](small_stack : ptr[mut ImSmallStack_[T, Capacity, SZ_T]]) {
+    assert(small_stack.size > 0, "pop_back of an empty ImSmallStack_")
+    small_stack.size -= 1
+}
+
+/** ImSmallStack_::capacity: how many it holds at most. */
+small_stack_capacity :: fn[T, Capacity : i32, SZ_T](small_stack : ptr[ImSmallStack_[T, Capacity, SZ_T]]) -> i32 {
+    return Capacity
 }
 
 /*
@@ -3485,10 +3516,6 @@ ImDrawCmd :: struct {
     user_callback_data_size : i32,
     /** 4 // [Internal] Offset of callback user data when using storage, otherwise -1. */
     user_callback_data_offset : i32,
-    /*
-     * The spike's own, which its code uses until this is ported as upstream's: then they go.
-     */
-    texture : ImTextureID,
 }
 
 ImDrawVert :: struct {
@@ -3523,8 +3550,14 @@ ImDrawListSplitter :: struct {
     channels : ImDrawChannel[..],
 }
 
-draw_list_splitter_clear :: fn(g : ptr[mut ImGuiContext], draw_list_splitter : ptr[mut ImDrawListSplitter]) {
-    not_ported("ImDrawListSplitter::Clear isn't ported")
+/**
+ * Clear: back to one channel, the first current. Do not clear Channels[] so our allocations are reused next frame.
+ *
+ * @param draw_list_splitter The splitter; its channels' buffers are kept for reuse.
+ */
+draw_list_splitter_clear :: fn(draw_list_splitter : ptr[mut ImDrawListSplitter]) {
+    draw_list_splitter.current = 0
+    draw_list_splitter.count = 1
 }
 
 // Flags for ImDrawList functions
@@ -3644,25 +3677,30 @@ ImDrawList :: struct {
      * Pointer to shared draw data (you can use get_draw_list_shared_data() to get the one from current ImGui
      * context)
      */
-    data : ptr[mut ImDrawListSharedData], // Upstream: ptr[mut ImDrawListSharedData]?; the spike's, until this is ported
+    data : ptr[mut ImDrawListSharedData]?,
     /**
      * [Internal] point within vtx_buffer.Data after each add command (to avoid using the ImVector<> operators too much)
+     *
+     * Upstream's is a ImDrawVert* into vtx_buffer; Hemera has no pointer arithmetic, and a pointer walked past what
+     * PrimReserve() reserved couldn't be bounds checked, so it's the index of the next vertex to write.
      */
-    vtx_write_ptr : usize, // Upstream: ptr[mut ImDrawVert]?; the spike's, until this is ported
+    vtx_write_ptr : usize,
     /**
      * [Internal] point within idx_buffer.Data after each add command (to avoid using the ImVector<> operators too much)
+     *
+     * Upstream's is a ImDrawIdx* into idx_buffer; an index here, as vtx_write_ptr is.
      */
-    idx_write_ptr : usize, // Upstream: ptr[mut ImDrawIdx]?; the spike's, until this is ported
+    idx_write_ptr : usize,
     /** [Internal] current path building */
     path : ImVec2[..],
     /** [Internal] template of active commands. Fields should match those of cmd_buffer.back(). */
-    cmd_header : ImDrawCmd, // Upstream: ImDrawCmdHeader; the spike's, until this is ported
+    cmd_header : ImDrawCmdHeader,
     /** [Internal] for channels api (note: prefer using your own persistent instance of ImDrawListSplitter!) */
     splitter : ImDrawListSplitter,
     /** [Internal] */
     clip_rect_stack : ImVec4[..],
     /** [Internal] */
-    texture_stack : ImTextureID[..], // Upstream: ImTextureRef[..]; the spike's, until this is ported
+    texture_stack : ImTextureRef[..],
     /** [Internal] */
     callbacks_data_buf : u8[..],
     /** [Internal] */
@@ -3680,12 +3718,16 @@ ImDrawList :: struct {
     owner_name : string,
 }
 
+/** GetClipRectMin: the top left of the clip rectangle pushed last; one has to be pushed. */
 draw_list_get_clip_rect_min :: fn(draw_list : ptr[ImDrawList]) -> ImVec2 {
-    not_ported("ImDrawList::GetClipRectMin isn't ported")
+    cr :: runtime.peek(draw_list.clip_rect_stack)
+    return f32.[cr.x, cr.y]
 }
 
+/** GetClipRectMax: the bottom right of the clip rectangle pushed last; one has to be pushed. */
 draw_list_get_clip_rect_max :: fn(draw_list : ptr[ImDrawList]) -> ImVec2 {
-    not_ported("ImDrawList::GetClipRectMax isn't ported")
+    cr :: runtime.peek(draw_list.clip_rect_stack)
+    return f32.[cr.z, cr.w]
 }
 
 /*
@@ -3694,15 +3736,22 @@ draw_list_get_clip_rect_max :: fn(draw_list : ptr[ImDrawList]) -> ImVec2 {
  * - Concave polygon fill is more expensive than convex one: it has O(N^2) complexity. Provided as a convenience for the
  *   user but not used by the main library.
  */
-/** AddPolyline. */
+/**
+ * AddPolyline: a stroke along points, centered on them by default.
+ *
+ * @param points The path, in pixels; fewer than 2 draw nothing.
+ * @param col Its colour; with no alpha, nothing is drawn.
+ * @param thickness In pixels.
+ * @param flags ImDrawFlags_Closed to join the last point to the first, a stroke position, joins and caps.
+ */
 draw_list_add_polyline :: fn(
-    dl : ptr[mut ImDrawList],
+    draw_list : ptr[mut ImDrawList],
     points : ImVec2[],
     col : u32,
     thickness : f32,
     flags : ImDrawFlags = ImDrawFlags_None
 ) {
-    draw_list_add_polyline_internal(dl, points, col, thickness, flags, FLT_MAX)
+    draw_list_add_polyline_internal(draw_list, points, col, thickness, flags, FLT_MAX)
 }
 
 /*
@@ -3712,39 +3761,45 @@ draw_list_add_polyline :: fn(
  * so e.g. 'PathArcTo(center, radius, PI * -0.5f, PI)' is ok, whereas 'PathArcTo(center, radius, PI, PI * -0.5f)' won't
  * have correct anti-aliasing when followed by PathFillConvex().
  */
-/** PathClear. */
-draw_list_path_clear :: fn(dl : ptr[mut ImDrawList]) {
-    array_reset(&dl.path)
+/** PathClear: empty the path, keeping its memory. */
+draw_list_path_clear :: fn(draw_list : ptr[mut ImDrawList]) {
+    array_reset(&draw_list.path)
 }
 
-/** PathLineTo. */
-draw_list_path_line_to :: fn(dl : ptr[mut ImDrawList], pos : ImVec2) {
-    array_add(&dl.path, pos)
+/** PathLineTo: add a point to the path. */
+draw_list_path_line_to :: fn(draw_list : ptr[mut ImDrawList], pos : ImVec2) {
+    array_add(&draw_list.path, pos)
 }
 
+/** PathLineToMergeDuplicate: add a point to the path unless it's the same as the last. */
 draw_list_path_line_to_merge_duplicate :: fn(draw_list : ptr[mut ImDrawList], pos : ImVec2) {
-    not_ported("ImDrawList::PathLineToMergeDuplicate isn't ported")
+    count :: draw_list.path.count
+    if count == 0 || draw_list.path[count - 1] != pos {
+        array_add(&draw_list.path, pos)
+    }
 }
 
-/** PathFillConvex: fill the path, then clear it. */
-draw_list_path_fill_convex :: fn(dl : ptr[mut ImDrawList], col : u32, flags : ImDrawFlags = ImDrawFlags_None) {
-    draw_list_add_convex_poly_filled(dl, dl.path, col, flags)
-    array_reset(&dl.path)
+/** PathFillConvex: fill the path, clockwise and convex, then clear it. */
+draw_list_path_fill_convex :: fn(draw_list : ptr[mut ImDrawList], col : u32, flags : ImDrawFlags = ImDrawFlags_None) {
+    draw_list_add_convex_poly_filled(draw_list, draw_list.path, col, flags)
+    array_reset(&draw_list.path)
 }
 
+/** PathFillConcave: fill the path, a simple polygon of any shape, then clear it. */
 draw_list_path_fill_concave :: fn(draw_list : ptr[mut ImDrawList], col : u32) {
-    not_ported("ImDrawList::PathFillConcave isn't ported")
+    draw_list_add_concave_poly_filled(draw_list, draw_list.path, col)
+    array_reset(&draw_list.path)
 }
 
 /** PathStroke: stroke the path, then clear it. */
 draw_list_path_stroke :: fn(
-    dl : ptr[mut ImDrawList],
+    draw_list : ptr[mut ImDrawList],
     col : u32,
     thickness : f32 = 1.0,
     flags : ImDrawFlags = ImDrawFlags_None
 ) {
-    draw_list_add_polyline_internal(dl, dl.path, col, thickness, flags, FLT_MAX)
-    array_reset(&dl.path)
+    draw_list_add_polyline_internal(draw_list, draw_list.path, col, thickness, flags, FLT_MAX)
+    array_reset(&draw_list.path)
 }
 
 /*
@@ -3757,28 +3812,40 @@ draw_list_path_stroke :: fn(
  * Prefer using your own persistent instance of ImDrawListSplitter as you can stack them.
  * Using the ImDrawList::ChannelsXXXX you cannot stack a split over another.
  */
+/** ChannelsSplit: split into count channels, the list's own splitter's. */
 draw_list_channels_split :: fn(draw_list : ptr[mut ImDrawList], count : i32) {
-    not_ported("ImDrawList::ChannelsSplit isn't ported")
+    draw_list_splitter_split(&draw_list.splitter, draw_list, count)
 }
 
+/** ChannelsMerge: put the channels back together, in order. */
 draw_list_channels_merge :: fn(draw_list : ptr[mut ImDrawList]) {
-    not_ported("ImDrawList::ChannelsMerge isn't ported")
+    draw_list_splitter_merge(&draw_list.splitter, draw_list)
 }
 
+/** ChannelsSetCurrent: draw into channel n from now on. */
 draw_list_channels_set_current :: fn(draw_list : ptr[mut ImDrawList], n : i32) {
-    not_ported("ImDrawList::ChannelsSetCurrent isn't ported")
+    draw_list_splitter_set_current_channel(&draw_list.splitter, draw_list, n)
 }
 
+/** PrimWriteVtx: write a vertex where the last PrimReserve() left room. */
 draw_list_prim_write_vtx :: fn(draw_list : ptr[mut ImDrawList], pos : ImVec2, uv : ImVec2, col : u32) {
-    not_ported("ImDrawList::PrimWriteVtx isn't ported")
+    im_append_vtx(draw_list, pos.x, pos.y, uv, col)
 }
 
+/** PrimWriteIdx: write an index where the last PrimReserve() left room. */
 draw_list_prim_write_idx :: fn(draw_list : ptr[mut ImDrawList], idx : ImDrawIdx) {
-    not_ported("ImDrawList::PrimWriteIdx isn't ported")
+    at :: draw_list.idx_write_ptr
+    // Bounds: PrimReserve reserved it, which its caller knows but this function can't be told
+    if at < draw_list.idx_buffer.count {
+        draw_list.idx_buffer[at] = idx
+    }
+    draw_list.idx_write_ptr = at + 1
 }
 
+/** PrimVtx: write vertex with unique index */
 draw_list_prim_vtx :: fn(draw_list : ptr[mut ImDrawList], pos : ImVec2, uv : ImVec2, col : u32) {
-    not_ported("ImDrawList::PrimVtx isn't ported")
+    draw_list_prim_write_idx(draw_list, cast[ImDrawIdx](draw_list.vtx_current_idx))
+    draw_list_prim_write_vtx(draw_list, pos, uv, col)
 }
 
 /*
@@ -3793,11 +3860,11 @@ ImDrawData :: struct {
     /** Frame counter of the emitter context. Mostly for debugging purpose. */
     frame_count : i32,
     /** For convenience, sum of all ImDrawList's IdxBuffer.Size */
-    total_idx_count : usize, // Upstream: i32; the spike's, until this is ported
+    total_idx_count : i32,
     /** For convenience, sum of all ImDrawList's VtxBuffer.Size */
-    total_vtx_count : usize, // Upstream: i32; the spike's, until this is ported
+    total_vtx_count : i32,
     /** Array of ImDrawList* to render. The ImDrawLists are owned by ImGuiContext and only pointed to from here. */
-    cmd_lists : ptr[ImDrawList][..], // Upstream: ptr[mut ImDrawList][..]; the spike's, until this is ported
+    cmd_lists : ptr[mut ImDrawList][..],
     /**
      * Top-left position of the viewport to render (== top-left of the orthogonal projection matrix to use) (==
      * get_main_viewport().pos for the main viewport, == (0.0) in most single-viewport applications)
@@ -4467,7 +4534,16 @@ font_get_debug_name :: fn(font : ptr[ImFont]) -> string {
 // This is provided for consistency (but we don't actually use this)
 /** == (tex_data ? tex_data.tex_id : tex_id) // Implemented below in the file. */
 texture_ref_get_tex_id :: fn(texture_ref : ptr[ImTextureRef]) -> ImTextureID {
-    not_ported("ImTextureRef::GetTexID isn't ported")
+    match texture_ref.tex_data {
+        case Some(tex_data) => {
+            assert(
+                texture_ref.tex_id == ImTextureID_Invalid,
+                "an ImTextureRef has a texture or an identifier, not both"
+            )
+            return tex_data.tex_id
+        }
+        case None => return texture_ref.tex_id
+    }
 }
 
 /*
@@ -4476,7 +4552,26 @@ texture_ref_get_tex_id :: fn(texture_ref : ptr[ImTextureRef]) -> ImTextureID {
  */
 /** == (tex_ref.tex_data ? tex_ref.tex_data.tex_id : tex_ref.tex_id) */
 draw_cmd_get_tex_id :: fn(draw_cmd : ptr[ImDrawCmd]) -> ImTextureID {
-    not_ported("ImDrawCmd::GetTexID isn't ported")
+    /*
+     * If you are getting this assert with ImTextureID_Invalid == 0 and your ImTextureID is used to store an index or an
+     * offset:
+     * - You can add '#define ImTextureID_Invalid ((ImTextureID)-1)' in your imconfig.h file.
+     * If you are getting this assert with a renderer backend with support for ImGuiBackendFlags_RendererHasTextures
+     * (1.92+):
+     * - You must correctly iterate and handle ImTextureData requests stored in ImDrawData::Textures[]. See
+     *   docs/BACKENDS.md.
+     */
+    match draw_cmd.tex_ref.tex_data {
+        case Some(tex_data) => {
+            tex_id :: tex_data.tex_id
+            assert(
+                tex_id != ImTextureID_Invalid,
+                "ImDrawCmd is referring to ImTextureData that wasn't uploaded to graphics system. Backend must call ImTextureData::SetTexID() after handling ImTextureStatus_WantCreate request!"
+            )
+            return tex_id
+        }
+        case None => return draw_cmd.tex_ref.tex_id
+    }
 }
 
 // [SECTION] Viewports

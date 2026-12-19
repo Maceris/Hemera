@@ -71,6 +71,13 @@ destroy_context :: fn(g : ptr[mut ImGuiContext]) {
     }
     runtime.array_free(&g.windows)
     runtime.array_free(&g.window_stack)
+    runtime.array_free(&g.windows_focus_order)
+    runtime.array_free(&g.input_events_queue)
+    runtime.array_free(&g.input_events_trail)
+    runtime.array_free(&g.keys_routing_table.entries)
+    runtime.array_free(&g.keys_routing_table.entries_next)
+    runtime.array_free(&g.nav_focus_route)
+    runtime.array_free(input_queue_characters_of(&g.io))
     runtime.array_free(&g.draw_data.cmd_lists)
     free_draw_list_shared_data(g.draw_list_shared_data)
     free(g.draw_list_shared_data)
