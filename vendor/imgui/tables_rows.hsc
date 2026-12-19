@@ -313,18 +313,12 @@ table_end_row :: fn(g : ptr[mut ImGuiContext], table : ptr[mut ImGuiTable]) {
 
             // Update cliprect ahead of TableBeginCell() so clipper can access to new ClipRect->Min.y
             first_column :: table_column(table, 0)
-            // Until Columns, BeginColumns, EndColumns, etc. is ported
-            if TABLES_LEGACY_COLUMNS_PORTED {
-                set_window_clip_rect_before_set_channel(window, first_column.clip_rect)
-            }
-            // Until Tables: Drawing is ported
-            if TABLES_DRAWING_PORTED {
-                draw_list_splitter_set_current_channel(
-                    table_draw_splitter_must(table),
-                    window.draw_list,
-                    cast[i32](first_column.draw_channel_current)
-                )
-            }
+            set_window_clip_rect_before_set_channel(window, first_column.clip_rect)
+            draw_list_splitter_set_current_channel(
+                table_draw_splitter_must(table),
+                window.draw_list,
+                cast[i32](first_column.draw_channel_current)
+            )
         }
     }
 

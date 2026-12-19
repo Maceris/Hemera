@@ -467,10 +467,7 @@ tree_node_behavior :: fn(
     }
 
     if span_all_columns || span_all_columns_label {
-        // Until Tables: Drawing is ported
-        if TABLES_DRAWING_PORTED {
-            table_push_background_channel(g)
-        }
+        table_push_background_channel(g)
         g.last_item_data.status_flags |= ImGuiItemStatusFlags_HasClipRect
         g.last_item_data.clip_rect = window.clip_rect
     }
@@ -647,10 +644,7 @@ tree_node_behavior :: fn(
             render_frame(g, frame_bb.min, frame_bb.max, bg_col, true, style.frame_rounding)
             render_nav_cursor(g, frame_bb, id, nav_render_cursor_flags)
             if span_all_columns && !span_all_columns_label {
-                // Until Tables: Drawing is ported
-                if TABLES_DRAWING_PORTED {
-                    table_pop_background_channel(g)
-                }
+                table_pop_background_channel(g)
             }
             if (flags & ImGuiTreeNodeFlags_Bullet) != 0 {
                 render_bullet(
@@ -683,10 +677,7 @@ tree_node_behavior :: fn(
             }
             render_nav_cursor(g, frame_bb, id, nav_render_cursor_flags, 0)
             if span_all_columns && !span_all_columns_label {
-                // Until Tables: Drawing is ported
-                if TABLES_DRAWING_PORTED {
-                    table_pop_background_channel(g)
-                }
+                table_pop_background_channel(g)
             }
             if (flags & ImGuiTreeNodeFlags_Bullet) != 0 {
                 render_bullet(
@@ -726,10 +717,7 @@ tree_node_behavior :: fn(
         }
 
         if span_all_columns_label {
-            // Until Tables: Drawing is ported
-            if TABLES_DRAWING_PORTED {
-                table_pop_background_channel(g)
-            }
+            table_pop_background_channel(g)
         }
     }
 
@@ -834,10 +822,7 @@ tree_node_draw_line_to_tree_pop :: fn(g : ptr[mut ImGuiContext], data : ptr[ImGu
     // Draw line centered at X1, but snap to pixels boundary.
     x :: im_trunc(data.draw_lines_x1 - g.style.tree_lines_size * 0.5) + g.style.tree_lines_size * 0.5
     if data.draw_lines_table_column != -1 {
-        // Until Tables: Drawing is ported
-        if TABLES_DRAWING_PORTED {
-            table_push_column_channel(g, cast[i32](data.draw_lines_table_column))
-        }
+        table_push_column_channel(g, cast[i32](data.draw_lines_table_column))
     }
 
     // We use AddLine() instead of AddLineV() as we provide coordinates for line center (FIXME-OPT)
@@ -849,10 +834,7 @@ tree_node_draw_line_to_tree_pop :: fn(g : ptr[mut ImGuiContext], data : ptr[ImGu
         g.style.tree_lines_size
     )
     if data.draw_lines_table_column != -1 {
-        // Until Tables: Drawing is ported
-        if TABLES_DRAWING_PORTED {
-            table_pop_column_channel(g)
-        }
+        table_pop_column_channel(g)
     }
 }
 

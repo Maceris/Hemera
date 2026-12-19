@@ -13,9 +13,6 @@ import imgui from "vendor:imgui"
 /** Whether all of this section is ported. */
 DEMO_WINDOW_WIDGETS_SELECTION_AND_MULTI_SELECT_PORTED :: true
 
-/** The port's own: whether the tables the demos lay out in are ported (BeginTable, its rows, columns and headers). */
-SELECTION_AND_MULTI_SELECT_TABLES_PORTED :: imgui.TABLES_COLUMN_CHANGES_PORTED && imgui.TABLES_HEADERS_PORTED
-
 // [SECTION] DemoWindowWidgetsSelectionAndMultiSelect()
 
 ExampleNames :: string.[
@@ -941,16 +938,8 @@ demo_window_widgets_selection_and_multi_select :: fn(
                 }
             }
 
-            /*
-             * Show
-             * Until Tables are ported
-             */
-            if SELECTION_AND_MULTI_SELECT_TABLES_PORTED {
-                example_dual_list_box_show(g, dlb)
-            }
-            else {
-                imgui.text_disabled(g, "(BeginMultiSelect and BeginTable aren't ported yet)")
-            }
+            // Show
+            example_dual_list_box_show(g, dlb)
 
             imgui.tree_pop(g)
         }
@@ -962,72 +951,63 @@ demo_window_widgets_selection_and_multi_select :: fn(
 
             ITEMS_COUNT :: 10000
             imgui.text(g, "Selection: %/%", selection.size, ITEMS_COUNT)
-            // Until Tables are ported
-            if SELECTION_AND_MULTI_SELECT_TABLES_PORTED {
-                if imgui.begin_table(
-                    g,
-                    "##Basket",
-                    2,
-                    imgui.ImGuiTableFlags_ScrollY | imgui.ImGuiTableFlags_RowBg | imgui.ImGuiTableFlags_BordersOuter,
-                    f32.[0.0, imgui.get_font_size(g) * 20],
-                    0.0
-                ) {
-                    imgui.table_setup_column(g, "Object")
-                    imgui.table_setup_column(g, "Action")
-                    imgui.table_setup_scroll_freeze(g, 0, 1)
-                    imgui.table_headers_row(g)
+            if imgui.begin_table(
+                g,
+                "##Basket",
+                2,
+                imgui.ImGuiTableFlags_ScrollY | imgui.ImGuiTableFlags_RowBg | imgui.ImGuiTableFlags_BordersOuter,
+                f32.[0.0, imgui.get_font_size(g) * 20],
+                0.0
+            ) {
+                imgui.table_setup_column(g, "Object")
+                imgui.table_setup_column(g, "Action")
+                imgui.table_setup_scroll_freeze(g, 0, 1)
+                imgui.table_headers_row(g)
 
-                    flags :: imgui.ImGuiMultiSelectFlags_ClearOnEscape | imgui.ImGuiMultiSelectFlags_BoxSelect1d
-                    range_src_item : imgui.ImGuiSelectionUserData = -1
-                    match imgui.begin_multi_select(g, flags, selection.size, ITEMS_COUNT) {
-                        case Some(ms_io) => {
-                            imgui.selection_basic_storage_apply_requests(g, selection, ms_io)
-                            range_src_item = ms_io.range_src_item
-                        }
-                        case None => {}
+                flags :: imgui.ImGuiMultiSelectFlags_ClearOnEscape | imgui.ImGuiMultiSelectFlags_BoxSelect1d
+                range_src_item : imgui.ImGuiSelectionUserData = -1
+                match imgui.begin_multi_select(g, flags, selection.size, ITEMS_COUNT) {
+                    case Some(ms_io) => {
+                        imgui.selection_basic_storage_apply_requests(g, selection, ms_io)
+                        range_src_item = ms_io.range_src_item
                     }
-
-                    clipper := imgui.ImGuiListClipper.{}
-                    imgui.list_clipper_begin(g, &clipper, ITEMS_COUNT)
-                    if range_src_item != -1 {
-                        // Ensure RangeSrc item is not clipped.
-                        imgui.list_clipper_include_item_by_index(&clipper, cast[i32](range_src_item))
-                    }
-                    loop {
-                        for n in clipper.display_start..<clipper.display_end {
-                            imgui.table_next_row(g)
-                            _ = imgui.table_next_column(g)
-                            imgui.push_id_int(g, n)
-                            buf : u8[64]
-                            label :: format_to_buffer(buf[..], "Object %{05}: %", n, example_name_of(cast[u64](n)))
-                            item_is_selected :: imgui.selection_basic_storage_contains(
-                                selection,
-                                cast[imgui.ImGuiID](n)
-                            )
-                            imgui.set_next_item_selection_user_data(g, cast[imgui.ImGuiSelectionUserData](n))
-                            _ = imgui.selectable(
-                                g,
-                                label,
-                                item_is_selected,
-                                imgui.ImGuiSelectableFlags_SpanAllColumns | imgui.ImGuiSelectableFlags_AllowOverlap
-                            )
-                            _ = imgui.table_next_column(g)
-                            _ = imgui.small_button(g, "hello")
-                            imgui.pop_id(g)
-                        }
-                    }
-                    while imgui.list_clipper_step(g, &clipper)
-                    imgui.free_list_clipper(g, &clipper)
-
-                    match imgui.end_multi_select(g) {
-                        case Some(ms_io) => imgui.selection_basic_storage_apply_requests(g, selection, ms_io)
-                        case None => {}
-                    }
-                    imgui.end_table(g)
+                    case None => {}
                 }
-            }
-            else {
-                imgui.text_disabled(g, "(BeginMultiSelect and BeginTable aren't ported yet)")
+
+                clipper := imgui.ImGuiListClipper.{}
+                imgui.list_clipper_begin(g, &clipper, ITEMS_COUNT)
+                if range_src_item != -1 {
+                    // Ensure RangeSrc item is not clipped.
+                    imgui.list_clipper_include_item_by_index(&clipper, cast[i32](range_src_item))
+                }
+                loop {
+                    for n in clipper.display_start..<clipper.display_end {
+                        imgui.table_next_row(g)
+                        _ = imgui.table_next_column(g)
+                        imgui.push_id_int(g, n)
+                        buf : u8[64]
+                        label :: format_to_buffer(buf[..], "Object %{05}: %", n, example_name_of(cast[u64](n)))
+                        item_is_selected :: imgui.selection_basic_storage_contains(selection, cast[imgui.ImGuiID](n))
+                        imgui.set_next_item_selection_user_data(g, cast[imgui.ImGuiSelectionUserData](n))
+                        _ = imgui.selectable(
+                            g,
+                            label,
+                            item_is_selected,
+                            imgui.ImGuiSelectableFlags_SpanAllColumns | imgui.ImGuiSelectableFlags_AllowOverlap
+                        )
+                        _ = imgui.table_next_column(g)
+                        _ = imgui.small_button(g, "hello")
+                        imgui.pop_id(g)
+                    }
+                }
+                while imgui.list_clipper_step(g, &clipper)
+                imgui.free_list_clipper(g, &clipper)
+
+                match imgui.end_multi_select(g) {
+                    case Some(ms_io) => imgui.selection_basic_storage_apply_requests(g, selection, ms_io)
+                    case None => {}
+                }
+                imgui.end_table(g)
             }
             imgui.tree_pop(g)
         }
@@ -1504,8 +1484,7 @@ selection_and_multi_select_advanced :: fn(
 
     imgui.text(g, "Selection size: %/%", selection.base.size, items.count)
 
-    // Until Tables are ported, shown without the table
-    show_in_table :: state.show_in_table && SELECTION_AND_MULTI_SELECT_TABLES_PORTED
+    show_in_table :: state.show_in_table
     use_drag_drop :: state.use_drag_drop
 
     items_height :: if state.widget_type == .TreeNode {

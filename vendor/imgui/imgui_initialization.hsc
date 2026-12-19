@@ -163,10 +163,7 @@ initialize :: fn(g : ptr[mut ImGuiContext]) {
     ini_handler.apply_all_fn = window_settings_handler_apply_all
     ini_handler.write_all_fn = window_settings_handler_write_all
     add_settings_handler(g, &ini_handler)
-    // Until TABLES' settings are ported
-    if TABLES_SETTINGS_PORTED {
-        table_settings_add_settings_handler(g)
-    }
+    table_settings_add_settings_handler(g)
 
     // Setup default localization table
     localize_register_entries(g, G_LOCALIZATION_ENTRIES_EN_US)

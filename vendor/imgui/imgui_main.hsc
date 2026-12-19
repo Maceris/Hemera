@@ -120,10 +120,7 @@ gc_compact_transient_misc_buffers :: fn(g : ptr[mut ImGuiContext]) {
     text_index_clear(g, &g.input_text_line_index)
     g.multi_select_temp_data_stacked = 0
     runtime.array_free(&g.multi_select_temp_data)
-    // Until TABLES' garbage collection is ported
-    if TABLES_GARBAGE_COLLECTION_PORTED {
-        table_gc_compact_settings(g)
-    }
+    table_gc_compact_settings(g)
     for atlas in g.font_atlases {
         font_atlas_compact_cache(atlas)
     }
@@ -1861,22 +1858,21 @@ new_frame :: fn(g : ptr[mut ImGuiContext]) {
     // Mouse wheel scrolling, scale
     update_mouse_wheel(g)
 
-    /*
-     * Garbage collect transient buffers of recently unused tables
-     * Until TABLES' garbage collection is ported
-     */
-    if TABLES_GARBAGE_COLLECTION_PORTED {
-        for i in 0..<g.tables_last_time_active.count {
-            if g.tables_last_time_active[i] >= 0 && g.tables_last_time_active[i] < memory_compact_start_time {
-                table_gc_compact_transient_buffers(g, pool_get_by_index(&g.tables, cast[i32](i)))
-            }
+    // Garbage collect transient buffers of recently unused tables
+    for i in 0..<g.tables_last_time_active.count {
+        // Bounds: compacting a table keeps the count, which the checks forget across the call
+        if i >= g.tables_last_time_active.count {
+            break
         }
-        for &table_temp_data in g.tables_temp_data {
-            // Unusual: clear every frame because this is rarely used.
-            runtime.array_reset(&table_temp_data.reconcile_columns_requests)
-            if table_temp_data.last_time_active >= 0 && table_temp_data.last_time_active < memory_compact_start_time {
-                table_gc_compact_transient_buffers_table_temp_data(table_temp_data)
-            }
+        if g.tables_last_time_active[i] >= 0 && g.tables_last_time_active[i] < memory_compact_start_time {
+            table_gc_compact_transient_buffers(g, pool_get_by_index(&g.tables, cast[i32](i)))
+        }
+    }
+    for &table_temp_data in g.tables_temp_data {
+        // Unusual: clear every frame because this is rarely used.
+        runtime.array_reset(&table_temp_data.reconcile_columns_requests)
+        if table_temp_data.last_time_active >= 0 && table_temp_data.last_time_active < memory_compact_start_time {
+            table_gc_compact_transient_buffers_table_temp_data(table_temp_data)
         }
     }
     if g.gc_compact_all {

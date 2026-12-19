@@ -130,16 +130,10 @@ selectable :: fn(
      */
     if span_all_columns {
         if g.current_table != null {
-            // Until Tables: Drawing is ported
-            if TABLES_DRAWING_PORTED {
-                table_push_background_channel(g)
-            }
+            table_push_background_channel(g)
         }
         else if window.dc.current_columns != null {
-            // Until Tables: Legacy Columns is ported
-            if TABLES_LEGACY_COLUMNS_PORTED {
-                push_columns_background(g)
-            }
+            push_columns_background(g)
         }
         g.last_item_data.status_flags |= ImGuiItemStatusFlags_HasClipRect
         g.last_item_data.clip_rect = window.clip_rect
@@ -278,16 +272,10 @@ selectable :: fn(
 
     if span_all_columns {
         if g.current_table != null {
-            // Until Tables: Drawing is ported
-            if TABLES_DRAWING_PORTED {
-                table_pop_background_channel(g)
-            }
+            table_pop_background_channel(g)
         }
         else if window.dc.current_columns != null {
-            // Until Tables: Legacy Columns is ported
-            if TABLES_LEGACY_COLUMNS_PORTED {
-                pop_columns_background(g)
-            }
+            pop_columns_background(g)
         }
     }
 

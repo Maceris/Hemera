@@ -819,50 +819,32 @@ show_demo_window :: fn(g : ptr[mut imgui.ImGuiContext], state : ptr[mut DemoStat
 
     if imgui.collapsing_header(g, "Window options") {
         imgui_demo_marker(g, 709, "Window options")
-        // Until Tables: Columns changes is ported
-        if imgui.TABLES_COLUMN_CHANGES_PORTED {
-            if imgui.begin_table(g, "split", 3) {
-                _ = imgui.table_next_column(g)
-                _ = imgui.checkbox(g, "No titlebar", &s.no_titlebar)
-                _ = imgui.table_next_column(g)
-                _ = imgui.checkbox(g, "No scrollbar", &s.no_scrollbar)
-                _ = imgui.table_next_column(g)
-                _ = imgui.checkbox(g, "No menu", &s.no_menu)
-                _ = imgui.table_next_column(g)
-                _ = imgui.checkbox(g, "No move", &s.no_move)
-                _ = imgui.table_next_column(g)
-                _ = imgui.checkbox(g, "No resize", &s.no_resize)
-                _ = imgui.table_next_column(g)
-                _ = imgui.checkbox(g, "No collapse", &s.no_collapse)
-                _ = imgui.table_next_column(g)
-                _ = imgui.checkbox(g, "No close", &s.no_close)
-                _ = imgui.table_next_column(g)
-                _ = imgui.checkbox(g, "No nav", &s.no_nav)
-                _ = imgui.table_next_column(g)
-                _ = imgui.checkbox(g, "No background", &s.no_background)
-                _ = imgui.table_next_column(g)
-                _ = imgui.checkbox(g, "No bring to front", &s.no_bring_to_front)
-                _ = imgui.table_next_column(g)
-                _ = imgui.checkbox(g, "No docking", &s.no_docking)
-                _ = imgui.table_next_column(g)
-                _ = imgui.checkbox(g, "Unsaved document", &s.unsaved_document)
-                imgui.end_table(g)
-            }
-        }
-        else {
-            // Upstream lays these out in a table of 3 columns; one column until tables are ported
+        if imgui.begin_table(g, "split", 3) {
+            _ = imgui.table_next_column(g)
             _ = imgui.checkbox(g, "No titlebar", &s.no_titlebar)
+            _ = imgui.table_next_column(g)
             _ = imgui.checkbox(g, "No scrollbar", &s.no_scrollbar)
+            _ = imgui.table_next_column(g)
             _ = imgui.checkbox(g, "No menu", &s.no_menu)
+            _ = imgui.table_next_column(g)
             _ = imgui.checkbox(g, "No move", &s.no_move)
+            _ = imgui.table_next_column(g)
             _ = imgui.checkbox(g, "No resize", &s.no_resize)
+            _ = imgui.table_next_column(g)
             _ = imgui.checkbox(g, "No collapse", &s.no_collapse)
+            _ = imgui.table_next_column(g)
             _ = imgui.checkbox(g, "No close", &s.no_close)
+            _ = imgui.table_next_column(g)
             _ = imgui.checkbox(g, "No nav", &s.no_nav)
+            _ = imgui.table_next_column(g)
             _ = imgui.checkbox(g, "No background", &s.no_background)
+            _ = imgui.table_next_column(g)
             _ = imgui.checkbox(g, "No bring to front", &s.no_bring_to_front)
+            _ = imgui.table_next_column(g)
             _ = imgui.checkbox(g, "No docking", &s.no_docking)
+            _ = imgui.table_next_column(g)
             _ = imgui.checkbox(g, "Unsaved document", &s.unsaved_document)
+            imgui.end_table(g)
         }
     }
 

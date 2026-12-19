@@ -74,11 +74,7 @@ example_app_property_editor_draw :: fn(
         }
         imgui.pop_item_flag(g)
 
-        // Until Tables are ported
-        if imgui.TABLES_MAIN_PORTED
-            && imgui.TABLES_ROWS_PORTED
-            && imgui.TABLES_COLUMN_CHANGES_PORTED
-            && imgui.begin_table(g, "##list", 1, imgui.ImGuiTableFlags_RowBg) {
+        if imgui.begin_table(g, "##list", 1, imgui.ImGuiTableFlags_RowBg) {
             if property_editor.use_clipper {
                 example_app_property_editor_draw_clipped_tree(g, property_editor, root_node)
             }
@@ -100,16 +96,12 @@ example_app_property_editor_draw :: fn(
             imgui.text(g, "%", imgui.text_before_zero(node.name[..]))
             imgui.text_disabled(g, "UID: 0x%{08X}", cast[u32](node.uid))
             imgui.separator(g)
-            // Until Tables are ported
-            if imgui.TABLES_MAIN_PORTED
-                && imgui.TABLES_ROWS_PORTED
-                && imgui.TABLES_COLUMN_CHANGES_PORTED
-                && imgui.begin_table(
-                    g,
-                    "##properties",
-                    2,
-                    imgui.ImGuiTableFlags_Resizable | imgui.ImGuiTableFlags_ScrollY
-                ) {
+            if imgui.begin_table(
+                g,
+                "##properties",
+                2,
+                imgui.ImGuiTableFlags_Resizable | imgui.ImGuiTableFlags_ScrollY
+            ) {
                 // Push object ID after we entered the table, so table is shared for all objects
                 imgui.push_id_int(g, node.uid)
                 imgui.table_setup_column(g, "", imgui.ImGuiTableColumnFlags_WidthFixed)

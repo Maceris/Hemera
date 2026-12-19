@@ -6778,8 +6778,8 @@ drawlist_callbacks_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome
     free(buf)
 
     // Test callbacks in columns
-    imgui.columns(g, 3, "", true)
-    imgui.columns(g, 1, "", true)
+    imgui.columns(g, 3)
+    imgui.columns(g, 1)
 
     imgui.end(g)
     return .Ok
@@ -7038,7 +7038,7 @@ drawlist_merge_cmd_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome
     im_check_eq(ctx, draw_list.cmd_buffer.count, start_cmdbuffer_size + 1)?
     im_check_eq(ctx, draw_list_last_cmd(draw_list).elem_count, 0)?
 
-    imgui.columns(g, 2, "", true)
+    imgui.columns(g, 2)
     // In channel 1
     im_check_eq(ctx, draw_list.cmd_buffer.count, 1)?
     imgui.text(g, "One")
@@ -7068,7 +7068,7 @@ drawlist_merge_cmd_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome
     imgui.text(g, "Two Two")
     im_check_eq(ctx, imgui.is_item_visible(g), true)?
 
-    imgui.columns(g, 1, "", true)
+    imgui.columns(g, 1)
 
     // Empty command removed! (See #4857, #5937) + Channel 1 and 2 each other one Cmd
     im_check_eq(ctx, draw_list.cmd_buffer.count, start_cmdbuffer_size + 2)?
@@ -7668,7 +7668,7 @@ drawlist_vtxoffset_splitter_2_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> test
     vtx_offset :: drawlist_cmd_back(draw_list).vtx_offset
     im_check_gt_no_ret(ctx, drawlist_cmd_back(draw_list).vtx_offset, 0)
 
-    imgui.columns(g, 3, "", true)
+    imgui.columns(g, 3)
     imgui.text(g, "AAA")
     imgui.next_column(g)
     imgui.text(g, "BBB")
@@ -7682,7 +7682,7 @@ drawlist_vtxoffset_splitter_2_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> test
     imgui.next_column(g)
     imgui.text(g, "CCC 2")
     imgui.next_column(g)
-    imgui.columns(g, 1, "", true)
+    imgui.columns(g, 1)
 
     imgui.draw_list_channels_split(draw_list, 3)
     for n in 1..<3 {

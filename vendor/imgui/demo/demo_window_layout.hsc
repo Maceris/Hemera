@@ -142,27 +142,21 @@ demo_window_layout :: fn(
                 }
                 imgui.end_menu_bar(g)
             }
-            // Until Tables: Columns changes is ported
-            if imgui.TABLES_COLUMN_CHANGES_PORTED {
-                if imgui.begin_table(
-                    g,
-                    "split",
-                    2,
-                    imgui.ImGuiTableFlags_Resizable | imgui.ImGuiTableFlags_NoSavedSettings,
-                    f32.[0, 0],
-                    0.0
-                ) {
-                    buf : u8[32]
-                    for i in 0..<100 {
-                        label :: format_to_buffer(buf[..], "%{03}", i)
-                        _ = imgui.table_next_column(g)
-                        _ = imgui.button(g, label, f32.[-imgui.FLT_MIN, 0.0])
-                    }
-                    imgui.end_table(g)
+            if imgui.begin_table(
+                g,
+                "split",
+                2,
+                imgui.ImGuiTableFlags_Resizable | imgui.ImGuiTableFlags_NoSavedSettings,
+                f32.[0, 0],
+                0.0
+            ) {
+                buf : u8[32]
+                for i in 0..<100 {
+                    label :: format_to_buffer(buf[..], "%{03}", i)
+                    _ = imgui.table_next_column(g)
+                    _ = imgui.button(g, label, f32.[-imgui.FLT_MIN, 0.0])
                 }
-            }
-            else {
-                imgui.text_disabled(g, "(TableNextColumn isn't ported yet)")
+                imgui.end_table(g)
             }
             imgui.end_child(g)
             imgui.pop_style_var(g)
@@ -1038,32 +1032,20 @@ demo_window_layout :: fn(
             }
             if state.show_columns {
                 imgui.text(g, "Tables:")
-                // Until Tables: Columns changes is ported
-                if imgui.TABLES_COLUMN_CHANGES_PORTED {
-                    if imgui.begin_table(g, "table", 4, imgui.ImGuiTableFlags_Borders) {
-                        for n in 0..<4 {
-                            _ = imgui.table_next_column(g)
-                            imgui.text(g, "Width %{.2}", imgui.get_content_region_avail(g).x)
-                        }
-                        imgui.end_table(g)
+                if imgui.begin_table(g, "table", 4, imgui.ImGuiTableFlags_Borders) {
+                    for n in 0..<4 {
+                        _ = imgui.table_next_column(g)
+                        imgui.text(g, "Width %{.2}", imgui.get_content_region_avail(g).x)
                     }
-                }
-                else {
-                    imgui.text_disabled(g, "(TableNextColumn isn't ported yet)")
+                    imgui.end_table(g)
                 }
                 imgui.text(g, "Columns:")
-                // Until Tables: Legacy Columns is ported
-                if imgui.TABLES_LEGACY_COLUMNS_PORTED {
-                    imgui.columns(g, 4)
-                    for n in 0..<4 {
-                        imgui.text(g, "Width %{.2}", imgui.get_column_width(g))
-                        imgui.next_column(g)
-                    }
-                    imgui.columns(g, 1)
+                imgui.columns(g, 4)
+                for n in 0..<4 {
+                    imgui.text(g, "Width %{.2}", imgui.get_column_width(g))
+                    imgui.next_column(g)
                 }
-                else {
-                    imgui.text_disabled(g, "(Columns isn't ported yet)")
-                }
+                imgui.columns(g, 1)
             }
             if state.show_tab_bar && imgui.begin_tab_bar(g, "Hello", 0) {
                 if imgui.begin_tab_item(g, "OneOneOne") {

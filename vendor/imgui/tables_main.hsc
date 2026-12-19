@@ -591,10 +591,7 @@ begin_table_ex :: fn(
 
     // Load settings
     if table.is_settings_request_load {
-        // Until Tables: Settings (.ini data) is ported
-        if TABLES_SETTINGS_PORTED {
-            table_load_settings(g, table)
-        }
+        table_load_settings(g, table)
     }
 
     /*
@@ -926,10 +923,7 @@ table_setup_column_flags :: fn(
         column.sort_directions_avail_list = cast[u8](list)
         column.sort_directions_avail_mask = cast[u8](mask)
         column.sort_directions_avail_count = cast[u8](count)
-        // Until Tables: Sorting is ported
-        if TABLES_SORTING_PORTED {
-            table_fix_column_sort_direction(table, column)
-        }
+        table_fix_column_sort_direction(table, column)
     }
 }
 
@@ -958,10 +952,7 @@ table_update_layout :: fn(g : ptr[mut ImGuiContext], table : ptr[mut ImGuiTable]
 
     // Apply columns settings
     if table.is_settings_request_load {
-        // Until Tables: Settings (.ini data) is ported
-        if TABLES_SETTINGS_PORTED {
-            table_load_settings_for_columns(g, table)
-        }
+        table_load_settings_for_columns(g, table)
     }
     if table.is_initializing || table.is_settings_request_load {
         for &column in table.columns {
@@ -974,10 +965,7 @@ table_update_layout :: fn(g : ptr[mut ImGuiContext], table : ptr[mut ImGuiTable]
             }
             table_init_column_defaults(table, column, init_flags)
         }
-        // Until Tables: Settings (.ini data) is ported
-        if TABLES_SETTINGS_PORTED {
-            table_fix_display_order(g, table) // Call even for non _Reorderable table as we loaded .ini data.
-        }
+        table_fix_display_order(g, table) // Call even for non _Reorderable table as we loaded .ini data.
         table.is_settings_request_load = false
     }
 
@@ -1117,10 +1105,7 @@ table_update_layout :: fn(g : ptr[mut ImGuiContext], table : ptr[mut ImGuiTable]
          * clipping). Combine width from regular rows + width from headers unless requested not to.
          */
         if !column.is_preserve_width_auto && table.instance_current == 0 {
-            // Until Tables: Columns width management is ported
-            if TABLES_COLUMN_WIDTHS_PORTED {
-                column.width_auto = table_get_column_width_auto(table, column)
-            }
+            column.width_auto = table_get_column_width_auto(table, column)
         }
 
         // Non-resizable columns keep their requested width (apply user value regardless of IsPreserveWidthAuto)
@@ -1429,16 +1414,8 @@ table_update_layout :: fn(g : ptr[mut ImGuiContext], table : ptr[mut ImGuiTable]
         // Lock start position
         column.min_x = offset_x
 
-        /*
-         * Lock width based on start position and minimum/maximum width for this position
-         * Until Tables: Columns width management is ported
-         */
-        if TABLES_COLUMN_WIDTHS_PORTED {
-            column.width_max = table_calc_max_column_width(table, column_n)
-        }
-        else {
-            column.width_max = FLT_MAX
-        }
+        // Lock width based on start position and minimum/maximum width for this position
+        column.width_max = table_calc_max_column_width(table, column_n)
         column.width_given = min(column.width_given, column.width_max)
         column.width_given = max(column.width_given, min(column.width_request, table.min_column_width))
         column.max_x = offset_x
@@ -1645,13 +1622,8 @@ table_update_layout :: fn(g : ptr[mut ImGuiContext], table : ptr[mut ImGuiTable]
         inner_window.work_rect.max.y
     )
 
-    /*
-     * [Part 9] Allocate draw channels and setup background cliprect
-     * Until Tables: Drawing is ported
-     */
-    if TABLES_DRAWING_PORTED {
-        table_setup_draw_channels(table)
-    }
+    // [Part 9] Allocate draw channels and setup background cliprect
+    table_setup_draw_channels(table)
 
     // [Part 10] Hit testing on borders
     if (table.flags & ImGuiTableFlags_Resizable) != 0 {
@@ -1686,12 +1658,9 @@ table_update_layout :: fn(g : ptr[mut ImGuiContext], table : ptr[mut ImGuiTable]
      *   menu, e.g. TableDrawDefaultContextMenu(table, table->Flags & ~ImGuiTableFlags_Hideable) will display
      *   everything EXCEPT columns visibility options.
      */
-    // Until Tables: Context Menu is ported
-    if TABLES_CONTEXT_MENU_PORTED {
-        if table.disable_default_context_menu == false && table_begin_context_menu_popup(g, table) {
-            table_draw_default_context_menu(g, table, table.flags)
-            end_popup(g)
-        }
+    if table.disable_default_context_menu == false && table_begin_context_menu_popup(g, table) {
+        table_draw_default_context_menu(g, table, table.flags)
+        end_popup(g)
     }
 
     /*
@@ -1700,10 +1669,7 @@ table_update_layout :: fn(g : ptr[mut ImGuiContext], table : ptr[mut ImGuiTable]
      * change)
      */
     if table.is_sort_specs_dirty && (table.flags & ImGuiTableFlags_Sortable) != 0 {
-        // Until Tables: Sorting is ported
-        if TABLES_SORTING_PORTED {
-            table_sort_specs_build(table)
-        }
+        table_sort_specs_build(table)
     }
 
     /*
@@ -1730,14 +1696,11 @@ table_update_layout :: fn(g : ptr[mut ImGuiContext], table : ptr[mut ImGuiTable]
 
     // Initial state
     if (table.flags & ImGuiTableFlags_NoClip) != 0 {
-        // Until Tables: Drawing is ported
-        if TABLES_DRAWING_PORTED {
-            draw_list_splitter_set_current_channel(
-                table_draw_splitter_must(table),
-                inner_window.draw_list,
-                TABLE_DRAW_CHANNEL_NOCLIP
-            )
-        }
+        draw_list_splitter_set_current_channel(
+            table_draw_splitter_must(table),
+            inner_window.draw_list,
+            TABLE_DRAW_CHANNEL_NOCLIP
+        )
     }
     else {
         // FIXME: use table->InnerClipRect?
@@ -1956,10 +1919,7 @@ end_table :: fn(g : ptr[mut ImGuiContext]) {
 
     // Draw borders
     if (flags & ImGuiTableFlags_Borders) != 0 {
-        // Until Tables: Drawing is ported
-        if TABLES_DRAWING_PORTED {
-            table_draw_borders(g, table)
-        }
+        table_draw_borders(g, table)
     }
 
     /*
@@ -1983,10 +1943,7 @@ end_table :: fn(g : ptr[mut ImGuiContext]) {
     splitter :: table_draw_splitter_must(table)
     draw_list_splitter_set_current_channel(splitter, inner_window.draw_list, 0)
     if (table.flags & ImGuiTableFlags_NoClip) == 0 {
-        // Until Tables: Drawing is ported
-        if TABLES_DRAWING_PORTED {
-            table_merge_draw_channels(g, table)
-        }
+        table_merge_draw_channels(g, table)
     }
     draw_list_splitter_merge(splitter, inner_window.draw_list)
 
@@ -2018,10 +1975,7 @@ end_table :: fn(g : ptr[mut ImGuiContext]) {
                 column_width_request = column.width_request
             }
             else {
-                // Until Tables: Columns width management is ported
-                if TABLES_COLUMN_WIDTHS_PORTED {
-                    column_width_request = table_get_column_width_auto(table, column)
-                }
+                column_width_request = table_get_column_width_auto(table, column)
             }
             if (column.flags & ImGuiTableColumnFlags_WidthFixed) != 0 {
                 auto_fit_width_for_fixed += column_width_request
@@ -2198,10 +2152,7 @@ end_table :: fn(g : ptr[mut ImGuiContext]) {
 
     // Save settings
     if table.is_settings_dirty {
-        // Until Tables: Settings (.ini data) is ported
-        if TABLES_SETTINGS_PORTED {
-            table_save_settings(g, table)
-        }
+        table_save_settings(g, table)
     }
     table.is_initializing = false
 
@@ -2523,10 +2474,7 @@ table_reconcile_columns :: fn(g : ptr[mut ImGuiContext], table : ptr[mut ImGuiTa
             table_get_column_name_table(table, cast[i32](reconcile_data.column_new_idx))
         )
     }
-    // Until Tables: Settings (.ini data) is ported
-    if TABLES_SETTINGS_PORTED {
-        table_fix_display_order(g, table)
-    }
+    table_fix_display_order(g, table)
     table.is_settings_dirty = true // FIXME-RECONCILE: Necessary?
     table.is_reconcile_mode = false
     array_resize(reconcile_requests, 0) // GC-ed once in NewFrame()

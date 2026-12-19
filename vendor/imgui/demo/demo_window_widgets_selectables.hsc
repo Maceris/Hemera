@@ -136,54 +136,44 @@ demo_window_widgets_selectables :: fn(
             imgui_demo_marker(g, 2677, "Widgets/Selectables/In Tables")
             selected :: &state.tables_selected
 
-            // Until Tables: Columns changes is ported
-            if imgui.TABLES_COLUMN_CHANGES_PORTED {
-                if imgui.begin_table(
-                    g,
-                    "split1",
-                    3,
-                    imgui.ImGuiTableFlags_Resizable
-                        | imgui.ImGuiTableFlags_NoSavedSettings
-                        | imgui.ImGuiTableFlags_Borders,
-                    f32.[0, 0],
-                    0.0
-                ) {
-                    for i in 0..<10 {
-                        label_buf : u8[32]
-                        label :: format_to_buffer(label_buf[..], "Item %", i)
-                        _ = imgui.table_next_column(g)
-                        // FIXME-TABLE: Selection overlap
-                        _ = imgui.selectable_bool_ptr(g, label, &selected[i])
-                    }
-                    imgui.end_table(g)
+            if imgui.begin_table(
+                g,
+                "split1",
+                3,
+                imgui.ImGuiTableFlags_Resizable | imgui.ImGuiTableFlags_NoSavedSettings | imgui.ImGuiTableFlags_Borders,
+                f32.[0, 0],
+                0.0
+            ) {
+                for i in 0..<10 {
+                    label_buf : u8[32]
+                    label :: format_to_buffer(label_buf[..], "Item %", i)
+                    _ = imgui.table_next_column(g)
+                    // FIXME-TABLE: Selection overlap
+                    _ = imgui.selectable_bool_ptr(g, label, &selected[i])
                 }
-                imgui.spacing(g)
-                if imgui.begin_table(
-                    g,
-                    "split2",
-                    3,
-                    imgui.ImGuiTableFlags_Resizable
-                        | imgui.ImGuiTableFlags_NoSavedSettings
-                        | imgui.ImGuiTableFlags_Borders,
-                    f32.[0, 0],
-                    0.0
-                ) {
-                    for i in 0..<10 {
-                        label_buf : u8[32]
-                        label :: format_to_buffer(label_buf[..], "Item %", i)
-                        imgui.table_next_row(g)
-                        _ = imgui.table_next_column(g)
-                        _ = imgui.selectable_bool_ptr(g, label, &selected[i], imgui.ImGuiSelectableFlags_SpanAllColumns)
-                        _ = imgui.table_next_column(g)
-                        imgui.text(g, "Some other contents")
-                        _ = imgui.table_next_column(g)
-                        imgui.text(g, "123456")
-                    }
-                    imgui.end_table(g)
-                }
+                imgui.end_table(g)
             }
-            else {
-                imgui.text_disabled(g, "(TableNextColumn isn't ported yet)")
+            imgui.spacing(g)
+            if imgui.begin_table(
+                g,
+                "split2",
+                3,
+                imgui.ImGuiTableFlags_Resizable | imgui.ImGuiTableFlags_NoSavedSettings | imgui.ImGuiTableFlags_Borders,
+                f32.[0, 0],
+                0.0
+            ) {
+                for i in 0..<10 {
+                    label_buf : u8[32]
+                    label :: format_to_buffer(label_buf[..], "Item %", i)
+                    imgui.table_next_row(g)
+                    _ = imgui.table_next_column(g)
+                    _ = imgui.selectable_bool_ptr(g, label, &selected[i], imgui.ImGuiSelectableFlags_SpanAllColumns)
+                    _ = imgui.table_next_column(g)
+                    imgui.text(g, "Some other contents")
+                    _ = imgui.table_next_column(g)
+                    imgui.text(g, "123456")
+                }
+                imgui.end_table(g)
             }
             imgui.tree_pop(g)
         }

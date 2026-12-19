@@ -3671,7 +3671,7 @@ nav_columns_clip_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     imgui.set_next_window_size(g, f32.[200, 500])
     _ = imgui.begin(g, "Test Window", null, NO_SAVED)
 
-    imgui.columns(g, 2, "", true)
+    imgui.columns(g, 2)
     _ = imgui.button(g, "0-SMALL", sz_small)
     imgui.next_column(g)
     _ = imgui.button(g, "0-LARGE", sz_large)
@@ -3679,7 +3679,7 @@ nav_columns_clip_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     _ = imgui.button(g, "1-LARGE", sz_large)
     imgui.next_column(g)
     _ = imgui.button(g, "1-SMALL", sz_small)
-    imgui.columns(g, 1, "", true)
+    imgui.columns(g, 1)
 
     imgui.separator(g)
     if imgui.begin_table(g, "table", 2, imgui.ImGuiTableFlags_None, f32.[0, 0], 0.0) {

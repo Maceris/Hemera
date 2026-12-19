@@ -299,17 +299,13 @@ example_assets_browser_draw :: fn(
             | imgui.ImGuiTableFlags_SortMulti
             | imgui.ImGuiTableFlags_SizingFixedFit
             | imgui.ImGuiTableFlags_Borders
-        // Until Tables are ported
-        if imgui.TABLES_MAIN_PORTED
-            && imgui.TABLES_HEADERS_PORTED
-            && imgui.TABLES_SORTING_PORTED
-            && imgui.begin_table(
-                g,
-                "for_sort_specs_only",
-                2,
-                table_flags_for_sort_specs,
-                f32.[0.0, imgui.get_frame_height(g)]
-            ) {
+        if imgui.begin_table(
+            g,
+            "for_sort_specs_only",
+            2,
+            table_flags_for_sort_specs,
+            f32.[0.0, imgui.get_frame_height(g)]
+        ) {
             imgui.table_setup_column(g, "Index")
             imgui.table_setup_column(g, "Type")
             imgui.table_headers_row(g)

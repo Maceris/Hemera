@@ -5609,10 +5609,20 @@ ImGuiTableSettings :: struct {
     want_apply : bool,
 }
 
+/**
+ * GetColumnSettings: the column settings stored after the settings in their chunk of g.settings_tables.
+ *
+ * @param table_settings Settings in g.settings_tables, as table_settings_create made them.
+ * @return Its columns_count_max column settings, in that chunk: good until g.settings_tables next grows or is
+ *     compacted. Upstream returns a pointer to the first.
+ */
 table_settings_get_column_settings :: fn(
     table_settings : ptr[mut ImGuiTableSettings]
-) -> ptr[mut ImGuiTableColumnSettings]? {
-    not_ported("ImGuiTableSettings::GetColumnSettings isn't ported")
+) -> mut ImGuiTableColumnSettings[] {
+    count :: cast[usize](max(table_settings.columns_count_max, 0))
+    first :: cast[ptr[mut ImGuiTableColumnSettings]](cast[mut rawptr](cast[usize](table_settings)
+        + size_of(ImGuiTableSettings)))
+    return view_of(first, count)
 }
 
 // Tables: Internals
