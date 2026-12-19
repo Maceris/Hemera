@@ -815,6 +815,15 @@ ImGuiDragDropFlags_AcceptDrawAsHovered : ImGuiDragDropFlags : 1 << 13
 ImGuiDragDropFlags_AcceptPeekOnly : ImGuiDragDropFlags : ImGuiDragDropFlags_AcceptBeforeDelivery
     | ImGuiDragDropFlags_AcceptNoDrawDefaultRect
 
+/*
+ * Standard Drag and Drop payload types. You can define you own payload types using short strings. Types starting with
+ * '_' are defined by Dear ImGui.
+ */
+/** f32[3]: Standard type for colors, without alpha. User code may use this type. */
+IMGUI_PAYLOAD_TYPE_COLOR_3F :: "_COL3F"
+/** f32[4]: Standard type for colors. User code may use this type. */
+IMGUI_PAYLOAD_TYPE_COLOR_4F :: "_COL4F"
+
 // A primary data type
 ImGuiDataType :: enum #backed_by(u32) {
     /** signed char / char (with sensible compilers) */
@@ -3159,7 +3168,7 @@ ImGuiListClipper :: struct {
     /** [Internal] Parent UI context */
     ctx : ptr[mut ImGuiContext]?,
     /** [Internal] Internal data */
-    temp_data : rawptr,
+    temp_data : mut rawptr,
 }
 
 /*
@@ -3168,7 +3177,7 @@ ImGuiListClipper :: struct {
  * item may be included on either end of the display range).
  */
 list_clipper_include_item_by_index :: fn(list_clipper : ptr[mut ImGuiListClipper], item_index : i32) {
-    not_ported("ImGuiListClipper::IncludeItemByIndex isn't ported")
+    list_clipper_include_items_by_index(list_clipper, item_index, item_index + 1)
 }
 
 IM_COL32_G_SHIFT :: 8
@@ -4748,11 +4757,11 @@ ImGuiViewport :: struct {
 
 // Helpers
 viewport_get_center :: fn(viewport : ptr[ImGuiViewport]) -> ImVec2 {
-    not_ported("ImGuiViewport::GetCenter isn't ported")
+    return f32.[viewport.pos.x + viewport.size.x * 0.5, viewport.pos.y + viewport.size.y * 0.5]
 }
 
 viewport_get_work_center :: fn(viewport : ptr[ImGuiViewport]) -> ImVec2 {
-    not_ported("ImGuiViewport::GetWorkCenter isn't ported")
+    return f32.[viewport.work_pos.x + viewport.work_size.x * 0.5, viewport.work_pos.y + viewport.work_size.y * 0.5]
 }
 
 // [SECTION] ImGuiPlatformIO + other Platform Dependent Interfaces (ImGuiPlatformMonitor, ImGuiPlatformImeData)

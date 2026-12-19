@@ -135,6 +135,20 @@ imgui_debug_log_focus :: fn(g : ptr[mut ImGuiContext], format_string : string, a
     }
 }
 
+/** IMGUI_DEBUG_LOG_POPUP: logged when g.debug_log_flags has EventPopup. */
+imgui_debug_log_popup :: fn(g : ptr[mut ImGuiContext], format_string : string, args : any...) {
+    if (g.debug_log_flags & ImGuiDebugLogFlags_EventPopup) != 0 {
+        imgui_debug_log(g, format_string, args)
+    }
+}
+
+/** IMGUI_DEBUG_LOG_CLIPPER: logged when g.debug_log_flags has EventClipper. */
+imgui_debug_log_clipper :: fn(g : ptr[mut ImGuiContext], format_string : string, args : any...) {
+    if (g.debug_log_flags & ImGuiDebugLogFlags_EventClipper) != 0 {
+        imgui_debug_log(g, format_string, args)
+    }
+}
+
 /** IMGUI_DEBUG_LOG_IO: logged when g.debug_log_flags has EventIO. */
 imgui_debug_log_io :: fn(g : ptr[mut ImGuiContext], format_string : string, args : any...) {
     if (g.debug_log_flags & ImGuiDebugLogFlags_EventIO) != 0 {
@@ -2206,8 +2220,10 @@ ImGuiNextItemData :: struct {
     color_marker : u32,
 }
 
+// Also cleared manually by ItemAdd()!
 next_item_data_clear_flags :: fn(next_item_data : ptr[mut ImGuiNextItemData]) {
-    not_ported("ImGuiNextItemData::ClearFlags isn't ported")
+    next_item_data.has_flags = ImGuiNextItemDataFlags_None
+    next_item_data.item_flags_set = ImGuiItemFlags_None
 }
 
 // Status storage for the last submitted item
@@ -2369,9 +2385,15 @@ ImGuiKey_NavGamepadTweakSlow :: ImGuiKey.GamepadL1
 
 ImGuiKey_NavGamepadTweakFast :: ImGuiKey.GamepadR1
 
-// Upstream's macro ImGuiKey_NavGamepadActivate: not generated.
+/** ImGuiKey_NavGamepadActivate: the gamepad button that activates, by io.config_nav_swap_gamepad_buttons. */
+imgui_key_nav_gamepad_activate :: fn(g : ptr[ImGuiContext]) -> ImGuiKey {
+    return if g.io.config_nav_swap_gamepad_buttons { ImGuiKey.GamepadFaceRight } else { ImGuiKey.GamepadFaceDown }
+}
 
-// Upstream's macro ImGuiKey_NavGamepadCancel: not generated.
+/** ImGuiKey_NavGamepadCancel: the gamepad button that cancels, by io.config_nav_swap_gamepad_buttons. */
+imgui_key_nav_gamepad_cancel :: fn(g : ptr[ImGuiContext]) -> ImGuiKey {
+    return if g.io.config_nav_swap_gamepad_buttons { ImGuiKey.GamepadFaceDown } else { ImGuiKey.GamepadFaceRight }
+}
 
 ImGuiKey_NavGamepadMenu :: ImGuiKey.GamepadFaceLeft
 
@@ -2612,16 +2634,27 @@ ImGuiListClipperRange :: struct {
 }
 
 list_clipper_range_from_indices :: fn(min : i32, max : i32) -> ImGuiListClipperRange {
-    not_ported("ImGuiListClipperRange::FromIndices isn't ported")
+    return ImGuiListClipperRange.{min = min, max = max}
 }
 
 list_clipper_range_from_positions :: fn(y1 : f32, y2 : f32, off_min : i32, off_max : i32) -> ImGuiListClipperRange {
-    not_ported("ImGuiListClipperRange::FromPositions isn't ported")
+    return ImGuiListClipperRange.{
+        min = cast[i32](y1),
+        max = cast[i32](y2),
+        pos_to_index_convert = true,
+        pos_to_index_offset_min = cast[i8](off_min),
+        pos_to_index_offset_max = cast[i8](off_max),
+    }
 }
 
 // Temporary clipper data, buffers shared/reused between instances
 ImGuiListClipperData :: struct {
-    list_clipper     : ptr[mut ImGuiListClipper]?,
+    /**
+     * Upstream: ImGuiListClipper*, which End() reads to fix the outer clipper's TempData. A clipper is usually on its
+     * caller's stack, which the context can't keep a pointer to, so this is only its address, to check End() is
+     * given the clipper that began; the port's Step() and End() find their data at the top of the stack instead.
+     */
+    list_clipper     : uintptr,
     lossyness_offset : f32,
     step_no          : i32,
     items_frozen     : i32,
@@ -2629,7 +2662,10 @@ ImGuiListClipperData :: struct {
 }
 
 list_clipper_data_reset :: fn(list_clipper_data : ptr[mut ImGuiListClipperData], clipper : ptr[mut ImGuiListClipper]) {
-    not_ported("ImGuiListClipperData::Reset isn't ported")
+    list_clipper_data.list_clipper = cast[uintptr](clipper)
+    list_clipper_data.step_no = 0
+    list_clipper_data.items_frozen = 0
+    runtime.array_reset(&list_clipper_data.ranges)
 }
 
 // [SECTION] Navigation support
@@ -5701,8 +5737,9 @@ tab_bar_get_tab_order :: fn(tab_bar : ptr[mut ImGuiTabBar], tab : ptr[mut ImGuiT
     not_ported("ImGui::TabBarGetTabOrder isn't ported")
 }
 
+/** TempInputIsActive: whether id's temporary text input (a drag or slider typed into) is active or just deactivated. */
 temp_input_is_active :: fn(g : ptr[mut ImGuiContext], id : ImGuiID) -> bool {
-    not_ported("ImGui::TempInputIsActive isn't ported")
+    return (g.temp_input_id == id && g.active_id == id) || (g.input_text_deactivated_state.id == id)
 }
 
 get_input_text_state :: fn(g : ptr[mut ImGuiContext], id : ImGuiID) -> ptr[mut ImGuiInputTextState]? {
@@ -5713,8 +5750,10 @@ is_item_active_as_input_text :: fn(g : ptr[mut ImGuiContext]) -> bool {
     not_ported("ImGui::IsItemActiveAsInputText isn't ported")
 }
 
+/** SetNextItemColorMarker: the next item's color marker, which drags and sliders draw; col is ImU32 RGBA. */
 set_next_item_color_marker :: fn(g : ptr[mut ImGuiContext], col : u32) {
-    not_ported("ImGui::SetNextItemColorMarker isn't ported")
+    g.next_item_data.has_flags |= ImGuiNextItemDataFlags_HasColorMarker
+    g.next_item_data.color_marker = col
 }
 
 /** Whether an optional window is a window. */

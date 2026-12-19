@@ -1,5 +1,7 @@
 package imgui
 
+import linear_algebra as linalg from "std:linear_algebra"
+
 /*
  * Ported from Dear ImGui's imgui.cpp, Copyright (c) 2014-2026 Omar Cornut, under the MIT license in LICENSE.txt.
  *
@@ -238,11 +240,86 @@ nav_init_window :: fn(g : ptr[mut ImGuiContext], window : ptr[mut ImGuiWindow], 
  * things alone. (#9138) When calling for ImGuiWindowFlags_Popup we use LastItemData.
  */
 nav_calc_preferred_ref_pos_source :: fn(g : ptr[mut ImGuiContext], window_type : ImGuiWindowFlags) -> ImGuiInputSource {
-    not_ported("NavCalcPreferredRefPosSource isn't ported")
+    window :: g.nav_window
+
+    activated_shortcut :: g.active_id != 0 && g.active_id_from_shortcut && g.active_id == g.last_item_data.id
+    if (window_type & ImGuiWindowFlags_Popup) != 0 && activated_shortcut {
+        return .Keyboard
+    }
+
+    if !g.nav_cursor_visible || !g.nav_highlight_item_under_nav || window == null {
+        return .Mouse
+    }
+    else {
+        // or Nav in general
+        return .Keyboard
+    }
 }
 
 nav_calc_preferred_ref_pos :: fn(g : ptr[mut ImGuiContext], window_type : ImGuiWindowFlags) -> ImVec2 {
-    not_ported("NavCalcPreferredRefPos isn't ported")
+    source :: nav_calc_preferred_ref_pos_source(g, window_type)
+
+    if source == .Mouse {
+        /*
+         * Mouse (we need a fallback in case the mouse becomes invalid after being used)
+         * The +1.0f offset when stored by OpenPopupEx() allows reopening this or another popup (same or another mouse
+         * button) while not moving the mouse, it is pretty standard.
+         * In theory we could move that +1.0f offset in OpenPopupEx()
+         */
+        p :: if is_mouse_pos_valid(g, &g.io.mouse_pos) { g.io.mouse_pos } else { g.mouse_last_valid_pos }
+        return f32.[p.x + 1.0, p.y]
+    }
+    else {
+        /*
+         * When navigation is active and mouse is disabled, pick a position around the bottom left of the currently
+         * navigated item
+         */
+        activated_shortcut :: g.active_id != 0 && g.active_id_from_shortcut && g.active_id == g.last_item_data.id
+        ref_rect : ImRect
+        if activated_shortcut && (window_type & ImGuiWindowFlags_Popup) != 0 {
+            ref_rect = g.last_item_data.nav_rect
+        }
+        else {
+            match g.nav_window {
+                case Some(window) => {
+                    ref_rect = window_rect_rel_to_abs(window, window.nav_rect_rel[cast[usize](g.nav_layer)])
+                }
+                case None => {}
+            }
+        }
+
+        // Take account of upcoming scrolling (maybe set mouse pos should be done in EndFrame?)
+        match g.nav_window {
+            case Some(window) => {
+                if window.last_frame_active != g.frame_count
+                    && (window.scroll_target.x != FLT_MAX || window.scroll_target.y != FLT_MAX) {
+                    next_scroll :: calc_next_scroll_from_scroll_target_and_clamp(window)
+                    rect_translate(&ref_rect, window.scroll - next_scroll)
+                }
+            }
+            case None => {}
+        }
+        pos := f32.[
+            ref_rect.min.x + min(g.style.frame_padding.x * 4, rect_get_width(&ref_rect)),
+            ref_rect.max.y - min(g.style.frame_padding.y, rect_get_height(&ref_rect))
+        ]
+        match g.nav_window {
+            case Some(window) => {
+                match window.viewport {
+                    case Some(viewport) => {
+                        pos = linalg.clamp(pos, viewport.pos, viewport.pos + viewport.size)
+                    }
+                    case None => {}
+                }
+            }
+            case None => {}
+        }
+        /*
+         * ImTrunc() is important because non-integer mouse position application in backend might be lossy and result
+         * in undesirable non-zero delta.
+         */
+        return im_trunc_vec2(pos)
+    }
 }
 
 get_nav_tweak_pressed_amount :: fn(g : ptr[mut ImGuiContext], axis : ImGuiAxis) -> f32 {

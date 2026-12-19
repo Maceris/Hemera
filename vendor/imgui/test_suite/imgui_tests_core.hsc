@@ -378,7 +378,7 @@ window_size_collapsed_4_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.O
 
 /** Test content sizes and its effect on scrollbar visibility. */
 window_size_contents #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    needs(t, WINDOW_TESTS_PORTED && imgui.WIDGETS_COLOR_PORTED)?
+    needs(t, WINDOW_TESTS_PORTED && imgui.WIDGETS_COLOR_PORTED && imgui.WIDGETS_MAIN_PORTED)?
     return run_test(
         t,
         ImGuiTest.{
@@ -450,7 +450,7 @@ window_size_contents_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outco
 
 /** Test effect of ScrollbarX on vertical scroll and vice-versa (#1574). */
 window_size_scrollbar #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    needs(t, WINDOW_TESTS_PORTED && imgui.WIDGETS_LAYOUT_PORTED)?
+    needs(t, WINDOW_TESTS_PORTED && imgui.WIDGETS_LAYOUT_PORTED && imgui.WIDGETS_MAIN_PORTED)?
     return run_test(
         t,
         ImGuiTest.{
@@ -517,7 +517,7 @@ SizeScrollbarVars :: struct {
 
 /** Test scrollbar visibility on the first frame of a programmatic resize (#8020, #7252). */
 window_size_scrollbar_2 #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    needs(t, WINDOW_TESTS_PORTED && imgui.WIDGETS_LAYOUT_PORTED && DRIVER_INPUT_PORTED)?
+    needs(t, WINDOW_TESTS_PORTED && imgui.WIDGETS_LAYOUT_PORTED && imgui.WIDGETS_MAIN_PORTED && DRIVER_INPUT_PORTED)?
     return run_test_with_vars(
         t,
         ImGuiTest.{
@@ -801,7 +801,14 @@ WindowSizeConstraintsVars :: struct {
 
 /** Test constrained border/corner resizing, including shrinking and stationary mouse input (#6210, #8028). */
 window_size_constraints_2 #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    needs(t, WINDOW_TESTS_PORTED && imgui.WIDGETS_LAYOUT_PORTED && DRIVER_INPUT_PORTED && imgui.IMGUI_VIEWPORTS_PORTED)?
+    needs(
+        t,
+        WINDOW_TESTS_PORTED
+            && imgui.WIDGETS_LAYOUT_PORTED
+            && imgui.WIDGETS_MAIN_PORTED
+            && DRIVER_INPUT_PORTED
+            && imgui.IMGUI_VIEWPORTS_PORTED
+    )?
     return run_test_with_vars(
         t,
         ImGuiTest.{
@@ -956,7 +963,14 @@ window_size_constraints_2_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing
 
 /** Border double-click must apply the callback's complete result, on the double-click frame itself. */
 window_size_constraints_autofit #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    needs(t, WINDOW_TESTS_PORTED && imgui.WIDGETS_LAYOUT_PORTED && DRIVER_INPUT_PORTED && imgui.IMGUI_VIEWPORTS_PORTED)?
+    needs(
+        t,
+        WINDOW_TESTS_PORTED
+            && imgui.WIDGETS_LAYOUT_PORTED
+            && imgui.WIDGETS_MAIN_PORTED
+            && DRIVER_INPUT_PORTED
+            && imgui.IMGUI_VIEWPORTS_PORTED
+    )?
     return run_test(
         t,
         ImGuiTest.{
@@ -1081,6 +1095,7 @@ window_size_with_pos_pivot #test :: fn(t : ptr[mut testing.T]) -> testing.Outcom
         t,
         WINDOW_TESTS_PORTED
             && imgui.WIDGETS_LAYOUT_PORTED
+            && imgui.WIDGETS_MAIN_PORTED
             && DRIVER_INPUT_PORTED
             && imgui.IMGUI_VIEWPORTS_PORTED
             && imgui.IMGUI_NAVIGATION_PORTED
@@ -1605,7 +1620,11 @@ AutoManualResizeVars :: struct {
 window_size_auto_with_manual_resize #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     needs(
         t,
-        WINDOW_TESTS_PORTED && imgui.WIDGETS_LAYOUT_PORTED && DRIVER_INPUT_PORTED && imgui.IMGUI_NAVIGATION_PORTED
+        WINDOW_TESTS_PORTED
+            && imgui.WIDGETS_LAYOUT_PORTED
+            && imgui.WIDGETS_MAIN_PORTED
+            && DRIVER_INPUT_PORTED
+            && imgui.IMGUI_NAVIGATION_PORTED
     )?
     return run_test_with_vars(
         t,
