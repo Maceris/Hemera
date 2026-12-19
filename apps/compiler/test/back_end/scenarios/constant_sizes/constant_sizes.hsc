@@ -67,3 +67,20 @@ gives_the_files_path #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
     testing.expect(t, ends_with(path, "constant_sizes.hsc"), "#file_path names the file it's in")
     return .Ok
 }
+
+/** Two fields, for offset_of in a package's constant. */
+Laid :: struct {
+    /** The first field, at offset 0. */
+    first : u32,
+    /** The second, at offset 4. */
+    second : u32,
+}
+
+// offset_of's member is a name in the struct, not one in scope
+SECOND_AT :: cast[u32](offset_of(Laid, second))
+#assert SECOND_AT == 4
+
+takes_offsets_in_package_constants #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
+    testing.expect_eq(t, SECOND_AT, 4, "the second u32 starts 4 bytes in")
+    return .Ok
+}

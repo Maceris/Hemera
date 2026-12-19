@@ -953,10 +953,17 @@ namespace hemera {
 
 	// Postfix operations after a value, like .member, (arguments), [index] and ^, from start.
 	static Progress walk_postfix(Walk& walk, ast::Node* node, size_t start, Need need) {
+		// offset_of(T, member)'s second argument names a member of T, never something in scope
+		const bool offset_of = ast::NodeType::IDENTIFIER == node->node_type && node->value.value != nullptr
+			&& is_text(node->value.value, "offset_of") && node->children.size() == 3
+			&& ast::NodeType::PAREN_GROUP == node->children[0]->node_type;
 		for (size_t i = start; i < node->children.size(); ++i) {
 			ast::Node* child = node->children[i];
 			if (ast::NodeType::DOT_ACCESS == child->node_type) {
 				++i; // the member's name isn't looked up here
+				continue;
+			}
+			if (offset_of && i == 2) {
 				continue;
 			}
 			// A macro call's arguments are code it's given, looked up where the macro puts them

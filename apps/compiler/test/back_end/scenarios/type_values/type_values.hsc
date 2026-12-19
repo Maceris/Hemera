@@ -60,3 +60,26 @@ sizes_type_values_known_only_at_run_time #test :: fn(t: ptr[mut testing.T]) -> t
     testing.expect_eq(t, size_of(kept), 4, "a type variable's is the size of the type it holds")
     return .Ok
 }
+
+// Sums a list of ints, given here as a list of Index
+total :: fn(values: ptr[mut int[..]]) -> int {
+    sum := 0
+    for value in values^ {
+        sum += value
+    }
+    return sum
+}
+
+// An array or pointer of an alias is the same type as one of what it names (docs/types.md, Alias Equality)
+passes_arrays_of_aliases_where_arrays_of_their_type_go #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
+    testing.expect(t, types_are_aliases(Index[4], int[4]) && types_are_aliases(Index[..], int[..]),
+        "arrays of an alias of int are arrays of int")
+    testing.expect(t, types_are_aliases(ptr[mut Ind[..]], ptr[mut int[..]]), "and so are pointers to them")
+    testing.expect(t, !types_are_aliases(Counter[4], int[4]), "but not arrays of a distinct alias")
+    kept : Index[..]
+    defer array_free(&kept)
+    array_add(&kept, 2)
+    array_add(&kept, 3)
+    testing.expect_eq(t, total(&kept), 5, "a list of an alias of int is a list of int")
+    return .Ok
+}

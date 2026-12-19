@@ -588,6 +588,17 @@ TEST(LexerTests, CrlfLexesAsLf)
 }
 
 /*
+ * Block comments nest, so a /* written inside one opens another: a file ending with one still open is an error at
+ * where the comment starts (E2005), not a lexer reading on past the end.
+ */
+TEST(LexerTests, UnclosedNestedCommentEndsTheFile)
+{
+	EXPECT_EQ(text_errors("a :: 1\n/**\n * A \"base/**\" reference.\n */\nb :: 2\n"),
+		(std::vector<std::string>{ "(2,0) E2005" }));
+	EXPECT_EQ(text_errors("/* /* nested */ closed */\na :: 1\n"), std::vector<std::string>{});
+}
+
+/*
  * A multiline string can end a file: its last line ends at the file's end, with or without a line break after it, the
  * same string either way.
  */

@@ -1000,7 +1000,34 @@ namespace hemera {
 		if (a == nullptr || b == nullptr) {
 			return false;
 		}
-		return get_base_type_or_alias(a) == get_base_type_or_alias(b);
+		a = get_base_type_or_alias(a);
+		b = get_base_type_or_alias(b);
+		if (a == b) {
+			return true;
+		}
+		/*
+		 * An alias is the type it names inside other types too (docs/types.md, Alias Equality): Id[..] is u32[..] and
+		 * ptr[Id] is ptr[u32] for Id :: alias u32, though each spelling is a type of its own. Structs and unions are
+		 * the same only as one type, so this ends at them.
+		 */
+		if (a->variant != b->variant) {
+			return false;
+		}
+		if (TypeInfoVariant::ARRAY == a->variant) {
+			auto x = static_cast<TypeInfoArray const*>(a);
+			auto y = static_cast<TypeInfoArray const*>(b);
+			return x->array_type == y->array_type && x->count == y->count && x->is_mutable == y->is_mutable
+				&& same_type(x->element_type, y->element_type);
+		}
+		if (TypeInfoVariant::POINTER == a->variant) {
+			auto x = static_cast<TypeInfoPointer const*>(a);
+			auto y = static_cast<TypeInfoPointer const*>(b);
+			if (x->is_relative != y->is_relative || x->is_mutable != y->is_mutable || x->size != y->size) {
+				return false;
+			}
+			return x->base_type == y->base_type || same_type(x->base_type, y->base_type);
+		}
+		return false;
 	}
 
 	static bool is_one_of(TypeInfo const* type, std::initializer_list<TypeInfo*> types) {

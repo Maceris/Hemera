@@ -342,6 +342,15 @@ namespace hemera::lexer {
 					tokenizer.comment_depth += 1;
 				}
 				goto switch_start;
+			case 0:
+				// The end of the file, with the comment still open: a /* inside it opens another, which needs its own */
+				if (!input_stream) {
+					report_error(ErrorCode::E2005, file_path, start_line, start_column,
+						"the block comment here isn't closed: a /* inside it opens one more, closed by its own */");
+					tokenizer.comment_depth = 0;
+					break;
+				}
+				goto switch_start;
 			default:
 				goto switch_start;
 			}
