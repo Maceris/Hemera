@@ -27,6 +27,8 @@ Update these and this table together whenever a sync lands, so the next one know
 | `widgets.hsc` | `imgui` | `imgui_widgets.cpp` |
 | `tables.hsc` | `imgui` | `imgui_tables.cpp` |
 | `draw.hsc` | `imgui` | `imgui_draw.cpp` |
+| `draw_default_font_data.hsc` | `imgui` | `imgui_draw.cpp`'s Default font data sections, the fonts embedded from `fonts/` |
+| `fonts` | | The two default fonts, decoded from upstream's arrays, and their `LICENSE.txt` |
 | `package_info.hsc` | `imgui` | The commit and version followed |
 | `tests.hsc` | `imgui` | The port's own tests, run with `hemera --test` |
 | `backends/cpu` | `imgui_impl_cpu`, imported from `vendor:imgui/backends/cpu` | A renderer that draws `ImDrawData` into BGRA pixels, with no GPU (the port's own; upstream has none) |
@@ -280,7 +282,7 @@ upstream file it's from and the license it's under.
 | --- | --- | --- | --- |
 | The library, the demo | Dear ImGui, Copyright (c) 2014-2026 Omar Cornut | MIT | `LICENSE.txt` |
 | `stb_textedit.hsc` (planned) | `imstb_textedit.h`: stb_textedit.h, Copyright (c) 2017 Sean Barrett, as Dear ImGui modified it | MIT or public domain | Upstream's license block, kept at the end of the file |
-| The default fonts' data (planned) | ProggyClean, Copyright (c) 2004, 2005 Tristan Grimmer; ProggyForever, Copyright (c) 2026 Disco Hello, Copyright (c) 2019, 2023 Tristan Grimmer | MIT | Upstream's comments, kept above each font's data |
+| The default fonts' data | `fonts/ProggyClean.ttf`: ProggyClean, Copyright (c) 2004, 2005 Tristan Grimmer; `fonts/ProggyForever-Regular-minimal.ttf`: ProggyForever, Copyright (c) 2026 Disco Hello, Copyright (c) 2019, 2023 Tristan Grimmer; both decoded from the arrays in `imgui_draw.cpp` | MIT | `fonts/LICENSE.txt`, and upstream's comments, kept above each font's constant in `draw_default_font_data.hsc` |
 | `test_suite` (planned) | `imgui_test_suite`, Copyright (c) 2018-2026 Omar Cornut | MIT | `test_suite/LICENSE.txt`, a copy of the suite's own |
 
 Not used, and not copied, translated or paraphrased: the test engine itself (`imgui_test_engine/`, under the Dear
