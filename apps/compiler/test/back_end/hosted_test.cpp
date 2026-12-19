@@ -395,12 +395,13 @@ TEST(Hosted, PassesPointersToForeignFunctions)
 
 /*
  * std/window on Windows: a hidden window opens at the size asked for and closes; messages posted and sent to it, which
- * user32 hands to its window procedure, a Hemera function C calls back, come back as its events, in order.
+ * user32 hands to its window procedure, a Hemera function C calls back, come back as its events, in order; pixels
+ * presented to it, shown below every other window, read back through GDI.
  */
 TEST(Hosted, OpensWindows)
 {
 	const HostedOutput checked = run_hosted("window", hemera::TargetStackCheck::Off, 0, "", false, false, false, {}, true);
-	EXPECT_NE(checked.output.find("4 tests: 4 passed, 0 failed"), std::string::npos) << checked.output;
+	EXPECT_NE(checked.output.find("5 tests: 5 passed, 0 failed"), std::string::npos) << checked.output;
 }
 
 /*

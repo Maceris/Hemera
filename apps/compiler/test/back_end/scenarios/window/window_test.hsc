@@ -2,12 +2,14 @@
  * std/window on Windows: a hidden window opens at the size asked for, with its native handles, and closes; messages
  * posted and sent to it come back as events, in order: keys with their repeats, typed text joined from surrogate pairs
  * with control characters left out, the pointer's moves signed outside the window, buttons, the wheel, minimizing and
- * restoring, resizing, a new scale and a close asked for; events sent between polls aren't lost.
+ * restoring, resizing, a new scale and a close asked for; events sent between polls aren't lost. Pixels presented read
+ * back from the window, black past them, and sizes and strides that don't fit are refused.
  */
 
 package window_test
 
 import testing from "std:testing"
+import time from "std:time"
 import window from "std:window"
 
 USER32 :: #library("user32")
@@ -164,5 +166,111 @@ scale_changes_become_events #test :: fn(t : ptr[mut testing.T]) -> testing.Outco
         testing.expect_eq(t, events[0], window.Event.ScaleChanged(1.5), "the new scale first")
     }
     testing.expect_eq(t, window.scale(win), 1.5, "the scale kept")
+    return .Ok
+}
+
+GDI32 :: #library("gdi32")
+
+GetDC #foreign(USER32) : fn(handle : rawptr) -> rawptr : ---
+ReleaseDC #foreign(USER32) : fn(handle : rawptr, dc : rawptr) -> i32 : ---
+SetWindowPos #foreign(USER32) : fn(
+    handle : rawptr,
+    after : rawptr,
+    x : i32,
+    y : i32,
+    width : i32,
+    height : i32,
+    flags : u32
+) -> i32 : ---
+GetPixel #foreign(GDI32) : fn(dc : rawptr, x : i32, y : i32) -> u32 : ---
+
+/** The test pattern's width in pixels. */
+WIDTH :: 24
+/** Its height in rows. */
+HEIGHT :: 16
+/** Its bytes from a row to the next: 28 pixels, the 4 after each row's end white, to show they're not drawn. */
+STRIDE :: 28 * 4
+
+/** The test pattern's pixel at a place, as a COLORREF, 0x00BBGGRR. */
+pattern_at :: fn(x : u32, y : u32) -> u32 {
+    blue :: (x * 13 + 7) & 0xFF
+    green :: (y * 29 + 3) & 0xFF
+    red :: (x * 5 + y * 11 + 0x40) & 0xFF
+    return (blue << 16) | (green << 8) | red
+}
+
+/** Where the pattern's pixels are checked, and what's black past its right and bottom edges. */
+checked_places :: fn() -> window.Point[6] {
+    return window.Point.[
+        window.Point.{x = 0, y = 0},
+        window.Point.{x = 23, y = 0},
+        window.Point.{x = 0, y = 15},
+        window.Point.{x = 23, y = 15},
+        window.Point.{x = 11, y = 6},
+        window.Point.{x = 17, y = 9}
+    ]
+}
+
+/**
+ * Whether the window shows the pattern at each place checked, and black past its edges, as read back from its device
+ * context.
+ */
+shows_pattern :: fn(handle : rawptr) -> bool {
+    dc :: GetDC(handle)
+    if dc == null {
+        return false
+    }
+    defer _ = ReleaseDC(handle, dc)
+    for place in checked_places() {
+        if GetPixel(dc, place.x, place.y) != pattern_at(cast[u32](place.x), cast[u32](place.y)) {
+            return false
+        }
+    }
+    return GetPixel(dc, 30, 5) == 0 && GetPixel(dc, 5, 20) == 0 && GetPixel(dc, 30, 20) == 0
+}
+
+presents_pixels #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    win :: opened()
+    defer window.close(win)
+    handle :: handle_of(win)
+    /*
+     * Shown where it is, without taking focus, below every other window (HWND_BOTTOM; SWP_NOSIZE, SWP_NOMOVE,
+     * SWP_NOACTIVATE, SWP_SHOWWINDOW). A hidden window's drawing is clipped away, as is a shown one's off the screen;
+     * one that's covered still has its own surface the desktop composes, which its device context draws into and
+     * GetPixel reads.
+     */
+    _ = SetWindowPos(handle, cast[rawptr](cast[usize](1)), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 | 0x0040)
+    pixels : u8[STRIDE * HEIGHT]
+    for y in cast[usize](0)..<HEIGHT {
+        for x in cast[usize](0)..<28 {
+            colour :: if x < WIDTH { pattern_at(cast[u32](x), cast[u32](y)) } else { 0xFFFFFF }
+            at :: y * STRIDE + x * 4
+            if at + 3 < pixels.count {
+                pixels[at] = cast[u8]((colour >> 16) & 0xFF)
+                pixels[at + 1] = cast[u8]((colour >> 8) & 0xFF)
+                pixels[at + 2] = cast[u8](colour & 0xFF)
+                pixels[at + 3] = 0x12
+            }
+        }
+    }
+    view : u8[] = pixels
+    testing.expect(t, !window.present(win, view, 0, HEIGHT, STRIDE), "nothing for no width")
+    testing.expect(t, !window.present(win, view, WIDTH, 0, STRIDE), "nothing for no height")
+    testing.expect(t, !window.present(win, view, WIDTH, HEIGHT, WIDTH * 4 - 4), "nothing for a stride short of a row")
+    testing.expect(t, !window.present(win, view, WIDTH, HEIGHT, STRIDE - 2), "nothing for a stride not of whole pixels")
+    testing.expect(t, !window.present(win, view, WIDTH, HEIGHT + 1, STRIDE), "nothing for too few pixels")
+    /*
+     * Drawn again until it reads back, for up to 5 seconds: the desktop may take a moment to give a window just shown
+     * its surface
+     */
+    start :: time.monotonic()
+    shown := false
+    loop {
+        _ = window.poll_events(win)
+        testing.expect(t, window.present(win, view, WIDTH, HEIGHT, STRIDE), "drawn")
+        shown = shows_pattern(handle)
+    }
+    while !shown && time.since(start).seconds < 5
+    testing.expect(t, shown, "the pattern read back, black past its edges")
     return .Ok
 }

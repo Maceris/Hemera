@@ -1,8 +1,8 @@
 package window
 
 /*
- * The window's API, the same on every system: each system's file gives system_open, system_close, system_pump and
- * system_wait, and unsupported.hsc gives them where there's no backend yet.
+ * The window's API, the same on every system: each system's file gives system_open, system_close, system_pump,
+ * system_wait and system_present, and unsupported.hsc gives them where there's no backend yet.
  *
  *     win := window.open(window.Options.{title = "Hello"})?
  *     defer window.close(win)
@@ -366,6 +366,39 @@ is_minimized :: fn(window : ptr[Window]) -> bool {
  */
 native_handle :: fn(window : ptr[Window]) -> NativeHandle {
     return window.native
+}
+
+/**
+ * Show pixels in a window's drawing area, as a program without a graphics API does each frame: drawn at their size,
+ * one pixel to a pixel of the display and not scaled, with their top left at the drawing area's; what's past their
+ * right or bottom edge is made black, and what's past the drawing area's isn't shown. They're copied before it returns,
+ * and stay shown until the next present, or until the window's resized or minimized, which may leave the area as the
+ * system makes it: present again after a Resized or Restored. To fill the whole area, draw at its size.
+ *
+ * @param window The window, from open; while it's minimized, or hidden, nothing's seen, but it still returns true.
+ * @param pixels The pixels, a row of them after another, top row first: each 4 bytes, blue, green, red, then a fourth
+ *     that's ignored, so they're shown opaque. Read only, and not kept. At least stride × height bytes.
+ * @param width How many pixels across, at most 2³¹ - 1.
+ * @param height How many rows, at most 2³¹ - 1.
+ * @param stride How many bytes from a row's start to the next's: at least width × 4, a multiple of 4, and at most
+ *     (2³¹ - 1) × 4.
+ * @return Whether they were shown: false, leaving the window as it was, for a width or height of 0, a stride or pixels
+ *     too small or too large as above, a system std/window has no backend on (where open has failed), or the system
+ *     refusing to draw.
+ */
+present :: fn(window : ptr[mut Window], pixels : u8[], width : u32, height : u32, stride : usize) -> bool {
+    LARGEST :: cast[u32](0x7FFFFFFF)
+    if width == 0 || height == 0 || width > LARGEST || height > LARGEST {
+        return false
+    }
+    if stride % 4 != 0 || stride / 4 < cast[usize](width) || stride / 4 > cast[usize](LARGEST) {
+        return false
+    }
+    // stride × height bytes, without the product overflowing
+    if pixels.count / stride < cast[usize](height) {
+        return false
+    }
+    return system_present(window, pixels, width, height, stride)
 }
 
 /**

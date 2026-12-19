@@ -77,6 +77,56 @@ package window
     }
     #assert size_of(CreateStruct) == 80
 
+    // SPEC: https://learn.microsoft.com/en-us/windows/win32/api/wingdi/ns-wingdi-bitmapinfoheader
+    /** How a device-independent bitmap's pixels are laid out (BITMAPINFOHEADER). */
+    BitmapInfoHeader :: struct {
+        size : u32,
+        width : i32,
+        /** Negative for rows top to bottom. */
+        height           : i32,
+        planes           : u16,
+        bit_count        : u16,
+        compression      : u32,
+        size_image       : u32,
+        x_pels_per_meter : i32,
+        y_pels_per_meter : i32,
+        colors_used      : u32,
+        colors_important : u32,
+    }
+    #assert size_of(BitmapInfoHeader) == 40
+
+    /** gdi32.dll, for drawing pixels into a window. */
+    GDI32 :: #library("gdi32")
+
+    /*
+     * GDI's calls only read what they're given, and draw into the system's memory, not the program's: so they're
+     * #writes_nothing.
+     */
+    GetDC #foreign(USER32) #writes_nothing : fn(window : rawptr) -> rawptr : ---
+    ReleaseDC #foreign(USER32) #writes_nothing : fn(window : rawptr, dc : rawptr) -> i32 : ---
+    SetDIBitsToDevice #foreign(GDI32) #writes_nothing : fn(
+        dc : rawptr,
+        x : i32,
+        y : i32,
+        width : u32,
+        height : u32,
+        source_x : i32,
+        source_y : i32,
+        start_scan : u32,
+        lines : u32,
+        bits : rawptr,
+        info : ptr[BitmapInfoHeader],
+        color_use : u32
+    ) -> i32 : ---
+    PatBlt #foreign(GDI32) #writes_nothing : fn(
+        dc : rawptr,
+        x : i32,
+        y : i32,
+        width : i32,
+        height : i32,
+        operation : u32
+    ) -> i32 : ---
+
     GetModuleHandleW #foreign(KERNEL32) : fn(name : rawptr) -> rawptr : ---
     GetLastError #foreign(KERNEL32) : fn() -> u32 : ---
 
@@ -156,6 +206,12 @@ package window
     PER_MONITOR_AWARE_V2 : int : -4
     /** The pixels per inch of a display at 100%. */
     BASE_DPI : f32 : 96
+    /** A bitmap's pixels as they are, not compressed (BI_RGB). */
+    BI_RGB : u32 : 0
+    /** A bitmap's colours as red, green and blue, not palette indexes (DIB_RGB_COLORS). */
+    DIB_RGB_COLORS : u32 : 0
+    /** PatBlt's operation that makes the rectangle black (BLACKNESS). */
+    BLACKNESS : u32 : 0x00000042
 
     // SPEC: https://learn.microsoft.com/en-us/windows/win32/winmsg/about-messages-and-message-queues
     WM_SIZE        : u32 : 0x0005
@@ -357,6 +413,68 @@ package window
     /** Wait until a message comes to the thread's queue. */
     system_wait :: fn() {
         _ = WaitMessage()
+    }
+
+    /**
+     * Draw pixels into a window's drawing area through its own device context, which CS_OWNDC gives it: the rows as a
+     * top-down 32-bit bitmap as wide as the stride, of which width columns are drawn, and what's right of and below
+     * them made black.
+     *
+     * @param window The Window; with no native window, nothing's drawn.
+     * @param pixels At least stride × height bytes, as present checked.
+     * @param width Columns drawn, 1 to 2³¹ - 1.
+     * @param height Rows drawn, 1 to 2³¹ - 1.
+     * @param stride Bytes from a row to the next, a multiple of 4, at least width × 4.
+     * @return Whether every row was drawn.
+     */
+    system_present :: fn(window : ptr[mut Window], pixels : u8[], width : u32, height : u32, stride : usize) -> bool {
+        handle : rawptr = null
+        match window.native {
+            case Win32(handles) => handle = handles.window
+            case _ => return false
+        }
+        dc :: GetDC(handle)
+        if dc == null {
+            return false
+        }
+        defer _ = ReleaseDC(handle, dc)
+        info := BitmapInfoHeader.{
+            size = cast[u32](size_of(BitmapInfoHeader)),
+            width = cast[i32](stride / 4),
+            height = -cast[i32](height),
+            planes = 1,
+            bit_count = 32,
+            compression = BI_RGB,
+        }
+        drawn :: SetDIBitsToDevice(
+            dc,
+            0,
+            0,
+            width,
+            height,
+            0,
+            0,
+            0,
+            height,
+            cast[rawptr](pixels.data),
+            &info,
+            DIB_RGB_COLORS
+        )
+        area :: client_size(handle)
+        if area.width > width {
+            _ = PatBlt(dc, cast[i32](width), 0, cast[i32](area.width - width), cast[i32](area.height), BLACKNESS)
+        }
+        if area.height > height {
+            _ = PatBlt(
+                dc,
+                0,
+                cast[i32](height),
+                cast[i32](min(width, area.width)),
+                cast[i32](area.height - height),
+                BLACKNESS
+            )
+        }
+        return drawn == cast[i32](height)
     }
 
     /**

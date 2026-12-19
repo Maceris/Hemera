@@ -29,4 +29,23 @@ package window
 
     /** Nothing to wait for, as nothing opened. */
     system_wait :: fn() {}
+
+    /**
+     * Show nothing, as nothing opened.
+     *
+     * @param window The Window, left as it is.
+     * @param pixels What would be shown, which isn't read.
+     * @param width Its width in pixels, which isn't looked at.
+     * @param height Its height in rows, which isn't looked at.
+     * @param stride Its bytes from a row to the next, which aren't looked at.
+     * @return Always false.
+     */
+    system_present :: fn(window : ptr[mut Window], pixels : u8[], width : u32, height : u32, stride : usize) -> bool {
+        _ = window
+        _ = pixels
+        _ = width
+        _ = height
+        _ = stride
+        return false
+    }
 }
