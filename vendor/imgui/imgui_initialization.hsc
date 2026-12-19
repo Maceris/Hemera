@@ -59,18 +59,34 @@ create_context :: fn(atlas #escaping : ptr[ImFontAtlas]) -> ptr[mut ImGuiContext
     g.io.ctx = g
     g.input_text_state.ctx = g
     g.input_text_state.stb = new(ImStbTexteditState)
+
+    // Create default viewport, as upstream's Initialize does
+    viewport :: new(ImGuiViewportP)
+    viewport.id = IMGUI_VIEWPORT_DEFAULT_ID
+    viewport.idx = 0
+    viewport.platform_window_created = true
+    viewport.flags = ImGuiViewportFlags_OwnedByApp
+    array_add(&g.viewports, viewport)
     return g
 }
 
 /** DestroyContext: its windows and their lists, then it. */
 destroy_context :: fn(g : ptr[mut ImGuiContext]) {
     for window in g.windows {
-        free_draw_list(&window.draw_list)
-        runtime.array_free(&window.id_stack)
-        free(window)
+        free_window(g, window)
     }
     runtime.array_free(&g.windows)
-    runtime.array_free(&g.window_stack)
+    runtime.array_free(&g.windows_temp_sort_buffer)
+    runtime.array_free(&g.current_window_stack)
+    runtime.array_free(&g.windows_by_id.data)
+    runtime.array_free(&g.item_flags_stack)
+    runtime.array_free(&g.focus_scope_stack)
+    runtime.array_free(&g.style_var_stack)
+    runtime.array_free(&g.color_stack)
+    for viewport in g.viewports {
+        free(viewport)
+    }
+    runtime.array_free(&g.viewports)
     runtime.array_free(&g.windows_focus_order)
     runtime.array_free(&g.input_events_queue)
     runtime.array_free(&g.input_events_trail)

@@ -702,7 +702,7 @@ store_dock_style_for_window :: fn(g : ptr[mut ImGuiContext], window : ptr[mut Im
     not_ported("StoreDockStyleForWindow isn't ported")
 }
 
-begin_docked :: fn(g : ptr[mut ImGuiContext], window : ptr[mut ImGuiWindow], p_open : ptr[mut bool]) {
+begin_docked :: fn(g : ptr[mut ImGuiContext], window : ptr[mut ImGuiWindow], p_open : ptr[mut bool]?) {
     not_ported("BeginDocked isn't ported")
 }
 

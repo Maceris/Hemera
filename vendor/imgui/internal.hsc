@@ -4,6 +4,7 @@ import intrinsics from "base:intrinsics"
 import runtime from "base:runtime"
 import math from "std:math"
 import os from "std:os"
+import text_buffer from "std:text_buffer"
 
 /*
  * Ported from Dear ImGui's imgui_internal.h, Copyright (c) 2014-2026 Omar Cornut, under the MIT license in LICENSE.txt.
@@ -2157,17 +2158,11 @@ ImGuiNextWindowData :: struct {
     menu_bar_offset_min_val : ImVec2,
     refresh_flags_val : ImGuiWindowRefreshFlags,
     allow_resize_flags_val : i32,
-    /*
-     * The spike's own, which its code uses until this is ported as upstream's: then they go.
-     */
-    has_pos  : bool,
-    pos      : ImVec2,
-    has_size : bool,
-    size     : ImVec2,
 }
 
+/** ImGuiNextWindowData::ClearFlags: what SetNextWindow* asked for, taken by the Begin it was for. */
 next_window_data_clear_flags :: fn(next_window_data : ptr[mut ImGuiNextWindowData]) {
-    not_ported("ImGuiNextWindowData::ClearFlags isn't ported")
+    next_window_data.has_flags = ImGuiNextWindowDataFlags_None
 }
 
 ImGuiNextItemDataFlags_None           : ImGuiNextItemDataFlags : 0
@@ -3709,6 +3704,11 @@ ImGuiContext :: struct {
     within_end_popup_id : ImGuiID,
     /** Test engine user data */
     test_engine : rawptr,
+    /**
+     * Upstream: the extern ImGuiTestEngineHook_* functions a test engine links in. Hemera has no mutable globals, so a
+     * test engine sets its own here; a hook left null isn't called.
+     */
+    test_engine_hooks : ImGuiTestEngineHooks,
     /** Input events which will be trickled/written into IO structure. */
     input_events_queue : ImGuiInputEvent[..],
     /**
@@ -4346,7 +4346,6 @@ ImGuiContext :: struct {
      */
     /** The atlas text is drawn from, the caller's, kept for as long as the context is used. */
     atlas : ptr[ImFontAtlas],
-    window_stack : ptr[mut ImGuiWindow][..],
     draw_data : ImDrawData,
 }
 
@@ -4466,7 +4465,7 @@ ImGuiWindow :: struct {
     /** Parent UI context (needs to be set explicitly by parent), copied from g.io.ctx. */
     ctx : ptr[mut ImGuiContext],
     /** Window name, owned by the window. */
-    name : u8[],
+    name : mut u8[],
     /** == ImHashStr(Name) */
     id : ImGuiID,
     /** See enum ImGuiWindowFlags_ */
@@ -4714,7 +4713,7 @@ ImGuiWindow :: struct {
     /**
      * == &draw_list_inst (for backward compatibility reason with code using imgui_internal.h we keep this a pointer)
      */
-    draw_list : ImDrawList, // Upstream: ptr[mut ImDrawList]; the spike's, until this is ported
+    draw_list : ptr[mut ImDrawList],
     draw_list_inst : ImDrawList,
     /** If we are a child _or_ popup _or_ docked window, this is pointing to our parent. Otherwise NULL. */
     parent_window : ptr[mut ImGuiWindow]?,
@@ -4783,13 +4782,6 @@ ImGuiWindow :: struct {
      * more
      */
     dock_id : ImGuiID,
-    /*
-     * The spike's own, which its code uses until this is ported as upstream's: then they go.
-     */
-    /** Frames it isn't drawn for: a new window's first, while it measures what it holds. */
-    hidden_frames : i32,
-    /** Frames left to fit its size to what it holds. */
-    auto_fit_frames : i32,
 }
 
 // We don't use g.FontSize because the window may be != g.CurrentWindow.
@@ -4798,12 +4790,15 @@ window_rect :: fn(window : ptr[ImGuiWindow]) -> ImRect {
     return ImRect.{window.pos, window.pos + window.size}
 }
 
+/** ImGuiWindow::TitleBarRect: the title bar, across the window's top, title_bar_height tall. */
 window_title_bar_rect :: fn(window : ptr[ImGuiWindow]) -> ImRect {
-    not_ported("ImGuiWindow::TitleBarRect isn't ported")
+    return ImRect.{window.pos, f32.[window.pos.x + window.size_full.x, window.pos.y + window.title_bar_height]}
 }
 
+/** ImGuiWindow::MenuBarRect: the menu bar, under the title bar, menu_bar_height tall. */
 window_menu_bar_rect :: fn(window : ptr[ImGuiWindow]) -> ImRect {
-    not_ported("ImGuiWindow::MenuBarRect isn't ported")
+    y1 :: window.pos.y + window.title_bar_height
+    return ImRect.{f32.[window.pos.x, y1], f32.[window.pos.x + window.size_full.x, y1 + window.menu_bar_height]}
 }
 
 // [SECTION] Tab bar, Tab item support
@@ -5469,8 +5464,9 @@ get_scale :: fn(g : ptr[mut ImGuiContext]) -> f32 {
     not_ported("ImGui::GetScale isn't ported")
 }
 
+/** GetCurrentWindowRead: the window Begun last and not yet Ended; null outside Begin and End. */
 get_current_window_read :: fn(g : ptr[mut ImGuiContext]) -> ptr[mut ImGuiWindow]? {
-    not_ported("ImGui::GetCurrentWindowRead isn't ported")
+    return g.current_window
 }
 
 /**
@@ -5854,4 +5850,117 @@ ImFontAtlasBuilder :: struct {
     tex_uv_lines : ImVec4[IM_DRAWLIST_TEX_LINES_WIDTH_MAX + 1 + IM_DRAWLIST_TEX_LINES_DETAILED_WIDTH_COUNT],
     /** UVs for baked anti-aliased corners (0= fill, 1> stroke thickness) */
     tex_uv_corners : ImVec4[IM_DRAWLIST_TEX_CORNERS_ROUNDING_MAX * IM_DRAWLIST_TEX_CORNERS_THICKNESS_MAX],
+}
+
+// [SECTION] Test Engine specific hooks (imgui_test_engine)
+
+/**
+ * ImGuiTestEngineHook_ItemAdd: an item was added, its ID and rectangle as ItemAdd recorded them.
+ *
+ * @param g The context the item is in.
+ * @param id The item's ID, never 0.
+ * @param bb Its rectangle, in screen pixels: ItemAdd's navigation rectangle, the item's own unless it gave another.
+ * @param item_data What ItemAdd recorded about it, g.last_item_data; null where upstream passes NULL (a window's own
+ *     entry, or an item added without ItemAdd). Only for the call.
+ */
+ImGuiTestEngineHookItemAddFn :: alias fn(
+    g : ptr[mut ImGuiContext],
+    id : ImGuiID,
+    bb : ImRect,
+    item_data : ptr[ImGuiLastItemData]?
+)
+
+/**
+ * ImGuiTestEngineHook_ItemInfo: a widget's label and status flags, after it was added.
+ *
+ * @param g The context the item is in.
+ * @param id The item's ID.
+ * @param label Its label as the widget was given it, "##" part and all; only for the call, so a hook keeping it copies.
+ * @param flags Its status: g.last_item_data's, with ImGuiItemStatusFlags_Openable, _Opened, _Checkable, _Checked and
+ *     _Inputable as the widget adds them.
+ */
+ImGuiTestEngineHookItemInfoFn :: alias fn(
+    g : ptr[mut ImGuiContext],
+    id : ImGuiID,
+    label : string,
+    flags : ImGuiItemStatusFlags
+)
+
+/**
+ * ImGuiTestEngineHook_Log: a line for the test's log, from the library's own logging.
+ *
+ * @param g The context logging.
+ * @param text The line, already formatted, without its trailing new line; only for the call.
+ */
+ImGuiTestEngineHookLogFn :: alias fn(g : ptr[mut ImGuiContext], text : string)
+
+/**
+ * ImGuiTestEngine_FindItemDebugLabel: the label a test engine knows an item by, for the debug tools.
+ *
+ * @param g The context.
+ * @param id The item's ID.
+ * @return Its label, valid until the next frame; null if the engine hasn't seen it.
+ */
+ImGuiTestEngineFindItemDebugLabelFn :: alias fn(g : ptr[mut ImGuiContext], id : ImGuiID) -> string?
+
+/**
+ * Upstream's extern hooks, which a test engine defines: here function values in the context, which a test engine
+ * sets (g.test_engine_hooks) along with g.test_engine_hook_items. Each one left null is skipped.
+ */
+ImGuiTestEngineHooks :: struct {
+    item_add              : ImGuiTestEngineHookItemAddFn?,
+    item_info             : ImGuiTestEngineHookItemInfoFn?,
+    log                   : ImGuiTestEngineHookLogFn?,
+    find_item_debug_label : ImGuiTestEngineFindItemDebugLabelFn?,
+}
+
+/** IMGUI_TEST_ENGINE_ITEM_ADD: register an item's bounding box, when g.test_engine_hook_items asks for it. */
+imgui_test_engine_item_add :: fn(
+    g : ptr[mut ImGuiContext],
+    id : ImGuiID,
+    bb : ImRect,
+    item_data : ptr[ImGuiLastItemData]?
+) {
+    if g.test_engine_hook_items {
+        match g.test_engine_hooks.item_add {
+            case Some(hook) => hook(g, id, bb, item_data)
+            case None => {}
+        }
+    }
+}
+
+/** IMGUI_TEST_ENGINE_ITEM_INFO: register an item's label and status flags, when g.test_engine_hook_items asks. */
+imgui_test_engine_item_info :: fn(
+    g : ptr[mut ImGuiContext],
+    id : ImGuiID,
+    label : string,
+    flags : ImGuiItemStatusFlags
+) {
+    if g.test_engine_hook_items {
+        match g.test_engine_hooks.item_info {
+            case Some(hook) => hook(g, id, label, flags)
+            case None => {}
+        }
+    }
+}
+
+/** IMGUI_TEST_ENGINE_LOG: a custom log entry from user land into the test log; its format is Hemera's. */
+imgui_test_engine_log :: fn(g : ptr[mut ImGuiContext], format_string : string, args : any...) {
+    match g.test_engine_hooks.log {
+        case Some(hook) => {
+            storage : u8[1024]
+            text := text_buffer.make(storage)
+            text_buffer.append_format(&text, format_string, args)
+            hook(g, text_buffer.as_string(&text))
+        }
+        case None => {}
+    }
+}
+
+/** ImGuiTestEngine_FindItemDebugLabel: the engine's label for an item, null when there's no engine or it hasn't one. */
+imgui_test_engine_find_item_debug_label :: fn(g : ptr[mut ImGuiContext], id : ImGuiID) -> string? {
+    match g.test_engine_hooks.find_item_debug_label {
+        case Some(hook) => return hook(g, id)
+        case None => return null
+    }
 }

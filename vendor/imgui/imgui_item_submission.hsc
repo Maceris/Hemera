@@ -114,10 +114,9 @@ item_add :: fn(
     g.next_item_data.has_flags = ImGuiNextItemDataFlags_None
     g.next_item_data.item_flags_set = ImGuiItemFlags_None
 
-    /*
-     * IMGUI_TEST_ENGINE_ITEM_ADD(id, g.last_item_data.nav_rect, &g.last_item_data): the test driver's hook, when id !=
-     * 0.
-     */
+    if id != 0 {
+        imgui_test_engine_item_add(g, id, g.last_item_data.nav_rect, &g.last_item_data)
+    }
 
     /*
      * Clipping test

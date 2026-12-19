@@ -547,7 +547,8 @@ drags_a_window_by_its_title #test :: fn(t : ptr[mut testing.T]) -> testing.Outco
     g :: ui.g
     _ = run_frame(g, f32.[600, 400], false)
     _ = run_frame(g, f32.[600, 400], false)
-    title :: f32.[30, 25]
+    // Clear of the collapse button, at the title bar's left
+    title :: f32.[100, 25]
     _ = run_frame(g, title, false)
     _ = run_frame(g, title, true)
     testing.expect(t, g.moving_window != null, "a click on the title starts a drag")

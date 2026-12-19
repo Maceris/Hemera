@@ -3,6 +3,8 @@ package imgui
 import intrinsics from "base:intrinsics"
 import runtime from "base:runtime"
 import fonts from "std:fonts"
+import linear_algebra as linalg from "std:linear_algebra"
+import strings from "std:strings"
 
 /*
  * Ported from Dear ImGui's imgui.cpp, Copyright (c) 2014-2026 Omar Cornut, under the MIT license in LICENSE.txt.
@@ -16,8 +18,95 @@ IMGUI_MAIN_PORTED :: false
 
 // [SECTION] MAIN CODE (most of the code! lots of stuff, needs tidying up!)
 
-set_current_window :: fn(g : ptr[mut ImGuiContext], window : ptr[mut ImGuiWindow]) {
-    not_ported("SetCurrentWindow isn't ported")
+/**
+ * ImGuiWindow's constructor: a window by its name, its ID the name's hash, and its own draw list.
+ *
+ * @param name Copied.
+ * @return A window from the heap, which free_window frees.
+ */
+make_window :: fn(g : ptr[mut ImGuiContext], name : string) -> ptr[mut ImGuiWindow] {
+    window :: new(ImGuiWindow)
+    window.ctx = g.io.ctx
+    window.name = im_strdup(g, name)
+    window.name_buf_len = cast[i32](window.name.count)
+    window.id = im_hash_str(name, 0)
+    array_add(&window.id_stack, window.id)
+    window.move_id = window_get_id(g, window, "#MOVE")
+    window.tab_id = window_get_id(g, window, "#TAB")
+    window.draw_list = &window.draw_list_inst
+    window.draw_list.owner_name = window_name(window)
+    draw_list_set_draw_list_shared_data(window.draw_list, g.draw_list_shared_data)
+    return window
+}
+
+/** ImGuiWindow's destructor: what the window holds and the window itself freed. */
+free_window :: fn(g : ptr[mut ImGuiContext], window : ptr[mut ImGuiWindow]) {
+    assert(window.draw_list == &window.draw_list_inst, "ImGui: a window freed while its draw list is its parent's")
+    free_draw_list(&window.draw_list_inst)
+    runtime.free_array(window.name)
+    runtime.array_free(&window.id_stack)
+    runtime.array_free(&window.dc.child_windows)
+    runtime.array_free(&window.dc.item_width_stack)
+    runtime.array_free(&window.dc.text_wrap_pos_stack)
+    runtime.array_free(&window.columns_storage)
+    storage_clear(g, &window.state_storage)
+    free(window)
+}
+
+/**
+ * The window an optional holds, where upstream's code trusts it's set (a parent window, a root window): its being
+ * null is a fault in the caller.
+ */
+window_must :: fn(window : ptr[mut ImGuiWindow]?) -> ptr[mut ImGuiWindow] {
+    return window or_else compute[ptr[mut ImGuiWindow]] {
+            assert(false, "ImGui: a window that has to be set isn't")
+            intrinsics.trap()
+        }
+}
+
+/**
+ * A window's viewport, which upstream's code trusts is set from its first Begin on ("always set in Begin"): its being
+ * null is a fault in the caller.
+ */
+window_must_viewport :: fn(window : ptr[ImGuiWindow]) -> ptr[mut ImGuiViewportP] {
+    return window.viewport or_else compute[ptr[mut ImGuiViewportP]] {
+            assert(false, "ImGui: a window without a viewport, before its first Begin")
+            intrinsics.trap()
+        }
+}
+
+/** SetCurrentWindow: the window items go into, null for none; its font size and the stacks it checks set. */
+set_current_window :: fn(g : ptr[mut ImGuiContext], window #escaping : ptr[mut ImGuiWindow]?) {
+    g.current_window = window
+    g.stack_sizes_in_begin_for_current_window = null
+    g.current_table = null
+    match window {
+        case Some(it) => {
+            // Bounds: a current window is on the window stack, which the checks can't see
+            count :: g.current_window_stack.count
+            if count == 0 {
+                intrinsics.trap()
+            }
+            g.stack_sizes_in_begin_for_current_window = &g.current_window_stack[count - 1].stack_sizes_in_begin
+            if it.dc.current_table_idx != -1 {
+                g.current_table = pool_get_by_index(&g.tables, it.dc.current_table_idx)
+            }
+            if (g.io.backend_flags & ImGuiBackendFlags_RendererHasTextures) != 0 {
+                // == SetPixelDensity()
+                g.current_pixel_density = window_must_viewport(it).framebuffer_scale.x
+                assert(g.current_pixel_density != 0, "ImGui: a viewport with no framebuffer scale")
+            }
+            backup_skip_items :: it.skip_items
+            it.skip_items = false
+            update_current_font_size(g, 0)
+            it.skip_items = backup_skip_items
+            // Until KEYBOARD/GAMEPAD NAVIGATION is ported
+            if IMGUI_NAVIGATION_PORTED {
+                nav_update_current_window_is_scroll_pushable_x(g)
+            }
+        }
+        case None => {}
+    }
 }
 
 gc_compact_transient_misc_buffers :: fn(g : ptr[mut ImGuiContext]) {
@@ -33,11 +122,34 @@ gc_compact_transient_misc_buffers :: fn(g : ptr[mut ImGuiContext]) {
  * gaps. (#9303)
  */
 gc_compact_transient_window_buffers :: fn(window : ptr[mut ImGuiWindow]) {
-    not_ported("GcCompactTransientWindowBuffers isn't ported")
+    window.memory_compacted = true
+    dl :: window.draw_list
+    window.memory_draw_list_idx_capacity = min(
+        cast[i32](cast[f32](dl.idx_buffer.count) * 1.05),
+        cast[i32](dl.idx_buffer.capacity)
+    )
+    window.memory_draw_list_vtx_capacity = min(
+        cast[i32](cast[f32](dl.vtx_buffer.count) * 1.05),
+        cast[i32](dl.vtx_buffer.capacity)
+    )
+    runtime.array_free(&window.id_stack)
+    draw_list_clear_free_memory(dl)
+    runtime.array_free(&window.dc.child_windows)
+    runtime.array_free(&window.dc.item_width_stack)
+    runtime.array_free(&window.dc.text_wrap_pos_stack)
 }
 
+/** GcAwakeTransientWindowBuffers: a compacted window's draw list given back the room it had. */
 gc_awake_transient_window_buffers :: fn(window : ptr[mut ImGuiWindow]) {
-    not_ported("GcAwakeTransientWindowBuffers isn't ported")
+    /*
+     * We stored capacity of the ImDrawList buffer to reduce growth-caused allocation/copy when awakening.
+     * The other buffers tends to amortize much faster.
+     */
+    window.memory_compacted = false
+    runtime.array_reserve(&window.draw_list.idx_buffer, cast[usize](window.memory_draw_list_idx_capacity))
+    runtime.array_reserve(&window.draw_list.vtx_buffer, cast[usize](window.memory_draw_list_vtx_capacity))
+    window.memory_draw_list_idx_capacity = 0
+    window.memory_draw_list_vtx_capacity = 0
 }
 
 /** SetActiveID. */
@@ -388,7 +500,7 @@ item_hoverable :: fn(g : ptr[mut ImGuiContext], bb : ImRect, id : ImGuiID, item_
         g.hovered_id_previous_frame_item_count += 1
         if g.debug_draw_id_conflicts_id == id {
             draw_list_add_rect(
-                &window.draw_list,
+                window.draw_list,
                 bb.min - f32.[1, 1],
                 bb.max + f32.[1, 1],
                 im_col32(255, 0, 0, 255),
@@ -666,8 +778,47 @@ get_draw_list_shared_data :: fn(g : ptr[mut ImGuiContext]) -> ptr[mut ImDrawList
     not_ported("GetDrawListSharedData isn't ported")
 }
 
-start_mouse_moving_window :: fn(g : ptr[mut ImGuiContext], window : ptr[mut ImGuiWindow]) {
-    not_ported("StartMouseMovingWindow isn't ported")
+/**
+ * StartMouseMovingWindow: a click on the window focuses it and makes its move ID active; it's dragged from then on,
+ * unless it, or what it's docked in, can't be moved.
+ */
+start_mouse_moving_window :: fn(g : ptr[mut ImGuiContext], window #escaping : ptr[mut ImGuiWindow]) {
+    /*
+     * Set ActiveId even if the _NoMove flag is set. Without it, dragging away from a window with _NoMove would
+     * activate hover on other windows. We _also_ call this when clicking in a window empty space when
+     * io.ConfigWindowsMoveFromTitleBarOnly is set, but clear g.MovingWindow afterward. This is because we want ActiveId
+     * to be set even when the window is not permitted to move.
+     */
+    focus_window(g, window)
+    set_active_id(g, window.move_id, window)
+    if g.io.config_nav_cursor_visible_auto {
+        g.nav_cursor_visible = false
+    }
+    root_window_dock_tree :: window_must(window.root_window_dock_tree)
+    g.active_id_click_offset = g.io.mouse_clicked_pos[0] - root_window_dock_tree.pos
+    g.active_id_no_clear_on_focus_loss = true
+    set_active_id_using_all_keyboard_keys(g)
+
+    can_move_window := true
+    if (window.flags & ImGuiWindowFlags_NoMove) != 0 || (root_window_dock_tree.flags & ImGuiWindowFlags_NoMove) != 0 {
+        can_move_window = false
+    }
+    match window.dock_node_as_host {
+        case Some(node) => {
+            match node.visible_window {
+                case Some(visible_window) => {
+                    if (visible_window.flags & ImGuiWindowFlags_NoMove) != 0 {
+                        can_move_window = false
+                    }
+                }
+                case None => {}
+            }
+        }
+        case None => {}
+    }
+    if can_move_window {
+        g.moving_window = window
+    }
 }
 
 /*
@@ -676,11 +827,49 @@ start_mouse_moving_window :: fn(g : ptr[mut ImGuiContext], window : ptr[mut ImGu
  */
 start_mouse_moving_window_or_node :: fn(
     g : ptr[mut ImGuiContext],
-    window : ptr[mut ImGuiWindow],
-    node : ptr[mut ImGuiDockNode],
+    window #escaping : ptr[mut ImGuiWindow],
+    node : ptr[mut ImGuiDockNode]?,
     undock : bool
 ) {
-    not_ported("StartMouseMovingWindowOrNode isn't ported")
+    can_undock_node := false
+    match node {
+        case Some(it) => {
+            if undock && can_undock(it) {
+                /*
+                 * Can undock if:
+                 * - part of a hierarchy with more than one visible node (if only one is visible, we'll just move the
+                 *   root window)
+                 * - part of a dockspace node hierarchy: so we can undock the last single visible node too. Undocking
+                 *   from a fixed/central node will create a new node and copy windows.
+                 */
+                root_node :: dock_node_get_root_node(it)
+                // -V1051 PVS-Studio thinks node should be root_node and is wrong about that.
+                if root_node.only_node_with_windows != it || root_node.central_node != null {
+                    can_undock_node = true
+                }
+            }
+        }
+        case None => {}
+    }
+
+    clicked :: is_mouse_clicked(g, .Left, false)
+    dragging :: is_mouse_dragging(g, .Left, -1)
+    if can_undock_node && dragging {
+        // Will lead to DockNodeStartMouseMovingWindow() -> StartMouseMovingWindow() being called next frame
+        dock_context_queue_undock_node(g, node or_else intrinsics.trap())
+    }
+    else if !can_undock_node && (clicked || dragging) && g.moving_window != window {
+        start_mouse_moving_window(g, window)
+    }
+}
+
+/**
+ * Whether a dock node's visible window can be moved and the node allows undocking, for StartMouseMovingWindowOrNode.
+ */
+can_undock :: fn(node : ptr[mut ImGuiDockNode]) -> bool {
+    visible_window :: node.visible_window or_return false
+    return (visible_window.flags & ImGuiWindowFlags_NoMove) == 0
+        && (node.merged_flags & ImGuiDockNodeFlags_NoUndocking) == 0
 }
 
 /*
@@ -691,7 +880,46 @@ start_mouse_moving_window_or_node :: fn(
  *   disabled item).
  */
 stop_mouse_moving_window :: fn(g : ptr[mut ImGuiContext]) {
-    not_ported("StopMouseMovingWindow isn't ported")
+    match g.moving_window {
+        case Some(window) => {
+            // Ref commits 6b7766817, 36055213c for some partial history on checking if viewport != NULL.
+            match window.viewport {
+                case Some(viewport) => {
+                    /*
+                     * Try to merge the window back into the main viewport.
+                     * This works because MouseViewport should be != MovingWindow->Viewport on release (as per code in
+                     * UpdateViewports)
+                     */
+                    if (g.config_flags_curr_frame & ImGuiConfigFlags_ViewportsEnable) != 0 {
+                        _ = update_try_merge_window_into_host_viewport(
+                            g,
+                            window_must(window.root_window_dock_tree),
+                            g.mouse_viewport or_else intrinsics.trap()
+                        )
+                    }
+
+                    /*
+                     * Restore the mouse viewport so that we don't hover the viewport _under_ the moved window during
+                     * the frame we released the mouse button.
+                     */
+                    if !is_drag_drop_payload_being_accepted(g) {
+                        g.mouse_viewport = viewport
+                    }
+
+                    // Clear the NoInputs window flag set by the Viewport system in AddUpdateViewport()
+                    window_can_use_inputs :: ((window.flags & ImGuiWindowFlags_NoMouseInputs) != 0
+                        && (window.flags & ImGuiWindowFlags_NoNavInputs) != 0)
+                        == false
+                    if window_can_use_inputs {
+                        viewport.flags &= ~ImGuiViewportFlags_NoInputs
+                    }
+                }
+                case None => {}
+            }
+        }
+        case None => {}
+    }
+    g.moving_window = null
 }
 
 /*
@@ -753,15 +981,28 @@ update_mouse_moving_window_end_frame :: fn(g : ptr[mut ImGuiContext]) {
  * Need to keep in sync with SetWindowPos()
  */
 translate_window :: fn(window : ptr[mut ImGuiWindow], delta : ImVec2) {
-    not_ported("TranslateWindow isn't ported")
+    window.pos += delta
+    rect_translate(&window.clip_rect, delta)
+    rect_translate(&window.outer_rect_clipped, delta)
+    rect_translate(&window.inner_rect, delta)
+    window.dc.cursor_pos += delta
+    window.dc.cursor_start_pos += delta
+    window.dc.cursor_max_pos += delta
+    window.dc.ideal_max_pos += delta
 }
 
+/** ScaleWindow: a window's place and sizes scaled about its viewport's corner, as when the viewport's DPI changes. */
 scale_window :: fn(window : ptr[mut ImGuiWindow], scale : f32) {
-    not_ported("ScaleWindow isn't ported")
+    origin :: window_must_viewport(window).pos
+    window.pos = im_floor_vec2((window.pos - origin) * scale + origin)
+    window.size = im_trunc_vec2(window.size * scale)
+    window.size_full = im_trunc_vec2(window.size_full * scale)
+    window.content_size = im_trunc_vec2(window.content_size * scale)
 }
 
+/** IsWindowActiveAndVisible: Begun this frame, and not hidden. */
 is_window_active_and_visible :: fn(window : ptr[mut ImGuiWindow]) -> bool {
-    not_ported("IsWindowActiveAndVisible isn't ported")
+    return window.active && !window.hidden
 }
 
 /*
@@ -830,8 +1071,11 @@ new_frame :: fn(g : ptr[mut ImGuiContext]) {
     for window in g.windows {
         window.was_active = window.active
         window.active = false
+        window.write_accessed = false
+        window.begin_count_previous_frame = window.begin_count
+        window.begin_count = 0
     }
-    array_reset(&g.window_stack)
+    array_reset(&g.current_window_stack)
     g.current_window = null
 }
 
@@ -881,11 +1125,22 @@ push_clip_rect :: fn(
     clip_rect_max : ImVec2,
     intersect_with_current_clip_rect : bool
 ) {
-    not_ported("PushClipRect isn't ported")
+    window :: get_current_window(g)
+    draw_list_push_clip_rect(window.draw_list, clip_rect_min, clip_rect_max, intersect_with_current_clip_rect)
+    window.clip_rect = current_clip_rect(window.draw_list)
 }
 
+/** PopClipRect: back to the clip rectangle before the last push_clip_rect, for the logic and the draw list both. */
 pop_clip_rect :: fn(g : ptr[mut ImGuiContext]) {
-    not_ported("PopClipRect isn't ported")
+    window :: get_current_window(g)
+    draw_list_pop_clip_rect(window.draw_list)
+    window.clip_rect = current_clip_rect(window.draw_list)
+}
+
+/** A draw list's _ClipRectStack.back(), as a rectangle. */
+current_clip_rect :: fn(draw_list : ptr[ImDrawList]) -> ImRect {
+    clip :: runtime.peek(draw_list.clip_rect_stack)
+    return ImRect.{clip.xy, clip.zw}
 }
 
 render_dimmed_background_behind_window :: fn(g : ptr[mut ImGuiContext], window : ptr[mut ImGuiWindow], col : u32) {
@@ -928,7 +1183,7 @@ end_frame :: fn(g : ptr[mut ImGuiContext]) {
  */
 render :: fn(g : ptr[mut ImGuiContext]) -> ptr[ImDrawData] {
     assert(g.within_frame_scope, "ImGui: render without new_frame")
-    assert(g.window_stack.count == 0, "ImGui: a Begin without its End")
+    assert(g.current_window_stack.count == 0, "ImGui: a Begin without its End")
     update_mouse_moving_window_end_frame(g)
     g.within_frame_scope = false
 
@@ -946,10 +1201,10 @@ render :: fn(g : ptr[mut ImGuiContext]) -> ptr[ImDrawData] {
     draw_data.framebuffer_scale = f32.[1, 1]
     draw_data.display_size = g.io.display_size
     for window in g.windows {
-        if !window.active || window.hidden_frames > 0 {
+        if !window.active || window.hidden {
             continue
         }
-        dl :: &window.draw_list
+        dl :: window.draw_list
         draw_list_pop_unused_draw_cmd(dl)
         if dl.cmd_buffer.count == 0 {
             continue
@@ -1142,7 +1397,10 @@ set_active_id_using_all_keyboard_keys :: fn(g : ptr[mut ImGuiContext]) {
         | (1 << cast[u32](ImGuiDir.Up))
         | (1 << cast[u32](ImGuiDir.Down))
     g.active_id_using_all_keyboard_keys = true
-    nav_move_request_cancel(g)
+    // Until NAVIGATION is ported
+    if IMGUI_NAVIGATION_PORTED {
+        nav_move_request_cancel(g)
+    }
 }
 
 /** GetItemID: the last item's ID, 0 for one without. */
@@ -1175,57 +1433,341 @@ get_item_flags :: fn(g : ptr[mut ImGuiContext]) -> ImGuiItemFlags {
  * 'ImGuiChildFlags child_flags = 0'. ImGuiChildFlags_Borders is defined as always == 1 in order to allow old code
  * passing 'true'. Read comments in imgui.h for details!
  */
+/**
+ * BeginChild: a child window, inside the current one, for items to go into until end_child.
+ *
+ * @param str_id Its name, hashed with the current ID stack, so the same name in another window is another child.
+ * @param size_arg Its size: 0 on an axis fills what's left of the parent on it, or fits the contents with
+ *     ImGuiChildFlags_AutoResizeX/Y; a negative value is what's left less that much.
+ * @return Whether its contents can be seen. end_child has to be called either way.
+ */
 begin_child :: fn(
     g : ptr[mut ImGuiContext],
     str_id : string,
-    size_arg : ImVec2,
-    child_flags : ImGuiChildFlags,
-    window_flags : ImGuiWindowFlags
+    size_arg : ImVec2 = f32.[0, 0],
+    child_flags : ImGuiChildFlags = 0,
+    window_flags : ImGuiWindowFlags = 0
 ) -> bool {
-    not_ported("BeginChild isn't ported")
+    id :: window_get_id(g, get_current_window(g), str_id)
+    return begin_child_ex(g, str_id, id, size_arg, child_flags, window_flags)
 }
 
+/** BeginChild, by an ID made by the caller: begin_child's, the child named by its ID alone. */
 begin_child_id :: fn(
     g : ptr[mut ImGuiContext],
     id : ImGuiID,
-    size_arg : ImVec2,
-    child_flags : ImGuiChildFlags,
-    window_flags : ImGuiWindowFlags
+    size_arg : ImVec2 = f32.[0, 0],
+    child_flags : ImGuiChildFlags = 0,
+    window_flags : ImGuiWindowFlags = 0
 ) -> bool {
-    not_ported("BeginChild isn't ported")
+    return begin_child_ex(g, null, id, size_arg, child_flags, window_flags)
 }
 
+/**
+ * BeginChildEx: begin_child's work, for a child known by its ID, and by a name when there is one.
+ *
+ * @param name What the child's window name is made from, with the parent's name and the ID; null names it by the
+ *     ID alone.
+ * @param id Its ID; not 0.
+ */
 begin_child_ex :: fn(
     g : ptr[mut ImGuiContext],
-    name : string,
+    name : string?,
     id : ImGuiID,
     size_arg : ImVec2,
     child_flags : ImGuiChildFlags,
     window_flags : ImGuiWindowFlags
 ) -> bool {
-    not_ported("BeginChildEx isn't ported")
-}
+    parent_window :: get_current_window(g)
+    assert(id != 0, "ImGui: begin_child_ex with ID 0")
+    child_flags := child_flags
+    window_flags := window_flags
 
-end_child :: fn(g : ptr[mut ImGuiContext]) {
-    not_ported("EndChild isn't ported")
-}
+    if (g.next_window_data.has_flags & ImGuiNextWindowDataFlags_HasChildFlags) != 0 {
+        child_flags = (child_flags | g.next_window_data.child_flags_set) & ~g.next_window_data.child_flags_clear
+    }
 
-find_front_most_visible_child_window :: fn(window : ptr[mut ImGuiWindow]) -> ptr[mut ImGuiWindow]? {
-    not_ported("FindFrontMostVisibleChildWindow isn't ported")
-}
+    /*
+     * Sanity check as it is likely that some user will accidentally pass ImGuiWindowFlags into the ImGuiChildFlags
+     * argument.
+     */
+    ImGuiChildFlags_SupportedMask_ :: ImGuiChildFlags_Borders
+        | ImGuiChildFlags_AlwaysUseWindowPadding
+        | ImGuiChildFlags_ResizeX
+        | ImGuiChildFlags_ResizeY
+        | ImGuiChildFlags_AutoResizeX
+        | ImGuiChildFlags_AutoResizeY
+        | ImGuiChildFlags_AlwaysAutoResize
+        | ImGuiChildFlags_FrameStyle
+        | ImGuiChildFlags_NavFlattened
+    assert(
+        (child_flags & ~ImGuiChildFlags_SupportedMask_) == 0,
+        "Illegal ImGuiChildFlags value. Did you pass ImGuiWindowFlags values instead of ImGuiChildFlags?"
+    )
+    assert(
+        (window_flags & ImGuiWindowFlags_AlwaysAutoResize) == 0,
+        "Cannot specify ImGuiWindowFlags_AlwaysAutoResize for BeginChild(). Use ImGuiChildFlags_AlwaysAutoResize!"
+    )
+    if (child_flags & ImGuiChildFlags_AlwaysAutoResize) != 0 {
+        assert(
+            (child_flags & (ImGuiChildFlags_ResizeX | ImGuiChildFlags_ResizeY)) == 0,
+            "Cannot use ImGuiChildFlags_ResizeX or ImGuiChildFlags_ResizeY with ImGuiChildFlags_AlwaysAutoResize!"
+        )
+        assert(
+            (child_flags & (ImGuiChildFlags_AutoResizeX | ImGuiChildFlags_AutoResizeY)) != 0,
+            "Must use ImGuiChildFlags_AutoResizeX or ImGuiChildFlags_AutoResizeY with ImGuiChildFlags_AlwaysAutoResize!"
+        )
+    }
+    if (child_flags & ImGuiChildFlags_AutoResizeX) != 0 {
+        child_flags &= ~ImGuiChildFlags_ResizeX
+    }
+    if (child_flags & ImGuiChildFlags_AutoResizeY) != 0 {
+        child_flags &= ~ImGuiChildFlags_ResizeY
+    }
 
-set_window_condition_allow_flags :: fn(window : ptr[mut ImGuiWindow], flags : ImGuiCond, enabled : bool) {
-    not_ported("SetWindowConditionAllowFlags isn't ported")
-}
+    // Set window flags
+    window_flags |= ImGuiWindowFlags_ChildWindow | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoDocking
+    // Inherit the NoMove flag
+    window_flags |= parent_window.flags & ImGuiWindowFlags_NoMove
+    if (child_flags & (ImGuiChildFlags_AutoResizeX | ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysAutoResize))
+        != 0 {
+        // FIXME: Would be sane to not make single-axis flag set this. (#9355)
+        window_flags |= ImGuiWindowFlags_AlwaysAutoResize
+    }
+    if (child_flags & (ImGuiChildFlags_ResizeX | ImGuiChildFlags_ResizeY)) == 0 {
+        window_flags |= ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings
+    }
 
-/** FindWindowByID. */
-find_window_by_id :: fn(g : ptr[mut ImGuiContext], id : ImGuiID) -> ptr[mut ImGuiWindow]? {
-    for window in g.windows {
-        if window.id == id {
-            return window
+    // Special framed style
+    if (child_flags & ImGuiChildFlags_FrameStyle) != 0 {
+        push_style_color(g, .ChildBg, g.style.colors[cast[usize](ImGuiCol.FrameBg)])
+        push_style_var_float(g, .ChildRounding, g.style.frame_rounding)
+        push_style_var_float(g, .ChildBorderSize, g.style.frame_border_size)
+        push_style_var(g, .WindowPadding, g.style.frame_padding)
+        child_flags |= ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding
+        window_flags |= ImGuiWindowFlags_NoMove
+    }
+
+    /*
+     * Forward size
+     * Important: Begin() has special processing to switch condition to ImGuiCond_FirstUseEver for a given axis when
+     * ImGuiChildFlags_ResizeXXX is set. (the alternative would to store conditional flags per axis, which is possible
+     * but more code) Clamp available size so a non-positive default doesn't enable auto-fit on an axis without
+     * AutoResizeX/Y.
+     */
+    size_avail :: linalg.maximum(get_content_region_avail(g), f32.[4, 4])
+    size_default :: f32.[
+        if (child_flags & ImGuiChildFlags_AutoResizeX) != 0 { 0.0 } else { size_avail.x },
+        if (child_flags & ImGuiChildFlags_AutoResizeY) != 0 { 0.0 } else { size_avail.y }
+    ]
+    size := calc_item_size(g, size_arg, size_default.x, size_default.y)
+
+    /*
+     * A SetNextWindowSize() call always has priority (#8020)
+     * (since the code in Begin() never supported SizeVal==0.0f aka auto-resize via SetNextWindowSize() call, we don't
+     * support it here for now) FIXME: We only support ImGuiCond_Always in this path. Supporting other paths would
+     * requires to obtain window pointer.
+     */
+    if (g.next_window_data.has_flags & ImGuiNextWindowDataFlags_HasSize) != 0
+        && (g.next_window_data.size_cond & .Always) != .None {
+        if g.next_window_data.size_val.x > 0 {
+            size.x = g.next_window_data.size_val.x
+            child_flags &= ~ImGuiChildFlags_ResizeX
+        }
+        if g.next_window_data.size_val.y > 0 {
+            size.y = g.next_window_data.size_val.y
+            child_flags &= ~ImGuiChildFlags_ResizeY
         }
     }
-    return null
+    set_next_window_size(g, size)
+    set_next_window_child_flags(g, child_flags, true)
+
+    /*
+     * Build up name. If you need to append to a same child from multiple location in the ID stack, use
+     * BeginChild(ImGuiID id) with a stable value. FIXME: 2023/11/14: commented out shorted version. We had an issue
+     * with multiple ### in child window path names, which the trailing hash helped workaround. e.g.
+     * "ParentName###ParentIdentifier/ChildName###ChildIdentifier" would get hashed incorrectly by ImHashStr(), trailing
+     * _%08X somehow fixes it.
+     */
+    parent_name :: window_name(parent_window)
+    // Upstream formats into its temporary buffer; this is a string the port frees after begin.
+    temp_window_name :: match name {
+        case Some(it) => strings.format("%/%_%{08X}", parent_name, it, id) or_else intrinsics.trap()
+        case None => strings.format("%/%{08X}", parent_name, id) or_else intrinsics.trap()
+    }
+
+    // Set style
+    backup_border_size :: g.style.child_border_size
+    if (child_flags & ImGuiChildFlags_Borders) == 0 {
+        g.style.child_border_size = 0
+    }
+
+    // Begin into window
+    ret :: begin(g, temp_window_name, null, window_flags)
+    strings.free_string(temp_window_name)
+
+    // Restore style
+    g.style.child_border_size = backup_border_size
+    if (child_flags & ImGuiChildFlags_FrameStyle) != 0 {
+        pop_style_var(g, 3)
+        pop_style_color(g, 1)
+    }
+
+    child_window :: get_current_window(g)
+    child_window.child_id = id
+
+    /*
+     * Set the cursor to handle case where the user called SetNextWindowPos()+BeginChild() manually.
+     * While this is not really documented/defined, it seems that the expected thing to do.
+     */
+    if child_window.begin_count == 1 {
+        parent_window.dc.cursor_pos = child_window.pos
+    }
+
+    /*
+     * Process navigation-in immediately so NavInit can run on first frame
+     * Can enter a child if (A) it has navigable items or (B) it can be scrolled.
+     */
+    temp_id_for_activation :: im_hash_str("##Child", id)
+    if g.active_id == temp_id_for_activation {
+        clear_active_id(g)
+    }
+    if g.nav_activate_id == id
+        && (child_flags & ImGuiChildFlags_NavFlattened) == 0
+        && (child_window.dc.nav_layers_active_mask != 0 || child_window.dc.nav_window_has_scroll_y) {
+        focus_window(g, child_window)
+        // Until KEYBOARD/GAMEPAD NAVIGATION is ported
+        if IMGUI_NAVIGATION_PORTED {
+            nav_init_window(g, child_window, false)
+        }
+        // Steal ActiveId with another arbitrary id so that key-press won't activate child item
+        set_active_id(g, temp_id_for_activation, child_window)
+        g.active_id_source = g.nav_input_source
+    }
+    return ret
+}
+
+/** EndChild: the current child window's done; it's an item of its parent from here, its size the item's. */
+end_child :: fn(g : ptr[mut ImGuiContext]) {
+    child_window :: get_current_window(g)
+
+    backup_within_end_child_id :: g.within_end_child_id
+    // Mismatched BeginChild()/EndChild() calls
+    assert((child_window.flags & ImGuiWindowFlags_ChildWindow) != 0, "ImGui: end_child without begin_child")
+
+    g.within_end_child_id = child_window.id
+    child_size :: child_window.size
+    end(g)
+    if child_window.begin_count == 1 {
+        parent_window :: get_current_window(g)
+        bb :: ImRect.{parent_window.dc.cursor_pos, parent_window.dc.cursor_pos + child_size}
+        item_size(g, child_size)
+        nav_flattened :: (child_window.child_flags & ImGuiChildFlags_NavFlattened) != 0
+        if (child_window.dc.nav_layers_active_mask != 0 || child_window.dc.nav_window_has_scroll_y) && !nav_flattened {
+            _ = item_add(g, bb, child_window.child_id)
+            render_nav_cursor(g, bb, child_window.child_id, ImGuiNavRenderCursorFlags_None, -1)
+
+            /*
+             * When browsing a window that has no activable items (scroll only) we keep a highlight on the child (pass
+             * g.NavId to trick into always displaying)
+             */
+            if child_window.dc.nav_layers_active_mask == 0 && g.nav_window == child_window {
+                render_nav_cursor(
+                    g,
+                    ImRect.{bb.min - f32.[2, 2], bb.max + f32.[2, 2]},
+                    g.nav_id,
+                    ImGuiNavRenderCursorFlags_Compact,
+                    -1
+                )
+            }
+        }
+        else {
+            /*
+             * Not navigable into
+             * - This is a bit of a fringe use case, mostly useful for undecorated, non-scrolling contents childs, or
+             *   empty childs.
+             * - We could later decide to not apply this path if ImGuiChildFlags_FrameStyle or ImGuiChildFlags_Borders
+             *   is set.
+             */
+            // Upstream: ItemAdd(bb, child_window->ChildId, NULL, ImGuiItemFlags_NoNav)
+            _ = item_add(g, bb, child_window.child_id)
+
+            // But when flattened we directly reach items, adjust active layer mask accordingly
+            if nav_flattened {
+                parent_window.dc.nav_layers_active_mask_next |= child_window.dc.nav_layers_active_mask_next
+            }
+        }
+        if g.hovered_window == child_window {
+            g.last_item_data.status_flags |= ImGuiItemStatusFlags_HoveredWindow
+        }
+        child_window.dc.child_item_status_flags = g.last_item_data.status_flags
+        /*
+         * SetLastItemDataForChildWindowItem(child_window, child_window->Rect()); // Not needed, effectively done by
+         * ItemAdd()
+         */
+    }
+    else {
+        set_last_item_data_for_child_window_item(g, child_window, window_rect(child_window))
+    }
+
+    g.within_end_child_id = backup_within_end_child_id
+    // To enforce a carriage return
+    g.log_line_pos_y = -FLT_MAX
+}
+
+/**
+ * FindFrontMostVisibleChildWindow: the last child Begun and still shown, looked for down the children; the window
+ * itself when it has none.
+ */
+find_front_most_visible_child_window :: fn(window : ptr[mut ImGuiWindow]) -> ptr[mut ImGuiWindow] {
+    for n in 0..<window.dc.child_windows.count #reverse {
+        if is_window_active_and_visible(window.dc.child_windows[n]) {
+            return find_front_most_visible_child_window(window.dc.child_windows[n])
+        }
+    }
+    return window
+}
+
+/** An ImGuiCond less some of its bits, as upstream's flags & ~bits. */
+cond_without :: fn(flags : ImGuiCond, bits : ImGuiCond) -> ImGuiCond {
+    return cast[ImGuiCond](cast[u32](flags) & ~cast[u32](bits))
+}
+
+/** SetWindowConditionAllowFlags: which conditions a Set*() call to the window still takes, added to or taken away. */
+set_window_condition_allow_flags :: fn(window : ptr[mut ImGuiWindow], flags : ImGuiCond, enabled : bool) {
+    window.set_window_pos_allow_flags = if enabled {
+        window.set_window_pos_allow_flags | flags
+    }
+    else {
+        cond_without(window.set_window_pos_allow_flags, flags)
+    }
+    window.set_window_size_allow_flags = if enabled {
+        window.set_window_size_allow_flags | flags
+    }
+    else {
+        cond_without(window.set_window_size_allow_flags, flags)
+    }
+    window.set_window_collapsed_allow_flags = if enabled {
+        window.set_window_collapsed_allow_flags | flags
+    }
+    else {
+        cond_without(window.set_window_collapsed_allow_flags, flags)
+    }
+    window.set_window_dock_allow_flags = if enabled {
+        window.set_window_dock_allow_flags | flags
+    }
+    else {
+        cond_without(window.set_window_dock_allow_flags, flags)
+    }
+}
+
+/** FindWindowByID: the window with that ID, from any frame; null when there's none. */
+find_window_by_id :: fn(g : ptr[mut ImGuiContext], id : ImGuiID) -> ptr[mut ImGuiWindow]? {
+    window :: storage_get_void_ptr(&g.windows_by_id, id)
+    if window == null {
+        return null
+    }
+    return cast[ptr[mut ImGuiWindow]](window)
 }
 
 /** FindWindowByName: the window by a name, as begin hashes it; none when there's none. */
@@ -1234,12 +1776,60 @@ find_window_by_name :: fn(g : ptr[mut ImGuiContext], name : string) -> ptr[mut I
     return find_window_by_id(g, id)
 }
 
+/** A window's name, as Begin was last given it with its title shown, without the terminating 0 upstream keeps. */
+window_name :: fn(window : ptr[ImGuiWindow]) -> string {
+    count := window.name.count
+    if count > 0 && window.name[count - 1] == 0 {
+        count -= 1
+    }
+    return string_of_bytes(window.name[0..<count])
+}
+
+/** ApplyWindowSettings: a window's place, size and collapsed state from its .ini settings, when there are some. */
 apply_window_settings :: fn(
     g : ptr[mut ImGuiContext],
     window : ptr[mut ImGuiWindow],
-    settings : ptr[mut ImGuiWindowSettings]
+    settings : ptr[mut ImGuiWindowSettings]?
 ) {
-    not_ported("ApplyWindowSettings isn't ported")
+    match settings {
+        case Some(it) => {
+            main_viewport :: window_main_viewport(g)
+            window.viewport_pos = main_viewport.pos
+            if it.viewport_id != 0 {
+                window.viewport_id = it.viewport_id
+                window.viewport_pos = f32.[cast[f32](it.viewport_pos.x), cast[f32](it.viewport_pos.y)]
+            }
+            window.pos = im_trunc_vec2(
+                f32.[cast[f32](it.pos.x) + window.viewport_pos.x, cast[f32](it.pos.y) + window.viewport_pos.y]
+            )
+            if it.size.x > 0 && it.size.y > 0 {
+                window.size_full = im_trunc_vec2(f32.[cast[f32](it.size.x), cast[f32](it.size.y)])
+                window.size = window.size_full
+                window.auto_fit_frames_x = 0
+                window.auto_fit_frames_y = 0
+            }
+            window.collapsed = it.collapsed
+            window.dock_id = it.dock_id
+            window.dock_order = it.dock_order
+            set_window_condition_allow_flags(window, .FirstUseEver, false)
+        }
+        case None => {}
+    }
+
+    // So first call to CalcWindowContentSizes() doesn't return crazy values
+    window.dc.cursor_start_pos = window.pos
+    window.dc.cursor_max_pos = window.pos
+    window.dc.ideal_max_pos = window.pos
+    if (window.flags & ImGuiWindowFlags_AlwaysAutoResize) != 0 {
+        window.auto_fit_frames_x = 2
+        window.auto_fit_frames_y = 2
+        window.auto_fit_only_grows = false
+    }
+    else {
+        window.auto_fit_frames_x = if window.size.x <= 0 { 2 } else { 0 }
+        window.auto_fit_frames_y = if window.size.y <= 0 { 2 } else { 0 }
+        window.auto_fit_only_grows = window.auto_fit_frames_x > 0 || window.auto_fit_frames_y > 0
+    }
 }
 
 /*
@@ -1249,72 +1839,353 @@ apply_window_settings :: fn(
 init_or_load_window_settings :: fn(
     g : ptr[mut ImGuiContext],
     window : ptr[mut ImGuiWindow],
-    settings : ptr[mut ImGuiWindowSettings]
+    settings : ptr[mut ImGuiWindowSettings]?
 ) {
-    not_ported("InitOrLoadWindowSettings isn't ported")
+    /*
+     * Initial window state with e.g. default/arbitrary window position
+     * Use SetNextWindowPos() with the appropriate condition flag to change the initial position of a window.
+     */
+    main_viewport :: window_main_viewport(g)
+    window.pos = main_viewport.pos + f32.[60, 60]
+    window.size = f32.[0, 0]
+    window.size_full = f32.[0, 0]
+    window.viewport_pos = main_viewport.pos
+    all_conditions :: ImGuiCond.Always | .Once | .FirstUseEver | .Appearing
+    window.set_window_pos_allow_flags = all_conditions
+    window.set_window_size_allow_flags = all_conditions
+    window.set_window_collapsed_allow_flags = all_conditions
+    window.set_window_dock_allow_flags = all_conditions
+    apply_window_settings(g, window, settings)
+    match settings {
+        case Some(it) => it.last_used_date = g.session_date
+        case None => {}
+    }
 }
 
-/** CreateNewWindow: at upstream's default place, hidden its first frame while it measures what it holds. */
-create_new_window :: fn(g : ptr[mut ImGuiContext], id : ImGuiID, flags : ImGuiWindowFlags) -> ptr[mut ImGuiWindow] {
-    window :: new(ImGuiWindow)
-    window.id = id
+/**
+ * The main viewport, which Begin places windows in.
+ *
+ * @return g.viewports[0]; there's always one from create_context on.
+ */
+window_main_viewport :: fn(g : ptr[mut ImGuiContext]) -> ptr[mut ImGuiViewportP] {
+    assert(g.viewports.count > 0, "ImGui: no main viewport")
+    return g.viewports[0]
+}
+
+/**
+ * The main viewport's rectangles the display's, and the mouse in it, as UpdateViewportsNewFrame keeps them when
+ * there's one viewport, until VIEWPORTS is ported: at (0, 0), io.display_size, its work rectangle all of it.
+ */
+main_viewport_fit_display :: fn(g : ptr[mut ImGuiContext], viewport #escaping : ptr[mut ImGuiViewportP]) {
+    viewport.pos = f32.[0, 0]
+    viewport.size = g.io.display_size
+    viewport.framebuffer_scale = g.io.display_framebuffer_scale
+    viewport.work_pos = viewport.pos
+    viewport.work_size = viewport.size
+    g.mouse_viewport = viewport
+    g.mouse_last_hovered_viewport = viewport
+}
+
+/** CreateNewWindow: a window the first time it's Begun, from its .ini settings when it has some. */
+create_new_window :: fn(g : ptr[mut ImGuiContext], name : string, flags : ImGuiWindowFlags) -> ptr[mut ImGuiWindow] {
+    /*
+     * Create window the first time
+     * IMGUI_DEBUG_LOG("CreateNewWindow '%s', flags = 0x%08X\n", name, flags);
+     */
+    window :: make_window(g, name)
     window.flags = flags
-    window.ctx = g.io.ctx
-    window.move_id = im_hash_str("#MOVE", id)
-    window.pos = f32.[60, 60]
-    window.size_full = g.style.window_min_size
-    window.size = window.size_full
-    window.hidden_frames = 1
-    window.auto_fit_frames = 2
-    window.last_frame_active = -1
-    window.draw_list.data = g.draw_list_shared_data
-    array_add(&g.windows, window)
+    storage_set_void_ptr(&g.windows_by_id, window.id, window)
+
+    settings : ptr[mut ImGuiWindowSettings]? = null
+    // Until SETTINGS is ported
+    if IMGUI_SETTINGS_PORTED && (flags & ImGuiWindowFlags_NoSavedSettings) == 0 {
+        settings = find_window_settings_by_window(g, window)
+        match settings {
+            case Some(it) => window.settings_offset = chunk_stream_offset_from_ptr(&g.settings_windows, it)
+            case None => {}
+        }
+    }
+
+    init_or_load_window_settings(g, window, settings)
+
+    if (flags & ImGuiWindowFlags_NoBringToFrontOnFocus) != 0 {
+        // Quite slow but rare and only once
+        array_insert(&g.windows, 0, window)
+    }
+    else {
+        array_add(&g.windows, window)
+    }
+
     return window
 }
 
+/** GetWindowForTitleDisplay: the window whose title a window shows: a dock host's visible window, else itself. */
 get_window_for_title_display :: fn(window : ptr[mut ImGuiWindow]) -> ptr[mut ImGuiWindow]? {
-    not_ported("GetWindowForTitleDisplay isn't ported")
+    match window.dock_node_as_host {
+        case Some(node) => return node.visible_window
+        case None => return window
+    }
 }
 
-get_window_for_title_and_menu_height :: fn(window : ptr[mut ImGuiWindow]) -> ptr[mut ImGuiWindow]? {
-    not_ported("GetWindowForTitleAndMenuHeight isn't ported")
+/** GetWindowForTitleAndMenuHeight: the window whose title and menu bars a window's minimum height counts. */
+get_window_for_title_and_menu_height :: fn(window : ptr[mut ImGuiWindow]) -> ptr[mut ImGuiWindow] {
+    match window.dock_node_as_host {
+        case Some(node) => return node.visible_window or_else window
+        case None => return window
+    }
 }
 
+/** CalcWindowMinSize: the least a window may be, at least its bars' height. */
 calc_window_min_size :: fn(g : ptr[mut ImGuiContext], window : ptr[mut ImGuiWindow]) -> ImVec2 {
-    not_ported("CalcWindowMinSize isn't ported")
+    /*
+     * We give windows non-zero minimum size to facilitate understanding problematic cases (e.g. empty popups)
+     * FIXME: Essentially we want to restrict manual resizing to WindowMinSize+Decoration, and allow api resizing to be
+     * smaller. Perhaps should tend further a neater test for this.
+     */
+    size_min : ImVec2
+    if (window.flags & ImGuiWindowFlags_ChildWindow) != 0 && (window.flags & ImGuiWindowFlags_Popup) == 0 {
+        size_min.x = if (window.child_flags & ImGuiChildFlags_ResizeX) != 0 {
+            g.style.window_min_size.x
+        }
+        else {
+            IMGUI_WINDOW_HARD_MIN_SIZE
+        }
+        size_min.y = if (window.child_flags & ImGuiChildFlags_ResizeY) != 0 {
+            g.style.window_min_size.y
+        }
+        else {
+            IMGUI_WINDOW_HARD_MIN_SIZE
+        }
+    }
+    else {
+        size_min.x = if (window.flags & ImGuiWindowFlags_AlwaysAutoResize) == 0 {
+            g.style.window_min_size.x
+        }
+        else {
+            IMGUI_WINDOW_HARD_MIN_SIZE
+        }
+        size_min.y = if (window.flags & ImGuiWindowFlags_AlwaysAutoResize) == 0 {
+            g.style.window_min_size.y
+        }
+        else {
+            IMGUI_WINDOW_HARD_MIN_SIZE
+        }
+    }
+
+    // Reduce artifacts with very small windows
+    window_for_height :: get_window_for_title_and_menu_height(window)
+    size_min.y = max(
+        size_min.y,
+        window_for_height.title_bar_height
+            + window_for_height.menu_bar_height
+            + max(cast[f32](0), g.style.window_rounding - 1)
+    )
+    return size_min
 }
 
+/**
+ * CalcWindowSizeAfterConstraint: a size the window's constraints (set_next_window_size_constraints) and least size
+ * allow.
+ *
+ * @param resize_axis_mask The axes being resized, bit 0 for x and bit 1 for y, passed to a size callback.
+ */
 calc_window_size_after_constraint :: fn(
     g : ptr[mut ImGuiContext],
     window : ptr[mut ImGuiWindow],
     size_desired : ImVec2,
     resize_axis_mask : i32
 ) -> ImVec2 {
-    not_ported("CalcWindowSizeAfterConstraint isn't ported")
+    new_size := size_desired
+    if (g.next_window_data.has_flags & ImGuiNextWindowDataFlags_HasSizeConstraint) != 0 {
+        // See comments in SetNextWindowSizeConstraints() for details about setting size_min an size_max.
+        cr :: g.next_window_data.size_constraint_rect
+        new_size.x = if cr.min.x >= 0 && cr.max.x >= 0 {
+            base.clamp(new_size.x, cr.min.x, cr.max.x)
+        }
+        else {
+            window.size_full.x
+        }
+        new_size.y = if cr.min.y >= 0 && cr.max.y >= 0 {
+            base.clamp(new_size.y, cr.min.y, cr.max.y)
+        }
+        else {
+            window.size_full.y
+        }
+        match g.next_window_data.size_callback {
+            case Some(callback) => {
+                data := ImGuiSizeCallbackData.{}
+                data.user_data = g.next_window_data.size_callback_user_data
+                data.pos = window.pos
+                data.current_size = window.size_full
+                data.desired_size = new_size
+                data.resize_axis_mask = resize_axis_mask & 0x03
+                callback(&data)
+                new_size = data.desired_size
+            }
+            case None => {}
+        }
+        new_size.x = im_trunc(new_size.x)
+        new_size.y = im_trunc(new_size.y)
+    }
+
+    // Minimum size
+    size_min :: calc_window_min_size(g, window)
+    return linalg.maximum(new_size, size_min)
 }
 
+/**
+ * CalcWindowContentSizes: what the window's items took up last frame, or its explicit content size; kept as it was
+ * while it's collapsed or hidden.
+ */
 calc_window_content_sizes :: fn(
     window : ptr[mut ImGuiWindow],
     content_size_current : ptr[mut ImVec2],
     content_size_ideal : ptr[mut ImVec2]
 ) {
-    not_ported("CalcWindowContentSizes isn't ported")
+    preserve_old_content_sizes := false
+    if window.collapsed && window.auto_fit_frames_x <= 0 && window.auto_fit_frames_y <= 0 {
+        preserve_old_content_sizes = true
+    }
+    else if window.hidden && window.hidden_frames_cannot_skip_items == 0 && window.hidden_frames_can_skip_items > 0 {
+        preserve_old_content_sizes = true
+    }
+    if preserve_old_content_sizes {
+        content_size_current^ = window.content_size
+        content_size_ideal^ = window.content_size_ideal
+        return void
+    }
+
+    dc :: &window.dc
+    explicit :: window.content_size_explicit
+    content_size_current.x = if explicit.x != 0 {
+        explicit.x
+    }
+    else {
+        im_trunc64(dc.cursor_max_pos.x - dc.cursor_start_pos.x)
+    }
+    content_size_current.y = if explicit.y != 0 {
+        explicit.y
+    }
+    else {
+        im_trunc64(dc.cursor_max_pos.y - dc.cursor_start_pos.y)
+    }
+    content_size_ideal.x = if explicit.x != 0 {
+        explicit.x
+    }
+    else {
+        im_trunc64(max(dc.cursor_max_pos.x, dc.ideal_max_pos.x) - dc.cursor_start_pos.x)
+    }
+    content_size_ideal.y = if explicit.y != 0 {
+        explicit.y
+    }
+    else {
+        im_trunc64(max(dc.cursor_max_pos.y, dc.ideal_max_pos.y) - dc.cursor_start_pos.y)
+    }
 }
 
-/** CalcWindowAutoFitSize: what fits its content, its padding and its title bar. */
-calc_window_auto_fit_size :: fn(g : ptr[ImGuiContext], window : ptr[ImGuiWindow]) -> ImVec2 {
+/**
+ * CalcWindowAutoFitSize: what fits the given contents, with the window's padding and decorations, on the axes asked
+ * for, within its viewport's work area.
+ *
+ * @param axis_mask The axes fitted, bit 0 for x and bit 1 for y; the others keep size_full's.
+ */
+calc_window_auto_fit_size :: fn(
+    g : ptr[mut ImGuiContext],
+    window : ptr[mut ImGuiWindow],
+    size_contents : ImVec2,
+    axis_mask : i32
+) -> ImVec2 {
     style :: &g.style
-    size := window.content_size + style.window_padding * 2
-    size.y += window.title_bar_height
-    return f32.[max(size.x, style.window_min_size.x), max(size.y, style.window_min_size.y)]
+    decoration_w_without_scrollbars :: window.deco_outer_size_x1 + window.deco_outer_size_x2 - window.scrollbar_sizes.x
+    decoration_h_without_scrollbars :: window.deco_outer_size_y1 + window.deco_outer_size_y2 - window.scrollbar_sizes.y
+    size_pad :: window.window_padding * 2
+    size_desired : ImVec2
+    size_desired.x = if (axis_mask & 1) != 0 {
+        size_contents.x + size_pad.x + decoration_w_without_scrollbars
+    }
+    else {
+        window.size_full.x
+    }
+    size_desired.y = if (axis_mask & 2) != 0 {
+        size_contents.y + size_pad.y + decoration_h_without_scrollbars
+    }
+    else {
+        window.size_full.y
+    }
+
+    /*
+     * Determine maximum window size
+     * Child windows are laid within their parent (unless they are also popups/menus) and thus have no restriction
+     */
+    size_max := f32.[FLT_MAX, FLT_MAX]
+    if (window.flags & ImGuiWindowFlags_ChildWindow) == 0 || (window.flags & ImGuiWindowFlags_Popup) != 0 {
+        if !window.viewport_owned {
+            size_max = window_main_viewport(g).work_size - style.display_safe_area_padding * 2
+        }
+        monitor_idx :: window.viewport_allow_platform_monitor_extend
+        if monitor_idx >= 0 && monitor_idx < cast[i32](g.platform_io.monitors.count) {
+            size_max = g.platform_io.monitors[monitor_idx].work_size - style.display_safe_area_padding * 2
+        }
+    }
+
+    if (window.flags & ImGuiWindowFlags_Tooltip) != 0 {
+        // Tooltip always resize (up to maximum size)
+        return linalg.minimum(size_desired, size_max)
+    }
+    else {
+        size_min :: calc_window_min_size(g, window)
+        size_auto_fit := linalg.clamp(size_desired, linalg.minimum(size_min, size_max), size_max)
+
+        /*
+         * When the window cannot fit all contents (either because of constraints, either because screen is too
+         * small), we are growing the size on the other axis to compensate for expected scrollbar. FIXME: Might turn
+         * bigger than ViewportSize-WindowPadding.
+         */
+        size_auto_fit_after_constraint :: calc_window_size_after_constraint(g, window, size_auto_fit, axis_mask)
+        /*
+         * See #9352. In theory this should use same logic as `window->ScrollbarY = ...` codepath in Begin(). Needs some
+         * plumbling.
+         */
+        size_contents_for_scrollbar_x :: if (axis_mask & 1) != 0 { size_contents.x } else { window.content_size.x }
+        size_contents_for_scrollbar_y :: if (axis_mask & 2) != 0 { size_contents.y } else { window.content_size.y }
+        will_have_scrollbar_x :: (size_auto_fit_after_constraint.x
+            < size_contents_for_scrollbar_x + size_pad.x + decoration_w_without_scrollbars
+            && (window.flags & ImGuiWindowFlags_NoScrollbar) == 0
+            && (window.flags & ImGuiWindowFlags_HorizontalScrollbar) != 0)
+            || (window.flags & ImGuiWindowFlags_AlwaysHorizontalScrollbar) != 0
+        will_have_scrollbar_y :: (size_auto_fit_after_constraint.y
+            < size_contents_for_scrollbar_y + size_pad.y + decoration_h_without_scrollbars
+            && (window.flags & ImGuiWindowFlags_NoScrollbar) == 0)
+            || (window.flags & ImGuiWindowFlags_AlwaysVerticalScrollbar) != 0
+        if will_have_scrollbar_x {
+            size_auto_fit.y += style.scrollbar_size
+        }
+        if will_have_scrollbar_y {
+            size_auto_fit.x += style.scrollbar_size
+        }
+        return size_auto_fit
+    }
 }
 
+/** CalcWindowNextAutoFitSize: the size a window would auto-fit to next frame, after its constraints. */
 calc_window_next_auto_fit_size :: fn(g : ptr[mut ImGuiContext], window : ptr[mut ImGuiWindow]) -> ImVec2 {
-    not_ported("CalcWindowNextAutoFitSize isn't ported")
+    size_contents_current : ImVec2
+    size_contents_ideal : ImVec2
+    calc_window_content_sizes(window, &size_contents_current, &size_contents_ideal)
+    size_auto_fit :: calc_window_auto_fit_size(g, window, size_contents_ideal, 0x03)
+    size_final :: calc_window_size_after_constraint(g, window, size_auto_fit, 0x03)
+    return size_final
 }
 
+/** GetWindowBgColorIdx: the style color a window's background is drawn with. */
 get_window_bg_color_idx :: fn(window : ptr[mut ImGuiWindow]) -> ImGuiCol {
-    not_ported("GetWindowBgColorIdx isn't ported")
+    if (window.flags & (ImGuiWindowFlags_Tooltip | ImGuiWindowFlags_Popup)) != 0 {
+        return .PopupBg
+    }
+    if (window.flags & ImGuiWindowFlags_ChildWindow) != 0 && !window.dock_is_active {
+        return .ChildBg
+    }
+    return .WindowBg
 }
 
 /*
@@ -1331,7 +2202,8 @@ calc_resize_pos_size_after_constraint :: fn(
     out_pos : ptr[mut ImVec2],
     out_size : ptr[mut ImVec2]
 ) {
-    not_ported("CalcResizePosSizeAfterConstraint isn't ported")
+    out_size^ = calc_window_size_after_constraint(g, window, size_desired, resize_axis_mask)
+    out_pos^ = if pos_anchor.x != FLT_MAX { pos_anchor - out_size^ * pos_pivot } else { window.pos }
 }
 
 /*
@@ -1352,7 +2224,77 @@ calc_resize_pos_size_for_location :: fn(
     out_pos : ptr[mut ImVec2],
     out_size : ptr[mut ImVec2]
 ) {
-    not_ported("CalcResizePosSizeForLocation isn't ported")
+    // Keep the selected handle within reach. For bottom-right resizing we need Pos+Size >= clamp_rect.Min.
+    window_move_from_title_bar :: (window.bg_click_flags & ImGuiWindowBgClickFlags_Move) == 0
+        && (window.flags & ImGuiWindowFlags_NoTitleBar) == 0
+    clamp_min :: f32.[
+        if (resize_axis_mask & 0x01) != 0 && corner_norm.x == 1 { clamp_rect.min.x } else { -FLT_MAX },
+        if (resize_axis_mask & 0x02) != 0 && (corner_norm.y == 1 || window_move_from_title_bar) {
+            clamp_rect.min.y
+        }
+        else {
+            -FLT_MAX
+        }
+    ]
+    clamp_max :: f32.[
+        if (resize_axis_mask & 0x01) != 0 && corner_norm.x == 0 { clamp_rect.max.x } else { FLT_MAX },
+        if (resize_axis_mask & 0x02) != 0 && corner_norm.y == 0 { clamp_rect.max.y } else { FLT_MAX }
+    ]
+
+    target_pos := linalg.clamp(target_pos_arg, clamp_min, clamp_max)
+    // Clamp resizing of childs within parent
+    if (window.flags & ImGuiWindowFlags_ChildWindow) != 0 {
+        parent_window :: window_must(window.parent_window)
+        parent_flags :: parent_window.flags
+        limit_rect := parent_window.inner_rect
+        rect_expand_vec2(
+            &limit_rect,
+            f32.[
+                -max(parent_window.window_padding.x, parent_window.window_border_size),
+                -max(parent_window.window_padding.y, parent_window.window_border_size)
+            ]
+        )
+        if (parent_flags & (ImGuiWindowFlags_HorizontalScrollbar | ImGuiWindowFlags_AlwaysHorizontalScrollbar)) == 0
+            || (parent_flags & ImGuiWindowFlags_NoScrollbar) != 0 {
+            target_pos.x = base.clamp(target_pos.x, limit_rect.min.x, limit_rect.max.x)
+        }
+        if (parent_flags & ImGuiWindowFlags_NoScrollbar) != 0 {
+            target_pos.y = base.clamp(target_pos.y, limit_rect.min.y, limit_rect.max.y)
+        }
+    }
+
+    // Use the requested anchor, or preserve the opposite edge/corner.
+    pivot :: if pos_anchor.x != FLT_MAX {
+        pos_pivot
+    }
+    else {
+        f32.[
+            if (resize_axis_mask & 0x01) != 0 { 1 - corner_norm.x } else { 0.0 },
+            if (resize_axis_mask & 0x02) != 0 { 1 - corner_norm.y } else { 0.0 }
+        ]
+    }
+    anchor :: if pos_anchor.x != FLT_MAX { pos_anchor } else { window.pos + window.size * pivot }
+
+    /*
+     * Solve target_pos = anchor + size * (corner_norm - pivot).
+     * - Handles coinciding with the position pivot are disabled by UpdateWindowManualResize().
+     * - Anchored resizing can amplify floating-point error near a pinned edge (e.g. 299 wide window, pivot 0.5,0.5:
+     *   pressing right border shouldn't override with 298). Round the driven dimensions to pixels before constraints
+     *   can truncate a value just below an integer.
+     */
+    size_expected := window.size
+    if (resize_axis_mask & 0x01) != 0 && corner_norm.x != pivot.x {
+        size_expected.x = im_round((target_pos.x - anchor.x) / (corner_norm.x - pivot.x))
+    }
+    if (resize_axis_mask & 0x02) != 0 && corner_norm.y != pivot.y {
+        size_expected.y = im_round((target_pos.y - anchor.y) / (corner_norm.y - pivot.y))
+    }
+    calc_resize_pos_size_after_constraint(g, window, size_expected, resize_axis_mask, anchor, pivot, out_pos, out_size)
+}
+
+/** ImLerp(ImVec2, ImVec2, ImVec2): a and b mixed per axis by t's. */
+lerp_vec2 :: fn(a : ImVec2, b : ImVec2, t : ImVec2) -> ImVec2 {
+    return a + (b - a) * t
 }
 
 // Data for resizing from borders and corner grips.
@@ -1377,15 +2319,117 @@ ImGuiResizeHandleDef :: struct {
     angle_max12 : i32,
 }
 
-// Upstream's static: static const ImGuiResizeHandleDef GResizeHandleDefs[8] =
+GResizeHandleDefs :: ImGuiResizeHandleDef.[
+    // Left border
+    ImGuiResizeHandleDef.{
+        0x01,
+        .ResizeEW,
+        f32.[0, 0.5],
+        f32.[1, 0],
+        f32.[1, 0],
+        f32.[0, 1],
+        f32.[0, 0],
+        IM_PI * 1.00,
+        0,
+        0
+    },
+    // Right border
+    ImGuiResizeHandleDef.{
+        0x01,
+        .ResizeEW,
+        f32.[1, 0.5],
+        f32.[0, 0],
+        f32.[-1, 0],
+        f32.[1, 0],
+        f32.[1, 1],
+        IM_PI * 0.00,
+        0,
+        0
+    },
+    // Upper border
+    ImGuiResizeHandleDef.{
+        0x02,
+        .ResizeNS,
+        f32.[0.5, 0],
+        f32.[0, 1],
+        f32.[0, 1],
+        f32.[0, 0],
+        f32.[1, 0],
+        IM_PI * 1.50,
+        0,
+        0
+    },
+    // Lower border
+    ImGuiResizeHandleDef.{
+        0x02,
+        .ResizeNS,
+        f32.[0.5, 1],
+        f32.[0, 0],
+        f32.[0, -1],
+        f32.[1, 1],
+        f32.[0, 1],
+        IM_PI * 0.50,
+        0,
+        0
+    },
+    // Upper-left (Almost never used)
+    ImGuiResizeHandleDef.{0x03, .ResizeNWSE, f32.[0, 0], f32.[1, 1], f32.[1, 1], f32.[0, 0], f32.[0, 0], 0, 6, 9},
+    // Upper-right (Almost never used)
+    ImGuiResizeHandleDef.{0x03, .ResizeNESW, f32.[1, 0], f32.[0, 1], f32.[-1, 1], f32.[1, 0], f32.[1, 0], 0, 9, 12},
+    // Lower-left
+    ImGuiResizeHandleDef.{0x03, .ResizeNESW, f32.[0, 1], f32.[1, 0], f32.[1, -1], f32.[0, 1], f32.[0, 1], 0, 3, 6},
+    // Lower-right
+    ImGuiResizeHandleDef.{0x03, .ResizeNWSE, f32.[1, 1], f32.[0, 0], f32.[-1, -1], f32.[1, 1], f32.[1, 1], 0, 0, 3}
+]
 
+/**
+ * GetWindowResizeHandleRect: where a border or corner grip of the window can be grabbed.
+ *
+ * @param handle_n 0..3 the borders, 4..7 the corner grips, as GResizeHandleDefs has them.
+ * @param inner_size How far it reaches into the window, in pixels.
+ * @param outer_size How far it reaches out of it, in pixels.
+ */
 get_window_resize_handle_rect :: fn(
     window : ptr[mut ImGuiWindow],
     handle_n : i32,
     inner_size : f32,
     outer_size : f32
 ) -> ImRect {
-    not_ported("GetWindowResizeHandleRect isn't ported")
+    // Bounds: callers keep handle_n to 0..7, which the checks can't follow through them
+    if handle_n < 0 || handle_n >= 8 {
+        intrinsics.trap()
+    }
+    def :: GResizeHandleDefs[handle_n]
+    win_rect := window_rect(window)
+    if def.axis_mask == 0x03 {
+        // Corner grip
+        corner :: lerp_vec2(win_rect.min, win_rect.max, def.pos_n)
+        resize_rect := ImRect.{corner - def.inner_dir * outer_size, corner + def.inner_dir * inner_size}
+        if resize_rect.min.x > resize_rect.max.x {
+            resize_rect = ImRect.{
+                f32.[resize_rect.max.x, resize_rect.min.y],
+                f32.[resize_rect.min.x, resize_rect.max.y]
+            }
+        }
+        if resize_rect.min.y > resize_rect.max.y {
+            resize_rect = ImRect.{
+                f32.[resize_rect.min.x, resize_rect.max.y],
+                f32.[resize_rect.max.x, resize_rect.min.y]
+            }
+        }
+        return resize_rect
+    }
+    else {
+        // Border
+        if outer_size == 0 {
+            win_rect.max -= f32.[1, 1]
+        }
+        padding :: if def.axis_mask == 0x01 { f32.[outer_size, -inner_size] } else { f32.[-inner_size, outer_size] }
+        return ImRect.{
+            lerp_vec2(win_rect.min, win_rect.max, linalg.minimum(def.segment_n1, def.segment_n2)) - padding,
+            lerp_vec2(win_rect.min, win_rect.max, linalg.maximum(def.segment_n1, def.segment_n2)) + padding
+        }
+    }
 }
 
 /*
@@ -1395,7 +2439,23 @@ get_window_resize_handle_rect :: fn(
  * FIXME: for docking this only works for floating dock nodes.
  */
 get_window_resize_handle_id :: fn(window : ptr[mut ImGuiWindow], n : i32) -> ImGuiID {
-    not_ported("GetWindowResizeHandleID isn't ported")
+    assert(n >= 0 && n < 8, "ImGui: a resize handle is 0 to 7")
+    id := window.id
+    if window.dock_is_active {
+        id = window_must(window_must_dock_node(window).host_window).id
+    }
+    id = im_hash_str("#RESIZE", id)
+    n_value := n
+    id = im_hash_data(view_of(cast[ptr[u8]](&n_value), 4), id)
+    return id
+}
+
+/** A window's dock node, which upstream's code trusts is set while it's docked. */
+window_must_dock_node :: fn(window : ptr[ImGuiWindow]) -> ptr[mut ImGuiDockNode] {
+    return window.dock_node or_else compute[ptr[mut ImGuiDockNode]] {
+            assert(false, "ImGui: a docked window without a dock node")
+            intrinsics.trap()
+        }
 }
 
 /*
@@ -1412,7 +2472,8 @@ get_window_resize_handle_id :: fn(window : ptr[mut ImGuiWindow], n : i32) -> ImG
  * !IsAnyItemActive() as well. FIXME: for docking this only works for floating dock nodes.
  */
 is_window_resizing_manual :: fn(window : ptr[mut ImGuiWindow]) -> bool {
-    not_ported("IsWindowResizingManual isn't ported")
+    // return window->ResizeBorderHeld != -1;
+    return window.resizing_this_frame
 }
 
 // allow_resize_flags: bits 0-3: borders, bits 4-7: corners grips
@@ -1422,7 +2483,91 @@ update_window_calc_allow_resize_flags :: fn(
     pos_anchor : ImVec2,
     pos_pivot : ImVec2
 ) -> i32 {
-    not_ported("UpdateWindowCalcAllowResizeFlags isn't ported")
+    flags :: window.flags
+    if window.collapsed || window.was_active == false {
+        return 0x00
+    }
+    // If only one of AutoFitFrames is set, it'll be filtered in UpdateWindowManualResize().
+    if (flags & ImGuiWindowFlags_NoResize) != 0 || (window.auto_fit_frames_x > 0 && window.auto_fit_frames_y > 0) {
+        return 0x00
+    }
+    if (flags & ImGuiWindowFlags_AlwaysAutoResize) != 0
+        && (window.child_flags & (ImGuiChildFlags_ResizeX | ImGuiChildFlags_ResizeY)) == 0 {
+        return 0x00
+    }
+
+    if (g.next_window_data.has_flags & ImGuiNextWindowDataFlags_HasAllowResizeFlags) != 0 {
+        return g.next_window_data.allow_resize_flags_val
+    }
+
+    /*
+     * Figure out which borders/corner grip we can use
+     * - Child windows can only be resized when they have the flags set. The resize grip allows resizing in both
+     *   directions, so it should appear only if both flags are set.
+     */
+    allow_resize_flags : i32 = 0x00
+    dir_bit :: fn(dir : ImGuiDir) -> i32 {
+        return 1 << cast[u32](dir)
+    }
+    if (flags & ImGuiWindowFlags_ChildWindow) != 0 {
+        // Right, Bottom borders
+        allow_resize_flags = (if (window.child_flags & ImGuiChildFlags_ResizeX) != 0 { dir_bit(.Right) } else { 0 })
+            | (if (window.child_flags & ImGuiChildFlags_ResizeY) != 0 { dir_bit(.Down) } else { 0 })
+    }
+    else {
+        allow_resize_flags = if g.io.config_windows_resize_from_edges {
+            dir_bit(.Left) | dir_bit(.Right) | dir_bit(.Up) | dir_bit(.Down)
+        }
+        else {
+            0x00
+        }
+    }
+    if (flags & ImGuiWindowFlags_ChildWindow) != 0 && (flags & ImGuiWindowFlags_Popup) == 0 {
+        allow_resize_flags |= if (window.child_flags & ImGuiChildFlags_ResizeX) != 0
+            && (window.child_flags & ImGuiChildFlags_ResizeY) != 0 {
+            0x80
+        }
+        else {
+            0x00
+        }
+    }
+    else {
+        allow_resize_flags |= 0x80 | (if g.io.config_windows_resize_from_edges { 0x40 } else { 0x00 })
+    }
+
+    // Disable borders and grips which cannot move away from the positioning pivot.
+    if pos_anchor.x != FLT_MAX {
+        // Left + TL + BL
+        if pos_pivot.x == 0 {
+            allow_resize_flags &= ~0x51
+        }
+        // Right + TR + BR
+        if pos_pivot.x == 1 {
+            allow_resize_flags &= ~0xA2
+        }
+        // Top + TL + TR
+        if pos_pivot.y == 0 {
+            allow_resize_flags &= ~0x34
+        }
+        // Bottom + BL + BR
+        if pos_pivot.y == 1 {
+            allow_resize_flags &= ~0xC8
+        }
+    }
+
+    /*
+     * Disable borders during single-axis auto-fit; UpdateWindowManualResize() filters the corner grip axes.
+     * Left/Right
+     */
+    if window.auto_fit_frames_x > 0 {
+        allow_resize_flags &= ~0x03
+    }
+    // Top/Bottom
+    if window.auto_fit_frames_y > 0 {
+        allow_resize_flags &= ~0x0C
+    }
+
+    return allow_resize_flags
 }
 
 /*
@@ -1437,24 +2582,514 @@ update_window_manual_resize :: fn(
     pos_anchor : ImVec2,
     pos_pivot : ImVec2
 ) -> i32 {
-    not_ported("UpdateWindowManualResize isn't ported")
+    grip_draw_size :: im_trunc(max(g.font_size * 1.10, window.window_rounding + 1 + g.font_size * 0.2))
+    grip_hover_inner_size :: if (allow_resize_flags & 0xF0) != 0 { im_trunc(grip_draw_size * 0.75) } else { 0.0 }
+    grip_hover_outer_size :: g.windows_border_hover_padding
+
+    /*
+     * Keep handles available, but only let manual input drive axes which are not auto-fitting (allow_resize_axis_mask
+     * adds an additional constraint)
+     */
+    allow_resize_axis_mask : i32 : (if window.auto_fit_frames_x > 0 { 0x00 } else { 0x01 })
+        | (if window.auto_fit_frames_y > 0 { 0x00 } else { 0x02 })
+    ret_auto_fit_mask : i32 = 0x00
+
+    clamp_rect := visibility_rect
+    window_move_from_title_bar :: (window.bg_click_flags & ImGuiWindowBgClickFlags_Move) == 0
+        && (window.flags & ImGuiWindowFlags_NoTitleBar) == 0
+    if window_move_from_title_bar {
+        clamp_rect.min.y -= window.title_bar_height
+    }
+
+    // Resize grips and borders are on menu layer
+    window.dc.nav_layer_current = .Menu
+    pos_target := f32.[FLT_MAX, FLT_MAX]
+    size_target := f32.[FLT_MAX, FLT_MAX]
+    has_pos_anchor :: pos_anchor.x != FLT_MAX
+
+    /*
+     * Clip mouse interaction rectangles within the viewport rectangle (in practice the narrowing is going to happen
+     * most of the time).
+     * - Not narrowing would mostly benefit the situation where OS windows _without_ decoration have a threshold for
+     *   hovering when outside their limits. This is however not the case with current backends under Win32, but a
+     *   custom borderless window implementation would benefit from it.
+     * - When decorations are enabled we typically benefit from that distance, but then our resize elements would be
+     *   conflicting with OS resize elements, so we also narrow.
+     * - Note that we are unable to tell if the platform setup allows hovering with a distance threshold (on Win32,
+     *   decorated windows have such a threshold).
+     * We only clip interaction so we overwrite window->ClipRect, cannot call PushClipRect() yet as DrawList is not yet
+     * setup.
+     */
+    viewport :: window_must_viewport(window)
+    clip_with_viewport_rect :: (g.io.backend_flags & ImGuiBackendFlags_HasMouseHoveredViewport) == 0
+        || g.io.mouse_hovered_viewport != window.viewport_id
+        || (viewport.flags & ImGuiViewportFlags_NoDecoration) == 0
+    if clip_with_viewport_rect {
+        window.clip_rect = viewport_main_rect(viewport)
+    }
+
+    // Manual resize grips and borders. Process grips first to preserve priority at overlapping corners.
+    push_id(g, "#RESIZE")
+    for n in 0..<cast[i32](8) {
+        // Grips 4..7, then borders 0..3
+        handle_n :: (n + 4) & 7
+        if (allow_resize_flags & (1 << cast[u32](handle_n))) == 0 {
+            continue
+        }
+        def :: &GResizeHandleDefs[handle_n]
+        is_border :: def.axis_mask != 0x03
+
+        /*
+         * Using the FlattenChilds button flag we make the resize button accessible even if we are hovering over a child
+         * window
+         */
+        handle_rect :: get_window_resize_handle_rect(window, handle_n, grip_hover_inner_size, grip_hover_outer_size)
+        // == GetWindowResizeHandleID(handle_n)
+        handle_id :: window_get_id_int(g, window, handle_n)
+        // Upstream: ItemAdd(handle_rect, handle_id, NULL, ImGuiItemFlags_NoNav)
+        _ = item_add(g, handle_rect, handle_id)
+        // Upstream: ButtonBehavior(..., ImGuiButtonFlags_FlattenChildren | ImGuiButtonFlags_NoNavFocus)
+        state :: button_behavior(g, handle_rect, handle_id)
+        hovered := state.hovered
+        held :: state.held
+        // GetForegroundDrawList(window)->AddRect(handle_rect.Min, handle_rect.Max, IM_COL32(255, 255, 0, 255));
+
+        if is_border && hovered && g.hovered_id_timer <= WINDOWS_RESIZE_FROM_EDGES_FEEDBACK_TIMER {
+            hovered = false
+        }
+        if hovered || held {
+            set_mouse_cursor(g, def.mouse_cursor)
+        }
+        if hovered {
+            window.resize_handle_hovered = cast[i8](handle_n)
+        }
+        if !held {
+            continue
+        }
+
+        // Enable feedback regardless of being limited
+        window.resizing_this_frame = true
+        window.resize_handle_held = cast[i8](handle_n)
+        resize_axis_mask := def.axis_mask & allow_resize_axis_mask
+        if resize_axis_mask == 0x00 {
+            continue
+        }
+
+        // Account for pixel-rounded positioning in the grab offset, keeping the correction fixed for this drag.
+        if g.active_id_is_just_activated && has_pos_anchor {
+            offset :: window.pos - (pos_anchor - window.size * pos_pivot)
+            if (def.axis_mask & 1) != 0 {
+                g.active_id_click_offset.x += offset.x
+            }
+            if (def.axis_mask & 2) != 0 {
+                g.active_id_click_offset.y += offset.y
+            }
+        }
+
+        if g.io.mouse_double_clicked[0] {
+            /*
+             * Auto-fit when double-clicking
+             * - Double-clicking a border auto-fits this axis, preserving the requested anchor or the opposite edge.
+             * - Corner grips auto-fit available axes, preserving the requested anchor or the top-left corner.
+             */
+            pivot :: if has_pos_anchor { pos_pivot } else if is_border { def.pivot_n } else { f32.[0, 0] }
+            anchor :: if has_pos_anchor { pos_anchor } else { window.pos + window.size * pivot }
+            size_desired := calc_window_auto_fit_size(g, window, window.content_size_ideal, resize_axis_mask)
+            if (resize_axis_mask & 0x01) == 0 {
+                size_desired.x = window.size_full.x
+            }
+            if (resize_axis_mask & 0x02) == 0 {
+                size_desired.y = window.size_full.y
+            }
+            calc_resize_pos_size_after_constraint(
+                g,
+                window,
+                size_desired,
+                resize_axis_mask,
+                anchor,
+                pivot,
+                &pos_target,
+                &size_target
+            )
+            // Both axes for unrestricted grips
+            ret_auto_fit_mask |= resize_axis_mask
+            if size_target.x != window.size_full.x {
+                ret_auto_fit_mask |= 0x01
+            }
+            if size_target.y != window.size_full.y {
+                ret_auto_fit_mask |= 0x02
+            }
+            // So handle doesn't show highlighted at new position
+            window.resize_handle_hovered = -1
+            window.resize_handle_held = -1
+            clear_active_id(g)
+        }
+        else {
+            /*
+             * Switch to relative resizing mode when handle geometry moved (e.g. resizing a child altering parent
+             * scroll), in order to avoid resizing feedback loop. Currently only using relative mode on resizable child
+             * windows, as the problem to solve is more likely noticeable for them, but could apply for all windows
+             * eventually. FIXME: May want to generalize this idiom at lower-level, so more widgets can use it!
+             */
+            just_scrolled_manually_while_resizing :: match g.wheeling_window {
+                case Some(
+                    wheeling
+                ) => g.wheeling_window_scrolled_frame == g.frame_count
+                    && is_window_child_of(window, wheeling, false, true)
+                case None => false
+            }
+            if g.active_id_is_just_activated || just_scrolled_manually_while_resizing {
+                g.window_resize_handle_expected_rect = handle_rect
+                g.window_resize_relative_mode = false
+            }
+            if (window.flags & ImGuiWindowFlags_ChildWindow) != 0
+                && (g.window_resize_handle_expected_rect.min != handle_rect.min
+                    || g.window_resize_handle_expected_rect.max != handle_rect.max) {
+                g.window_resize_relative_mode = true
+            }
+            /*
+             * g.WindowResizeRelativeMode = true; // [DEBUG] Force relative resizing for all mouse drags to compare
+             * behavior.
+             */
+
+            /*
+             * Resize from any of the four corners or borders.
+             * We don't use an incremental MouseDelta but rather compute an absolute target size based on mouse
+             * position.
+             */
+            // Match ButtonBehavior() padding above.
+            target_offset :: lerp_vec2(window.pos, window.pos + window.size, def.pos_n) - handle_rect.min
+            target_abs :: g.io.mouse_pos - g.active_id_click_offset + target_offset
+            target := target_abs
+
+            // Keep the opposite corner/edge even if relative resizing suppresses movement on one axis.
+            pivot :: if has_pos_anchor { pos_pivot } else { def.pivot_n }
+            anchor :: if has_pos_anchor { pos_anchor } else { window.pos + window.size * pivot }
+            if g.window_resize_relative_mode {
+                // GetForegroundDrawList()->AddText(GetMainViewport()->WorkPos, IM_COL32_WHITE, "Relative Mode");
+
+                /*
+                 * Relative resizing must use the same logical handle position as the absolute target above.
+                 * When anchored, reconstruct it from the anchor/pivot instead of the pixel-rounded window->Pos,
+                 * since ActiveIdClickOffset already accounts for that rounding. Otherwise, use the displayed handle.
+                 */
+                target = anchor + (def.pos_n - pivot) * window.size + g.io.mouse_delta
+
+                // Ignore each axis independently when moving back toward the ideal absolute position.
+                for axis in 0..<2 {
+                    if g.io.mouse_delta[axis] == 0
+                        || (target[axis] != target_abs[axis]
+                            && (g.io.mouse_delta[axis] > 0) == (target[axis] > target_abs[axis])) {
+                        resize_axis_mask &= ~(1 << cast[u32](axis))
+                    }
+                }
+            }
+
+            // Clamp, apply
+            if resize_axis_mask != 0x00 {
+                calc_resize_pos_size_for_location(
+                    g,
+                    window,
+                    target,
+                    def.pos_n,
+                    resize_axis_mask,
+                    clamp_rect,
+                    anchor,
+                    pivot,
+                    &pos_target,
+                    &size_target
+                )
+            }
+        }
+    }
+    pop_id(g)
+
+    // Restore nav layer
+    window.dc.nav_layer_current = .Main
+
+    /*
+     * Navigation resize (keyboard/gamepad)
+     * Must run during Begin(), where this window's size constraints and callback are available.
+     */
+    if g.nav_windowing_target != null && window_must(g.nav_windowing_target).root_window_dock_tree == window {
+        nav_resize_dir := f32.[0, 0]
+        if g.nav_input_source == .Keyboard && g.io.key_shift {
+            nav_resize_dir = get_key_magnitude2d(g, .LeftArrow, .RightArrow, .UpArrow, .DownArrow)
+        }
+        if g.nav_input_source == .Gamepad {
+            nav_resize_dir = get_key_magnitude2d(
+                g,
+                .GamepadDpadLeft,
+                .GamepadDpadRight,
+                .GamepadDpadUp,
+                .GamepadDpadDown
+            )
+        }
+
+        // Prefer the bottom-right grip, then another available grip. Otherwise select a border on each axis.
+        nav_resize_grip : i32 : if (allow_resize_flags & 0x80) != 0 {
+            3
+        }
+        else if (allow_resize_flags & 0x40) != 0 {
+            2
+        }
+        else if (allow_resize_flags & 0x20) != 0 {
+            1
+        }
+        else if (allow_resize_flags & 0x10) != 0 {
+            0
+        }
+        else {
+            -1
+        }
+        nav_resize_border_x :: if (allow_resize_flags & (1 << cast[u32](ImGuiDir.Right))) != 0 {
+            ImGuiDir.Right
+        }
+        else {
+            ImGuiDir.Left
+        }
+        nav_resize_border_y :: if (allow_resize_flags & (1 << cast[u32](ImGuiDir.Down))) != 0 {
+            ImGuiDir.Down
+        }
+        else {
+            ImGuiDir.Up
+        }
+        nav_resize_corner :: if nav_resize_grip != -1 {
+            GResizeHandleDefs[nav_resize_grip + 4].pos_n
+        }
+        else {
+            f32.[
+                if nav_resize_border_x == .Right { 1.0 } else { 0.0 },
+                if nav_resize_border_y == .Down { 1.0 } else { 0.0 }
+            ]
+        }
+        if (allow_resize_axis_mask & 0x01) == 0
+            || (allow_resize_flags & 0xF3) == 0
+            || (has_pos_anchor && nav_resize_corner.x == pos_pivot.x) {
+            nav_resize_dir.x = 0
+            g.nav_windowing_accum_delta_size.x = 0
+        }
+        if (allow_resize_axis_mask & 0x02) == 0
+            || (allow_resize_flags & 0xFC) == 0
+            || (has_pos_anchor && nav_resize_corner.y == pos_pivot.y) {
+            nav_resize_dir.y = 0
+            g.nav_windowing_accum_delta_size.y = 0
+        }
+        if nav_resize_dir.x != 0 || nav_resize_dir.y != 0 {
+            /*
+             * Arrows move the selected handle: moving a left/top handle right/down shrinks the window.
+             * Grips preserve their opposite corner; borders preserve the other axis's top/left edge.
+             */
+            resize_pivot :: if has_pos_anchor {
+                pos_pivot
+            }
+            else {
+                f32.[
+                    if nav_resize_grip != -1 || nav_resize_dir.x != 0 { 1 - nav_resize_corner.x } else { 0.0 },
+                    if nav_resize_grip != -1 || nav_resize_dir.y != 0 { 1 - nav_resize_corner.y } else { 0.0 }
+                ]
+            }
+            resize_anchor :: if has_pos_anchor { pos_anchor } else { window.pos + window.size * resize_pivot }
+            nav_resize_dir.x *= if nav_resize_corner.x > resize_pivot.x { 1.0 } else { -1.0 }
+            nav_resize_dir.y *= if nav_resize_corner.y > resize_pivot.y { 1.0 } else { -1.0 }
+            NAV_RESIZE_SPEED :: 600.0
+            resize_step :: NAV_RESIZE_SPEED * g.io.delta_time * get_scale(g)
+            g.nav_windowing_accum_delta_size += nav_resize_dir * resize_step
+            g.nav_windowing_toggle_layer = false
+            g.nav_highlight_item_under_nav = true
+            window.resize_handle_held = if nav_resize_grip != -1 {
+                cast[i8](nav_resize_grip + 4)
+            }
+            else if nav_resize_dir.x != 0 {
+                cast[i8](nav_resize_border_x)
+            }
+            else {
+                cast[i8](nav_resize_border_y)
+            }
+            window.resizing_this_frame = true
+            accum_floored :: im_trunc_vec2(g.nav_windowing_accum_delta_size)
+            if accum_floored.x != 0 || accum_floored.y != 0 {
+                /*
+                 * FIXME-NAV: Should store and accumulate into a separate size buffer to handle sizing constraints
+                 * properly, right now a constraint will make us stuck.
+                 */
+                resize_axis_mask : i32 : (if accum_floored.x != 0 { 0x01 } else { 0x00 })
+                    | (if accum_floored.y != 0 { 0x02 } else { 0x00 })
+                corner_target :: resize_anchor + (window.size_full + accum_floored) * (nav_resize_corner - resize_pivot)
+                calc_resize_pos_size_for_location(
+                    g,
+                    window,
+                    corner_target,
+                    nav_resize_corner,
+                    resize_axis_mask,
+                    clamp_rect,
+                    resize_anchor,
+                    resize_pivot,
+                    &pos_target,
+                    &size_target
+                )
+                g.nav_windowing_accum_delta_size -= accum_floored
+            }
+        }
+    }
+
+    // Apply back modified position/size to window
+    old_pos :: window.pos
+    old_size :: window.size_full
+    if size_target.x != FLT_MAX && (window.size.x != size_target.x || window.size_full.x != size_target.x) {
+        window.size.x = size_target.x
+        window.size_full.x = size_target.x
+    }
+    if size_target.y != FLT_MAX && (window.size.y != size_target.y || window.size_full.y != size_target.y) {
+        window.size.y = size_target.y
+        window.size_full.y = size_target.y
+    }
+    if pos_target.x != FLT_MAX && window.pos.x != im_trunc(pos_target.x) {
+        window.pos.x = im_trunc(pos_target.x)
+    }
+    if pos_target.y != FLT_MAX && window.pos.y != im_trunc(pos_target.y) {
+        window.pos.y = im_trunc(pos_target.y)
+    }
+    if old_pos.x != window.pos.x
+        || old_pos.y != window.pos.y
+        || old_size.x != window.size_full.x
+        || old_size.y != window.size_full.y {
+        // Until SETTINGS is ported
+        if IMGUI_SETTINGS_PORTED {
+            mark_ini_settings_dirty(g, window)
+        }
+    }
+
+    // Recalculate next expected handle coordinates after applying the resize.
+    if window.resize_handle_held != -1 {
+        g.window_resize_handle_expected_rect = get_window_resize_handle_rect(
+            window,
+            cast[i32](window.resize_handle_held),
+            grip_hover_inner_size,
+            grip_hover_outer_size
+        )
+    }
+
+    return ret_auto_fit_mask
 }
 
+/** ImGuiViewportP::GetMainRect: the viewport's whole rectangle. */
+viewport_main_rect :: fn(viewport : ptr[ImGuiViewportP]) -> ImRect {
+    // Until VIEWPORTS is ported
+    if IMGUI_VIEWPORTS_PORTED {
+        return viewport_p_get_main_rect(viewport)
+    }
+    return ImRect.{viewport.pos, viewport.pos + viewport.size}
+}
+
+/** ImGuiViewportP::GetWorkRect: the viewport's rectangle less its menu bars and the like. */
+viewport_work_rect :: fn(viewport : ptr[ImGuiViewportP]) -> ImRect {
+    // Until VIEWPORTS is ported
+    if IMGUI_VIEWPORTS_PORTED {
+        return viewport_p_get_work_rect(viewport)
+    }
+    return ImRect.{viewport.work_pos, viewport.work_pos + viewport.work_size}
+}
+
+/** ClampWindowPos: the window kept where its title bar (or all of it, moved by its background) can be reached. */
 clamp_window_pos :: fn(g : ptr[mut ImGuiContext], window : ptr[mut ImGuiWindow], visibility_rect : ImRect) {
-    not_ported("ClampWindowPos isn't ported")
+    size_for_clamping := window.size
+    move_from_title_bar_only :: (window.bg_click_flags & ImGuiWindowBgClickFlags_Move) == 0
+    if move_from_title_bar_only && window.dock_node_as_host != null {
+        // Not using window->TitleBarHeight() as DockNodeAsHost will report 0.0f here.
+        size_for_clamping.y = get_frame_height(g)
+    }
+    else if move_from_title_bar_only && (window.flags & ImGuiWindowFlags_NoTitleBar) == 0 {
+        size_for_clamping.y = window.title_bar_height
+    }
+    window.pos = linalg.clamp(window.pos, visibility_rect.min - size_for_clamping, visibility_rect.max)
 }
 
+/** RenderWindowOuterSingleBorder: one of a window's borders, 0..3, drawn as GResizeHandleDefs has it. */
 render_window_outer_single_border :: fn(
     window : ptr[mut ImGuiWindow],
     border_n : i32,
     border_col : u32,
     border_size : f32
 ) {
-    not_ported("RenderWindowOuterSingleBorder isn't ported")
+    // Bounds: callers keep border_n to 0..3, which the checks can't follow through them
+    if border_n < 0 || border_n >= 4 {
+        intrinsics.trap()
+    }
+    def :: GResizeHandleDefs[border_n]
+    rounding :: window.window_rounding
+    border_r :: get_window_resize_handle_rect(window, border_n, rounding, 0)
+    draw_list_path_arc_to(
+        window.draw_list,
+        lerp_vec2(border_r.min, border_r.max, def.segment_n1) + f32.[0.5, 0.5] + def.inner_dir * rounding,
+        rounding,
+        def.outer_angle - IM_PI * 0.25,
+        def.outer_angle
+    )
+    draw_list_path_arc_to(
+        window.draw_list,
+        lerp_vec2(border_r.min, border_r.max, def.segment_n2) + f32.[0.5, 0.5] + def.inner_dir * rounding,
+        rounding,
+        def.outer_angle,
+        def.outer_angle + IM_PI * 0.25
+    )
+    draw_list_path_stroke(window.draw_list, border_col, border_size)
 }
 
+/** RenderWindowOuterBorders: a window's border, the one being resized highlighted, and the line under its title. */
 render_window_outer_borders :: fn(g : ptr[mut ImGuiContext], window : ptr[mut ImGuiWindow]) {
-    not_ported("RenderWindowOuterBorders isn't ported")
+    border_size :: window.window_border_size
+    border_col :: get_color_u32(g, .Border)
+    if border_size > 0 && (window.flags & ImGuiWindowFlags_NoBackground) == 0 {
+        draw_list_add_rect(
+            window.draw_list,
+            window.pos,
+            window.pos + window.size,
+            border_col,
+            window.window_rounding,
+            window.window_border_size
+        )
+    }
+    else if border_size > 0 {
+        /*
+         * Similar code as 'resize_border_mask' computation in Begin() but we specifically only always draw explicit
+         * child resize border.
+         */
+        if (window.child_flags & ImGuiChildFlags_ResizeX) != 0 {
+            render_window_outer_single_border(window, 1, border_col, border_size)
+        }
+        if (window.child_flags & ImGuiChildFlags_ResizeY) != 0 {
+            render_window_outer_single_border(window, 3, border_col, border_size)
+        }
+    }
+    border_hovered :: window.resize_handle_hovered >= 0 && window.resize_handle_hovered <= 3
+    border_held :: window.resize_handle_held >= 0 && window.resize_handle_held <= 3
+    if border_hovered || border_held {
+        border_n :: cast[i32](if border_held { window.resize_handle_held } else { window.resize_handle_hovered })
+        border_col_resizing :: get_color_u32(
+            g,
+            if border_held { ImGuiCol.SeparatorActive } else { ImGuiCol.SeparatorHovered }
+        )
+        // Thicker than usual
+        render_window_outer_single_border(
+            window,
+            border_n,
+            border_col_resizing,
+            max(cast[f32](2), window.window_border_size)
+        )
+    }
+    if g.style.frame_border_size > 0 && (window.flags & ImGuiWindowFlags_NoTitleBar) == 0 && !window.dock_is_active {
+        y :: window.pos.y + window.title_bar_height - 1
+        draw_list_add_line_h(
+            window.draw_list,
+            window.pos.x + border_size,
+            window.pos.x + window.size.x - border_size,
+            y,
+            border_col,
+            g.style.frame_border_size,
+            ImDrawFlags_StrokeCenterBiased
+        )
+    }
 }
 
 /*
@@ -1463,13 +3098,319 @@ render_window_outer_borders :: fn(g : ptr[mut ImGuiContext], window : ptr[mut Im
  */
 render_window_decorations :: fn(
     g : ptr[mut ImGuiContext],
-    window : ptr[mut ImGuiWindow],
+    window #escaping : ptr[mut ImGuiWindow],
     title_bar_rect : ImRect,
     title_bar_is_highlight : bool,
     handle_borders_and_resize_grips : bool,
     allow_resize_flags : i32
 ) {
-    not_ported("RenderWindowDecorations isn't ported")
+    style :: &g.style
+    flags :: window.flags
+
+    // Ensure that Scrollbar() doesn't read last frame's SkipItems
+    assert(window.begin_count == 0, "ImGui: a window's decorations drawn after its first Begin of the frame")
+    window.skip_items = false
+    window.dc.nav_layer_current = .Menu
+
+    /*
+     * Draw window + handle manual resize
+     * As we highlight the title bar when want_focus is set, multiple reappearing windows will have their title bar
+     * highlighted on their reappearing frame.
+     */
+    window_rounding :: window.window_rounding
+    window_border_size :: window.window_border_size
+    if window.collapsed {
+        // Title bar only
+        backup_border_size :: style.frame_border_size
+        g.style.frame_border_size = window.window_border_size
+        title_bar_col := get_color_u32(
+            g,
+            if title_bar_is_highlight && g.nav_cursor_visible {
+                ImGuiCol.TitleBgActive
+            }
+            else {
+                ImGuiCol.TitleBgCollapsed
+            }
+        )
+        if window.viewport_owned {
+            /*
+             * No alpha (we don't support is_docking_transparent_payload here because simpler and less meaningful, but
+             * could with a bit of code shuffle/reuse)
+             */
+            title_bar_col |= IM_COL32_A_MASK
+        }
+        render_frame(g, title_bar_rect.min, title_bar_rect.max, title_bar_col, true, window_rounding)
+        g.style.frame_border_size = backup_border_size
+    }
+    else {
+        // Window background
+        if (flags & ImGuiWindowFlags_NoBackground) == 0 {
+            is_docking_transparent_payload := false
+            if g.drag_drop_active
+                && (g.frame_count - g.drag_drop_accept_frame_count) <= 1
+                && g.io.config_docking_transparent_payload {
+                if payload_is_data_type(&g.drag_drop_payload, IMGUI_PAYLOAD_TYPE_WINDOW)
+                    && (cast[ptr[ptr[mut ImGuiWindow]]](g.drag_drop_payload.data))^ == window {
+                    is_docking_transparent_payload = true
+                }
+            }
+
+            bg_col := get_color_u32(g, get_window_bg_color_idx(window))
+            if window.viewport_owned {
+                // No alpha
+                bg_col |= IM_COL32_A_MASK
+                if is_docking_transparent_payload {
+                    window_must_viewport(window).alpha *= DOCKING_TRANSPARENT_PAYLOAD_ALPHA
+                }
+            }
+            else {
+                // Adjust alpha. For docking
+                override_alpha := false
+                alpha := cast[f32](1)
+                if (g.next_window_data.has_flags & ImGuiNextWindowDataFlags_HasBgAlpha) != 0 {
+                    alpha = g.next_window_data.bg_alpha_val
+                    override_alpha = true
+                }
+                if is_docking_transparent_payload {
+                    // FIXME-DOCK: Should that be an override?
+                    alpha *= DOCKING_TRANSPARENT_PAYLOAD_ALPHA
+                    override_alpha = true
+                }
+                if override_alpha {
+                    bg_col = (bg_col & ~IM_COL32_A_MASK) | (im_f32_to_int8_sat(alpha) << IM_COL32_A_SHIFT)
+                }
+            }
+
+            // Render, for docked windows and host windows we ensure BG goes before decorations
+            if window.dock_is_active {
+                window_must_dock_node(window).last_bg_color = bg_col
+            }
+            if (flags & ImGuiWindowFlags_DockNodeHost) != 0 {
+                bg_col = 0
+            }
+            if (bg_col & IM_COL32_A_MASK) != 0 {
+                bg_rect :: ImRect.{window.pos + f32.[0, window.title_bar_height], window.pos + window.size}
+                bg_rounding_flags : ImDrawFlags
+                bg_draw_list := window.draw_list
+                if window.dock_is_active {
+                    host_window :: window_must(window_must_dock_node(window).host_window)
+                    bg_rounding_flags = calc_rounding_flags_for_rect_in_rect(bg_rect, window_rect(host_window), 0)
+                    bg_draw_list = host_window.draw_list
+                }
+                else {
+                    bg_rounding_flags = if (flags & ImGuiWindowFlags_NoTitleBar) != 0 {
+                        ImDrawFlags_RoundAll
+                    }
+                    else {
+                        ImDrawFlags_RoundBottom
+                    }
+                }
+                if window.dock_is_active {
+                    draw_list_channels_set_current(bg_draw_list, DOCKING_HOST_DRAW_CHANNEL_BG)
+                }
+                draw_list_add_rect_filled(
+                    bg_draw_list,
+                    bg_rect.min,
+                    bg_rect.max,
+                    bg_col,
+                    window_rounding,
+                    bg_rounding_flags
+                )
+                if window.dock_is_active {
+                    draw_list_channels_set_current(bg_draw_list, DOCKING_HOST_DRAW_CHANNEL_FG)
+                }
+            }
+        }
+        if window.dock_is_active {
+            window_must_dock_node(window).is_bg_drawn_this_frame = true
+        }
+
+        /*
+         * Title bar
+         * (when docked, DockNode are drawing their own title bar. Individual windows however do NOT set the _NoTitleBar
+         * flag, in order for their pos/size to be matching their undocking state.)
+         */
+        if (flags & ImGuiWindowFlags_NoTitleBar) == 0 && !window.dock_is_active {
+            title_bar_col := get_color_u32(
+                g,
+                if title_bar_is_highlight { ImGuiCol.TitleBgActive } else { ImGuiCol.TitleBg }
+            )
+            if window.viewport_owned {
+                // No alpha
+                title_bar_col |= IM_COL32_A_MASK
+            }
+            draw_list_add_rect_filled(
+                window.draw_list,
+                title_bar_rect.min,
+                title_bar_rect.max,
+                title_bar_col,
+                window_rounding,
+                ImDrawFlags_RoundTop
+            )
+        }
+
+        // Menu bar
+        if (flags & ImGuiWindowFlags_MenuBar) != 0 {
+            /*
+             * Soft clipping, in particular child window don't have minimum size covering the menu bar so this is useful
+             * for them.
+             */
+            menu_bar_rect :: rect_clip_with(window_menu_bar_rect(window), window_rect(window))
+            draw_list_add_rect_filled(
+                window.draw_list,
+                menu_bar_rect.min,
+                menu_bar_rect.max,
+                get_color_u32(g, .MenuBarBg),
+                if (flags & ImGuiWindowFlags_NoTitleBar) != 0 { window_rounding } else { 0.0 },
+                ImDrawFlags_RoundTop
+            )
+            if style.frame_border_size > 0 && menu_bar_rect.max.y < window.pos.y + window.size.y {
+                draw_list_add_line_h(
+                    window.draw_list,
+                    menu_bar_rect.min.x + window_border_size,
+                    menu_bar_rect.max.x - window_border_size,
+                    menu_bar_rect.max.y,
+                    get_color_u32(g, .Border),
+                    style.frame_border_size,
+                    ImDrawFlags_StrokeCenterBiased
+                )
+            }
+        }
+
+        // Docking: Unhide tab bar (small triangle in the corner), drag from small triangle to quickly undock
+        match window.dock_node {
+            case Some(node) => {
+                if window.dock_is_active && dock_node_is_hidden_tab_bar(node) && !dock_node_is_no_tab_bar(node) {
+                    unhide_sz_draw :: im_trunc(g.font_size * 0.70)
+                    unhide_sz_hit :: im_trunc(g.font_size * 0.55)
+                    p :: node.pos
+                    r :: ImRect.{p, p + f32.[unhide_sz_hit, unhide_sz_hit]}
+                    unhide_id :: window_get_id(g, window, "#UNHIDE")
+                    keep_alive_id(g, unhide_id)
+                    // Upstream: ButtonBehavior(r, unhide_id, &hovered, &held, ImGuiButtonFlags_FlattenChildren)
+                    state :: button_behavior(g, r, unhide_id)
+                    if state.pressed {
+                        node.want_hidden_tab_bar_toggle = true
+                    }
+                    else if state.held && is_mouse_dragging(g, .Left, -1) {
+                        // Undock from tab-bar triangle = same as window/collapse menu button
+                        start_mouse_moving_window_or_node(g, window, node, true)
+                    }
+
+                    /*
+                     * FIXME-DOCK: Ideally we'd use ImGuiCol_TitleBgActive/ImGuiCol_TitleBg here, but neither is
+                     * guaranteed to be visible enough at this sort of size..
+                     */
+                    col :: get_color_u32(
+                        g,
+                        if (state.held && state.hovered) || (node.is_focused && !state.hovered) {
+                            ImGuiCol.ButtonActive
+                        }
+                        else if state.hovered {
+                            ImGuiCol.ButtonHovered
+                        }
+                        else {
+                            ImGuiCol.Button
+                        }
+                    )
+                    draw_list_add_triangle_filled(
+                        window.draw_list,
+                        p,
+                        p + f32.[unhide_sz_draw, 0],
+                        p + f32.[0, unhide_sz_draw],
+                        col
+                    )
+                }
+            }
+            case None => {}
+        }
+
+        // Scrollbars
+        if window.scrollbar_x {
+            scrollbar(g, .X)
+        }
+        if window.scrollbar_y {
+            scrollbar(g, .Y)
+        }
+
+        // Render resize grips (after their input handling so we don't have a frame of latency)
+        if (allow_resize_flags & 0xF0) != 0 {
+            grip_draw_size :: im_trunc(max(g.font_size * 1.10, window.window_rounding + 1 + g.font_size * 0.2))
+            for resize_grip_n in 0..<cast[i32](4) {
+                if (allow_resize_flags & (1 << cast[u32](resize_grip_n + 4))) == 0 {
+                    continue
+                }
+
+                // Only Bottom-Right grip (resize_grip_n==3) is visible before hovering/activating
+                is_held :: cast[i32](window.resize_handle_held) == resize_grip_n + 4
+                is_hovered :: cast[i32](window.resize_handle_hovered) == resize_grip_n + 4
+                is_visible :: is_held
+                    || is_hovered
+                    || (resize_grip_n == 3 && (window.flags & ImGuiWindowFlags_ChildWindow) == 0)
+                if !is_visible {
+                    continue
+                }
+                col :: get_color_u32(
+                    g,
+                    if is_held {
+                        ImGuiCol.ResizeGripActive
+                    }
+                    else if is_hovered {
+                        ImGuiCol.ResizeGripHovered
+                    }
+                    else {
+                        ImGuiCol.ResizeGrip
+                    }
+                )
+                if (col & IM_COL32_A_MASK) == 0 {
+                    continue
+                }
+                grip :: &GResizeHandleDefs[resize_grip_n + 4]
+                corner :: lerp_vec2(window.pos, window.pos + window.size, grip.pos_n)
+                border_inner :: im_round(window_border_size * 0.5)
+                side_grip :: resize_grip_n == 1 || resize_grip_n == 2
+                draw_list_path_line_to(
+                    window.draw_list,
+                    corner
+                        + grip.inner_dir
+                            * (if side_grip {
+                                f32.[border_inner, grip_draw_size]
+                            }
+                            else {
+                                f32.[grip_draw_size, border_inner]
+                            })
+                )
+                draw_list_path_line_to(
+                    window.draw_list,
+                    corner
+                        + grip.inner_dir
+                            * (if side_grip {
+                                f32.[grip_draw_size, border_inner]
+                            }
+                            else {
+                                f32.[border_inner, grip_draw_size]
+                            })
+                )
+                draw_list_path_arc_to_fast(
+                    window.draw_list,
+                    f32.[
+                        corner.x + grip.inner_dir.x * (window_rounding + border_inner),
+                        corner.y + grip.inner_dir.y * (window_rounding + border_inner)
+                    ],
+                    window_rounding,
+                    grip.angle_min12,
+                    grip.angle_max12
+                )
+                draw_list_path_fill_convex(window.draw_list, col)
+            }
+        }
+
+        // Borders (for dock node host they will be rendered over after the tab bar)
+        if handle_borders_and_resize_grips && window.dock_node_as_host == null {
+            render_window_outer_borders(g, window)
+        }
+    }
+    window.dc.nav_layer_current = .Main
 }
 
 /*
@@ -1481,17 +3422,164 @@ render_window_title_bar_contents :: fn(
     window : ptr[mut ImGuiWindow],
     title_bar_rect : ImRect,
     name : string,
-    p_open : ptr[mut bool]
+    p_open : ptr[mut bool]?
 ) {
-    not_ported("RenderWindowTitleBarContents isn't ported")
+    style :: &g.style
+    flags :: window.flags
+
+    has_close_button :: p_open != null
+    has_collapse_button :: (flags & ImGuiWindowFlags_NoCollapse) == 0 && style.window_menu_button_position != .None
+
+    /*
+     * Close & Collapse button are on the Menu NavLayer and don't default focus (unless there's nothing else on that
+     * layer) FIXME-NAV: Might want (or not?) to set the equivalent of ImGuiButtonFlags_NoNavFocus so that mouse clicks
+     * on standard title bar items don't necessarily set nav/keyboard ref?
+     */
+    item_flags_backup :: g.current_item_flags
+    g.current_item_flags |= ImGuiItemFlags_NoNavDefaultFocus
+    window.dc.nav_layer_current = .Menu
+
+    /*
+     * Layout buttons
+     * FIXME: Would be nice to generalize the subtleties expressed here into reusable code.
+     */
+    pad_l := style.frame_padding.x
+    pad_r := style.frame_padding.x
+    button_sz :: g.font_size
+    close_button_pos := f32.[0, 0]
+    collapse_button_pos := f32.[0, 0]
+    if has_close_button {
+        close_button_pos = f32.[title_bar_rect.max.x - pad_r - button_sz, title_bar_rect.min.y + style.frame_padding.y]
+        pad_r += button_sz + style.item_inner_spacing.x
+    }
+    if has_collapse_button && style.window_menu_button_position == .Right {
+        collapse_button_pos = f32.[
+            title_bar_rect.max.x - pad_r - button_sz,
+            title_bar_rect.min.y + style.frame_padding.y
+        ]
+        pad_r += button_sz + style.item_inner_spacing.x
+    }
+    if has_collapse_button && style.window_menu_button_position == .Left {
+        collapse_button_pos = f32.[title_bar_rect.min.x + pad_l, title_bar_rect.min.y + style.frame_padding.y]
+        pad_l += button_sz + style.item_inner_spacing.x
+    }
+
+    // Collapse button (submitting first so it gets priority when choosing a navigation init fallback)
+    if has_collapse_button {
+        if collapse_button(g, window_get_id(g, window, "#COLLAPSE"), collapse_button_pos, null) {
+            // Defer actual collapsing to next frame as we are too far in the Begin() function
+            window.want_collapse_toggle = true
+        }
+    }
+
+    // Close button
+    match p_open {
+        case Some(open) => {
+            backup_item_flags :: g.current_item_flags
+            g.current_item_flags |= ImGuiItemFlags_NoFocus
+            if close_button(g, window_get_id(g, window, "#CLOSE"), close_button_pos) {
+                open^ = false
+            }
+            g.current_item_flags = backup_item_flags
+        }
+        case None => {}
+    }
+
+    window.dc.nav_layer_current = .Main
+    g.current_item_flags = item_flags_backup
+
+    /*
+     * Title bar text (with: horizontal alignment, avoiding collapse/close button, optional "unsaved document" marker)
+     * FIXME: Refactor text alignment facilities along with RenderText helpers, this is WAY too much messy code..
+     */
+    marker_size_x :: if (flags & ImGuiWindowFlags_UnsavedDocument) != 0 { button_sz * 0.80 } else { 0.0 }
+    text_size :: calc_text_size(g, name, true) + f32.[marker_size_x, 0]
+
+    /*
+     * As a nice touch we try to ensure that centered title text doesn't get affected by visibility of Close/Collapse
+     * button, while uncentered title text will still reach edges correctly.
+     */
+    if pad_l > style.frame_padding.x {
+        pad_l += g.style.item_inner_spacing.x
+    }
+    if pad_r > style.frame_padding.x {
+        pad_r += g.style.item_inner_spacing.x
+    }
+    if style.window_title_align.x > 0 && style.window_title_align.x < 1 {
+        // 0.0f on either edges, 1.0f on center
+        centerness :: im_saturate(1 - abs(style.window_title_align.x - 0.5) * 2)
+        pad_extend :: min(max(pad_l, pad_r), rect_get_width(&title_bar_rect) - pad_l - pad_r - text_size.x)
+        pad_l = max(pad_l, pad_extend * centerness)
+        pad_r = max(pad_r, pad_extend * centerness)
+    }
+
+    layout_r :: ImRect.{
+        f32.[title_bar_rect.min.x + pad_l, title_bar_rect.min.y],
+        f32.[title_bar_rect.max.x - pad_r, title_bar_rect.max.y]
+    }
+    clip_r := ImRect.{
+        layout_r.min,
+        f32.[min(layout_r.max.x + g.style.item_inner_spacing.x, title_bar_rect.max.x), layout_r.max.y]
+    }
+    if (flags & ImGuiWindowFlags_UnsavedDocument) != 0 {
+        marker_pos : ImVec2
+        marker_pos.x = base.clamp(
+            layout_r.min.x + (rect_get_width(&layout_r) - text_size.x) * style.window_title_align.x + text_size.x,
+            layout_r.min.x,
+            layout_r.max.x
+        )
+        marker_pos.y = (layout_r.min.y + layout_r.max.y) * 0.5
+        if marker_pos.x > layout_r.min.x {
+            render_bullet(window.draw_list, marker_pos, get_color_u32(g, .UnsavedMarker))
+            clip_r.max.x = min(clip_r.max.x, marker_pos.x - cast[f32](cast[i32](marker_size_x * 0.5)))
+        }
+    }
+    /*
+     * if (g.IO.KeyShift) window->DrawList->AddRect(layout_r.Min, layout_r.Max, IM_COL32(255, 128, 0, 255)); // [DEBUG]
+     * if (g.IO.KeyCtrl) window->DrawList->AddRect(clip_r.Min, clip_r.Max, IM_COL32(255, 128, 0, 255)); // [DEBUG]
+     */
+    render_text_clipped(g, layout_r.min, layout_r.max, name, &text_size, style.window_title_align, &clip_r)
 }
 
+/** UpdateWindowParentAndRootLinks: a window's parent and the roots of its trees, from the parent it's Begun in. */
 update_window_parent_and_root_links :: fn(
-    window : ptr[mut ImGuiWindow],
+    window #escaping : ptr[mut ImGuiWindow],
     flags : ImGuiWindowFlags,
-    parent_window : ptr[mut ImGuiWindow]
+    parent_window #escaping : ptr[mut ImGuiWindow]?
 ) {
-    not_ported("UpdateWindowParentAndRootLinks isn't ported")
+    window.parent_window = parent_window
+    window.root_window = window
+    window.root_window_popup_tree = window
+    window.root_window_dock_tree = window
+    window.root_window_for_title_bar_highlight = window
+    window.root_window_for_nav = window
+    match parent_window {
+        case Some(parent) => {
+            if (flags & ImGuiWindowFlags_ChildWindow) != 0 && (flags & ImGuiWindowFlags_Tooltip) == 0 {
+                window.root_window_dock_tree = parent.root_window_dock_tree
+                if !window.dock_is_active && (parent.flags & ImGuiWindowFlags_DockNodeHost) == 0 {
+                    window.root_window = parent.root_window
+                }
+            }
+            if (flags & ImGuiWindowFlags_Popup) != 0 {
+                window.root_window_popup_tree = parent.root_window_popup_tree
+            }
+            // FIXME: simply use _NoTitleBar ?
+            if (flags & ImGuiWindowFlags_Modal) == 0
+                && (flags & (ImGuiWindowFlags_ChildWindow | ImGuiWindowFlags_Popup | ImGuiWindowFlags_Tooltip)) != 0 {
+                window.root_window_for_title_bar_highlight = parent.root_window_for_title_bar_highlight
+            }
+        }
+        case None => {}
+    }
+    loop {
+        root_for_nav :: window_must(window.root_window_for_nav)
+        if (root_for_nav.child_flags & ImGuiChildFlags_NavFlattened) == 0 {
+            break
+        }
+        assert(root_for_nav.parent_window != null, "ImGui: a nav-flattened child without a parent")
+        window.root_window_for_nav = root_for_nav.parent_window
+    }
 }
 
 /*
@@ -1499,11 +3587,59 @@ update_window_parent_and_root_links :: fn(
  * This is designed as a toy/test-bed for
  */
 update_window_skip_refresh :: fn(g : ptr[mut ImGuiContext], window : ptr[mut ImGuiWindow]) {
-    not_ported("UpdateWindowSkipRefresh isn't ported")
+    window.skip_refresh = false
+    if (g.next_window_data.has_flags & ImGuiNextWindowDataFlags_HasRefreshPolicy) == 0 {
+        return void
+    }
+    if (g.next_window_data.refresh_flags_val & ImGuiWindowRefreshFlags_TryToAvoidRefresh) != 0 {
+        /*
+         * FIXME-IDLE: Tests for e.g. mouse clicks or keyboard while focused.
+         * If currently appearing
+         */
+        if window.appearing {
+            return void
+        }
+        // If was hidden (previous frame)
+        if window.hidden {
+            return void
+        }
+        if (g.next_window_data.refresh_flags_val & ImGuiWindowRefreshFlags_RefreshOnHover) != 0 {
+            match g.hovered_window {
+                case Some(hovered) => {
+                    hovered_root :: window_must(hovered.root_window)
+                    if window.root_window == hovered_root || is_window_within_begin_stack_of(hovered_root, window) {
+                        return void
+                    }
+                }
+                case None => {}
+            }
+        }
+        if (g.next_window_data.refresh_flags_val & ImGuiWindowRefreshFlags_RefreshOnFocus) != 0 {
+            match g.nav_window {
+                case Some(nav) => {
+                    nav_root :: window_must(nav.root_window)
+                    if window.root_window == nav_root || is_window_within_begin_stack_of(nav_root, window) {
+                        return void
+                    }
+                }
+                case None => {}
+            }
+        }
+        // Upstream: window->DrawList = NULL, so drawing into a skipped window faults; it stays &draw_list_inst here.
+        window.skip_refresh = true
+    }
 }
 
+/** SetWindowActiveForSkipRefresh: a skipped window, and its children not hidden, kept active. */
 set_window_active_for_skip_refresh :: fn(window : ptr[mut ImGuiWindow]) {
-    not_ported("SetWindowActiveForSkipRefresh isn't ported")
+    window.active = true
+    for child in window.dc.child_windows {
+        if !child.hidden {
+            child.active = true
+            child.skip_refresh = true
+            set_window_active_for_skip_refresh(child)
+        }
+    }
 }
 
 /*
@@ -1521,204 +3657,1768 @@ set_window_active_for_skip_refresh :: fn(window : ptr[mut ImGuiWindow]) {
  *   set to false when the button is pressed.
  */
 /**
- * Begin: a window, made the current one, for items to go into until End. Each window's Begun at most once a frame.
+ * Begin: a window, made the current one, for items to go into until End.
  *
  * @param name Its title, and what it's known by: the same name is the same window from frame to frame; text after "##"
- *     isn't shown, and "###" names it by what follows alone.
- * @return Whether its contents can be seen: false when collapsed. End has to be called either way.
+ *     isn't shown, and "###" names it by what follows alone. Not empty.
+ * @param p_open Where a close button in its title bar writes false when it's clicked; null shows no close button.
+ * @return Whether its contents can be seen: false when collapsed or hidden. End has to be called either way.
  */
-begin :: fn(g : ptr[mut ImGuiContext], name : string, flags : ImGuiWindowFlags = ImGuiWindowFlags_None) -> bool {
-    assert(g.within_frame_scope, "ImGui: begin outside new_frame and render")
+begin :: fn(
+    g : ptr[mut ImGuiContext],
+    name : string,
+    p_open : ptr[mut bool]? = null,
+    flags : ImGuiWindowFlags = ImGuiWindowFlags_None
+) -> bool {
     style :: &g.style
-    id :: im_hash_str(name, 0)
-    window :: find_window_by_id(g, id) or_else create_new_window(g, id, flags)
-    assert(
-        window.last_frame_active != g.frame_count,
-        "ImGui: a window Begun twice in one frame isn't supported in the spike"
-    )
-    first_use :: window.last_frame_active == -1
-    // Upstream's begin: the spike's first_use is upstream's window_just_created
-    update_window_in_focus_order_list(g, window, first_use, flags)
-    window.flags = flags
-    window.last_frame_active = g.frame_count
-    window.active = true
-    array_add(&g.window_stack, window)
-    g.current_window = window
-    array_reset(&window.id_stack)
-    array_add(&window.id_stack, id)
+    // Window name required
+    assert(name.count > 0, "ImGui: begin with an empty name")
+    // Forgot to call ImGui::NewFrame()
+    assert(g.within_frame_scope, "ImGui: begin outside new_frame and render")
+    // Called ImGui::Render() or ImGui::EndFrame() and haven't called ImGui::NewFrame() again yet
+    assert(g.frame_count_ended != g.frame_count, "ImGui: begin after end_frame")
+    flags := flags
 
-    // SetNextWindowPos and SetNextWindowSize
-    next :: g.next_window_data
-    if next.has_pos && (next.pos_cond == ImGuiCond.Always || first_use) {
-        window.pos = f32.[im_trunc(next.pos.x), im_trunc(next.pos.y)]
-    }
-    if next.has_size && (next.size_cond == ImGuiCond.Always || first_use) {
-        window.size_full = next.size
-        window.auto_fit_frames = 0
-    }
-    g.next_window_data = ImGuiNextWindowData.{}
+    // Find or create
+    found :: find_window_by_name(g, name)
+    window_just_created :: found == null
+    window :: found or_else create_new_window(g, name, flags)
 
-    window.title_bar_height = if (flags & ImGuiWindowFlags_NoTitleBar) != 0 {
-        cast[f32](0)
+    // [DEBUG] Debug break requested by user
+    if g.debug_break_in_window == window.id {
+        // Upstream: IM_DEBUG_BREAK(), a breakpoint the debugger can continue from
+        intrinsics.trap()
+    }
+
+    if (g.next_window_data.has_flags & ImGuiNextWindowDataFlags_HasWindowFlags) != 0 {
+        flags = (flags | g.next_window_data.window_flags_set) & ~g.next_window_data.window_flags_clear
+    }
+
+    // Automatically disable manual moving/resizing when NoInputs is set
+    if (flags & ImGuiWindowFlags_NoInputs) == ImGuiWindowFlags_NoInputs {
+        flags |= ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize
+    }
+
+    current_frame :: g.frame_count
+    first_begin_of_the_frame :: window.last_frame_active != current_frame
+    window.is_fallback_window = g.current_window_stack.count == 0 && g.within_frame_scope_with_implicit_window
+
+    /*
+     * Update the Appearing flag (note: the BeginDocked() path may also set this to true later)
+     * Not using !WasActive because the implicit "Debug" window would always toggle off->on
+     */
+    window_just_activated_by_user := window.last_frame_active < current_frame - 1
+    if (flags & ImGuiWindowFlags_Popup) != 0 {
+        // Bounds: BeginPopupEx opened the popup before Begin, which the checks can't see
+        if g.begin_popup_stack.count >= g.open_popup_stack.count {
+            intrinsics.trap()
+        }
+        popup_ref :: &g.open_popup_stack[g.begin_popup_stack.count]
+        // We recycle popups so treat window as activated if popup id changed
+        window_just_activated_by_user |= window.popup_id != popup_ref.popup_id
+        window_just_activated_by_user |= popup_ref.window != window
+    }
+
+    // Update Flags, LastFrameActive, BeginOrderXXX fields
+    window_was_appearing :: window.appearing
+    if first_begin_of_the_frame {
+        update_window_in_focus_order_list(g, window, window_just_created, flags)
+        window.appearing = window_just_activated_by_user
+        if window.appearing {
+            set_window_condition_allow_flags(window, .Appearing, true)
+        }
+        window.flags_previous_frame = window.flags
+        window.flags = flags
+        window.child_flags = if (g.next_window_data.has_flags & ImGuiNextWindowDataFlags_HasChildFlags) != 0 {
+            g.next_window_data.child_flags_set
+        }
+        else {
+            0
+        }
+        window.last_frame_active = current_frame
+        window.last_time_active = cast[f32](g.time)
+        window.begin_order_within_parent = 0
+        window.begin_order_within_context = cast[i16](g.windows_active_count)
+        g.windows_active_count += 1
     }
     else {
-        g.font_size + style.frame_padding.y * 2
-    }
-    title_bar_rect :: ImRect.{
-        window.pos,
-        f32.[window.pos.x + window.size_full.x, window.pos.y + window.title_bar_height]
-    }
-
-    // A double click on the title bar collapses it, or opens it again
-    if (flags & ImGuiWindowFlags_NoCollapse) == 0
-        && window.title_bar_height > 0
-        && is_window(g.hovered_window, window)
-        && g.hovered_id == 0
-        && g.hovered_id_previous_frame == 0
-        && g.active_id == 0
-        && g.io.mouse_clicked_count[0] == 2
-        && rect_contains(title_bar_rect, g.io.mouse_pos) {
-        window.collapsed = !window.collapsed
-    }
-
-    // Fit to what it held last frame
-    if window.auto_fit_frames > 0 || (flags & ImGuiWindowFlags_AlwaysAutoResize) != 0 {
-        if !first_use {
-            window.size_full = calc_window_auto_fit_size(g, window)
-        }
-        if window.auto_fit_frames > 0 {
-            window.auto_fit_frames -= 1
-        }
-    }
-    window.size = if window.collapsed { f32.[window.size_full.x, window.title_bar_height] } else { window.size_full }
-    if window.hidden_frames > 0 && !first_use {
-        window.hidden_frames -= 1
-    }
-
-    // Draw: background, title bar, border, title
-    dl :: &window.draw_list
-    draw_list_reset_for_new_frame(dl)
-    draw_list_push_texture(dl, ImTextureRef.{tex_id = g.atlas.texture})
-    draw_list_push_clip_rect_full_screen(dl)
-    rounding :: style.window_rounding
-    border_size :: style.window_border_size
-    if window.collapsed {
-        title_col :: get_color_u32(g, .TitleBgCollapsed)
-        draw_list_add_rect_filled(dl, title_bar_rect.min, title_bar_rect.max, title_col, rounding)
-        if border_size > 0 {
-            draw_list_add_rect(
-                dl,
-                title_bar_rect.min,
-                title_bar_rect.max,
-                get_color_u32(g, .Border),
-                rounding,
-                border_size
-            )
-        }
-    }
-    else {
-        if (flags & ImGuiWindowFlags_NoBackground) == 0 {
-            bg_flags :: if window.title_bar_height > 0 { ImDrawFlags_RoundBottom } else { ImDrawFlags_None }
-            draw_list_add_rect_filled(
-                dl,
-                window.pos + f32.[0, window.title_bar_height],
-                window.pos + window.size,
-                get_color_u32(g, .WindowBg),
-                rounding,
-                bg_flags
-            )
-        }
-        if window.title_bar_height > 0 {
-            title_col :: get_color_u32(
-                g,
-                if is_window(g.nav_window, window) { ImGuiCol.TitleBgActive } else { ImGuiCol.TitleBg }
-            )
-            draw_list_add_rect_filled(
-                dl,
-                title_bar_rect.min,
-                title_bar_rect.max,
-                title_col,
-                rounding,
-                ImDrawFlags_RoundTop
-            )
-        }
-        if border_size > 0 {
-            draw_list_add_rect(
-                dl,
-                window.pos,
-                window.pos + window.size,
-                get_color_u32(g, .Border),
-                rounding,
-                border_size
-            )
-            if window.title_bar_height > 0 {
-                y :: title_bar_rect.max.y - 1
-                draw_list_add_line(
-                    dl,
-                    f32.[title_bar_rect.min.x + border_size, y],
-                    f32.[title_bar_rect.max.x - border_size, y],
-                    get_color_u32(g, .Border),
-                    border_size
-                )
-            }
-        }
-    }
-    if window.title_bar_height > 0 {
-        text_min :: title_bar_rect.min + f32.[style.frame_padding.x, 0]
-        text_max :: title_bar_rect.max - f32.[style.frame_padding.x, 0]
-        render_text_clipped(g, text_min, text_max, name, null, style.window_title_align)
+        flags = window.flags
     }
 
     /*
-     * The contents' rectangles, as upstream's Begin sets them for a window without scrollbars or an explicit content
-     * size: GetContentRegionAvail, and so CalcItemSize's negative sizes, measure to their right and bottom.
+     * Docking
+     * (NB: during the frame dock nodes are created, it is possible that (window->DockIsActive == false) even though
+     * (window->DockNode->Windows.Size > 1)
      */
-    window.content_region_rect.min = window.pos
-        + f32.[style.window_padding.x, window.title_bar_height + style.window_padding.y]
-    window.content_region_rect.max = window.content_region_rect.min
-        + window.size
-        - f32.[style.window_padding.x * 2, window.title_bar_height + style.window_padding.y * 2]
-    window.work_rect = window.content_region_rect
+    // Cannot be both
+    assert(window.dock_node == null || window.dock_node_as_host == null, "ImGui: a window both docked and a dock host")
+    // Until DOCKING is ported
+    if IMGUI_DOCKING_PORTED {
+        if (g.next_window_data.has_flags & ImGuiNextWindowDataFlags_HasDock) != 0 {
+            set_window_dock(g, window, g.next_window_data.dock_id, g.next_window_data.dock_cond)
+        }
+        if first_begin_of_the_frame {
+            has_dock_node :: window.dock_id != 0 || window.dock_node != null
+            new_auto_dock_node :: !has_dock_node && get_window_always_want_own_tab_bar(g, window)
+            dock_node_was_visible :: window.dock_node_is_visible
+            dock_tab_was_visible :: window.dock_tab_is_visible
+            window.dock_is_active = false
+            window.dock_node_is_visible = false
+            window.dock_tab_is_visible = false
 
-    // The layout cursor, at the top left of the contents
-    dc :: &window.dc
-    dc.indent.x = style.window_padding.x
-    dc.layout_type = .Vertical
-    dc.cursor_start_pos = f32.[
-        im_trunc(window.pos.x + dc.indent.x),
-        im_trunc(window.pos.y + window.title_bar_height + style.window_padding.y)
-    ]
-    dc.cursor_pos = dc.cursor_start_pos
-    dc.cursor_pos_prev_line = dc.cursor_pos
-    dc.cursor_max_pos = dc.cursor_start_pos
-    dc.curr_line_size = f32.[0, 0]
-    dc.prev_line_size = f32.[0, 0]
-    dc.curr_line_text_base_offset = 0
-    dc.prev_line_text_base_offset = 0
-    dc.is_same_line = false
+            if has_dock_node || new_auto_dock_node {
+                begin_docked(g, window, p_open)
+                flags = window.flags
+                if window.dock_is_active {
+                    assert(window.dock_node != null, "ImGui: a docked window without a dock node")
+                    // Docking currently overrides constraints
+                    g.next_window_data.has_flags &= ~ImGuiNextWindowDataFlags_HasSizeConstraint
+                }
 
-    // Items are clipped inside the border and half the padding
-    inner_min :: window.pos + f32.[0, window.title_bar_height]
-    inner_max :: window.pos + window.size
-    side :: max(im_trunc(style.window_padding.x * 0.5), border_size)
-    clip_min :: f32.[im_trunc(0.5 + inner_min.x + side), im_trunc(0.5 + inner_min.y + style.frame_border_size)]
-    clip_max :: f32.[im_trunc(0.5 + inner_max.x - side), im_trunc(0.5 + inner_max.y - border_size)]
-    draw_list_push_clip_rect(dl, clip_min, clip_max, true)
-    clip :: dl.cmd_header.clip_rect
-    window.clip_rect = ImRect.{clip.xy, clip.zw}
+                // Amend the Appearing flag
+                if window.dock_tab_is_visible
+                    && !dock_tab_was_visible
+                    && dock_node_was_visible
+                    && !window.appearing
+                    && !window_was_appearing {
+                    window.appearing = true
+                    set_window_condition_allow_flags(window, .Appearing, true)
+                }
+            }
+        }
+    }
 
-    window.skip_items = window.collapsed
-    return !window.collapsed
+    /*
+     * Parent window is latched only on the first call to Begin() of the frame, so further append-calls can be done from
+     * a different window stack
+     */
+    parent_window_in_stack : ptr[mut ImGuiWindow]? = null
+    if window.dock_is_active && window_must_dock_node(window).host_window != null {
+        parent_window_in_stack = window_must_dock_node(window).host_window
+    }
+    else if g.current_window_stack.count > 0 {
+        parent_window_in_stack = g.current_window_stack[g.current_window_stack.count - 1].window
+    }
+    parent_window : ptr[mut ImGuiWindow]? = window.parent_window
+    if first_begin_of_the_frame {
+        parent_window = if (flags & (ImGuiWindowFlags_ChildWindow | ImGuiWindowFlags_Popup | ImGuiWindowFlags_Tooltip))
+            != 0 {
+            parent_window_in_stack
+        }
+        else {
+            null
+        }
+    }
+    assert(
+        parent_window != null || (flags & ImGuiWindowFlags_ChildWindow) == 0,
+        "ImGui: a child window without a parent"
+    )
+
+    // We allow window memory to be compacted so recreate the base stack when needed.
+    if window.id_stack.count == 0 {
+        array_add(&window.id_stack, window.id)
+    }
+
+    // Add to stack
+    g.current_window = window
+    array_add(&g.current_window_stack, ImGuiWindowStackData.{window = window})
+    window_stack_data :: &g.current_window_stack[g.current_window_stack.count - 1]
+    window_stack_data.parent_last_item_data_backup = g.last_item_data
+    window_stack_data.disabled_override_reenable = (flags & ImGuiWindowFlags_Tooltip) != 0
+        && (g.current_item_flags & ImGuiItemFlags_Disabled) != 0
+    window_stack_data.disabled_override_reenable_alpha_backup = 0
+    error_recovery_store_state(g, &window_stack_data.stack_sizes_in_begin)
+    g.stack_sizes_in_begin_for_current_window = &window_stack_data.stack_sizes_in_begin
+    if (flags & ImGuiWindowFlags_ChildMenu) != 0 {
+        g.begin_menu_depth += 1
+    }
+
+    // Update ->RootWindow and others pointers (before any possible call to FocusWindow)
+    if first_begin_of_the_frame {
+        update_window_parent_and_root_links(window, flags, parent_window)
+        window.parent_window_in_begin_stack = parent_window_in_stack
+
+        /*
+         * Focus route
+         * There's little point to expose a flag to set this: because the interesting cases won't be using
+         * parent_window_in_stack, Use for e.g. linking a tool window in a standalone viewport to a document window,
+         * regardless of their Begin() stack parenting. (#6798)
+         */
+        window.parent_window_for_focus_route = if window.root_window != window { parent_window_in_stack } else { null }
+        if window.parent_window_for_focus_route == null {
+            match window.dock_node {
+                case Some(node) => {
+                    if (node.merged_flags & ImGuiDockNodeFlags_DockedWindowsInFocusRoute) != 0 {
+                        window.parent_window_for_focus_route = node.host_window
+                    }
+                }
+                case None => {}
+            }
+        }
+
+        // Override with SetNextWindowClass() field or direct call to SetWindowParentWindowForFocusRoute()
+        if window.window_class.focus_route_parent_window_id != 0 {
+            window.parent_window_for_focus_route = find_window_by_id(
+                g,
+                window.window_class.focus_route_parent_window_id
+            )
+            // Invalid value for FocusRouteParentWindowId.
+            assert(window.parent_window_for_focus_route != null, "ImGui: no window has the focus route parent's ID")
+        }
+
+        // Inherit SetWindowFontScale() from parent until we fix this system...
+        window.font_window_scale_parents = 1
+        match parent_window {
+            case Some(
+                parent
+            ) => window.font_window_scale_parents = parent.font_window_scale_parents * parent.font_window_scale
+            case None => {}
+        }
+    }
+
+    // Add to focus scope stack
+    push_focus_scope(
+        g,
+        if (window.child_flags & ImGuiChildFlags_NavFlattened) != 0 { g.current_focus_scope_id } else { window.id }
+    )
+    window.nav_root_focus_scope_id = g.current_focus_scope_id
+
+    // Add to popup stacks: update OpenPopupStack[] data, push to BeginPopupStack[]
+    if (flags & ImGuiWindowFlags_Popup) != 0 {
+        // Bounds: BeginPopupEx opened the popup before Begin, which the checks can't see
+        if g.begin_popup_stack.count >= g.open_popup_stack.count {
+            intrinsics.trap()
+        }
+        popup_ref :: &g.open_popup_stack[g.begin_popup_stack.count]
+        popup_ref.window = window
+        popup_ref.parent_nav_layer = cast[i32](window_must(parent_window_in_stack).dc.nav_layer_current)
+        array_add(&g.begin_popup_stack, popup_ref^)
+        window.popup_id = popup_ref.popup_id
+    }
+
+    /*
+     * Process SetNextWindow***() calls
+     * (FIXME: Consider splitting the HasXXX flags into X/Y components)
+     */
+    window_pos_set_by_api := false
+    window_pos_anchor := f32.[FLT_MAX, FLT_MAX]
+    window_pos_pivot := f32.[0, 0]
+    window_size_x_set_by_api := false
+    window_size_y_set_by_api := false
+    if (g.next_window_data.has_flags & ImGuiNextWindowDataFlags_HasPos) != 0 {
+        window_pos_set_by_api = (window.set_window_pos_allow_flags & g.next_window_data.pos_cond) != .None
+        if window_pos_set_by_api {
+            window_pos_anchor = g.next_window_data.pos_val
+        }
+        if window_pos_set_by_api && im_length_sqr(g.next_window_data.pos_pivot_val) > 0.00001 {
+            /*
+             * May be processed on the next frame if this is our first frame and we are measuring size
+             * FIXME: Look into removing the branch so everything can go through this same code path for consistency.
+             */
+            window.set_window_pos_val = g.next_window_data.pos_val
+            window.set_window_pos_pivot = g.next_window_data.pos_pivot_val
+            window.set_window_pos_allow_flags = cond_without(
+                window.set_window_pos_allow_flags,
+                ImGuiCond.Once | .FirstUseEver | .Appearing
+            )
+        }
+        else {
+            set_window_pos_window(g, window, g.next_window_data.pos_val, g.next_window_data.pos_cond)
+        }
+    }
+    if (g.next_window_data.has_flags & ImGuiNextWindowDataFlags_HasSize) != 0 {
+        size_allowed :: (window.set_window_size_allow_flags & g.next_window_data.size_cond) != .None
+        window_size_x_set_by_api = size_allowed && g.next_window_data.size_val.x > 0
+        window_size_y_set_by_api = size_allowed && g.next_window_data.size_val.y > 0
+        // Axis-specific conditions for BeginChild()
+        if (window.child_flags & ImGuiChildFlags_ResizeX) != 0
+            && (window.set_window_size_allow_flags & .FirstUseEver) == .None {
+            g.next_window_data.size_val.x = window.size_full.x
+        }
+        if (window.child_flags & ImGuiChildFlags_ResizeY) != 0
+            && (window.set_window_size_allow_flags & .FirstUseEver) == .None {
+            g.next_window_data.size_val.y = window.size_full.y
+        }
+        set_window_size_window(g, window, g.next_window_data.size_val, g.next_window_data.size_cond)
+    }
+    if (g.next_window_data.has_flags & ImGuiNextWindowDataFlags_HasScroll) != 0 {
+        if g.next_window_data.scroll_val.x >= 0 {
+            window.scroll_target.x = g.next_window_data.scroll_val.x
+            window.scroll_target_center_ratio.x = 0
+        }
+        if g.next_window_data.scroll_val.y >= 0 {
+            window.scroll_target.y = g.next_window_data.scroll_val.y
+            window.scroll_target_center_ratio.y = 0
+        }
+    }
+    if (g.next_window_data.has_flags & ImGuiNextWindowDataFlags_HasContentSize) != 0 {
+        window.content_size_explicit = g.next_window_data.content_size_val
+    }
+    else if first_begin_of_the_frame {
+        window.content_size_explicit = f32.[0, 0]
+    }
+    if (g.next_window_data.has_flags & ImGuiNextWindowDataFlags_HasWindowClass) != 0 {
+        window.window_class = g.next_window_data.window_class
+    }
+    if (g.next_window_data.has_flags & ImGuiNextWindowDataFlags_HasCollapsed) != 0 {
+        set_window_collapsed_window(window, g.next_window_data.collapsed_val, g.next_window_data.collapsed_cond)
+    }
+    if (g.next_window_data.has_flags & ImGuiNextWindowDataFlags_HasFocus) != 0 {
+        focus_window(g, window)
+    }
+    if window.appearing {
+        set_window_condition_allow_flags(window, .Appearing, false)
+    }
+
+    // [EXPERIMENTAL] Skip Refresh mode
+    update_window_skip_refresh(g, window)
+
+    // Nested root windows (typically tooltips) override disabled state
+    if window_stack_data.disabled_override_reenable && window.root_window == window {
+        begin_disabled_override_reenable(g)
+    }
+
+    /*
+     * We intentionally set g.CurrentWindow to NULL to prevent usage until when the viewport is set, then will call
+     * SetCurrentWindow()
+     */
+    g.current_window = null
+
+    // When reusing window again multiple times a frame, just append content (don't need to setup again)
+    if first_begin_of_the_frame && !window.skip_refresh {
+        /*
+         * Initialize
+         * FIXME-WIP: Undocumented behavior of Child+Tooltip for pinned tooltip (#1345)
+         */
+        window_is_child_tooltip :: (flags & ImGuiWindowFlags_ChildWindow) != 0
+            && (flags & ImGuiWindowFlags_Tooltip) != 0
+        window_just_appearing_after_hidden_for_resize :: window.hidden_frames_cannot_skip_items > 0
+        window.active = true
+        window.has_close_button = p_open != null
+        window.clip_rect = ImRect.{f32.[-FLT_MAX, -FLT_MAX], f32.[FLT_MAX, FLT_MAX]}
+        array_resize(&window.id_stack, 1)
+        draw_list_reset_for_new_frame(window.draw_list)
+        window.dc.current_table_idx = -1
+        if (flags & ImGuiWindowFlags_DockNodeHost) != 0 {
+            draw_list_channels_split(window.draw_list, 2)
+            // Render decorations on channel 1 as we will render the backgrounds manually later
+            draw_list_channels_set_current(window.draw_list, DOCKING_HOST_DRAW_CHANNEL_FG)
+        }
+
+        // Restore buffer capacity when woken from a compacted state, to avoid
+        if window.memory_compacted {
+            gc_awake_transient_window_buffers(window)
+        }
+
+        /*
+         * Update stored window name when it changes (which can _only_ happen with the "###" operator, so the ID would
+         * stay unchanged). The title bar always display the 'name' parameter, so we only update the string storage if
+         * it needs to be visible to the end-user elsewhere.
+         */
+        window_title_visible_elsewhere := false
+        viewport_window :: match window.viewport {
+            case Some(viewport) => viewport.window
+            case None => null
+        }
+        if (window.viewport != null && viewport_window == window) || window.dock_is_active {
+            window_title_visible_elsewhere = true
+        }
+        else if g.nav_windowing_list_window != null
+            && window_must(g.nav_windowing_list_window).was_active
+            && (flags & ImGuiWindowFlags_NoNavFocus) == 0 {
+            // Window titles visible when using Ctrl+Tab
+            window_title_visible_elsewhere = true
+        }
+        else if (flags & ImGuiWindowFlags_ChildMenu) != 0 {
+            window_title_visible_elsewhere = true
+        }
+        if (window_title_visible_elsewhere || window_just_activated_by_user)
+            && !window_just_created
+            && !strings.equal(name, window_name(window)) {
+            buf_len := cast[usize](window.name_buf_len)
+            window.name = im_strdupcpy(g, window.name, &buf_len, name)
+            window.name_buf_len = cast[i32](buf_len)
+            window.draw_list.owner_name = window_name(window)
+        }
+
+        // UPDATE CONTENTS SIZE, UPDATE HIDDEN STATUS
+
+        // Update contents size from last frame for auto-fitting (or use explicit size)
+        calc_window_content_sizes(window, &window.content_size, &window.content_size_ideal)
+
+        /*
+         * FIXME: These flags are decremented before they are used. This means that in order to have these fields
+         * produce their intended behaviors for one frame we must set them to at least 2, which is counter-intuitive.
+         * HiddenFramesCannotSkipItems is a more complicated case because it has a single usage before this code block
+         * and may be set below before it is finally checked.
+         */
+        if window.hidden_frames_can_skip_items > 0 {
+            window.hidden_frames_can_skip_items -= 1
+        }
+        if window.hidden_frames_cannot_skip_items > 0 {
+            window.hidden_frames_cannot_skip_items -= 1
+        }
+        if window.hidden_frames_for_render_only > 0 {
+            window.hidden_frames_for_render_only -= 1
+        }
+
+        // Hide new windows for one frame until they calculate their size
+        if window_just_created && (!window_size_x_set_by_api || !window_size_y_set_by_api) {
+            window.hidden_frames_cannot_skip_items = 1
+        }
+
+        /*
+         * Hide popup/tooltip window when re-opening while we measure size (because we recycle the windows)
+         * We reset Size/ContentSize for reappearing popups/tooltips early in this function, so further code won't be
+         * tempted to use the old size.
+         */
+        if window_just_activated_by_user && (flags & (ImGuiWindowFlags_Popup | ImGuiWindowFlags_Tooltip)) != 0 {
+            window.hidden_frames_cannot_skip_items = 1
+            if (flags & ImGuiWindowFlags_AlwaysAutoResize) != 0 {
+                if !window_size_x_set_by_api {
+                    window.size.x = 0
+                    window.size_full.x = 0
+                }
+                if !window_size_y_set_by_api {
+                    window.size.y = 0
+                    window.size_full.y = 0
+                }
+                window.content_size = f32.[0, 0]
+                window.content_size_ideal = f32.[0, 0]
+            }
+        }
+
+        /*
+         * SELECT VIEWPORT
+         * We need to do this before using any style/font sizes, as viewport with a different DPI may affect font sizes.
+         */
+
+        // Until VIEWPORTS is ported
+        if IMGUI_VIEWPORTS_PORTED {
+            window_select_viewport(g, window)
+            set_current_viewport(g, window, window_must_viewport(window))
+        }
+        else {
+            main_viewport :: window_main_viewport(g)
+            main_viewport_fit_display(g, main_viewport)
+            window.viewport = main_viewport
+            window.viewport_id = main_viewport.id
+            g.current_viewport = main_viewport
+        }
+        set_current_window(g, window)
+        flags = window.flags
+
+        /*
+         * LOCK BORDER SIZE AND PADDING FOR THE FRAME (so that altering them doesn't cause inconsistencies)
+         * We read Style data after the call to UpdateSelectWindowViewport() which might be swapping the style.
+         */
+
+        if !window.dock_is_active && (flags & ImGuiWindowFlags_ChildWindow) != 0 {
+            window.window_border_size = style.child_border_size
+        }
+        else {
+            window.window_border_size = if (flags & (ImGuiWindowFlags_Popup | ImGuiWindowFlags_Tooltip)) != 0
+                && (flags & ImGuiWindowFlags_Modal) == 0 {
+                style.popup_border_size
+            }
+            else {
+                style.window_border_size
+            }
+        }
+        window.window_padding = style.window_padding
+        if !window.dock_is_active
+            && (flags & ImGuiWindowFlags_ChildWindow) != 0
+            && (flags & ImGuiWindowFlags_Popup) == 0
+            && (window.child_flags & ImGuiChildFlags_AlwaysUseWindowPadding) == 0
+            && window.window_border_size == 0 {
+            window.window_padding = f32.[
+                0,
+                if (flags & ImGuiWindowFlags_MenuBar) != 0 { style.window_padding.y } else { 0.0 }
+            ]
+        }
+
+        // Lock menu offset so size calculation can use it as menu-bar windows need a minimum size.
+        window.dc.menu_bar_offset.x = max(
+            max(window.window_padding.x, style.item_spacing.x),
+            g.next_window_data.menu_bar_offset_min_val.x
+        )
+        window.dc.menu_bar_offset.y = g.next_window_data.menu_bar_offset_min_val.y
+        window.title_bar_height = if (flags & ImGuiWindowFlags_NoTitleBar) != 0 {
+            0.0
+        }
+        else {
+            g.font_size + g.style.frame_padding.y * 2
+        }
+        window.menu_bar_height = if (flags & ImGuiWindowFlags_MenuBar) != 0 {
+            window.dc.menu_bar_offset.y + g.font_size + g.style.frame_padding.y * 2
+        }
+        else {
+            0.0
+        }
+        // Lock this to discourage calling window->CalcFontSize() outside of current window.
+        window.font_ref_size = g.font_size
+
+        /*
+         * Depending on condition we use previous or current window size to compare against contents size to decide if a
+         * scrollbar should be visible.
+         * - Those flags will be altered further down in the function depending on more conditions.
+         * - Can't just copy window_size_*_set_by_api -> use_current_size_for_scrollbar_*: because we can't tell if
+         *   window was resized with same contents or if contents will adapt to new size. (#7252)
+         */
+        use_current_size_for_scrollbar_x := window_just_created
+        use_current_size_for_scrollbar_y := window_just_created
+        if window_size_x_set_by_api && window.content_size_explicit.x != 0 {
+            use_current_size_for_scrollbar_x = true
+        }
+        // #7252
+        if window_size_y_set_by_api && window.content_size_explicit.y != 0 {
+            use_current_size_for_scrollbar_y = true
+        }
+
+        /*
+         * Collapse window by double-clicking on title bar
+         * At this point we don't have a clipping rectangle setup yet, so we can use the title bar area for hit
+         * detection and drawing
+         */
+        if (flags & ImGuiWindowFlags_NoTitleBar) == 0
+            && (flags & ImGuiWindowFlags_NoCollapse) == 0
+            && !window.dock_is_active {
+            /*
+             * We don't use a regular button+id to test for double-click on title bar (mostly due to legacy reason,
+             * could be fixed), so verify that we don't have items over the title bar.
+             */
+            title_bar_rect :: window_title_bar_rect(window)
+            if g.hovered_window == window
+                && g.hovered_id == 0
+                && g.hovered_id_previous_frame == 0
+                && g.active_id == 0
+                && is_mouse_hovering_rect(g, title_bar_rect.min, title_bar_rect.max) {
+                if g.io.mouse_clicked_count[0] == 2 && get_key_owner(g, .MouseLeft) == ImGuiKeyOwner_NoOwner {
+                    window.want_collapse_toggle = true
+                    /*
+                     * Claim input the same way ButtonBehavior() does. Prevent a same-frame move from triggering other
+                     * items. (#9439)
+                     */
+                    set_key_owner(g, .MouseLeft, window.move_id, ImGuiInputFlags_None)
+                }
+            }
+            if window.want_collapse_toggle {
+                window.collapsed = !window.collapsed
+                if !window.collapsed {
+                    use_current_size_for_scrollbar_y = true
+                }
+                // Until SETTINGS is ported
+                if IMGUI_SETTINGS_PORTED {
+                    mark_ini_settings_dirty(g, window)
+                }
+            }
+        }
+        else {
+            window.collapsed = false
+        }
+        window.want_collapse_toggle = false
+
+        // SIZE
+
+        /*
+         * Outer Decoration Sizes
+         * (we need to clear ScrollbarSize immediately as CalcWindowAutoFitSize() needs it and can be called from other
+         * locations).
+         */
+        scrollbar_sizes_from_last_frame :: window.scrollbar_sizes
+        window.deco_outer_size_x1 = 0
+        window.deco_outer_size_x2 = 0
+        window.deco_outer_size_y1 = window.title_bar_height + window.menu_bar_height
+        window.deco_outer_size_y2 = 0
+        window.scrollbar_sizes = f32.[0, 0]
+
+        /*
+         * Calculate auto-fit size, handle automatic resize
+         * - Using SetNextWindowSize() overrides ImGuiWindowFlags_AlwaysAutoResize, so it can be used on
+         *   tooltips/popups, etc.
+         * - We still process initial auto-fit on collapsed windows to get a window width, but otherwise don't honor
+         *   ImGuiWindowFlags_AlwaysAutoResize when collapsed.
+         * - Auto-fit may only grow window during the first few frames.
+         */
+        size_auto_fit_mask : i32 = 0x00
+        {
+            always_auto_resize :: (flags & ImGuiWindowFlags_AlwaysAutoResize) != 0
+            size_auto_fit_x_always :: !window_size_x_set_by_api && always_auto_resize && !window.collapsed
+            size_auto_fit_y_always :: !window_size_y_set_by_api && always_auto_resize && !window.collapsed
+            size_auto_fit_x_current :: !window_size_x_set_by_api && window.auto_fit_frames_x > 0
+            size_auto_fit_y_current :: !window_size_y_set_by_api && window.auto_fit_frames_y > 0
+            if size_auto_fit_x_always || size_auto_fit_x_current {
+                size_auto_fit_mask |= 1 << cast[u32](ImGuiAxis.X)
+            }
+            if size_auto_fit_y_always || size_auto_fit_y_current {
+                size_auto_fit_mask |= 1 << cast[u32](ImGuiAxis.Y)
+            }
+            size_auto_fit :: calc_window_auto_fit_size(g, window, window.content_size_ideal, size_auto_fit_mask)
+
+            old_size :: window.size_full
+            if size_auto_fit_x_always || size_auto_fit_x_current {
+                if size_auto_fit_x_always {
+                    window.size_full.x = size_auto_fit.x
+                }
+                else {
+                    window.size_full.x = if window.auto_fit_only_grows {
+                        max(window.size_full.x, size_auto_fit.x)
+                    }
+                    else {
+                        size_auto_fit.x
+                    }
+                }
+                use_current_size_for_scrollbar_x = true
+            }
+            if size_auto_fit_y_always || size_auto_fit_y_current {
+                if size_auto_fit_y_always {
+                    window.size_full.y = size_auto_fit.y
+                }
+                else {
+                    window.size_full.y = if window.auto_fit_only_grows {
+                        max(window.size_full.y, size_auto_fit.y)
+                    }
+                    else {
+                        size_auto_fit.y
+                    }
+                }
+                use_current_size_for_scrollbar_y = true
+            }
+            if old_size.x != window.size_full.x || old_size.y != window.size_full.y {
+                // Until SETTINGS is ported
+                if IMGUI_SETTINGS_PORTED {
+                    mark_ini_settings_dirty(g, window)
+                }
+            }
+        }
+
+        // Apply minimum/maximum window size constraints and final size
+        window.size_full = calc_window_size_after_constraint(g, window, window.size_full, size_auto_fit_mask)
+        window.size = if window.collapsed && (flags & ImGuiWindowFlags_ChildWindow) == 0 {
+            title_bar_rect :: window_title_bar_rect(window)
+            rect_get_size(&title_bar_rect)
+        }
+        else {
+            window.size_full
+        }
+
+        // POSITION
+
+        // Popup latch its initial position, will position itself when it appears next frame
+        if window_just_activated_by_user {
+            window.auto_pos_last_direction = .None
+            // FIXME: BeginPopup() could use SetNextWindowPos()
+            if (flags & ImGuiWindowFlags_Popup) != 0
+                && (flags & ImGuiWindowFlags_Modal) == 0
+                && !window_pos_set_by_api {
+                // Bounds: the popup was pushed on the begin popup stack above, which the checks can't see
+                if g.begin_popup_stack.count == 0 {
+                    intrinsics.trap()
+                }
+                window.pos = g.begin_popup_stack[g.begin_popup_stack.count - 1].open_popup_pos
+            }
+        }
+
+        // Position child window
+        if (flags & ImGuiWindowFlags_ChildWindow) != 0 {
+            parent :: window_must(parent_window)
+            assert(parent.active, "ImGui: a child window Begun in a parent that isn't")
+            window.begin_order_within_parent = cast[i16](parent.dc.child_windows.count)
+            array_add(&parent.dc.child_windows, window)
+            if (flags & ImGuiWindowFlags_Popup) == 0 && !window_pos_set_by_api && !window_is_child_tooltip {
+                window.pos = parent.dc.cursor_pos
+            }
+        }
+
+        if window.set_window_pos_val.x != FLT_MAX {
+            window_pos_anchor = window.set_window_pos_val
+            window_pos_pivot = window.set_window_pos_pivot
+            backup_pos_val :: window.set_window_pos_val
+            // Position given a pivot (e.g. for centering)
+            set_window_pos_window(
+                g,
+                window,
+                window.set_window_pos_val - window.size * window.set_window_pos_pivot,
+                .None
+            )
+            if window.hidden_frames_cannot_skip_items != 0 {
+                // Restore set request while hidden, so an updated size will be accounted for. (#9568)
+                window.set_window_pos_val = backup_pos_val
+            }
+        }
+        else if (flags & ImGuiWindowFlags_ChildMenu) != 0 {
+            window.pos = find_best_window_pos_for_popup(g, window)
+        }
+        else if (flags & ImGuiWindowFlags_Popup) != 0
+            && !window_pos_set_by_api
+            && window_just_appearing_after_hidden_for_resize {
+            window.pos = find_best_window_pos_for_popup(g, window)
+        }
+        else if (flags & ImGuiWindowFlags_Tooltip) != 0 && !window_pos_set_by_api && !window_is_child_tooltip {
+            window.pos = find_best_window_pos_for_popup(g, window)
+        }
+
+        /*
+         * Late create viewport if we don't fit within our current host viewport.
+         * Until VIEWPORTS is ported
+         */
+        if IMGUI_VIEWPORTS_PORTED {
+            if window.viewport_allow_platform_monitor_extend >= 0
+                && !window.viewport_owned
+                && (window_must_viewport(window).flags & ImGuiViewportFlags_IsMinimized) == 0 {
+                main_rect :: viewport_main_rect(window_must_viewport(window))
+                if !rect_contains_rect(&main_rect, window_rect(window)) {
+                    /*
+                     * This is based on the assumption that the DPI will be known ahead (same as the DPI of the
+                     * selection done in UpdateSelectWindowViewport)
+                     */
+                    // ImGuiViewport* old_viewport = window->Viewport;
+                    window.viewport = add_update_viewport(
+                        g,
+                        window,
+                        window.id,
+                        window.pos,
+                        window.size,
+                        ImGuiViewportFlags_NoFocusOnAppearing
+                    )
+
+                    /*
+                     * FIXME-DPI
+                     * IM_ASSERT(old_viewport->DpiScale == window->Viewport->DpiScale); // FIXME-DPI: Something went
+                     * wrong
+                     */
+                    set_current_viewport(g, window, window_must_viewport(window))
+                    set_current_window(g, window)
+                }
+            }
+
+            if window.viewport_owned {
+                window_sync_owned_viewport(g, window, window_must(parent_window_in_stack))
+            }
+        }
+
+        /*
+         * Calculate the range of allowed position for that window (to be movable and visible past safe area padding)
+         * When clamping to stay visible, we will enforce that window->Pos stays inside of visibility_rect.
+         */
+        viewport_rect := viewport_main_rect(window_must_viewport(window))
+        viewport_work_rect :: viewport_work_rect(window_must_viewport(window))
+        visibility_padding :: linalg.maximum(style.display_window_padding, style.display_safe_area_padding)
+        visibility_rect := ImRect.{
+            viewport_work_rect.min + visibility_padding,
+            viewport_work_rect.max - visibility_padding
+        }
+
+        /*
+         * Clamp position/size so window stays visible within its viewport or monitor
+         * Ignore zero-sized display explicitly to avoid losing positions if a window manager reports zero-sized window
+         * when initializing or minimizing. FIXME: Similar to code in GetWindowAllowedExtentRect()
+         */
+        if !window_pos_set_by_api && (flags & ImGuiWindowFlags_ChildWindow) == 0 {
+            if !window.viewport_owned && rect_get_width(&viewport_rect) > 0 && rect_get_height(&viewport_rect) > 0 {
+                clamp_window_pos(g, window, visibility_rect)
+            }
+            else if window.viewport_owned && g.platform_io.monitors.count > 0 {
+                moving_same_tree :: match g.moving_window {
+                    case Some(moving) => window.root_window_dock_tree == moving.root_window_dock_tree
+                    case None => false
+                }
+                if moving_same_tree {
+                    // While moving windows we allow them to straddle monitors (#7299, #3071)
+                    visibility_rect = g.platform_monitors_full_work_rect
+                }
+                else {
+                    /*
+                     * When not moving ensure visible in its monitor
+                     * Lost windows (e.g. a monitor disconnected) will naturally move to the fallback/dummy monitor aka
+                     * the main viewport.
+                     */
+                    monitor :: get_viewport_platform_monitor(
+                        g,
+                        cast[ptr[mut ImGuiViewport]](window_must_viewport(window))
+                    )
+                        or_else intrinsics.trap()
+                    visibility_rect = ImRect.{monitor.work_pos, monitor.work_pos + monitor.work_size}
+                }
+                rect_expand_vec2(&visibility_rect, -visibility_padding)
+                clamp_window_pos(g, window, visibility_rect)
+            }
+        }
+        window.pos = im_trunc_vec2(window.pos)
+
+        /*
+         * Lock window rounding for the frame (so that altering them doesn't cause inconsistencies)
+         * Large values tend to lead to variety of artifacts and are not recommended.
+         */
+        if (flags & ImGuiWindowFlags_ChildWindow) != 0 && !window.dock_is_active {
+            window.window_rounding = style.child_rounding
+        }
+        else if window_must(window.root_window_dock_tree).viewport_owned {
+            window.window_rounding = 0
+        }
+        else {
+            window.window_rounding = if (flags & ImGuiWindowFlags_Popup) != 0 && (flags & ImGuiWindowFlags_Modal) == 0 {
+                style.popup_rounding
+            }
+            else {
+                style.window_rounding
+            }
+        }
+
+        /*
+         * For windows with title bar or menu bar, we clamp to FrameHeight(FontSize + FramePadding.y * 2.0f) to
+         * completely hide artifacts.
+         */
+        /*
+         * if ((window->Flags & ImGuiWindowFlags_MenuBar) || !(window->Flags & ImGuiWindowFlags_NoTitleBar))
+         *    window->WindowRounding = ImMin(window->WindowRounding, g.FontSize + style.FramePadding.y * 2.0f);
+         */
+
+        // Apply window focus (new and reactivated windows are moved to front)
+        want_focus := false
+        if window_just_activated_by_user && (flags & ImGuiWindowFlags_NoFocusOnAppearing) == 0 {
+            if (flags & ImGuiWindowFlags_Popup) != 0 {
+                want_focus = true
+            }
+            else if (window.dock_is_active || (flags & ImGuiWindowFlags_ChildWindow) == 0)
+                && (flags & ImGuiWindowFlags_Tooltip) == 0 {
+                want_focus = true
+            }
+        }
+
+        /*
+         * [Test Engine] Register whole window in the item system (before submitting further decorations)
+         * Upstream registers the window with its test engine here, under IMGUI_ENABLE_TEST_ENGINE; the port has none.
+         */
+
+        /*
+         * Decide if we are going to handle borders and resize grips
+         * 'window->SkipItems' is not updated yet so for child windows we rely on ParentWindow to avoid submitting
+         * decorations. (#8815)
+         */
+        handle_borders_and_resize_grips :: (window.dock_node_as_host != null || !window.dock_is_active)
+            && !((flags & ImGuiWindowFlags_ChildWindow) != 0 && window_must(window.parent_window).skip_items)
+
+        // Handle manual resize: Resize Grips, Borders, Gamepad
+        allow_resize_flags : i32 = 0x00
+        window.resizing_this_frame = false
+        window.resize_handle_hovered = -1
+        window.resize_handle_held = -1
+        if handle_borders_and_resize_grips {
+            allow_resize_flags = update_window_calc_allow_resize_flags(g, window, window_pos_anchor, window_pos_pivot)
+        }
+        if handle_borders_and_resize_grips && allow_resize_flags != 0x00 {
+            auto_fit_mask :: update_window_manual_resize(
+                g,
+                window,
+                allow_resize_flags,
+                visibility_rect,
+                window_pos_anchor,
+                window_pos_pivot
+            )
+            if (auto_fit_mask & (1 << cast[u32](ImGuiAxis.X))) != 0 {
+                use_current_size_for_scrollbar_x = true
+            }
+            if (auto_fit_mask & (1 << cast[u32](ImGuiAxis.Y))) != 0 {
+                use_current_size_for_scrollbar_y = true
+            }
+        }
+
+        // Synchronize window --> viewport again and one last time (clamping and manual resize may have affected either)
+        if window.viewport_owned {
+            viewport :: window_must_viewport(window)
+            if !viewport.platform_request_move {
+                viewport.pos = window.pos
+            }
+            if !viewport.platform_request_resize {
+                viewport.size = window.size
+            }
+            viewport_p_update_work_rect(viewport)
+            viewport_rect = viewport_main_rect(viewport)
+        }
+
+        // Save last known viewport position within the window itself (so it can be saved in .ini file and restored)
+        window.viewport_pos = window_must_viewport(window).pos
+
+        // SCROLLBAR VISIBILITY
+
+        /*
+         * Update scrollbar visibility (based on the Size that was effective during last frame or the auto-resized
+         * Size).
+         */
+        if !window.collapsed {
+            /*
+             * When reading the current size we need to read it after size constraints have been applied.
+             * Intentionally use previous frame values for InnerRect and ScrollbarSizes.
+             * And when we use window->DecorationUp here it doesn't have ScrollbarSizes.y applied yet.
+             */
+            avail_size_from_current_frame :: f32.[
+                window.size_full.x,
+                window.size_full.y - (window.deco_outer_size_y1 + window.deco_outer_size_y2)
+            ]
+            avail_size_from_last_frame :: rect_get_size(&window.inner_rect) + scrollbar_sizes_from_last_frame
+            needed_size_from_last_frame :: if window_just_created {
+                f32.[0, 0]
+            }
+            else {
+                window.content_size + window.window_padding * 2
+            }
+
+            /*
+             * Remove scrollbars immediately when enlarging. Preserve previous-size behavior when shrinking measured
+             * content.
+             */
+            if window_size_x_set_by_api && avail_size_from_current_frame.x > avail_size_from_last_frame.x {
+                use_current_size_for_scrollbar_x = true
+            }
+            if window_size_y_set_by_api && avail_size_from_current_frame.y > avail_size_from_last_frame.y {
+                use_current_size_for_scrollbar_y = true
+            }
+            size_for_scrollbars_x :: if use_current_size_for_scrollbar_x {
+                avail_size_from_current_frame.x
+            }
+            else {
+                avail_size_from_last_frame.x
+            }
+            size_for_scrollbars_y :: if use_current_size_for_scrollbar_y {
+                avail_size_from_current_frame.y
+            }
+            else {
+                avail_size_from_last_frame.y
+            }
+            scrollbar_x_prev :: window.scrollbar_x
+            /*
+             * bool scrollbar_y_from_last_frame = window->ScrollbarY; // FIXME: May want to use that in the ScrollbarX
+             * expression? How many pros vs cons?
+             */
+            window.scrollbar_y = (flags & ImGuiWindowFlags_AlwaysVerticalScrollbar) != 0
+                || (needed_size_from_last_frame.y > size_for_scrollbars_y
+                    && (flags & ImGuiWindowFlags_NoScrollbar) == 0)
+            window.scrollbar_x = (flags & ImGuiWindowFlags_AlwaysHorizontalScrollbar) != 0
+                || (needed_size_from_last_frame.x
+                    > size_for_scrollbars_x - (if window.scrollbar_y { style.scrollbar_size } else { 0.0 })
+                    && (flags & ImGuiWindowFlags_NoScrollbar) == 0
+                    && (flags & ImGuiWindowFlags_HorizontalScrollbar) != 0)
+
+            /*
+             * Track when ScrollbarX visibility keeps toggling, which is a sign of a feedback loop, and stabilize by
+             * enforcing visibility (#3285, #8488) (Feedback loops of this sort can manifest in various situations, but
+             * combining horizontal + vertical scrollbar + using a clipper with varying width items is one frequent
+             * cause. The better solution is to, either (1) enforce visibility by using
+             * ImGuiWindowFlags_AlwaysHorizontalScrollbar or (2) declare stable contents width with
+             * SetNextWindowContentSize(), if you can compute it)
+             */
+            window.scrollbar_x_stabilize_toggled_history <<= 1
+            window.scrollbar_x_stabilize_toggled_history |= if scrollbar_x_prev != window.scrollbar_x {
+                0x01
+            }
+            else {
+                0x00
+            }
+            // 4 == half of bits in our U8 history.
+            scrollbar_x_stabilize :: window.scrollbar_x_stabilize_toggled_history != 0
+                && im_count_set_bits(cast[u32](window.scrollbar_x_stabilize_toggled_history)) >= 4
+            if scrollbar_x_stabilize {
+                window.scrollbar_x = true
+            }
+            /*
+             * if (scrollbar_x_stabilize && !window->ScrollbarXStabilizeEnabled)
+             *    IMGUI_DEBUG_LOG("[scroll] Stabilize ScrollbarX for Window '%s'\n", window->Name);
+             */
+            window.scrollbar_x_stabilize_enabled = scrollbar_x_stabilize
+
+            if window.scrollbar_x && !window.scrollbar_y {
+                window.scrollbar_y = needed_size_from_last_frame.y > size_for_scrollbars_y - style.scrollbar_size
+                    && (flags & ImGuiWindowFlags_NoScrollbar) == 0
+            }
+            window.scrollbar_sizes = f32.[
+                if window.scrollbar_y { style.scrollbar_size } else { 0.0 },
+                if window.scrollbar_x { style.scrollbar_size } else { 0.0 }
+            ]
+
+            // Amend the partially filled window->DecorationXXX values.
+            window.deco_outer_size_x2 += window.scrollbar_sizes.x
+            window.deco_outer_size_y2 += window.scrollbar_sizes.y
+        }
+
+        /*
+         * UPDATE RECTANGLES (1- THOSE NOT AFFECTED BY SCROLLING)
+         * Update various regions. Variables they depend on should be set above in this function.
+         * We set this up after processing the resize grip so that our rectangles doesn't lag by a frame.
+         */
+
+        /*
+         * Outer rectangle
+         * Not affected by window border size. Used by:
+         * - FindHoveredWindow() (w/ extra padding when border resize is enabled)
+         * - Begin() initial clipping rect for drawing window background and borders.
+         * - Begin() clipping whole child
+         */
+        host_rect :: if (flags & ImGuiWindowFlags_ChildWindow) != 0
+            && (flags & ImGuiWindowFlags_Popup) == 0
+            && !window_is_child_tooltip {
+            window_must(parent_window).clip_rect
+        }
+        else {
+            viewport_rect
+        }
+        outer_rect :: window_rect(window)
+        title_bar_rect :: window_title_bar_rect(window)
+        window.outer_rect_clipped = outer_rect
+        if window.dock_is_active {
+            window.outer_rect_clipped.min.y += window.title_bar_height
+        }
+        window.outer_rect_clipped = rect_clip_with(window.outer_rect_clipped, host_rect)
+
+        /*
+         * Inner rectangle
+         * Not affected by window border size. Used by:
+         * - InnerClipRect
+         * - ScrollToRectEx()
+         * - NavUpdatePageUpPageDown()
+         * - Scrollbar()
+         */
+        window.inner_rect.min.x = window.pos.x + window.deco_outer_size_x1
+        window.inner_rect.min.y = window.pos.y + window.deco_outer_size_y1
+        window.inner_rect.max.x = window.pos.x + window.size.x - window.deco_outer_size_x2
+        window.inner_rect.max.y = window.pos.y + window.size.y - window.deco_outer_size_y2
+
+        /*
+         * Inner clipping rectangle.
+         * - Extend a outside of normal work region up to borders.
+         * - This is to allow e.g. Selectable or CollapsingHeader or some separators to cover that space.
+         * - It also makes clipped items be more noticeable.
+         * - And is consistent on both axis (prior to 2024/05/03 ClipRect used WindowPadding.x * 0.5f on left and right
+         *   edge), see #3312
+         * - Force round operator last to ensure that e.g. (int)(max.x-min.x) in user's render code produce correct
+         *   result.
+         * Note that if our window is collapsed we will end up with an inverted (~null) clipping rectangle which is the
+         * correct behavior. Affected by window/frame border size. Used by:
+         * - Begin() initial clip rect
+         */
+        top_border_size :: if (flags & ImGuiWindowFlags_MenuBar) != 0 || (flags & ImGuiWindowFlags_NoTitleBar) == 0 {
+            style.frame_border_size
+        }
+        else {
+            window.window_border_size
+        }
+
+        /*
+         * Try to match the fact that our border is drawn centered over the window rectangle, rather than inner.
+         * This is why we do a *0.5f here. We don't currently even technically support large values for
+         * WindowBorderSize, see e.g #7887 #7888, but may do after we move the window border to become an inner border
+         * (and then we can remove the 0.5f here).
+         */
+        window.inner_clip_rect.min.x = im_floor(0.5 + window.inner_rect.min.x + window.window_border_size * 0.5)
+        window.inner_clip_rect.min.y = im_floor(0.5 + window.inner_rect.min.y + top_border_size * 0.5)
+        window.inner_clip_rect.max.x = im_floor(window.inner_rect.max.x - window.window_border_size * 0.5)
+        window.inner_clip_rect.max.y = im_floor(window.inner_rect.max.y - window.window_border_size * 0.5)
+        rect_clip_with_full(&window.inner_clip_rect, host_rect)
+
+        // SCROLLING
+
+        /*
+         * Lock down maximum scrolling
+         * The value of ScrollMax are ahead from ScrollbarX/ScrollbarY which is intentionally using InnerRect from
+         * previous rect in order to accommodate for right/bottom aligned items without creating a scrollbar.
+         */
+        window.scroll_max.x = max(
+            cast[f32](0),
+            window.content_size.x + window.window_padding.x * 2 - rect_get_width(&window.inner_rect)
+        )
+        window.scroll_max.y = max(
+            cast[f32](0),
+            window.content_size.y + window.window_padding.y * 2 - rect_get_height(&window.inner_rect)
+        )
+
+        // Apply scrolling
+        window.scroll = calc_next_scroll_from_scroll_target_and_clamp(window)
+        window.scroll_target = f32.[FLT_MAX, FLT_MAX]
+        window.deco_inner_size_x1 = 0
+        window.deco_inner_size_y1 = 0
+
+        // DRAWING
+
+        // Setup draw list and outer clipping rectangle
+        assert(
+            window.draw_list.cmd_buffer.count == 1 && window.draw_list.cmd_buffer[0].elem_count == 0,
+            "ImGui: a window's draw list not reset for the frame"
+        )
+        draw_list_set_pixel_density(window.draw_list, window_must_viewport(window).framebuffer_scale.x)
+        // Upstream: g.Font->OwnerAtlas->TexRef
+        draw_list_push_texture(window.draw_list, ImTextureRef.{tex_id = g.atlas.texture})
+        push_clip_rect(g, host_rect.min, host_rect.max, false)
+
+        /*
+         * Child windows can render their decoration (bg color, border, scrollbars, etc.) within their parent to save a
+         * draw call (since 1.71) When using overlapping child windows, this will break the assumption that child
+         * z-order is mapped to submission order. FIXME: User code may rely on explicit sorting of overlapping child
+         * window and would need to disable this somehow. Please get in contact if you are affected (github #4493)
+         */
+        is_undocked_or_docked_visible :: !window.dock_is_active || window.dock_tab_is_visible
+        if is_undocked_or_docked_visible {
+            render_decorations_in_parent := false
+            if (flags & ImGuiWindowFlags_ChildWindow) != 0
+                && (flags & ImGuiWindowFlags_Popup) == 0
+                && !window_is_child_tooltip {
+                /*
+                 * - We test overlap with the previous child window only (testing all would end up being O(log N) not a
+                 *   good investment here)
+                 * - We disable this when the parent window has zero vertices, which is a common pattern leading to
+                 *   laying out multiple overlapping childs
+                 */
+                parent :: window_must(parent_window)
+                previous_child_overlapping :: parent.dc.child_windows.count >= 2
+                    && rect_overlaps(
+                        window_rect(parent.dc.child_windows[parent.dc.child_windows.count - 2]),
+                        window_rect(window)
+                    )
+                parent_is_empty :: parent.draw_list.vtx_buffer.count == 0
+                // Bounds: a draw list has a command from its first clip rect push, which the checks can't see
+                cmd_count :: window.draw_list.cmd_buffer.count
+                if cmd_count == 0 {
+                    intrinsics.trap()
+                }
+                last_cmd :: &window.draw_list.cmd_buffer[cmd_count - 1]
+                if last_cmd.elem_count == 0 && !parent_is_empty && !previous_child_overlapping {
+                    render_decorations_in_parent = true
+                }
+            }
+            if render_decorations_in_parent {
+                window.draw_list = window_must(parent_window).draw_list
+            }
+
+            // Handle title bar, scrollbar, resize grips and resize borders
+            window_to_highlight :: if g.nav_windowing_target != null { g.nav_windowing_target } else { g.nav_window }
+            highlighted :: match window_to_highlight {
+                case Some(
+                    highlight
+                ) => window.root_window_for_title_bar_highlight == highlight.root_window_for_title_bar_highlight
+                    || (window.dock_node != null && window.dock_node == highlight.dock_node)
+                case None => false
+            }
+            title_bar_is_highlight :: want_focus || highlighted
+            render_window_decorations(
+                g,
+                window,
+                title_bar_rect,
+                title_bar_is_highlight,
+                handle_borders_and_resize_grips,
+                allow_resize_flags
+            )
+
+            if render_decorations_in_parent {
+                window.draw_list = &window.draw_list_inst
+            }
+        }
+
+        // UPDATE RECTANGLES (2- THOSE AFFECTED BY SCROLLING)
+
+        /*
+         * Work rectangle.
+         * Affected by window padding and border size. Used by:
+         * - Columns() for right-most edge
+         * - TreeNode(), CollapsingHeader() for right-most edge
+         * - BeginTabBar() for right-most edge
+         */
+        allow_scrollbar_x :: (flags & ImGuiWindowFlags_NoScrollbar) == 0
+            && (flags & ImGuiWindowFlags_HorizontalScrollbar) != 0
+        allow_scrollbar_y :: (flags & ImGuiWindowFlags_NoScrollbar) == 0
+        work_rect_size_x :: if window.content_size_explicit.x != 0 {
+            window.content_size_explicit.x
+        }
+        else {
+            max(
+                if allow_scrollbar_x { window.content_size.x } else { 0.0 },
+                window.size.x - window.window_padding.x * 2 - (window.deco_outer_size_x1 + window.deco_outer_size_x2)
+            )
+        }
+        work_rect_size_y :: if window.content_size_explicit.y != 0 {
+            window.content_size_explicit.y
+        }
+        else {
+            max(
+                if allow_scrollbar_y { window.content_size.y } else { 0.0 },
+                window.size.y - window.window_padding.y * 2 - (window.deco_outer_size_y1 + window.deco_outer_size_y2)
+            )
+        }
+        window.work_rect.min.x = im_trunc(
+            window.inner_rect.min.x - window.scroll.x + max(window.window_padding.x, window.window_border_size)
+        )
+        window.work_rect.min.y = im_trunc(
+            window.inner_rect.min.y - window.scroll.y + max(window.window_padding.y, window.window_border_size)
+        )
+        window.work_rect.max.x = window.work_rect.min.x + work_rect_size_x
+        window.work_rect.max.y = window.work_rect.min.y + work_rect_size_y
+        window.parent_work_rect = window.work_rect
+
+        /*
+         * [LEGACY] Content Region
+         * FIXME-OBSOLETE: window->ContentRegionRect.Max is currently very misleading / partly faulty, but some
+         * BeginChild() patterns relies on it. Unless explicit content size is specified by user, this currently
+         * represent the region leading to no scrolling. Used by:
+         * - Mouse wheel scrolling + many other things
+         */
+        window.content_region_rect.min.x = window.pos.x
+            - window.scroll.x
+            + window.window_padding.x
+            + window.deco_outer_size_x1
+        window.content_region_rect.min.y = window.pos.y
+            - window.scroll.y
+            + window.window_padding.y
+            + window.deco_outer_size_y1
+        window.content_region_rect.max.x = window.content_region_rect.min.x
+            + (if window.content_size_explicit.x != 0 {
+                window.content_size_explicit.x
+            }
+            else {
+                window.size.x - window.window_padding.x * 2 - (window.deco_outer_size_x1 + window.deco_outer_size_x2)
+            })
+        window.content_region_rect.max.y = window.content_region_rect.min.y
+            + (if window.content_size_explicit.y != 0 {
+                window.content_size_explicit.y
+            }
+            else {
+                window.size.y - window.window_padding.y * 2 - (window.deco_outer_size_y1 + window.deco_outer_size_y2)
+            })
+
+        /*
+         * Setup drawing context
+         * (NB: That term "drawing context / DC" lost its meaning a long time ago. Initially was meant to hold transient
+         * data only. Nowadays difference between window-> and window->DC-> is dubious.)
+         */
+        window.dc.indent.x = window.deco_outer_size_x1 + window.window_padding.x - window.scroll.x
+        window.dc.group_offset.x = 0
+        window.dc.columns_offset.x = 0
+
+        /*
+         * Record the loss of precision of CursorStartPos which can happen due to really large scrolling amount.
+         * This is used by clipper to compensate and fix the most common use case of large scroll area. Easy and cheap,
+         * next best thing compared to switching everything to double or ImU64.
+         */
+        start_pos_highp_x :: cast[f64](window.pos.x)
+            + cast[f64](window.window_padding.x)
+            - cast[f64](window.scroll.x)
+            + cast[f64](window.deco_outer_size_x1)
+            + cast[f64](window.dc.columns_offset.x)
+        start_pos_highp_y :: cast[f64](window.pos.y)
+            + cast[f64](window.window_padding.y)
+            - cast[f64](window.scroll.y)
+            + cast[f64](window.deco_outer_size_y1)
+        window.dc.cursor_start_pos = f32.[cast[f32](start_pos_highp_x), cast[f32](start_pos_highp_y)]
+        window.dc.cursor_start_pos_lossyness = f32.[
+            cast[f32](start_pos_highp_x - cast[f64](window.dc.cursor_start_pos.x)),
+            cast[f32](start_pos_highp_y - cast[f64](window.dc.cursor_start_pos.y))
+        ]
+        window.dc.cursor_pos = window.dc.cursor_start_pos
+        window.dc.cursor_pos_prev_line = window.dc.cursor_pos
+        window.dc.cursor_max_pos = window.dc.cursor_start_pos
+        window.dc.ideal_max_pos = window.dc.cursor_start_pos
+        window.dc.curr_line_size = f32.[0, 0]
+        window.dc.prev_line_size = f32.[0, 0]
+        window.dc.curr_line_text_base_offset = 0
+        window.dc.prev_line_text_base_offset = 0
+        window.dc.is_same_line = false
+        window.dc.is_set_pos = false
+
+        window.dc.nav_layer_current = .Main
+        window.dc.nav_layers_active_mask = window.dc.nav_layers_active_mask_next
+        window.dc.nav_layers_active_mask_next = 0x00
+        window.dc.nav_is_scroll_pushable_x = true
+        window.dc.nav_hide_highlight_one_frame = false
+        window.dc.nav_window_has_scroll_y = window.scroll_max.y > 0
+
+        window.dc.menu_bar_appending = false
+        menu_columns_update(&window.dc.menu_columns, style.item_spacing.x, window_just_activated_by_user)
+        window.dc.tree_depth = 0
+        window.dc.tree_has_stack_data_depth_mask = 0x00
+        window.dc.tree_records_clipped_nodes_y2_mask = 0x00
+        array_resize(&window.dc.child_windows, 0)
+        window.dc.state_storage = &window.state_storage
+        window.dc.current_columns = null
+        window.dc.layout_type = .Vertical
+        window.dc.parent_layout_type = .Vertical
+        match parent_window {
+            case Some(parent) => window.dc.parent_layout_type = parent.dc.layout_type
+            case None => {}
+        }
+
+        /*
+         * Default item width. Make it proportional to window size if window can be manually resized.
+         * (we cannot use AutoFitFramesX/AutoFitFramesY which is a temporary state)
+         */
+        is_resizable_width : bool
+        if (flags & ImGuiWindowFlags_ChildWindow) != 0 && !window.dock_is_active {
+            is_resizable_width = window.size.x > 0
+                && (window.child_flags & (ImGuiChildFlags_AutoResizeX | ImGuiChildFlags_AlwaysAutoResize)) == 0
+        }
+        else {
+            is_resizable_width = window.size.x > 0 && (flags & ImGuiWindowFlags_AlwaysAutoResize) == 0
+        }
+        if is_resizable_width {
+            window.dc.item_width_default = im_trunc(window.size.x * 0.65)
+        }
+        else {
+            window.dc.item_width_default = im_trunc(g.font_size * 16)
+        }
+        window.dc.item_width = window.dc.item_width_default
+        array_resize(&window.dc.item_width_stack, 0)
+        // Disabled
+        window.dc.text_wrap_pos = -1
+        array_resize(&window.dc.text_wrap_pos_stack, 0)
+        if (flags & ImGuiWindowFlags_Modal) != 0 {
+            window.dc.modal_dim_bg_color = color_convert_float4_to_u32(get_style_color_vec4(g, .ModalWindowDimBg))
+        }
+
+        if window.auto_fit_frames_x > 0 {
+            window.auto_fit_frames_x -= 1
+        }
+        if window.auto_fit_frames_y > 0 {
+            window.auto_fit_frames_y -= 1
+        }
+
+        // Clear SetNextWindowXXX data (can aim to move this higher in the function)
+        next_window_data_clear_flags(&g.next_window_data)
+
+        /*
+         * Apply focus (we need to call FocusWindow() AFTER setting DC.CursorStartPos so our initial navigation
+         * reference rectangle can start around there) We ImGuiFocusRequestFlags_UnlessBelowModal to:
+         * - Avoid focusing a window that is created outside of a modal. This will prevent active modal from being
+         *   closed.
+         * - Position window behind the modal that is not a begin-parent of this window.
+         */
+        if want_focus {
+            // Upstream: FocusWindow(window, ImGuiFocusRequestFlags_UnlessBelowModal)
+            focus_window(g, window)
+        }
+        if want_focus && g.nav_window == window {
+            /*
+             * <-- this is in the way for us to be able to defer and sort reappearing FocusWindow() calls
+             * Until KEYBOARD/GAMEPAD NAVIGATION is ported
+             */
+            if IMGUI_NAVIGATION_PORTED {
+                nav_init_window(g, window, false)
+            }
+        }
+
+        /*
+         * Close requested by platform window (apply to all windows in this viewport)
+         * FIXME: Investigate removing the 'window->Viewport != GetMainViewport()' test, which seems superfluous.
+         */
+        match p_open {
+            case Some(open) => {
+                viewport :: window_must_viewport(window)
+                if viewport.platform_request_close && viewport != window_main_viewport(g) {
+                    no_dock_space :: match window.dock_node {
+                        case Some(node) => (node.merged_flags & ImGuiDockNodeFlags_DockSpace) == 0
+                        case None => true
+                    }
+                    if no_dock_space {
+                        /*
+                         * IMGUI_DEBUG_LOG_VIEWPORT("[viewport] Window '%s' closed by PlatformRequestClose\n",
+                         * window->Name);
+                         */
+                        open^ = false
+                        /*
+                         * Assume user mapped PlatformRequestClose on Alt-F4 so we disable Alt for menu toggle. False
+                         * positive not an issue. // FIXME-NAV: Try removing.
+                         */
+                        g.nav_windowing_toggle_layer = false
+                    }
+                }
+            }
+            case None => {}
+        }
+
+        /*
+         * Pressing Ctrl+C copy window content into the clipboard
+         * [EXPERIMENTAL] Breaks on nested Begin/End pairs. We need to work that out and add better logging scope.
+         * [EXPERIMENTAL] Text outputs has many issues.
+         */
+        if g.io.config_windows_copy_contents_with_ctrl_c {
+            nav_root_is_window :: match g.nav_window {
+                case Some(nav) => nav.root_window == window
+                case None => false
+            }
+            if nav_root_is_window
+                && g.active_id == 0
+                && shortcut(g, ImGuiMod_Ctrl | cast[ImGuiKeyChord](ImGuiKey.C), ImGuiInputFlags_None) {
+                log_to_clipboard(g, 0)
+            }
+        }
+
+        // Title bar
+        if (flags & ImGuiWindowFlags_NoTitleBar) == 0 && !window.dock_is_active {
+            render_window_title_bar_contents(
+                g,
+                window,
+                ImRect.{
+                    f32.[title_bar_rect.min.x + window.window_border_size, title_bar_rect.min.y],
+                    f32.[title_bar_rect.max.x - window.window_border_size, title_bar_rect.max.y]
+                },
+                name,
+                p_open
+            )
+        }
+        else if (flags & ImGuiWindowFlags_NoTitleBar) == 0 && window.dock_is_active {
+            title_bytes :: string_bytes(window_name(window))
+            log_text(g, "%\n", string_of_bytes(title_bytes[0..<find_rendered_text_end(title_bytes)]))
+        }
+
+        // Clear hit test shape every frame
+        window.hit_test_hole_size.x = 0
+        window.hit_test_hole_size.y = 0
+
+        if (flags & ImGuiWindowFlags_Tooltip) != 0 {
+            g.tooltip_previous_window = window
+        }
+
+        if (g.io.config_flags & ImGuiConfigFlags_DockingEnable) != 0 {
+            /*
+             * Docking: Dragging a dockable window (or any of its children) turns it into a drag and drop source.
+             * We need to do this _before_ we overwrite window->DC.LastItemId below because
+             * BeginDockableDragDropSource() also overwrites it.
+             */
+            if g.moving_window == window
+                && (window_must(window.root_window_dock_tree).flags & ImGuiWindowFlags_NoDocking) == 0 {
+                begin_dockable_drag_drop_source(g, window)
+            }
+
+            /*
+             * Docking: Any dockable window can act as a target. For dock node hosts we call
+             * BeginDockableDragDropTarget() in DockNodeUpdate() instead.
+             */
+            if g.drag_drop_active && (flags & ImGuiWindowFlags_NoDocking) == 0 {
+                moving_other_tree :: match g.moving_window {
+                    case Some(moving) => moving.root_window_dock_tree != window
+                    case None => true
+                }
+                if moving_other_tree {
+                    if window.root_window_dock_tree == window && (window.flags & ImGuiWindowFlags_DockNodeHost) == 0 {
+                        begin_dockable_drag_drop_target(g, window)
+                    }
+                }
+            }
+        }
+
+        /*
+         * Set default BgClickFlags
+         * This is set at the end of this function, so UpdateWindowManualResize()/ClampWindowPos() may use last-frame
+         * value if overridden by user code. FIXME: The general intent is that we will later expose config options to
+         * default to enable scrolling + select scrolling mouse button.
+         */
+        window.bg_click_flags = if (flags & ImGuiWindowFlags_ChildWindow) != 0 {
+            window_must(parent_window).bg_click_flags
+        }
+        else if g.io.config_windows_move_from_title_bar_only {
+            ImGuiWindowBgClickFlags_None
+        }
+        else {
+            ImGuiWindowBgClickFlags_Move
+        }
+
+        /*
+         * We fill last item data based on Title Bar/Tab, in order for IsItemHovered() and IsItemActive() to be usable
+         * after Begin(). This is useful to allow creating context menus on title bar only, etc.
+         */
+        window.dc.window_item_status_flags = ImGuiItemStatusFlags_None
+        // Upstream: IsMouseHoveringRect(title_bar_rect.Min, title_bar_rect.Max, false)
+        if rect_contains(title_bar_rect, g.io.mouse_pos) {
+            window.dc.window_item_status_flags |= ImGuiItemStatusFlags_HoveredRect
+        }
+        set_last_item_data_for_window(g, window, title_bar_rect)
+
+        // [DEBUG]
+        if g.debug_locate_id != 0 && (window.id == g.debug_locate_id || window.move_id == g.debug_locate_id) {
+            debug_locate_item_resolve_with_last_item(g)
+        }
+
+        /*
+         * [Test Engine] Register title bar / tab with MoveId.
+         * Upstream registers the title bar with its test engine here, under IMGUI_ENABLE_TEST_ENGINE; the port has
+         * none.
+         */
+    }
+    else {
+        // Skip refresh always mark active
+        if window.skip_refresh {
+            set_window_active_for_skip_refresh(window)
+        }
+
+        /*
+         * Append
+         * Until VIEWPORTS is ported
+         */
+        if IMGUI_VIEWPORTS_PORTED {
+            set_current_viewport(g, window, window_must_viewport(window))
+        }
+        else {
+            g.current_viewport = window.viewport
+        }
+        set_current_window(g, window)
+        next_window_data_clear_flags(&g.next_window_data)
+        set_last_item_data_for_window(g, window, window_title_bar_rect(window))
+    }
+
+    if (flags & ImGuiWindowFlags_DockNodeHost) == 0 && !window.skip_refresh {
+        push_clip_rect(g, window.inner_clip_rect.min, window.inner_clip_rect.max, true)
+    }
+
+    /*
+     * Clear 'accessed' flag last thing (After PushClipRect which will set the flag. We want the flag to stay false when
+     * the default "Debug" window is unused)
+     */
+    window.write_accessed = false
+    window.begin_count += 1
+
+    // Update visibility
+    if first_begin_of_the_frame && !window.skip_refresh {
+        /*
+         * When we are about to select this tab (which will only be visible on the _next frame_), flag it with a
+         * non-zero HiddenFramesCannotSkipItems. This will have the important effect of actually returning true in
+         * Begin() and not setting SkipItems, allowing an earlier submission of the window contents. This is analogous
+         * to regular windows being hidden from one frame. It is especially important as e.g. nested TabBars would
+         * otherwise generate flicker in the form of one empty frame, or focus requests won't be processed.
+         */
+        if window.dock_is_active && !window.dock_tab_is_visible {
+            if window.last_frame_just_focused == g.frame_count {
+                window.hidden_frames_cannot_skip_items = 1
+            }
+            else {
+                window.hidden_frames_can_skip_items = 1
+            }
+        }
+
+        if (flags & ImGuiWindowFlags_ChildWindow) != 0 && (flags & ImGuiWindowFlags_ChildMenu) == 0 {
+            /*
+             * Child window can be out of sight and have "negative" clip windows.
+             * Mark them as collapsed so commands are skipped earlier (we can't manually collapse them because they have
+             * no title bar).
+             */
+            assert(
+                (flags & ImGuiWindowFlags_NoTitleBar) != 0 || window.dock_is_active,
+                "ImGui: a child window with a title bar"
+            )
+            nav_window_same_root :: match g.nav_window {
+                case Some(nav) => nav.root_window_for_nav == window.root_window_for_nav
+                case None => false
+            }
+            nav_request :: (window.child_flags & ImGuiChildFlags_NavFlattened) != 0
+                && g.nav_any_request
+                && nav_window_same_root
+            if !g.log_enabled && !nav_request {
+                if window.outer_rect_clipped.min.x >= window.outer_rect_clipped.max.x
+                    || window.outer_rect_clipped.min.y >= window.outer_rect_clipped.max.y {
+                    if window.auto_fit_frames_x > 0 || window.auto_fit_frames_y > 0 {
+                        window.hidden_frames_cannot_skip_items = 1
+                    }
+                    else {
+                        window.hidden_frames_can_skip_items = 1
+                    }
+                }
+            }
+
+            // Hide along with parent or if parent is collapsed
+            match parent_window {
+                case Some(parent) => {
+                    if parent.collapsed || parent.hidden_frames_can_skip_items > 0 {
+                        window.hidden_frames_can_skip_items = 1
+                    }
+                    if parent.hidden_frames_cannot_skip_items > 0 {
+                        window.hidden_frames_cannot_skip_items = 1
+                    }
+                }
+                case None => {}
+            }
+        }
+
+        /*
+         * Don't render if style alpha is 0.0 at the time of Begin(). This is arbitrary and inconsistent but has been
+         * there for a long while (may remove at some point)
+         */
+        if style.alpha <= 0 {
+            window.hidden_frames_can_skip_items = 1
+        }
+
+        // Update the Hidden flag
+        hidden_regular :: window.hidden_frames_can_skip_items > 0 || window.hidden_frames_cannot_skip_items > 0
+        window.hidden = hidden_regular || window.hidden_frames_for_render_only > 0
+
+        // Disable inputs for requested number of frames
+        if window.disable_inputs_frames > 0 {
+            window.disable_inputs_frames -= 1
+            window.flags |= ImGuiWindowFlags_NoInputs
+        }
+
+        // Update the SkipItems flag, used to early out of all items functions (no layout required)
+        skip_items := false
+        if window.collapsed || !window.active || hidden_regular {
+            if window.auto_fit_frames_x <= 0
+                && window.auto_fit_frames_y <= 0
+                && window.hidden_frames_cannot_skip_items <= 0 {
+                skip_items = true
+            }
+        }
+        window.skip_items = skip_items
+
+        // Restore NavLayersActiveMaskNext to previous value when not visible, so a CTRL+Tab back can use a safe value.
+        if window.skip_items {
+            window.dc.nav_layers_active_mask_next = window.dc.nav_layers_active_mask
+        }
+
+        /*
+         * Sanity check: there are two spots which can set Appearing = true
+         * - when 'window_just_activated_by_user' is set -> HiddenFramesCannotSkipItems is set -> SkipItems always false
+         * - in BeginDocked() path when DockNodeIsVisible == DockTabIsVisible == true -> hidden _should_ be all zero //
+         *   FIXME: Not formally proven, hence the assert.
+         */
+        if window.skip_items && !window.appearing {
+            // Please report on GitHub if this triggers: https://github.com/ocornut/imgui/issues/4177
+            assert(window.appearing == false, "ImGui: an appearing window skipping its items")
+        }
+    }
+    else if first_begin_of_the_frame {
+        // Skip refresh mode
+        window.skip_items = true
+    }
+
+    /*
+     * [DEBUG] io.ConfigDebugBeginReturnValue override return value to test Begin/End and BeginChild/EndChild behaviors.
+     * (The implicit fallback window is NOT automatically ended allowing it to always be able to receive commands
+     * without crashing)
+     */
+    if !window.is_fallback_window {
+        if (g.io.config_debug_begin_return_value_once && window_just_created)
+            || (g.io.config_debug_begin_return_value_loop
+                && g.debug_begin_return_value_cull_depth == cast[i32](g.current_window_stack.count)) {
+            if window.auto_fit_frames_x > 0 {
+                window.auto_fit_frames_x += 1
+            }
+            if window.auto_fit_frames_y > 0 {
+                window.auto_fit_frames_y += 1
+            }
+            return false
+        }
+    }
+
+    return !window.skip_items
 }
 
-/** End: the current window's done; what its items took up is kept for fitting. */
+/** End: the current window's done; its clip rectangle, focus scope and stack entry popped, its parent current again. */
 end :: fn(g : ptr[mut ImGuiContext]) {
     window :: get_current_window(g)
-    draw_list_pop_clip_rect(&window.draw_list)
-    window.content_size = window.dc.cursor_max_pos - window.dc.cursor_start_pos
-    _ = runtime.pop(&g.window_stack)
-    count :: g.window_stack.count
-    g.current_window = if count > 0 { g.window_stack[count - 1] } else { null }
+
+    // Error checking: verify that user hasn't called End() too many times!
+    if g.current_window_stack.count <= 1 && g.within_frame_scope_with_implicit_window {
+        if error_log(g, "Calling End() too many times!") {
+            assert(g.current_window_stack.count > 1, "Calling End() too many times!")
+        }
+        return void
+    }
+    // Bounds: Begin pushed the current window, which the checks can't see
+    if g.current_window_stack.count == 0 {
+        intrinsics.trap()
+    }
+    window_stack_data :: &g.current_window_stack[g.current_window_stack.count - 1]
+
+    // Error checking: verify that user doesn't directly call End() on a child window.
+    if (window.flags & ImGuiWindowFlags_Popup) != 0 {
+        if g.within_end_popup_id != window.id && error_log(g, "Must call EndPopup() and not End()!") {
+            assert(false, "Must call EndPopup() and not End()!")
+        }
+    }
+    if (window.flags & ImGuiWindowFlags_ChildWindow) != 0
+        && (window.flags & ImGuiWindowFlags_DockNodeHost) == 0
+        && !window.dock_is_active {
+        if g.within_end_child_id != window.id && error_log(g, "Must call EndChild() and not End()!") {
+            assert(false, "Must call EndChild() and not End()!")
+        }
+    }
+
+    // Close anything that is open
+    if window.dc.current_columns != null {
+        end_columns(g)
+    }
+    // Pop inner window clip rectangle
+    if (window.flags & ImGuiWindowFlags_DockNodeHost) == 0 && !window.skip_refresh {
+        pop_clip_rect(g)
+    }
+    pop_focus_scope(g)
+    if window_stack_data.disabled_override_reenable && window.root_window == window {
+        end_disabled_override_reenable(g)
+    }
+
+    if window.skip_refresh {
+        // Upstream asserts window->DrawList is NULL here; it stays &draw_list_inst in the port.
+        window.draw_list = &window.draw_list_inst
+    }
+
+    /*
+     * Stop logging
+     * FIXME: add more options for scope of logging
+     */
+    if g.log_window == window {
+        log_finish(g)
+    }
+
+    if window.dc.is_set_pos {
+        error_check_using_set_cursor_pos_to_extend_parent_boundaries(g)
+    }
+
+    // Docking: report contents sizes to parent to allow for auto-resize
+    match window.dock_node {
+        case Some(node) => {
+            if window.dock_tab_is_visible {
+                // FIXME-DOCK
+                match node.host_window {
+                    case Some(host_window) => {
+                        host_window.dc.cursor_max_pos = window.dc.cursor_max_pos
+                            + window.window_padding
+                            - host_window.window_padding
+                    }
+                    case None => {}
+                }
+            }
+        }
+        case None => {}
+    }
+
+    // Pop from window stack
+    g.last_item_data = window_stack_data.parent_last_item_data_backup
+    if (window.flags & ImGuiWindowFlags_ChildMenu) != 0 {
+        g.begin_menu_depth -= 1
+    }
+    if (window.flags & ImGuiWindowFlags_Popup) != 0 {
+        _ = runtime.pop(&g.begin_popup_stack)
+    }
+
+    // Error handling, state recovery
+    if g.io.config_error_recovery {
+        error_recovery_try_to_recover_window_state(g, &window_stack_data.stack_sizes_in_begin)
+    }
+
+    _ = runtime.pop(&g.current_window_stack)
+    set_current_window(
+        g,
+        if g.current_window_stack.count == 0 {
+            null
+        }
+        else {
+            g.current_window_stack[g.current_window_stack.count - 1].window
+        }
+    )
+    match g.current_window {
+        case Some(current) => {
+            // Until VIEWPORTS is ported
+            if IMGUI_VIEWPORTS_PORTED {
+                set_current_viewport(g, current, window_must_viewport(current))
+            }
+            else {
+                g.current_viewport = current.viewport
+            }
+        }
+        case None => {}
+    }
 }
 
 /**
@@ -1850,37 +5550,107 @@ pop_text_wrap_pos :: fn(g : ptr[mut ImGuiContext]) {
     window.dc.text_wrap_pos = runtime.pop(&window.dc.text_wrap_pos_stack)
 }
 
+/** GetCombinedRootWindow: the root of a window's tree, through popups' and docking's trees when asked. */
 get_combined_root_window :: fn(
-    window : ptr[mut ImGuiWindow],
+    window_in : ptr[mut ImGuiWindow],
     popup_hierarchy : bool,
     dock_hierarchy : bool
 ) -> ptr[mut ImGuiWindow]? {
-    not_ported("GetCombinedRootWindow isn't ported")
+    // Upstream never returns null; the optional is the header's
+    window := window_in
+    last_window : ptr[mut ImGuiWindow]? = null
+    loop {
+        last_window = window
+        window = window_must(window.root_window)
+        if popup_hierarchy {
+            window = window_must(window.root_window_popup_tree)
+        }
+        if dock_hierarchy {
+            window = window_must(window.root_window_dock_tree)
+        }
+    }
+    while last_window != window
+    return window
 }
 
+/** IsWindowChildOf: whether potential_parent is the window or one of its parents, up to its combined root. */
 is_window_child_of :: fn(
-    window : ptr[mut ImGuiWindow],
+    window_in : ptr[mut ImGuiWindow],
     potential_parent : ptr[mut ImGuiWindow],
     popup_hierarchy : bool,
     dock_hierarchy : bool
 ) -> bool {
-    not_ported("IsWindowChildOf isn't ported")
+    window_root :: window_must(get_combined_root_window(window_in, popup_hierarchy, dock_hierarchy))
+    if window_root == potential_parent {
+        return true
+    }
+    window : ptr[mut ImGuiWindow]? = window_in
+    loop {
+        current :: window or_return false
+        if current == potential_parent {
+            return true
+        }
+        // end of chain
+        if current == window_root {
+            return false
+        }
+        window = current.parent_window
+    }
 }
 
+/** IsWindowInBeginStack: whether the window's been Begun and not yet Ended. */
 is_window_in_begin_stack :: fn(g : ptr[mut ImGuiContext], window : ptr[mut ImGuiWindow]) -> bool {
-    not_ported("IsWindowInBeginStack isn't ported")
+    for n in 0..<g.current_window_stack.count #reverse {
+        if g.current_window_stack[n].window == window {
+            return true
+        }
+    }
+    return false
 }
 
-is_window_within_begin_stack_of :: fn(window : ptr[mut ImGuiWindow], potential_parent : ptr[mut ImGuiWindow]) -> bool {
-    not_ported("IsWindowWithinBeginStackOf isn't ported")
+/** IsWindowWithinBeginStackOf: whether potential_parent was Begun around the window, or is its root. */
+is_window_within_begin_stack_of :: fn(
+    window_in : ptr[mut ImGuiWindow],
+    potential_parent : ptr[mut ImGuiWindow]
+) -> bool {
+    if window_in.root_window == potential_parent {
+        return true
+    }
+    window : ptr[mut ImGuiWindow]? = window_in
+    loop {
+        current :: window or_return false
+        if current == potential_parent {
+            return true
+        }
+        window = current.parent_window_in_begin_stack
+    }
 }
 
+/** IsWindowAbove: whether potential_above is drawn over potential_below, by display layer and then order. */
 is_window_above :: fn(
     g : ptr[mut ImGuiContext],
     potential_above : ptr[mut ImGuiWindow],
     potential_below : ptr[mut ImGuiWindow]
 ) -> bool {
-    not_ported("IsWindowAbove isn't ported")
+    /*
+     * It would be saner to ensure that display layer is always reflected in the g.Windows[] order, which would likely
+     * requires altering all manipulations of that array
+     */
+    display_layer_delta :: get_window_display_layer(potential_above) - get_window_display_layer(potential_below)
+    if display_layer_delta != 0 {
+        return display_layer_delta > 0
+    }
+
+    for i in 0..<g.windows.count #reverse {
+        candidate_window :: g.windows[i]
+        if candidate_window == potential_above {
+            return true
+        }
+        if candidate_window == potential_below {
+            return false
+        }
+    }
+    return false
 }
 
 /*
@@ -1889,107 +5659,330 @@ is_window_above :: fn(
  * app, you should not use this function! Use the 'io.WantCaptureMouse' boolean for that!
  * Refer to FAQ entry "How can I tell whether to dispatch mouse/keyboard to Dear ImGui or my application?" for details.
  */
-is_window_hovered :: fn(g : ptr[mut ImGuiContext], flags : ImGuiHoveredFlags) -> bool {
-    not_ported("IsWindowHovered isn't ported")
+is_window_hovered :: fn(g : ptr[mut ImGuiContext], flags : ImGuiHoveredFlags = 0) -> bool {
+    flags := flags
+    if (flags & ~ImGuiHoveredFlags_AllowedMaskForIsWindowHovered) != 0
+        && error_log(g, "Invalid flags for IsWindowHovered()!") {
+        assert(false, "Invalid flags for IsWindowHovered()!")
+    }
+
+    ref_window :: g.hovered_window or_return false
+
+    if (flags & ImGuiHoveredFlags_AnyWindow) == 0 {
+        // Not inside a Begin()/End()
+        cur_window := get_current_window(g)
+        popup_hierarchy :: (flags & ImGuiHoveredFlags_NoPopupHierarchy) == 0
+        dock_hierarchy :: (flags & ImGuiHoveredFlags_DockHierarchy) != 0
+        if (flags & ImGuiHoveredFlags_RootWindow) != 0 {
+            cur_window = window_must(get_combined_root_window(cur_window, popup_hierarchy, dock_hierarchy))
+        }
+
+        result : bool
+        if (flags & ImGuiHoveredFlags_ChildWindows) != 0 {
+            result = is_window_child_of(ref_window, cur_window, popup_hierarchy, dock_hierarchy)
+        }
+        else {
+            result = ref_window == cur_window
+        }
+        if !result {
+            return false
+        }
+    }
+
+    if !is_window_content_hoverable(g, ref_window, flags) {
+        return false
+    }
+    if (flags & ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) == 0 {
+        if g.active_id != 0 && !g.active_id_allow_overlap && g.active_id != ref_window.move_id {
+            return false
+        }
+    }
+
+    /*
+     * When changing hovered window we requires a bit of stationary delay before activating hover timer.
+     * FIXME: We don't support delay other than stationary one for now, other delay would need a way
+     * to fulfill the possibility that multiple IsWindowHovered() with varying flag could return true
+     * for different windows of the hierarchy. Possibly need a Hash(Current+Flags) ==> (Timer) cache.
+     * We can implement this for _Stationary because the data is linked to HoveredWindow rather than CurrentWindow.
+     */
+    if (flags & ImGuiHoveredFlags_ForTooltip) != 0 {
+        flags = apply_hover_flags_for_tooltip(flags, g.style.hover_flags_for_tooltip_mouse)
+    }
+    if (flags & ImGuiHoveredFlags_Stationary) != 0 && g.hover_window_unlocked_stationary_id != ref_window.id {
+        return false
+    }
+
+    return true
 }
 
+/** GetWindowDockID: the current window's dock ID, 0 when it isn't docked. */
 get_window_dock_id :: fn(g : ptr[mut ImGuiContext]) -> ImGuiID {
-    not_ported("GetWindowDockID isn't ported")
+    return get_current_window(g).dock_id
 }
 
+/** IsWindowDocked: whether the current window is docked this frame. */
 is_window_docked :: fn(g : ptr[mut ImGuiContext]) -> bool {
-    not_ported("IsWindowDocked isn't ported")
+    return get_current_window(g).dock_is_active
 }
 
+/** GetWindowWidth: the current window's width, in pixels. */
 get_window_width :: fn(g : ptr[mut ImGuiContext]) -> f32 {
-    not_ported("GetWindowWidth isn't ported")
+    window :: get_current_window(g)
+    return window.size.x
 }
 
+/** GetWindowHeight: the current window's height, in pixels; its title bar's when collapsed. */
 get_window_height :: fn(g : ptr[mut ImGuiContext]) -> f32 {
-    not_ported("GetWindowHeight isn't ported")
+    window :: get_current_window(g)
+    return window.size.y
 }
 
+/** GetWindowPos: the current window's top left corner, in screen pixels. */
 get_window_pos :: fn(g : ptr[mut ImGuiContext]) -> ImVec2 {
-    not_ported("GetWindowPos isn't ported")
+    window :: get_current_window(g)
+    return window.pos
 }
 
-set_window_pos_window :: fn(g : ptr[mut ImGuiContext], window : ptr[mut ImGuiWindow], pos : ImVec2, cond : ImGuiCond) {
-    not_ported("SetWindowPos isn't ported")
+/**
+ * SetWindowPos(ImGuiWindow*, ...): a window moved, its top left to pos, when cond allows it.
+ *
+ * @param cond When it applies: .None or .Always every time, or one other condition, not combined.
+ */
+set_window_pos_window :: fn(
+    g : ptr[mut ImGuiContext],
+    window : ptr[mut ImGuiWindow],
+    pos : ImVec2,
+    cond : ImGuiCond = .None
+) {
+    // Test condition (NB: bit 0 is always true) and clear flags for next time
+    if cond != .None && (window.set_window_pos_allow_flags & cond) == .None {
+        return void
+    }
+
+    // Make sure the user doesn't attempt to combine multiple condition flags.
+    assert(cond == .None || im_is_power_of_two(cast[i32](cond)), "ImGui: one condition at a time")
+    window.set_window_pos_allow_flags = cond_without(
+        window.set_window_pos_allow_flags,
+        ImGuiCond.Once | .FirstUseEver | .Appearing
+    )
+    window.set_window_pos_val = f32.[FLT_MAX, FLT_MAX]
+
+    // Set
+    old_pos :: window.pos
+    window.pos = im_trunc_vec2(pos)
+    offset :: window.pos - old_pos
+    if offset.x == 0 && offset.y == 0 {
+        return void
+    }
+    // Until SETTINGS is ported
+    if IMGUI_SETTINGS_PORTED {
+        mark_ini_settings_dirty(g, window)
+    }
+    /*
+     * FIXME: share code with TranslateWindow(), need to confirm whether the 3 rect modified by TranslateWindow() are
+     * desirable here. As we happen to move the window while it is being appended to (which is a bad idea - will smear)
+     * let's at least offset the cursor
+     */
+    window.dc.cursor_pos += offset
+    /*
+     * And more importantly we need to offset CursorMaxPos/CursorStartPos this so ContentSize calculation doesn't get
+     * affected.
+     */
+    window.dc.cursor_max_pos += offset
+    window.dc.ideal_max_pos += offset
+    window.dc.cursor_start_pos += offset
 }
 
-set_window_pos :: fn(g : ptr[mut ImGuiContext], pos : ImVec2, cond : ImGuiCond) {
-    not_ported("SetWindowPos isn't ported")
+/** SetWindowPos: set_window_pos_window on the current window. */
+set_window_pos :: fn(g : ptr[mut ImGuiContext], pos : ImVec2, cond : ImGuiCond = .None) {
+    window :: get_current_window(g)
+    set_window_pos_window(g, window, pos, cond)
 }
 
-set_window_pos_str :: fn(g : ptr[mut ImGuiContext], name : string, pos : ImVec2, cond : ImGuiCond) {
-    not_ported("SetWindowPos isn't ported")
+/** SetWindowPos(const char*, ...): set_window_pos_window on the window by that name, when there is one. */
+set_window_pos_str :: fn(g : ptr[mut ImGuiContext], name : string, pos : ImVec2, cond : ImGuiCond = .None) {
+    match find_window_by_name(g, name) {
+        case Some(window) => set_window_pos_window(g, window, pos, cond)
+        case None => {}
+    }
 }
 
+/** GetWindowSize: the current window's size, in pixels; its title bar's when collapsed. */
 get_window_size :: fn(g : ptr[mut ImGuiContext]) -> ImVec2 {
-    not_ported("GetWindowSize isn't ported")
+    window :: get_current_window(g)
+    return window.size
 }
 
+/**
+ * SetWindowSize(ImGuiWindow*, ...): a window's size, when cond allows it.
+ *
+ * @param size In pixels; 0 on an axis fits that axis to the contents.
+ * @param cond When it applies: .None or .Always every time, or one other condition, not combined.
+ */
 set_window_size_window :: fn(
     g : ptr[mut ImGuiContext],
     window : ptr[mut ImGuiWindow],
     size : ImVec2,
-    cond : ImGuiCond
+    cond : ImGuiCond = .None
 ) {
-    not_ported("SetWindowSize isn't ported")
+    // Test condition (NB: bit 0 is always true) and clear flags for next time
+    if cond != .None && (window.set_window_size_allow_flags & cond) == .None {
+        return void
+    }
+
+    // Make sure the user doesn't attempt to combine multiple condition flags.
+    assert(cond == .None || im_is_power_of_two(cast[i32](cond)), "ImGui: one condition at a time")
+    window.set_window_size_allow_flags = cond_without(
+        window.set_window_size_allow_flags,
+        ImGuiCond.Once | .FirstUseEver | .Appearing
+    )
+
+    /*
+     * Enable auto-fit (not done in BeginChild() path unless appearing or combined with
+     * ImGuiChildFlags_AlwaysAutoResize)
+     */
+    auto_fit_allowed :: (window.flags & ImGuiWindowFlags_ChildWindow) == 0
+        || window.appearing
+        || (window.child_flags & ImGuiChildFlags_AlwaysAutoResize) != 0
+    if auto_fit_allowed {
+        window.auto_fit_frames_x = if size.x <= 0 { 2 } else { 0 }
+    }
+    if auto_fit_allowed {
+        window.auto_fit_frames_y = if size.y <= 0 { 2 } else { 0 }
+    }
+
+    // Set
+    old_size :: window.size_full
+    if size.x <= 0 {
+        window.auto_fit_only_grows = false
+    }
+    else {
+        window.size_full.x = im_trunc(size.x)
+    }
+    if size.y <= 0 {
+        window.auto_fit_only_grows = false
+    }
+    else {
+        window.size_full.y = im_trunc(size.y)
+    }
+    if old_size.x != window.size_full.x || old_size.y != window.size_full.y {
+        // Until SETTINGS is ported
+        if IMGUI_SETTINGS_PORTED {
+            mark_ini_settings_dirty(g, window)
+        }
+    }
 }
 
-set_window_size :: fn(g : ptr[mut ImGuiContext], size : ImVec2, cond : ImGuiCond) {
-    not_ported("SetWindowSize isn't ported")
+/** SetWindowSize: set_window_size_window on the current window. */
+set_window_size :: fn(g : ptr[mut ImGuiContext], size : ImVec2, cond : ImGuiCond = .None) {
+    set_window_size_window(g, get_current_window(g), size, cond)
 }
 
-set_window_size_str :: fn(g : ptr[mut ImGuiContext], name : string, size : ImVec2, cond : ImGuiCond) {
-    not_ported("SetWindowSize isn't ported")
+/** SetWindowSize(const char*, ...): set_window_size_window on the window by that name, when there is one. */
+set_window_size_str :: fn(g : ptr[mut ImGuiContext], name : string, size : ImVec2, cond : ImGuiCond = .None) {
+    match find_window_by_name(g, name) {
+        case Some(window) => set_window_size_window(g, window, size, cond)
+        case None => {}
+    }
 }
 
-set_window_collapsed_window :: fn(window : ptr[mut ImGuiWindow], collapsed : bool, cond : ImGuiCond) {
-    not_ported("SetWindowCollapsed isn't ported")
+/** SetWindowCollapsed(ImGuiWindow*, ...): a window collapsed or opened at its next Begin, when cond allows it. */
+set_window_collapsed_window :: fn(window : ptr[mut ImGuiWindow], collapsed : bool, cond : ImGuiCond = .None) {
+    // Test condition (NB: bit 0 is always true) and clear flags for next time
+    if cond != .None && (window.set_window_collapsed_allow_flags & cond) == .None {
+        return void
+    }
+    window.set_window_collapsed_allow_flags = cond_without(
+        window.set_window_collapsed_allow_flags,
+        ImGuiCond.Once | .FirstUseEver | .Appearing
+    )
+
+    // Queue applying in Begin()
+    if window.want_collapse_toggle {
+        window.collapsed = !window.collapsed
+    }
+    window.want_collapse_toggle = window.collapsed != collapsed
 }
 
+/** SetWindowHitTestHole: a rectangle of the window, from pos relative to it, that the mouse sees through. */
 set_window_hit_test_hole :: fn(window : ptr[mut ImGuiWindow], pos : ImVec2, size : ImVec2) {
-    not_ported("SetWindowHitTestHole isn't ported")
+    // We don't support multiple holes/hit test filters
+    assert(window.hit_test_hole_size.x == 0, "ImGui: a window with two hit test holes")
+    window.hit_test_hole_size = i16.[cast[i16](size.x), cast[i16](size.y)]
+    hole_offset :: pos - window.pos
+    window.hit_test_hole_offset = i16.[cast[i16](hole_offset.x), cast[i16](hole_offset.y)]
 }
 
+/** SetWindowHiddenAndSkipItemsForCurrentFrame: the window hidden, and its items skipped, this frame. */
 set_window_hidden_and_skip_items_for_current_frame :: fn(window : ptr[mut ImGuiWindow]) {
-    not_ported("SetWindowHiddenAndSkipItemsForCurrentFrame isn't ported")
+    window.hidden = true
+    window.skip_items = true
+    window.hidden_frames_can_skip_items = 1
 }
 
-set_window_collapsed :: fn(g : ptr[mut ImGuiContext], collapsed : bool, cond : ImGuiCond) {
-    not_ported("SetWindowCollapsed isn't ported")
+/** SetWindowCollapsed: set_window_collapsed_window on the current window. */
+set_window_collapsed :: fn(g : ptr[mut ImGuiContext], collapsed : bool, cond : ImGuiCond = .None) {
+    set_window_collapsed_window(get_current_window(g), collapsed, cond)
 }
 
+/** IsWindowCollapsed: whether the current window is collapsed. */
 is_window_collapsed :: fn(g : ptr[mut ImGuiContext]) -> bool {
-    not_ported("IsWindowCollapsed isn't ported")
+    window :: get_current_window(g)
+    return window.collapsed
 }
 
+/** IsWindowAppearing: whether the current window is appearing this frame, Begun after not being. */
 is_window_appearing :: fn(g : ptr[mut ImGuiContext]) -> bool {
-    not_ported("IsWindowAppearing isn't ported")
+    window :: get_current_window(g)
+    return window.appearing
 }
 
-set_window_collapsed_str :: fn(g : ptr[mut ImGuiContext], name : string, collapsed : bool, cond : ImGuiCond) {
-    not_ported("SetWindowCollapsed isn't ported")
+/** SetWindowCollapsed(const char*, ...): set_window_collapsed_window on the window by that name, when there is one. */
+set_window_collapsed_str :: fn(g : ptr[mut ImGuiContext], name : string, collapsed : bool, cond : ImGuiCond = .None) {
+    match find_window_by_name(g, name) {
+        case Some(window) => set_window_collapsed_window(window, collapsed, cond)
+        case None => {}
+    }
 }
 
 /*
  * SetNextWindowPos() anchors resizing at its pivot when applied, disabling handles on pinned edges. Call every frame to
  * keep this anchor.
  */
-/** SetNextWindowPos. */
-set_next_window_pos :: fn(g : ptr[mut ImGuiContext], pos : ImVec2, cond : ImGuiCond = .Always) {
-    g.next_window_data.has_pos = true
-    g.next_window_data.pos = pos
-    g.next_window_data.pos_cond = cond
+/**
+ * SetNextWindowPos: where the next window Begun goes.
+ *
+ * @param pos In screen pixels.
+ * @param cond When it applies: .None or .Always every time, or one other condition, not combined.
+ * @param pivot Which point of the window goes at pos: (0, 0) its top left, (0.5, 0.5) its center.
+ */
+set_next_window_pos :: fn(
+    g : ptr[mut ImGuiContext],
+    pos : ImVec2,
+    cond : ImGuiCond = .None,
+    pivot : ImVec2 = f32.[0, 0]
+) {
+    // Make sure the user doesn't attempt to combine multiple condition flags.
+    assert(cond == .None || im_is_power_of_two(cast[i32](cond)), "ImGui: one condition at a time")
+    g.next_window_data.has_flags |= ImGuiNextWindowDataFlags_HasPos
+    g.next_window_data.pos_val = pos
+    g.next_window_data.pos_pivot_val = pivot
+    g.next_window_data.pos_cond = if cond != .None { cond } else { .Always }
+    g.next_window_data.pos_undock = true
 }
 
-/** SetNextWindowSize. */
-set_next_window_size :: fn(g : ptr[mut ImGuiContext], size : ImVec2, cond : ImGuiCond = .Always) {
-    g.next_window_data.has_size = true
-    g.next_window_data.size = size
-    g.next_window_data.size_cond = cond
+/**
+ * SetNextWindowSize: the next window Begun's size.
+ *
+ * @param size In pixels; 0 on an axis fits that axis to the contents.
+ * @param cond When it applies: .None or .Always every time, or one other condition, not combined.
+ */
+set_next_window_size :: fn(g : ptr[mut ImGuiContext], size : ImVec2, cond : ImGuiCond = .None) {
+    // Make sure the user doesn't attempt to combine multiple condition flags.
+    assert(cond == .None || im_is_power_of_two(cast[i32](cond)), "ImGui: one condition at a time")
+    g.next_window_data.has_flags |= ImGuiNextWindowDataFlags_HasSize
+    g.next_window_data.size_val = size
+    g.next_window_data.size_cond = if cond != .None { cond } else { .Always }
 }
 
 /*
@@ -2003,10 +5996,13 @@ set_next_window_size_constraints :: fn(
     g : ptr[mut ImGuiContext],
     size_min : ImVec2,
     size_max : ImVec2,
-    custom_callback : ImGuiSizeCallback,
-    custom_callback_user_data : rawptr
+    custom_callback : ImGuiSizeCallback? = null,
+    custom_callback_user_data #escaping : rawptr = null
 ) {
-    not_ported("SetNextWindowSizeConstraints isn't ported")
+    g.next_window_data.has_flags |= ImGuiNextWindowDataFlags_HasSizeConstraint
+    g.next_window_data.size_constraint_rect = ImRect.{size_min, size_max}
+    g.next_window_data.size_callback = custom_callback
+    g.next_window_data.size_callback_user_data = custom_callback_user_data
 }
 
 /*
@@ -2015,44 +6011,84 @@ set_next_window_size_constraints :: fn(
  * item.
  */
 set_next_window_content_size :: fn(g : ptr[mut ImGuiContext], size : ImVec2) {
-    not_ported("SetNextWindowContentSize isn't ported")
+    g.next_window_data.has_flags |= ImGuiNextWindowDataFlags_HasContentSize
+    g.next_window_data.content_size_val = im_trunc_vec2(size)
 }
 
+/** SetNextWindowScroll: the next window Begun's scroll, in pixels; a negative axis keeps its own. */
 set_next_window_scroll :: fn(g : ptr[mut ImGuiContext], scroll : ImVec2) {
-    not_ported("SetNextWindowScroll isn't ported")
+    g.next_window_data.has_flags |= ImGuiNextWindowDataFlags_HasScroll
+    g.next_window_data.scroll_val = scroll
 }
 
-set_next_window_collapsed :: fn(g : ptr[mut ImGuiContext], collapsed : bool, cond : ImGuiCond) {
-    not_ported("SetNextWindowCollapsed isn't ported")
+/** SetNextWindowCollapsed: the next window Begun collapsed or opened, when cond allows it. */
+set_next_window_collapsed :: fn(g : ptr[mut ImGuiContext], collapsed : bool, cond : ImGuiCond = .None) {
+    // Make sure the user doesn't attempt to combine multiple condition flags.
+    assert(cond == .None || im_is_power_of_two(cast[i32](cond)), "ImGui: one condition at a time")
+    g.next_window_data.has_flags |= ImGuiNextWindowDataFlags_HasCollapsed
+    g.next_window_data.collapsed_val = collapsed
+    g.next_window_data.collapsed_cond = if cond != .None { cond } else { .Always }
 }
 
+/** SetNextWindowBgAlpha: the next window Begun's background alpha, 0 to 1, over its style color's. */
 set_next_window_bg_alpha :: fn(g : ptr[mut ImGuiContext], alpha : f32) {
-    not_ported("SetNextWindowBgAlpha isn't ported")
+    g.next_window_data.has_flags |= ImGuiNextWindowDataFlags_HasBgAlpha
+    g.next_window_data.bg_alpha_val = alpha
 }
 
+/** SetNextWindowViewport: the viewport, by ID, the next window Begun goes in. */
 set_next_window_viewport :: fn(g : ptr[mut ImGuiContext], id : ImGuiID) {
-    not_ported("SetNextWindowViewport isn't ported")
+    g.next_window_data.has_flags |= ImGuiNextWindowDataFlags_HasViewport
+    g.next_window_data.viewport_id = id
 }
 
-set_next_window_dock_id :: fn(g : ptr[mut ImGuiContext], id : ImGuiID, cond : ImGuiCond) {
-    not_ported("SetNextWindowDockID isn't ported")
+/** SetNextWindowDockID: the dock node, by ID, the next window Begun docks into, when cond allows it. */
+set_next_window_dock_id :: fn(g : ptr[mut ImGuiContext], id : ImGuiID, cond : ImGuiCond = .None) {
+    g.next_window_data.has_flags |= ImGuiNextWindowDataFlags_HasDock
+    g.next_window_data.dock_cond = if cond != .None { cond } else { .Always }
+    g.next_window_data.dock_id = id
 }
 
+/** SetNextWindowClass: the next window Begun's class, copied. */
 set_next_window_class :: fn(g : ptr[mut ImGuiContext], window_class : ptr[ImGuiWindowClass]) {
-    not_ported("SetNextWindowClass isn't ported")
+    // Cannot set both set and clear for the same bit
+    assert(
+        (window_class.viewport_flags_override_set & window_class.viewport_flags_override_clear) == 0,
+        "ImGui: a window class sets and clears the same viewport flag"
+    )
+    g.next_window_data.has_flags |= ImGuiNextWindowDataFlags_HasWindowClass
+    g.next_window_data.window_class = window_class^
 }
 
 // This is experimental and meant to be a toy for exploring a future/wider range of features.
 set_next_window_refresh_policy :: fn(g : ptr[mut ImGuiContext], flags : ImGuiWindowRefreshFlags) {
-    not_ported("SetNextWindowRefreshPolicy isn't ported")
+    g.next_window_data.has_flags |= ImGuiNextWindowDataFlags_HasRefreshPolicy
+    g.next_window_data.refresh_flags_val = flags
 }
 
+/** SetNextWindowFlags: window flags the next window Begun gets set, or cleared, over what it's Begun with. */
 set_next_window_flags :: fn(g : ptr[mut ImGuiContext], flags : ImGuiWindowFlags, enabled : bool) {
-    not_ported("SetNextWindowFlags isn't ported")
+    next :: &g.next_window_data
+    if (next.has_flags & ImGuiNextWindowDataFlags_HasWindowFlags) == 0 {
+        // Upstream assigns ImGuiChildFlags_None, also 0
+        next.window_flags_set = ImGuiWindowFlags_None
+        next.window_flags_clear = ImGuiWindowFlags_None
+    }
+    next.window_flags_set = if enabled { next.window_flags_set | flags } else { next.window_flags_set & ~flags }
+    next.window_flags_clear = if !enabled { next.window_flags_clear | flags } else { next.window_flags_clear & ~flags }
+    next.has_flags |= ImGuiNextWindowDataFlags_HasWindowFlags
 }
 
+/** SetNextWindowChildFlags: child flags the next child window Begun gets set, or cleared, over what it's Begun with. */
 set_next_window_child_flags :: fn(g : ptr[mut ImGuiContext], flags : ImGuiChildFlags, enabled : bool) {
-    not_ported("SetNextWindowChildFlags isn't ported")
+    next :: &g.next_window_data
+    if (next.has_flags & ImGuiNextWindowDataFlags_HasChildFlags) == 0 {
+        next.child_flags_set = ImGuiChildFlags_None
+        next.child_flags_clear = ImGuiChildFlags_None
+    }
+    next.child_flags_set = if enabled { next.child_flags_set | flags } else { next.child_flags_set & ~flags }
+    next.child_flags_clear = if !enabled { next.child_flags_clear | flags } else { next.child_flags_clear & ~flags }
+    next.has_flags |= ImGuiNextWindowDataFlags_HasChildFlags
 }
 
 /*
@@ -2061,27 +6097,36 @@ set_next_window_child_flags :: fn(g : ptr[mut ImGuiContext], flags : ImGuiChildF
  * Selects the handles available to mouse and keyboard/gamepad resizing.
  */
 set_next_window_allow_resize_flags :: fn(g : ptr[mut ImGuiContext], resize_flags : i32) {
-    not_ported("SetNextWindowAllowResizeFlags isn't ported")
+    g.next_window_data.has_flags |= ImGuiNextWindowDataFlags_HasAllowResizeFlags
+    g.next_window_data.allow_resize_flags_val = resize_flags
 }
 
-get_window_draw_list :: fn(g : ptr[mut ImGuiContext]) -> ptr[mut ImDrawList]? {
-    not_ported("GetWindowDrawList isn't ported")
+/** GetWindowDrawList: the current window's draw list, to draw into it directly. */
+get_window_draw_list :: fn(g : ptr[mut ImGuiContext]) -> ptr[mut ImDrawList] {
+    window :: get_current_window(g)
+    return window.draw_list
 }
 
+/** GetWindowDpiScale: the current viewport's DPI scale. */
 get_window_dpi_scale :: fn(g : ptr[mut ImGuiContext]) -> f32 {
-    not_ported("GetWindowDpiScale isn't ported")
+    return g.current_dpi_scale
 }
 
-get_window_viewport :: fn(g : ptr[mut ImGuiContext]) -> ptr[mut ImGuiViewport]? {
-    not_ported("GetWindowViewport isn't ported")
+/** GetWindowViewport: the viewport the current window is in. */
+get_window_viewport :: fn(g : ptr[mut ImGuiContext]) -> ptr[mut ImGuiViewport] {
+    current_viewport :: g.current_viewport or_else intrinsics.trap()
+    assert(current_viewport == get_current_window(g).viewport, "ImGui: the current viewport isn't the current window's")
+    return cast[ptr[mut ImGuiViewport]](current_viewport)
 }
 
+/** GetFont: the current font; null before the first new_frame. */
 get_font :: fn(g : ptr[mut ImGuiContext]) -> ptr[mut ImFont]? {
-    not_ported("GetFont isn't ported")
+    return g.font
 }
 
+/** GetFontBaked: the current font at the current size; null before the first new_frame. */
 get_font_baked :: fn(g : ptr[mut ImGuiContext]) -> ptr[mut ImFontBaked]? {
-    not_ported("GetFontBaked isn't ported")
+    return g.font_baked
 }
 
 /*
@@ -2091,23 +6136,47 @@ get_font_baked :: fn(g : ptr[mut ImGuiContext]) -> ptr[mut ImFontBaked]? {
  *   other_scaling_factors)
  */
 get_font_size :: fn(g : ptr[mut ImGuiContext]) -> f32 {
-    not_ported("GetFontSize isn't ported")
+    return g.font_size
 }
 
+/** GetFontTexUvWhitePixel: where a white pixel is in the font atlas, in texture coordinates. */
 get_font_tex_uv_white_pixel :: fn(g : ptr[mut ImGuiContext]) -> ImVec2 {
-    not_ported("GetFontTexUvWhitePixel isn't ported")
+    return g.draw_list_shared_data.tex_uv_white_pixel
 }
 
+/** PushFocusScope: a focus scope for the items until pop_focus_scope, by its ID. */
 push_focus_scope :: fn(g : ptr[mut ImGuiContext], id : ImGuiID) {
-    not_ported("PushFocusScope isn't ported")
+    data := ImGuiFocusScopeData.{}
+    data.id = id
+    data.window_id = get_current_window(g).id
+    array_add(&g.focus_scope_stack, data)
+    g.current_focus_scope_id = id
 }
 
+/** PopFocusScope: back to the focus scope before the last push_focus_scope. */
 pop_focus_scope :: fn(g : ptr[mut ImGuiContext]) {
-    not_ported("PopFocusScope isn't ported")
+    in_begin :: g.stack_sizes_in_begin_for_current_window or_else intrinsics.trap()
+    if !(g.focus_scope_stack.count > cast[usize](in_begin.size_of_focus_scope_stack)) {
+        if error_log(g, "Calling PopFocusScope() too many times!") {
+            assert(false, "Calling PopFocusScope() too many times!")
+        }
+        return void
+    }
+    _ = runtime.pop(&g.focus_scope_stack)
+    g.current_focus_scope_id = if g.focus_scope_stack.count > 0 { runtime.peek(g.focus_scope_stack[..]).id } else { 0 }
 }
 
+/** IsInNavFocusRoute: whether the focus scope is the navigation's, or one it's inside. */
 is_in_nav_focus_route :: fn(g : ptr[mut ImGuiContext], focus_scope_id : ImGuiID) -> bool {
-    not_ported("IsInNavFocusRoute isn't ported")
+    if g.nav_focus_scope_id == focus_scope_id {
+        return true
+    }
+    for focus_scope in g.nav_focus_route {
+        if focus_scope.id == focus_scope_id {
+            return true
+        }
+    }
+    return false
 }
 
 /** SetNavFocusScope: the focus scope navigation's in, and the route of scopes from it out, which shortcuts go by. */
@@ -2166,8 +6235,10 @@ focus_item :: fn(g : ptr[mut ImGuiContext]) {
     not_ported("FocusItem isn't ported")
 }
 
+/** ActivateItemByID: the item of that ID activated, as if clicked, when it's next submitted. */
 activate_item_by_id :: fn(g : ptr[mut ImGuiContext], id : ImGuiID) {
-    not_ported("ActivateItemByID isn't ported")
+    g.nav_next_activate_id = id
+    g.nav_next_activate_flags = ImGuiActivateFlags_None
 }
 
 /*
@@ -2182,27 +6253,35 @@ set_item_default_focus :: fn(g : ptr[mut ImGuiContext]) {
     not_ported("SetItemDefaultFocus isn't ported")
 }
 
-set_state_storage :: fn(g : ptr[mut ImGuiContext], tree : ptr[mut ImGuiStorage]) {
-    not_ported("SetStateStorage isn't ported")
+/** SetStateStorage: where the current window's items keep their state; null for the window's own. */
+set_state_storage :: fn(g : ptr[mut ImGuiContext], tree #escaping : ptr[mut ImGuiStorage]?) {
+    window :: get_current_window(g)
+    window.dc.state_storage = tree or_else &window.state_storage
 }
 
+/** GetStateStorage: where the current window's items keep their state. */
 get_state_storage :: fn(g : ptr[mut ImGuiContext]) -> ptr[mut ImGuiStorage]? {
-    not_ported("GetStateStorage isn't ported")
+    window :: get_current_window(g)
+    return window.dc.state_storage
 }
 
+/** IsRectVisible: whether a rectangle of that size, at the cursor, isn't clipped away. */
 is_rect_visible :: fn(g : ptr[mut ImGuiContext], size : ImVec2) -> bool {
-    not_ported("IsRectVisible isn't ported")
+    window :: get_current_window(g)
+    return rect_overlaps(window.clip_rect, ImRect.{window.dc.cursor_pos, window.dc.cursor_pos + size})
 }
 
+/** IsRectVisible(min, max): whether the rectangle, in screen pixels, isn't clipped away. */
 is_rect_visible_vec2 :: fn(g : ptr[mut ImGuiContext], rect_min : ImVec2, rect_max : ImVec2) -> bool {
-    not_ported("IsRectVisible isn't ported")
+    window :: get_current_window(g)
+    return rect_overlaps(window.clip_rect, ImRect.{rect_min, rect_max})
 }
 
 /** FindHoveredWindow: the frontmost window drawn last frame under the mouse. */
 find_hovered_window :: fn(g : ptr[mut ImGuiContext]) -> ptr[mut ImGuiWindow]? {
     for i in 0..<g.windows.count #reverse {
         window :: g.windows[i]
-        if window.was_active && window.hidden_frames == 0 && rect_contains(window_rect(window), g.io.mouse_pos) {
+        if window.was_active && !window.hidden && rect_contains(window_rect(window), g.io.mouse_pos) {
             return window
         }
     }

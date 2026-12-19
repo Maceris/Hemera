@@ -493,7 +493,7 @@ end_group :: fn(g : ptr[mut ImGuiContext]) {
 
     _ = runtime.pop(&g.group_stack)
     if g.debug_show_group_rects {
-        draw_list_add_rect(&window.draw_list, group_bb.min, group_bb.max, im_col32(255, 0, 255, 255)) // [Debug]
+        draw_list_add_rect(window.draw_list, group_bb.min, group_bb.max, im_col32(255, 0, 255, 255)) // [Debug]
     }
 }
 

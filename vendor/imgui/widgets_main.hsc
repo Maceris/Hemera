@@ -35,6 +35,8 @@ button_behavior :: fn(g : ptr[mut ImGuiContext], bb : ImRect, id : ImGuiID) -> B
     state := ButtonState.{hovered = item_hoverable(g, bb, id, g.last_item_data.item_flags)}
     if state.hovered && g.io.mouse_clicked[0] {
         set_active_id(g, id, window)
+        // As upstream's ButtonBehavior does on activating, for drags that keep where the item was caught
+        g.active_id_click_offset = g.io.mouse_pos - bb.min
         focus_window(g, window)
     }
     if g.active_id == id {
@@ -108,6 +110,7 @@ button :: fn(g : ptr[mut ImGuiContext], label : string, size_arg : ImVec2 = f32.
         style.button_text_align,
         &bb
     )
+    imgui_test_engine_item_info(g, id, label, g.last_item_data.status_flags)
     return state.pressed
 }
 
@@ -145,18 +148,129 @@ arrow_button :: fn(g : ptr[mut ImGuiContext], str_id : string, dir : ImGuiDir) -
 }
 
 // Button to close a window
+/** CloseButton: a window's close button, a cross, font-size square, at pos; whether it was clicked. */
 close_button :: fn(g : ptr[mut ImGuiContext], id : ImGuiID, pos : ImVec2) -> bool {
-    not_ported("CloseButton isn't ported")
+    window :: get_current_window(g)
+
+    /*
+     * Tweak 1: Shrink hit-testing area if button covers an abnormally large proportion of the visible region. That's
+     * in order to facilitate moving the window away. (#3825) This may better be applied as a general hit-rect reduction
+     * mechanism for all widgets to ensure the area to move window is always accessible?
+     */
+    bb :: ImRect.{pos, pos + f32.[g.font_size, g.font_size]}
+    bb_interact := bb
+    area_to_visible_ratio :: rect_get_area(&window.outer_rect_clipped) / rect_get_area(&bb)
+    if area_to_visible_ratio < 1.5 {
+        rect_expand_vec2(&bb_interact, im_trunc_vec2(rect_get_size(&bb_interact) * -0.25))
+    }
+
+    /*
+     * Tweak 2: We intentionally allow interaction when clipped so that a mechanical Alt,Right,Activate sequence can
+     * always close a window. (this isn't the common behavior of buttons, but it doesn't affect the user because
+     * navigation tends to keep items visible in scrolling layer).
+     */
+    is_clipped :: !item_add(g, bb_interact, id)
+
+    state :: button_behavior(g, bb_interact, id)
+    if is_clipped {
+        return state.pressed
+    }
+
+    // Render
+    bg_col :: get_color_u32(g, if state.held { ImGuiCol.ButtonActive } else { ImGuiCol.ButtonHovered })
+    if state.hovered {
+        draw_list_add_rect_filled(window.draw_list, bb.min, bb.max, bg_col)
+    }
+    render_nav_cursor(g, bb, id, ImGuiNavRenderCursorFlags_Compact, -1)
+    cross_col :: get_color_u32(g, .Text)
+    cross_center :: rect_get_center(&bb)
+    cross_extent :: g.font_size * 0.5 * 0.7071 - 1
+    // FIXME-DPI
+    cross_thickness :: 1 * cast[f32](cast[i32](g.style.main_scale))
+    draw_list_add_line(
+        window.draw_list,
+        cross_center + f32.[cross_extent, cross_extent],
+        cross_center + f32.[-cross_extent, -cross_extent],
+        cross_col,
+        cross_thickness
+    )
+    draw_list_add_line(
+        window.draw_list,
+        cross_center + f32.[cross_extent, -cross_extent],
+        cross_center + f32.[-cross_extent, cross_extent],
+        cross_col,
+        cross_thickness
+    )
+
+    return state.pressed
 }
 
 // The Collapse button also functions as a Dock Menu button.
+/**
+ * CollapseButton: a window's collapse button, an arrow, font-size square, at pos; whether it was clicked. Dragging it
+ * moves the window.
+ *
+ * @param dock_node The dock node it's the menu button of, which draws it as one; null for a window's own.
+ */
 collapse_button :: fn(
     g : ptr[mut ImGuiContext],
     id : ImGuiID,
     pos : ImVec2,
-    dock_node : ptr[mut ImGuiDockNode]
+    dock_node : ptr[mut ImGuiDockNode]?
 ) -> bool {
-    not_ported("CollapseButton isn't ported")
+    window :: get_current_window(g)
+
+    bb :: ImRect.{pos, pos + f32.[g.font_size, g.font_size]}
+    is_clipped :: !item_add(g, bb, id)
+    // Upstream: ButtonBehavior(bb, id, &hovered, &held, ImGuiButtonFlags_None)
+    state :: button_behavior(g, bb, id)
+    if is_clipped {
+        return state.pressed
+    }
+
+    /*
+     * Render
+     * bool is_dock_menu = (window->DockNodeAsHost && !window->Collapsed);
+     */
+    bg_col :: get_color_u32(
+        g,
+        if state.held && state.hovered {
+            ImGuiCol.ButtonActive
+        }
+        else if state.hovered {
+            ImGuiCol.ButtonHovered
+        }
+        else {
+            ImGuiCol.Button
+        }
+    )
+    text_col :: get_color_u32(g, .Text)
+    if state.hovered || state.held {
+        draw_list_add_rect_filled(window.draw_list, bb.min, bb.max, bg_col)
+    }
+    render_nav_cursor(g, bb, id, ImGuiNavRenderCursorFlags_Compact, -1)
+
+    if dock_node != null {
+        render_arrow_dock_menu(window.draw_list, bb.min, g.font_size, text_col)
+    }
+    else {
+        render_arrow(
+            g,
+            window.draw_list,
+            bb.min,
+            text_col,
+            if window.collapsed { ImGuiDir.Right } else { ImGuiDir.Down },
+            1
+        )
+    }
+
+    // Switch to moving the window after mouse is moved beyond the initial drag threshold
+    if is_item_active(g) && is_mouse_dragging(g, .Left, -1) {
+        // Undock from window/collapse menu button
+        start_mouse_moving_window_or_node(g, window, dock_node, true)
+    }
+
+    return state.pressed
 }
 
 get_window_scrollbar_id :: fn(window : ptr[mut ImGuiWindow], axis : ImGuiAxis) -> ImGuiID {

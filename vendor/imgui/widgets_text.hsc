@@ -39,7 +39,7 @@ text_unformatted :: fn(g : ptr[mut ImGuiContext], line : string) {
     if !item_add(g, bb, 0) {
         return void
     }
-    draw_list_add_text_font(&window.draw_list, g.atlas, g.font_size, bb.min, get_color_u32(g, .Text), bytes)
+    draw_list_add_text_font(window.draw_list, g.atlas, g.font_size, bb.min, get_color_u32(g, .Text), bytes)
 }
 
 text :: fn(g : ptr[mut ImGuiContext], format_string : string, args : any...) {

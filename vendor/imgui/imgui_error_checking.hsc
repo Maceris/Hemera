@@ -679,6 +679,7 @@ begin_error_tooltip :: fn(g : ptr[mut ImGuiContext]) -> bool {
     is_visible :: begin(
         g,
         "##Tooltip_Error",
+        null,
         ImGuiWindowFlags_Tooltip
             | ImGuiWindowFlags_NoDecoration
             | ImGuiWindowFlags_NoMove

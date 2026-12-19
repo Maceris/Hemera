@@ -59,7 +59,7 @@ render_text :: fn(g : ptr[mut ImGuiContext], pos : ImVec2, text : string, hide_t
     }
 
     draw_list_add_text_font(
-        &window.draw_list,
+        window.draw_list,
         g.atlas,
         g.font_size,
         pos,
@@ -177,7 +177,7 @@ render_text_clipped :: fn(
 
     window :: get_current_window(g)
     shown :: string_of_bytes(bytes[0..<text_display_end])
-    render_text_clipped_ex(g, &window.draw_list, pos_min, pos_max, shown, text_size_if_known, align, clip_rect)
+    render_text_clipped_ex(g, window.draw_list, pos_min, pos_max, shown, text_size_if_known, align, clip_rect)
     if g.log_enabled {
         log_rendered_text(g, &pos_min, shown)
     }
@@ -221,18 +221,18 @@ render_frame :: fn(
     rounding : f32 = 0.0
 ) {
     window :: get_current_window(g)
-    draw_list_add_rect_filled(&window.draw_list, p_min, p_max, fill_col, rounding)
+    draw_list_add_rect_filled(window.draw_list, p_min, p_max, fill_col, rounding)
     border_size :: g.style.frame_border_size
     if borders && border_size > 0 {
         draw_list_add_rect(
-            &window.draw_list,
+            window.draw_list,
             p_min + f32.[1, 1],
             p_max + f32.[1, 1],
             get_color_u32(g, .BorderShadow),
             rounding,
             border_size
         )
-        draw_list_add_rect(&window.draw_list, p_min, p_max, get_color_u32(g, .Border), rounding, border_size)
+        draw_list_add_rect(window.draw_list, p_min, p_max, get_color_u32(g, .Border), rounding, border_size)
     }
 }
 
@@ -242,14 +242,14 @@ render_frame_border :: fn(g : ptr[mut ImGuiContext], p_min : ImVec2, p_max : ImV
     border_size :: g.style.frame_border_size
     if border_size > 0 {
         draw_list_add_rect(
-            &window.draw_list,
+            window.draw_list,
             p_min + f32.[1, 1],
             p_max + f32.[1, 1],
             get_color_u32(g, .BorderShadow),
             rounding,
             border_size
         )
-        draw_list_add_rect(&window.draw_list, p_min, p_max, get_color_u32(g, .Border), rounding, border_size)
+        draw_list_add_rect(window.draw_list, p_min, p_max, get_color_u32(g, .Border), rounding, border_size)
     }
 }
 
@@ -260,7 +260,7 @@ render_color_component_marker :: fn(g : ptr[mut ImGuiContext], bb : ImRect, col 
     }
     window :: get_current_window(g)
     render_rect_filled_in_range_h(
-        &window.draw_list,
+        window.draw_list,
         bb,
         col,
         bb.min.x,
@@ -311,7 +311,7 @@ render_nav_cursor :: fn(
     thickness :: im_trunc(max(cast[f32](2), 1.5 * scale_factor))
     if (flags & ImGuiNavRenderCursorFlags_Compact) != 0 {
         draw_list_add_rect(
-            &window.draw_list,
+            window.draw_list,
             display_rect.min,
             display_rect.max,
             get_color_u32(g, .NavCursor),
@@ -324,10 +324,10 @@ render_nav_cursor :: fn(
         rect_expand_vec2(&display_rect, f32.[distance, distance])
         fully_visible :: rect_contains_rect(&window.clip_rect, display_rect)
         if !fully_visible {
-            draw_list_push_clip_rect(&window.draw_list, display_rect.min, display_rect.max)
+            draw_list_push_clip_rect(window.draw_list, display_rect.min, display_rect.max)
         }
         draw_list_add_rect(
-            &window.draw_list,
+            window.draw_list,
             display_rect.min,
             display_rect.max,
             get_color_u32(g, .NavCursor),
@@ -335,7 +335,7 @@ render_nav_cursor :: fn(
             thickness
         )
         if !fully_visible {
-            draw_list_pop_clip_rect(&window.draw_list)
+            draw_list_pop_clip_rect(window.draw_list)
         }
     }
 }

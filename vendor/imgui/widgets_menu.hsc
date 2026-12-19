@@ -14,12 +14,42 @@ WIDGETS_MENU_PORTED :: false
 // [SECTION] MenuItem, BeginMenu, EndMenu, etc.
 
 // Helpers for internal use
+/** ImGuiMenuColumns::Update: last frame's widths become this frame's offsets, at each Begin. */
 menu_columns_update :: fn(menu_columns : ptr[mut ImGuiMenuColumns], spacing : f32, window_reappearing : bool) {
-    not_ported("ImGuiMenuColumns::Update isn't ported")
+    if window_reappearing {
+        menu_columns.widths = u16.[0, 0, 0, 0]
+    }
+    menu_columns.spacing = cast[u16](spacing)
+    menu_columns_calc_next_total_width(menu_columns, true)
+    menu_columns.widths = u16.[0, 0, 0, 0]
+    menu_columns.total_width = menu_columns.next_total_width
+    menu_columns.next_total_width = 0
 }
 
+/** ImGuiMenuColumns::CalcNextTotalWidth: the columns' widths summed, with spacing between those in use. */
 menu_columns_calc_next_total_width :: fn(menu_columns : ptr[mut ImGuiMenuColumns], update_offsets : bool) {
-    not_ported("ImGuiMenuColumns::CalcNextTotalWidth isn't ported")
+    offset : u16 = 0
+    want_spacing := false
+    for i in 0..<menu_columns.widths.count {
+        width :: menu_columns.widths[i]
+        if want_spacing && width > 0 {
+            offset += menu_columns.spacing
+        }
+        want_spacing |= width > 0
+        if update_offsets {
+            if i == 1 {
+                menu_columns.offset_label = offset
+            }
+            if i == 2 {
+                menu_columns.offset_shortcut = offset
+            }
+            if i == 3 {
+                menu_columns.offset_mark = offset
+            }
+        }
+        offset += width
+    }
+    menu_columns.next_total_width = offset
 }
 
 menu_columns_decl_columns :: fn(

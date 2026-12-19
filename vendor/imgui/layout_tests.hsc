@@ -202,6 +202,11 @@ groups_are_one_item #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     window :: begin_layout_frame(g)
     spacing :: g.style.item_spacing
     start :: get_cursor_screen_pos(g)
+    /*
+     * Begin leaves its title bar the last item, and EndGroup takes the last item's rectangle in (#7543): an empty item
+     * at the cursor first, so the group is only what it holds.
+     */
+    _ = item_add(g, ImRect.{start, start}, 0)
     begin_group(g)
     item_size(g, f32.[40, 10])
     item_size(g, f32.[25, 10])
