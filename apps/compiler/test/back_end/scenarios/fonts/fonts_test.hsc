@@ -188,6 +188,57 @@ reads_any_font_bytes #test :: fn(t: ptr[mut testing.T], source: ptr[mut testing.
     return .Ok
 }
 
+/** Fonts kept on the heap, in a dynamic array, to read later. */
+Shelf :: struct {
+    kept : fonts.KeptFont[..],
+}
+
+/*
+ * Kept fonts, from the program's bytes and from a copy on the heap, stored in a dynamic array and read later through
+ * font_of, give what open's fonts do.
+ */
+keeps_fonts_to_read_later #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
+    copy, error :: runtime.new_array(u8, MONO.count)
+    testing.require(t, error == null, "the copy's allocated")?
+    defer runtime.free_array(copy)
+    for byte, i in MONO {
+        if i < copy.count {
+            copy[i] = byte
+        }
+    }
+    shelf := Shelf.{}
+    defer array_free(&shelf.kept)
+    array_add(&shelf.kept, fonts.open_kept(SANS[0..<SANS.count]) or_else fonts.KeptFont.{})
+    array_add(&shelf.kept, fonts.open_kept(copy) or_else fonts.KeptFont.{})
+    testing.require(t, shelf.kept.count == 2, "both are kept")?
+    outline := fonts.Outline.{}
+    defer fonts.free_outline(&outline)
+    expected_outline := fonts.Outline.{}
+    defer fonts.free_outline(&expected_outline)
+    for kept, which in shelf.kept {
+        each := kept
+        font :: fonts.font_of(&each)
+        opened :: if which == 0 { sans() } else { mono() }
+        testing.require(t, font.units_per_em != 0 && font.units_per_em == opened.units_per_em, "a kept font opened")?
+        testing.expect_eq(t, font.ascender, opened.ascender, "its metrics are open's")
+        testing.expect_eq(t, font.pair_count, opened.pair_count, "and its kerning")
+        for point in "Kept fonts!" {
+            glyph :: fonts.glyph_index(&font, cast[u32](point))
+            testing.expect_eq(t, glyph, fonts.glyph_index(&opened, cast[u32](point)), "a glyph is open's")
+            testing.expect_eq(t, fonts.advance(&font, glyph), fonts.advance(&opened, glyph), "and its advance")
+            fonts.clear(&outline)
+            fonts.clear(&expected_outline)
+            testing.expect(t, fonts.glyph_outline(&font, glyph, &outline), "its outline's read")
+            _ = fonts.glyph_outline(&opened, glyph, &expected_outline)
+            testing.expect_eq(t, outline.points.count, expected_outline.points.count, "the same outline")
+        }
+        testing.expect_eq(t, fonts.measure(&font, 16, string_bytes("Kept fonts")), fonts.measure(&opened, 16, string_bytes("Kept fonts")),
+            "text measures the same")
+    }
+    testing.expect(t, fonts.open_kept(SANS[0..<16]) == null, "bytes that aren't a font aren't kept")
+    return .Ok
+}
+
 /** Noto Sans with some of its bytes changed: refused or read, without harm. */
 reads_a_changed_font #test :: fn(t: ptr[mut testing.T], source: ptr[mut testing.Source]) -> testing.Outcome {
     copy, error :: runtime.new_array(u8, SANS.count)

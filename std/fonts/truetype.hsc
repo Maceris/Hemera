@@ -26,10 +26,30 @@ Table :: struct {
     size : usize,
 }
 
-/** A font, read from its bytes: what its tables say, and where they are; scoped, as it's a view of the bytes. */
+/**
+ * A font, read from its bytes: what its tables say, and where they are; scoped, as it's a view of the bytes, which
+ * may be on the stack. A KeptFont is the same, kept where a Font can't be.
+ */
 Font :: struct #scoped {
     /** Its bytes, the caller's, kept for as long as the font's used. */
     data : u8[],
+    /** What its tables say. */
+    using info : FontInfo,
+}
+
+/**
+ * A font that can be kept anywhere, in a struct on the heap or a dynamic array, to read glyphs from later: a Font
+ * whose bytes are known not to be on the stack (open_kept). font_of gives the Font to read it with.
+ */
+KeptFont :: struct {
+    /** Its bytes, the caller's, kept for as long as the font's used; never on the stack. */
+    data : u8[],
+    /** What its tables say. */
+    info : FontInfo,
+}
+
+/** What a font's tables say, and where they are: everything open reads but the bytes, so it can be kept anywhere. */
+FontInfo :: struct {
     /** Its design units in an em: 1000 or 2048, typically. */
     units_per_em : u32,
     /** Above and below the baseline, and the gap between lines, in design units; descender is negative. */
@@ -166,10 +186,12 @@ open :: fn(data : u8[]) -> Font? {
     maxp :: find_table(data, "maxp")
     font := Font.{
         data = data,
-        hmtx = find_table(data, "hmtx"),
-        loca = find_table(data, "loca"),
-        glyf = find_table(data, "glyf"),
-        kern = find_table(data, "kern"),
+        info = FontInfo.{
+            hmtx = find_table(data, "hmtx"),
+            loca = find_table(data, "loca"),
+            glyf = find_table(data, "glyf"),
+            kern = find_table(data, "kern"),
+        },
     }
     cmap :: find_table(data, "cmap")
     if head.size < 54
@@ -197,6 +219,28 @@ open :: fn(data : u8[]) -> Font? {
     }
     find_pair_kerning(&font)
     return font
+}
+
+/**
+ * Read a font to keep, as open does: bytes that aren't on the stack, like a file's read into memory from an allocator
+ * or bytes in the program, so the font can be stored anywhere.
+ *
+ * @param data The font's bytes, the caller's, kept for as long as the font's used.
+ * @return The font; null where open's would be.
+ */
+open_kept :: fn(data #escaping : u8[]) -> KeptFont? {
+    font :: open(data) or_return null
+    return KeptFont.{data = data, info = font.info}
+}
+
+/**
+ * The Font a kept font is, to read it with: nothing's read again, so it's as quick as copying it.
+ *
+ * @param kept The kept font.
+ * @return The font, a view of the same bytes.
+ */
+font_of :: fn(kept : ptr[KeptFont]) -> Font {
+    return Font.{data = kept.data, info = kept.info}
 }
 
 /** Choose the character map's subtable: format 12 for all of Unicode where there's one, else format 4. */

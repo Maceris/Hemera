@@ -16,8 +16,8 @@ import unicode from "std:unicode"
  * indexes, and each write is bounds checked (put_vtx, put_tri), since the compiler can't see that PrimReserve reserved
  * enough. The atlas holds the printable ASCII glyphs, baked once into an alpha8 texture with the white pixel and the
  * line texture _AddPolyline samples: upstream rasterizes with stb_truetype or FreeType and grows its atlas as glyphs
- * are asked for, but here std/fonts reads the outlines and std/canvas rasterizes them, all up front, since a std/fonts
- * Font is #scoped and can't be kept on the heap to bake more later.
+ * are asked for; here std/fonts reads the outlines and std/canvas rasterizes them, so far all up front. Growing as
+ * upstream does will keep a std/fonts KeptFont in the atlas to bake from later.
  */
 
 // [SECTION] Style functions

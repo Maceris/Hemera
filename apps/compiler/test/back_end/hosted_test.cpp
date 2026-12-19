@@ -786,12 +786,13 @@ TEST(Hosted, Ssh)
 
 /*
  * std/fonts reading Noto Sans and Noto Sans Mono: tables, character maps, advances, outlines with composites, GPOS
- * kerning, measuring and wrapping, against references read with Python; and any bytes taken as a font.
+ * kerning, measuring and wrapping, against references read with Python; fonts kept on the heap; and any bytes taken
+ * as a font.
  */
 TEST(Hosted, Fonts)
 {
 	const HostedOutput checked = run_hosted("fonts", hemera::TargetStackCheck::Off, 0, "", false, false, false, {}, true);
-	EXPECT_NE(checked.output.find("7 tests: 7 passed, 0 failed"), std::string::npos) << checked.output;
+	EXPECT_NE(checked.output.find("8 tests: 8 passed, 0 failed"), std::string::npos) << checked.output;
 }
 
 /*

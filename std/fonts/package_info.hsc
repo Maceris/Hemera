@@ -10,7 +10,8 @@
  * than the width broken between characters.
  *
  * Freestanding: a font is a view of its bytes, which the caller keeps; outlines and lines go into arrays from the
- * context's allocator.
+ * context's allocator. A Font may view bytes on the stack, so it's #scoped; a KeptFont (open_kept), whose bytes
+ * aren't, can be kept anywhere, like a font atlas that bakes glyphs as they're asked for.
  */
 package fonts
 
