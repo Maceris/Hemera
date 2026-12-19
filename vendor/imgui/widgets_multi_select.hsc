@@ -67,7 +67,7 @@ multi_select_item_header :: fn(
     g : ptr[mut ImGuiContext],
     id : ImGuiID,
     p_selected : ptr[mut bool],
-    p_button_flags : ptr[mut ImGuiButtonFlags]
+    p_button_flags : ptr[mut ImGuiButtonFlags]?
 ) {
     not_ported("MultiSelectItemHeader isn't ported")
 }

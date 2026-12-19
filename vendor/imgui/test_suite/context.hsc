@@ -401,6 +401,11 @@ ImGuiTestContext :: struct {
 make_ui_context :: fn(engine #escaping : ptr[mut ImGuiTestEngine]) -> ptr[mut imgui.ImGuiContext] {
     g :: imgui.create_context()
     g.io.backend_flags |= imgui.ImGuiBackendFlags_RendererHasTextures
+    /*
+     * As upstream's suite app's renderer has it: drawlist_font_scale_stress takes a draw list past 64K vertices, which
+     * without it is an error
+     */
+    g.io.backend_flags |= imgui.ImGuiBackendFlags_RendererHasVtxOffset
     match g.io.fonts {
         case Some(atlas) => {
             font_cfg := imgui.ImFontConfig.{}
@@ -618,8 +623,16 @@ run_gui_func :: fn(ctx : ptr[mut ImGuiTestContext], gui_func : ImGuiTestFunc) {
     if recover {
         imgui.error_recovery_store_state(g, &state)
     }
-    if gui_func(ctx) is_error && recover {
-        imgui.error_recovery_try_to_recover_state(g, &state)
+    if gui_func(ctx) is_error {
+        /*
+         * The check that ended it already failed the test: what it left open, closed here or by end_frame's recovery,
+         * is closed without asserting, so the run goes on to the next test. The context is the test's own.
+         */
+        g.io.config_error_recovery_enable_assert = false
+        g.io.config_error_recovery_enable_debug_log = true
+        if recover {
+            imgui.error_recovery_try_to_recover_state(g, &state)
+        }
     }
 }
 
@@ -1176,7 +1189,11 @@ mouse_move_item :: fn(
     g :: ctx.ui_context
     all_flags :: flags | ctx.op_flags
     info := item_info_id(ctx, id, flags)
-    is_item :: info.id != 0
+    /*
+     * Begin registers a window's own ID as an item for the test engine, but nothing hovers it: it's moved over as a
+     * window
+     */
+    is_item :: info.id != 0 && imgui.find_window_by_id(g, id) == null
     if !is_item {
         // A window's own ID isn't an item: move over the window
         info = window_info_id(ctx, id, flags)
@@ -1188,6 +1205,14 @@ mouse_move_item :: fn(
         case Some(window) => {
             if (all_flags & ImGuiTestOpFlags_NoFocusWindow) == 0 && !is_focused_tree(g, window) {
                 window_focus_window(ctx, root_window_of(window))
+                refreshed :: current_item(ctx, info.id)
+                if refreshed != null {
+                    info = refreshed or_else info
+                }
+            }
+            // A window that just appeared is placed and fitted by its next Begin: read the item where it settles
+            if window.appearing {
+                yield(ctx)
                 refreshed :: current_item(ctx, info.id)
                 if refreshed != null {
                     info = refreshed or_else info
@@ -1214,8 +1239,12 @@ mouse_move_item :: fn(
         pos.y = rect.max.y - 1
     }
     mouse_move_to_pos(ctx, pos)
-    // An item has to be hovered once the mouse is over it; over a window, only no other item may be
+    /*
+     * An item has to be hovered once the mouse is over it; over a window, only no other item may be. While another
+     * item is active (held), nothing else is hovered: the mouse is moved without the check.
+     */
     if (all_flags & ImGuiTestOpFlags_NoCheckHoveredId) == 0
+        && (g.active_id == 0 || g.active_id == info.id)
         && g.hovered_id != info.id
         && (is_item || g.hovered_id != 0) {
         report(ctx, "MouseMove: the item isn't hovered", flags)
@@ -1282,6 +1311,11 @@ mouse_button_event :: fn(ctx : ptr[mut ImGuiTestContext], button : imgui.ImGuiMo
 mouse_click :: fn(ctx : ptr[mut ImGuiTestContext], button : imgui.ImGuiMouseButton = .Left) {
     mouse_down(ctx, button)
     mouse_up(ctx, button)
+    /*
+     * What the click did shows a frame later: a collapse or a scroll it asked for is applied at the next Begin, and
+     * the focus a closed popup had goes back at the next NewFrame
+     */
+    yield(ctx)
 }
 
 /** MouseClickMulti(): click count times quickly, so the clicks count as one multi-click. */

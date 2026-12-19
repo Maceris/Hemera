@@ -70,7 +70,7 @@ plot_ex :: fn(
         return -1
     }
     hovered := false
-    _ = button_behavior_flags(g, frame_bb, id, &hovered, null)
+    _ = button_behavior(g, frame_bb, id, &hovered, null)
 
     // Determine scale from values if not specified
     scale_min := scale_min_arg

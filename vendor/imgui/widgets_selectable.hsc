@@ -179,7 +179,7 @@ selectable :: fn(
 
     hovered := false
     held := false
-    pressed := button_behavior_flags(g, bb, id, &hovered, &held, button_flags)
+    pressed := button_behavior(g, bb, id, &hovered, &held, button_flags)
     auto_selected := false
 
     // Multi-selection support (footer)

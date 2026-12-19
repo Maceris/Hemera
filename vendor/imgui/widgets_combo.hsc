@@ -121,13 +121,10 @@ begin_combo :: fn(
         return false
     }
 
-    /*
-     * Open on click
-     * Until Widgets: Main is ported, the spike's button_behavior
-     */
-    state :: button_behavior(g, bb, id)
-    hovered :: state.hovered
-    pressed :: state.pressed
+    // Open on click
+    hovered := false
+    held := false
+    pressed :: button_behavior(g, bb, id, &hovered, &held)
     popup_id :: im_hash_str("##ComboPopup", id)
     popup_open := is_popup_open_id(g, popup_id, ImGuiPopupFlags_None)
     if pressed && !popup_open {

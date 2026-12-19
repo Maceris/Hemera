@@ -10096,7 +10096,7 @@ misc_log_functions_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome
 
         i : i32 = 1
         imgui.log_to_clipboard(g, -1)
-        _ = imgui.checkbox_flags_t(g, "Checkbox Flags", &i, 3)
+        _ = imgui.checkbox_flags(g, "Checkbox Flags", &i, 3)
         imgui.log_finish(g)
         misc_log_functions_check(ctx, "[~] Checkbox Flags")?
     }

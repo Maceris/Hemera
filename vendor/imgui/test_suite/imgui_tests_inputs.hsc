@@ -2316,7 +2316,7 @@ inputs_routing_char_filter_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing
     g :: ctx.ui_context
     vars :: get_vars[InputRoutingVars](ctx)
     _ = imgui.begin(g, "Test Window", flags = NO_SAVED)
-    _ = imgui.checkbox_flags_t(g, "ImGuiInputFlags_RouteGlobal", &vars.flags, imgui.ImGuiInputFlags_RouteGlobal)
+    _ = imgui.checkbox_flags(g, "ImGuiInputFlags_RouteGlobal", &vars.flags, imgui.ImGuiInputFlags_RouteGlobal)
     _ = imgui.input_text(g, "buf", vars.str)
     // Filtered
     vars.pressed_count[0] += count_of(imgui.shortcut(g, key(.G), vars.flags))

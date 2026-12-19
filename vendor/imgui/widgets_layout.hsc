@@ -374,10 +374,9 @@ splitter_behavior :: fn(
 
     bb_interact := bb
     rect_expand_vec2(&bb_interact, if axis == .Y { f32.[0, hover_extend] } else { f32.[hover_extend, 0] })
-    // Until Widgets: Main is ported, the spike's button_behavior, which takes no flags
-    state :: button_behavior(g, bb_interact, id)
-    hovered :: state.hovered
-    held :: state.held
+    hovered := false
+    held := false
+    _ = button_behavior(g, bb_interact, id, &hovered, &held, button_flags)
     if hovered {
         // for IsItemHovered(), because bb_interact is larger than bb
         g.last_item_data.status_flags |= ImGuiItemStatusFlags_HoveredRect

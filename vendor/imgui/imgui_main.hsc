@@ -4202,12 +4202,12 @@ update_window_manual_resize :: fn(
         _ = item_add(g, handle_rect, handle_id, null, ImGuiItemFlags_NoNav)
         /*
          * Until Widgets: Main is ported: upstream passes ImGuiButtonFlags_FlattenChildren |
-         * ImGuiButtonFlags_NoNavFocus, which the spike's button_behavior doesn't take, so a handle under a child window
+         * ImGuiButtonFlags_NoNavFocus, which the spike's button_behavior didn't take, so a handle under a child window
          * isn't hovered.
          */
-        state :: button_behavior(g, handle_rect, handle_id)
-        hovered := state.hovered
-        held :: state.held
+        hovered := false
+        held := false
+        _ = button_behavior(g, handle_rect, handle_id, &hovered, &held)
         // GetForegroundDrawList(window)->AddRect(handle_rect.Min, handle_rect.Max, IM_COL32(255, 255, 0, 255));
 
         if is_border && hovered && g.hovered_id_timer <= WINDOWS_RESIZE_FROM_EDGES_FEEDBACK_TIMER {
@@ -4827,13 +4827,15 @@ render_window_decorations :: fn(
                     keep_alive_id(g, unhide_id)
                     /*
                      * Until Widgets: Main is ported: upstream passes ImGuiButtonFlags_FlattenChildren, the spike's
-                     * doesn't
+                     * didn't
                      */
-                    state :: button_behavior(g, r, unhide_id)
-                    if state.pressed {
+                    hovered := false
+                    held := false
+                    pressed :: button_behavior(g, r, unhide_id, &hovered, &held)
+                    if pressed {
                         node.want_hidden_tab_bar_toggle = true
                     }
-                    else if state.held && is_mouse_dragging(g, .Left, -1) {
+                    else if held && is_mouse_dragging(g, .Left, -1) {
                         // Undock from tab-bar triangle = same as window/collapse menu button
                         start_mouse_moving_window_or_node(g, window, node, true)
                     }
@@ -4844,10 +4846,10 @@ render_window_decorations :: fn(
                      */
                     col :: get_color_u32(
                         g,
-                        if (state.held && state.hovered) || (node.is_focused && !state.hovered) {
+                        if (held && hovered) || (node.is_focused && !hovered) {
                             ImGuiCol.ButtonActive
                         }
-                        else if state.hovered {
+                        else if hovered {
                             ImGuiCol.ButtonHovered
                         }
                         else {

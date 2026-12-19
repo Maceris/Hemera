@@ -207,6 +207,8 @@ collapsing_header_opens_without_pushing #test :: fn(t : ptr[mut testing.T]) -> t
 
     // A click on its middle opens it, and pushes nothing
     middle :: f32.[(header.rect.min.x + header.rect.max.x) * 0.5, (header.rect.min.y + header.rect.max.y) * 0.5]
+    // A frame hovering it first: with a close button it allows overlap, so it's hovered from the frame after
+    _ = run_header_frame(g, middle, false, &visible)
     _ = run_header_frame(g, middle, true, &visible)
     opened :: run_header_frame(g, middle, false, &visible)
     testing.expect(t, opened.open, "a click opens it")

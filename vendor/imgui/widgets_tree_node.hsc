@@ -551,7 +551,7 @@ tree_node_behavior :: fn(
 
     hovered := false
     held := false
-    pressed := button_behavior_flags(g, interact_bb, id, &hovered, &held, button_flags)
+    pressed := button_behavior(g, interact_bb, id, &hovered, &held, button_flags)
     toggled := false
     if !is_leaf {
         if pressed && g.drag_drop_hold_just_pressed_id != id {

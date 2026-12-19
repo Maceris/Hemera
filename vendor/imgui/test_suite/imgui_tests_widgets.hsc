@@ -1901,14 +1901,13 @@ widgets_status_liveedit_off_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testin
     _ = imgui.begin(g, "Test Window", flags = NO_SAVED)
 
     _ = imgui.slider_int(g, "Step", &vars.step, 0, 6, "%", imgui.ImGuiSliderFlags_None)
-    // Upstream's CheckboxFlags(): checkbox_flags_t until Widgets: Main makes it checkbox_flags[T]
-    _ = imgui.checkbox_flags_t(
+    _ = imgui.checkbox_flags(
         g,
         "ImGuiInputTextFlags_EnterReturnsTrue",
         &vars.input_text_flags,
         imgui.ImGuiInputTextFlags_EnterReturnsTrue
     )
-    _ = imgui.checkbox_flags_t(
+    _ = imgui.checkbox_flags(
         g,
         "ImGuiInputTextFlags_EscapeClearsAll",
         &vars.input_text_flags,
@@ -2492,7 +2491,7 @@ widgets_status_multicomponent_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> test
     vars :: &ctx.generic_vars
     _ = imgui.begin(g, "Test Window", flags = NO_SAVED | imgui.ImGuiWindowFlags_AlwaysAutoResize)
     // Upstream: vars.InputTextFlags, which the port's ImGuiTestGenericVars lacks: vars.int_1 holds them
-    _ = imgui.checkbox_flags_t(
+    _ = imgui.checkbox_flags(
         g,
         "ImGuiInputTextFlags_EnterReturnsTrue",
         &vars.int_1,
@@ -4381,26 +4380,26 @@ widgets_treenode_behaviors_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing
         vars.is_multi_select,
         vars.multi_select_flags
     )
-    _ = imgui.checkbox_flags_t(
+    _ = imgui.checkbox_flags(
         g,
         "ImGuiTreeNodeFlags_OpenOnArrow",
         &vars.tree_node_flags,
         imgui.ImGuiTreeNodeFlags_OpenOnArrow
     )
-    _ = imgui.checkbox_flags_t(
+    _ = imgui.checkbox_flags(
         g,
         "ImGuiTreeNodeFlags_OpenOnDoubleClick",
         &vars.tree_node_flags,
         imgui.ImGuiTreeNodeFlags_OpenOnDoubleClick
     )
     _ = imgui.checkbox(g, "IsMultiSelect", &vars.is_multi_select)
-    _ = imgui.checkbox_flags_t(
+    _ = imgui.checkbox_flags(
         g,
         "ImGuiMultiSelectFlags_SelectOnAuto",
         &vars.multi_select_flags,
         imgui.ImGuiMultiSelectFlags_SelectOnAuto
     )
-    _ = imgui.checkbox_flags_t(
+    _ = imgui.checkbox_flags(
         g,
         "ImGuiMultiSelectFlags_SelectOnClickRelease",
         &vars.multi_select_flags,
@@ -5426,7 +5425,7 @@ widgets_dragdrop_no_preview_tooltip_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -
 
     _ = imgui.begin(g, "Test Window", flags = NO_SAVED | imgui.ImGuiWindowFlags_AlwaysAutoResize)
 
-    _ = imgui.checkbox_flags_t(
+    _ = imgui.checkbox_flags(
         g,
         "_AcceptNoPreviewTooltip",
         &vars.accept_flags,
@@ -8099,8 +8098,7 @@ widgets_multiselect_checkboxes_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> tes
     for n in 0..<vars.items_count {
         imgui.set_next_item_selection_user_data(g, cast[imgui.ImGuiSelectionUserData](n))
         storage : u8[64]
-        // Upstream: CheckboxFlags, whose port is checkbox_flags_t until Widgets: Main makes it checkbox_flags[T]
-        _ = imgui.checkbox_flags_t(g, format_into(storage, "Item %", n), &vars.mask, cast[u64](1) << cast[u64](n))
+        _ = imgui.checkbox_flags(g, format_into(storage, "Item %", n), &vars.mask, cast[u64](1) << cast[u64](n))
     }
     // Upstream applies the requests of BeginMultiSelect's io after EndMultiSelect: the same IO, updated
     _ = imgui.end_multi_select(g)
@@ -8408,11 +8406,10 @@ widgets_multiselect_boxselect_2_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> te
     vars :: get_vars[BoxSelectTestVars](ctx)
     imgui.set_next_window_size(g, f32.[400.0, 24 * imgui.get_text_line_height_with_spacing(g)], .Appearing)
     _ = imgui.begin(g, "Test Window", flags = NO_SAVED)
-    // Upstream: CheckboxFlags, whose port is checkbox_flags_t until Widgets: Main makes it checkbox_flags[T]
-    _ = imgui.checkbox_flags_t(g, "_BordersOuter", &vars.table_flags, imgui.ImGuiTableFlags_BordersOuter)
+    _ = imgui.checkbox_flags(g, "_BordersOuter", &vars.table_flags, imgui.ImGuiTableFlags_BordersOuter)
     imgui.same_line(g)
-    _ = imgui.checkbox_flags_t(g, "_BordersInner", &vars.table_flags, imgui.ImGuiTableFlags_BordersInner)
-    _ = imgui.checkbox_flags_t(g, "_BoxSelect1d", &vars.multi_select_flags, imgui.ImGuiMultiSelectFlags_BoxSelect1d)
+    _ = imgui.checkbox_flags(g, "_BordersInner", &vars.table_flags, imgui.ImGuiTableFlags_BordersInner)
+    _ = imgui.checkbox_flags(g, "_BoxSelect1d", &vars.multi_select_flags, imgui.ImGuiMultiSelectFlags_BoxSelect1d)
     if imgui.begin_table(g, "table1", 1, vars.table_flags, f32.[0, 0], 0) {
         if vars.frozen_headers {
             imgui.table_setup_scroll_freeze(g, 0, 1)

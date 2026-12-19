@@ -1293,9 +1293,9 @@ color_button :: fn(
         return false
     }
 
-    state :: button_behavior(g, bb, id)
-    hovered :: state.hovered
-    pressed :: state.pressed
+    hovered := false
+    held := false
+    pressed :: button_behavior(g, bb, id, &hovered, &held)
 
     if (flags & (ImGuiColorEditFlags_NoAlpha | ImGuiColorEditFlags_AlphaOpaque)) != 0 {
         flags &= ~(ImGuiColorEditFlags_AlphaNoBg | ImGuiColorEditFlags_AlphaPreviewHalf)
@@ -1676,7 +1676,7 @@ color_picker_options_popup :: fn(g : ptr[mut ImGuiContext], ref_col : ptr[f32[4]
         if allow_opt_picker {
             separator(g)
         }
-        _ = checkbox_flags_t(g, "Alpha Bar", &g.io.config_color_edit_flags, ImGuiColorEditFlags_AlphaBar)
+        _ = checkbox_flags(g, "Alpha Bar", &g.io.config_color_edit_flags, ImGuiColorEditFlags_AlphaBar)
     }
     pop_item_flag(g)
     end_popup(g)
