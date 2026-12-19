@@ -221,13 +221,8 @@ initialize :: fn(g : ptr[mut ImGuiContext]) {
         }
     }
 
-    /*
-     * Initialize Docking
-     * Until DOCKING is ported
-     */
-    if IMGUI_DOCKING_PORTED {
-        dock_context_initialize(g)
-    }
+    // Initialize Docking
+    dock_context_initialize(g)
 
     /*
      * Print a debug message when running with debug feature IMGUI_DEBUG_HIGHLIGHT_ALL_ID_CONFLICTS because it is very
@@ -307,13 +302,8 @@ shutdown :: fn(g : ptr[mut ImGuiContext]) {
         save_ini_settings_to_disk(g, g.io.ini_filename)
     }
 
-    /*
-     * Shutdown extensions
-     * Until DOCKING is ported
-     */
-    if IMGUI_DOCKING_PORTED {
-        dock_context_shutdown(g)
-    }
+    // Shutdown extensions
+    dock_context_shutdown(g)
 
     call_context_hooks(g, .Shutdown)
 

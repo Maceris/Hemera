@@ -46,11 +46,11 @@ NAV_INPUT_TEXT_TESTS_PORTED :: NAV_TESTS_PORTED && imgui.WIDGETS_INPUT_TEXT_PORT
 NAV_INPUT_INT_TESTS_PORTED :: NAV_INPUT_TEXT_TESTS_PORTED && imgui.WIDGETS_INPUT_SCALAR_PORTED
 
 /**
- * Upstream's `ctx->HasDock ? 2 : 1`: how many times the tests with a docked variant run, the second docked. Docking
- * isn't ported, so once until it is.
+ * Upstream's `ctx->HasDock ? 2 : 1`: how many times the tests with a docked variant run, the second docked. Once until
+ * the driver's docking is ported.
  */
 nav_dock_test_count :: fn() -> i32 {
-    return if imgui.IMGUI_DOCKING_PORTED { 2 } else { 1 }
+    return if DRIVER_DOCKING_PORTED { 2 } else { 1 }
 }
 
 /** g.NavWindow->Name, or "" when no window is focused (where upstream would crash). */
@@ -1181,8 +1181,8 @@ nav_ctrl_tab_customization_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testin
      * This tests edge case where the alt gets grabbed by the docking tab bar instead of windowing
      * See https://github.com/ocornut/imgui_test_engine/pull/17#issuecomment-1478643518
      */
-    // Upstream's IMGUI_HAS_DOCK: until docking is ported
-    if imgui.IMGUI_DOCKING_PORTED {
+    // Until the driver's docking is ported
+    if DRIVER_DOCKING_PORTED {
         dock_clear(ctx, "Window 1", "Window 2")
         dock_into(ctx, "Window 1", "Window 2")
     }
@@ -1543,7 +1543,7 @@ nav_focus_restore_menu_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Ou
         log_debug(ctx, "TEST CASE %", test_n)
         set_ref(ctx, "")
         dock_clear(ctx, "Dear ImGui Demo", "Hello, world!")
-        if test_n == 0 && imgui.IMGUI_DOCKING_PORTED {
+        if test_n == 0 && DRIVER_DOCKING_PORTED {
             dock_into(ctx, "Dear ImGui Demo", "Hello, world!")
         }
         set_ref(ctx, "Dear ImGui Demo")

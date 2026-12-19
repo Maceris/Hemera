@@ -12,7 +12,7 @@ import imgui from "vendor:imgui"
 
 SANS :: #file_data("../../../apps/compiler/test/back_end/fonts/NotoSans-Regular.ttf")
 
-/** The demo window's collapsing headers, by their labels; "Tables & Columns" is left out until it's ported. */
+/** The demo window's collapsing headers, by their labels. */
 HEADERS :: string.[
     "Help",
     "Configuration",
@@ -20,8 +20,15 @@ HEADERS :: string.[
     "Widgets",
     "Layout & Scrolling",
     "Popups & Modal windows",
+    TABLES_HEADER,
     "Inputs & Focus"
 ]
+
+/** The Tables demo's collapsing header. */
+TABLES_HEADER :: "Tables & Columns"
+
+/** The legacy Columns demo's tree node, the last of the Tables demo's, outside its "Tables" ID scope. */
+LEGACY_COLUMNS_NODE :: "Legacy Columns API"
 
 /** What the open hook does, kept in g.test_engine. */
 Opener :: struct {
@@ -33,6 +40,40 @@ Opener :: struct {
     total_opened : i32,
     /** The labels of the headers it saw this run. */
     headers_seen : bool[HEADERS.count],
+    /** Open only the Tables demo: its header, and everything under its "Tables" ID or the legacy Columns node. */
+    tables_only : bool,
+    /** The ID the Tables demo pushes ("Tables"), once its header is seen; 0 before. */
+    tables_scope : imgui.ImGuiID,
+    /** The legacy Columns demo's tree node's ID, which it pushes when open, once seen; 0 before. */
+    columns_scope : imgui.ImGuiID,
+}
+
+/*
+ * Whether an openable item is the Tables demo's, for an Opener with tables_only: its header, the legacy Columns node,
+ * or an item under either's ID. Records the scopes as their items are seen.
+ */
+in_tables_demo :: fn(
+    g : ptr[mut imgui.ImGuiContext],
+    opener : ptr[mut Opener],
+    id : imgui.ImGuiID,
+    label : string
+) -> bool {
+    if strings.equal(label, TABLES_HEADER) {
+        // The hook runs as the header is added, so the ID stack's top is the seed PushID("Tables") hashes with next
+        opener.tables_scope = imgui.get_id(g, "Tables")
+        return true
+    }
+    if strings.equal(label, LEGACY_COLUMNS_NODE) {
+        opener.columns_scope = id
+        return true
+    }
+    window :: g.current_window or_return false
+    for scope in window.id_stack {
+        if scope != 0 && (scope == opener.tables_scope || scope == opener.columns_scope) {
+            return true
+        }
+    }
+    return false
 }
 
 /** A context with Noto Sans at 16 pixels, set up as a backend with RendererHasTextures sets it up. */
@@ -70,7 +111,12 @@ open_hook :: fn(
             opener.headers_seen[i] = true
         }
     }
-    if !is_header && !opener.everything {
+    if opener.tables_only {
+        if !in_tables_demo(g, opener, id, label) {
+            return void
+        }
+    }
+    else if !is_header && !opener.everything {
         return void
     }
     /*
@@ -243,6 +289,36 @@ show_demo_window_runs_with_everything_open #test :: fn(t : ptr[mut testing.T]) -
         strings.format("it opened % tree nodes, the demo's and their children", opener.total_opened)
             or_else "it opened the tree nodes"
     )
+    open := true
+    for frame in 0..<3 {
+        demo_frame(g, &state, &open)
+    }
+    return .Ok
+}
+
+show_demo_window_runs_with_every_table_open #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    g :: new_demo_context()
+    defer imgui.destroy_context(g)
+    state := DemoState.{}
+    defer free_demo_state(&state)
+    opener := new(Opener)
+    defer free(opener)
+    opener.tables_only = true
+    frames :: run_opening(g, &state, opener)
+    testing.expect(t, frames < 200, "the table sections stop opening")
+    testing.expect(t, opener.tables_scope != 0, "the Tables & Columns header is shown")
+    testing.expect(t, opener.columns_scope != 0, "and the legacy Columns node in it")
+    /*
+     * 24 table sections, the Advanced options' 8 and one of Angled headers', the Tree view's folders, and the legacy
+     * Columns' 6 and their trees
+     */
+    testing.expect(
+        t,
+        opener.total_opened > 40,
+        strings.format("it opened % tree nodes in the Tables demo", opener.total_opened)
+            or_else "it opened the Tables demo's tree nodes"
+    )
+    // A frame with every table section open, and a few more
     open := true
     for frame in 0..<3 {
         demo_frame(g, &state, &open)

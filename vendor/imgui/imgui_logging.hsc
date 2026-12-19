@@ -12,8 +12,31 @@ IMGUI_LOGGING_PORTED :: false
 
 // [SECTION] LOGGING/CAPTURING
 
+/**
+ * LogTextV: text formatted into the log: written to g.log_file when logging to a file, else added to g.log_buffer.
+ * Ported ahead of the section by docking, whose docked windows log their title through log_text every frame.
+ */
+log_text_v :: fn(g : ptr[mut ImGuiContext], format_string : string, args : any...) {
+    match g.log_file {
+        case Some(log_file) => {
+            text_buffer_resize(g, &g.log_buffer, 0)
+            text_buffer_appendf(&g.log_buffer, format_string, args)
+            text :: text_buffer_c_str(&g.log_buffer)
+            _ = im_file_write(cast[rawptr](text.data), 1, cast[u64](text_buffer_size(&g.log_buffer)), log_file)
+        }
+        case None => text_buffer_appendf(&g.log_buffer, format_string, args)
+    }
+}
+
+/**
+ * LogText: text formatted into the log (see log_text_v); nothing when logging is off. Ported ahead of the section by
+ * docking, as log_text_v.
+ */
 log_text :: fn(g : ptr[mut ImGuiContext], format_string : string, args : any...) {
-    not_ported("LogText isn't ported")
+    if !g.log_enabled {
+        return void
+    }
+    log_text_v(g, format_string, args)
 }
 
 /*

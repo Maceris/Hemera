@@ -750,7 +750,7 @@ collapse_button :: fn(
     g : ptr[mut ImGuiContext],
     id : ImGuiID,
     pos : ImVec2,
-    dock_node : ptr[mut ImGuiDockNode]?
+    dock_node #escaping : ptr[mut ImGuiDockNode]?
 ) -> bool {
     window :: current_window_must(g)
 

@@ -446,13 +446,8 @@ tab_item_ex :: fn(
             }
         }
 
-        /*
-         * Extract a Dockable window out of its tab bar
-         * Until Docking is ported
-         */
-        if IMGUI_DOCKING_PORTED {
-            tab_item_undock(g, tab_bar, tab, id, bb, docked_window, node, drag_dir, drag_distance_from_edge_x)
-        }
+        // Extract a Dockable window out of its tab bar
+        tab_item_undock(g, tab_bar, tab, id, bb, docked_window, node, drag_dir, drag_distance_from_edge_x)
     }
 
     /*
@@ -604,7 +599,7 @@ tab_item_ex :: fn(
 
 /**
  * TabItemEx's undocking of a dragged tab of a docked window, upstream's "Extract a Dockable window out of its tab bar"
- * block. The port's own split, so it can be gated until docking is ported.
+ * block. The port's own split.
  */
 tab_item_undock :: fn(
     g : ptr[mut ImGuiContext],

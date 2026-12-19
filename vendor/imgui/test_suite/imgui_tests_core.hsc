@@ -2851,10 +2851,7 @@ WindowPopupNestedInterruptionsVars :: struct {
     show_interrupts : bool,
 }
 
-/*
- * Test popups not being interrupted by various appearing elements. (#4317) Its docking checks (upstream's
- * IMGUI_HAS_DOCK) run once docking is ported.
- */
+// Test popups not being interrupted by various appearing elements. (#4317)
 window_popup_nested_interruptions #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     needs(
         t,
@@ -3112,16 +3109,13 @@ window_popup_nested_interruptions_test :: fn(ctx : ptr[mut ImGuiTestContext]) ->
         im_check_eq(ctx, window2.pos, window_move_dest)?
         // Popup/modal remains active
         im_check_eq(ctx, popup1.active, true)?
-        // Upstream's IMGUI_HAS_DOCK: until docking is ported
-        if imgui.IMGUI_DOCKING_PORTED {
-            no_error :: ImGuiTestOpFlags_NoFocusWindow | ImGuiTestOpFlags_NoError
-            dock_into(ctx, "Window0", "Interrupts", .None, false, no_error)
-            // Failure to dock into window that does not belong to begin stack of current popup
-            im_check(ctx, window_is_undocked_or_standalone(window0))?
-            dock_into(ctx, "Window0", "Hello, world!", .None, false, no_error)
-            im_check(ctx, window_is_undocked_or_standalone(window0))?
-            dock_clear(ctx, "Interrupts", "Window0", "Window1", "Window2")
-        }
+        no_error :: ImGuiTestOpFlags_NoFocusWindow | ImGuiTestOpFlags_NoError
+        dock_into(ctx, "Window0", "Interrupts", .None, false, no_error)
+        // Failure to dock into window that does not belong to begin stack of current popup
+        im_check(ctx, window_is_undocked_or_standalone(window0))?
+        dock_into(ctx, "Window0", "Hello, world!", .None, false, no_error)
+        im_check(ctx, window_is_undocked_or_standalone(window0))?
+        dock_clear(ctx, "Interrupts", "Window0", "Window1", "Window2")
         nested_interruptions_set_show_interrupts(ctx, false)
         popup_close_all(ctx)
 
@@ -3156,23 +3150,20 @@ window_popup_nested_interruptions_test :: fn(ctx : ptr[mut ImGuiTestContext]) ->
             text_buffer.append_format(&menu_ref, "//%/##MenuBar/File", imgui.window_name(popup2))
             item_click(ctx, text_buffer.as_string(&menu_ref))
         }
-        // Upstream's IMGUI_HAS_DOCK: until docking is ported
-        if imgui.IMGUI_DOCKING_PORTED {
-            no_error :: ImGuiTestOpFlags_NoFocusWindow | ImGuiTestOpFlags_NoError
-            dock_into(ctx, "Window3", "Interrupts", .None, false, no_error)
-            // Can not dock into windows that belong to same begin stack, but are below parent popup
-            im_check(ctx, window_is_undocked_or_standalone(window3))?
-            dock_into(ctx, "Window3", "Hello, world!", .None, false, no_error)
-            // Can not dock into windows whose begin stack does not intersect with begin stack of payload window
-            im_check(ctx, window_is_undocked_or_standalone(window3))?
-            // Ensure DockInto() does not try to hide (and kill) a popup
-            popup2_rect :: imgui.window_rect(popup2)
-            window0.pos = imgui.rect_get_tr(&popup2_rect) + f32.[20, 0]
-            dock_into(ctx, "Window3", "Window0", .None, false, no_error)
-            // Can not dock into windows that belong to same begin stack, but are below parent popup
-            im_check(ctx, window_is_undocked_or_standalone(window3))?
-            dock_clear(ctx, "Interrupts", "Window0", "Window3")
-        }
+        no_error :: ImGuiTestOpFlags_NoFocusWindow | ImGuiTestOpFlags_NoError
+        dock_into(ctx, "Window3", "Interrupts", .None, false, no_error)
+        // Can not dock into windows that belong to same begin stack, but are below parent popup
+        im_check(ctx, window_is_undocked_or_standalone(window3))?
+        dock_into(ctx, "Window3", "Hello, world!", .None, false, no_error)
+        // Can not dock into windows whose begin stack does not intersect with begin stack of payload window
+        im_check(ctx, window_is_undocked_or_standalone(window3))?
+        // Ensure DockInto() does not try to hide (and kill) a popup
+        popup2_rect :: imgui.window_rect(popup2)
+        window0.pos = imgui.rect_get_tr(&popup2_rect) + f32.[20, 0]
+        dock_into(ctx, "Window3", "Window0", .None, false, no_error)
+        // Can not dock into windows that belong to same begin stack, but are below parent popup
+        im_check(ctx, window_is_undocked_or_standalone(window3))?
+        dock_clear(ctx, "Interrupts", "Window0", "Window3")
         // "Window1" and "Window2" appear
         nested_interruptions_set_show_interrupts(ctx, true)
         im_check_lt(
@@ -3228,24 +3219,14 @@ window_popup_nested_interruptions_test :: fn(ctx : ptr[mut ImGuiTestContext]) ->
         }
         // Popup/modal remains active
         im_check_eq(ctx, popup1.active, true)?
-        // Upstream's IMGUI_HAS_DOCK: until docking is ported
-        if imgui.IMGUI_DOCKING_PORTED {
-            nested_interruptions_open_popup(ctx, 1)
-            // Ensure DockInto() does not try to hide (and kill) a popup
-            popup2_rect :: imgui.window_rect(popup2)
-            window1.pos = imgui.rect_get_tr(&popup2_rect) + f32.[20, 0]
-            dock_into(
-                ctx,
-                "Window3",
-                "Window1",
-                .None,
-                false,
-                ImGuiTestOpFlags_NoFocusWindow | ImGuiTestOpFlags_NoError
-            )
-            // Window1 is blocked by Popup2
-            im_check(ctx, window_is_undocked_or_standalone(window3))?
-            dock_clear(ctx, "Window1", "Window3")
-        }
+        nested_interruptions_open_popup(ctx, 1)
+        // Ensure DockInto() does not try to hide (and kill) a popup
+        popup2_rect :: imgui.window_rect(popup2)
+        window1.pos = imgui.rect_get_tr(&popup2_rect) + f32.[20, 0]
+        dock_into(ctx, "Window3", "Window1", .None, false, ImGuiTestOpFlags_NoFocusWindow | ImGuiTestOpFlags_NoError)
+        // Window1 is blocked by Popup2
+        im_check(ctx, window_is_undocked_or_standalone(window3))?
+        dock_clear(ctx, "Window1", "Window3")
         nested_interruptions_set_show_interrupts(ctx, false)
         popup_close_all(ctx)
 
@@ -5785,7 +5766,7 @@ window_title_context_menu #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome
             && imgui.IMGUI_POPUPS_PORTED
             && DRIVER_INPUT_PORTED
             && imgui.IMGUI_NAVIGATION_PORTED
-            && imgui.IMGUI_DOCKING_PORTED
+            && DRIVER_DOCKING_PORTED
     )?
     return run_test(
         t,
@@ -10464,7 +10445,7 @@ demo_cov_auto_close_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outco
 
 demo_cov_001 #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     // "Tables & Columns" is the demo's DemoWindowTables
-    needs(t, DEMO_PORTED && DRIVER_INPUT_PORTED && imgui_demo.DEMO_WINDOW_TABLES_PORTED)?
+    needs(t, DEMO_PORTED && DRIVER_INPUT_PORTED)?
     return run_test(
         t,
         ImGuiTest.{
@@ -11730,7 +11711,7 @@ testengine_ref_auto_open_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.
 
 /** Test auto-selection intermediary docked window. */
 testengine_ref_auto_open_docked #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    needs(t, WINDOW_TESTS_PORTED && imgui.WIDGETS_MAIN_PORTED && imgui.IMGUI_DOCKING_PORTED && DRIVER_INPUT_PORTED)?
+    needs(t, WINDOW_TESTS_PORTED && imgui.WIDGETS_MAIN_PORTED && DRIVER_INPUT_PORTED && DRIVER_DOCKING_PORTED)?
     return run_test(
         t,
         ImGuiTest.{

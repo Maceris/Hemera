@@ -1036,7 +1036,7 @@ start_mouse_moving_window :: fn(g : ptr[mut ImGuiContext], window #escaping : pt
 start_mouse_moving_window_or_node :: fn(
     g : ptr[mut ImGuiContext],
     window #escaping : ptr[mut ImGuiWindow],
-    node : ptr[mut ImGuiDockNode]?,
+    node #escaping : ptr[mut ImGuiDockNode]?,
     undock : bool
 ) {
     can_undock_node := false
@@ -1803,10 +1803,7 @@ new_frame :: fn(g : ptr[mut ImGuiContext]) {
      * (needs to be before UpdateMouseMovingWindowNewFrame so the window is already offset and following the mouse on
      * the detaching frame)
      */
-    // Until DOCKING is ported
-    if IMGUI_DOCKING_PORTED {
-        dock_context_new_frame_update_undocking(g)
-    }
+    dock_context_new_frame_update_undocking(g)
 
     // Mark all windows as not visible and compact unused memory.
     assert(g.windows_focus_order.count <= g.windows.count, "ImGui: more windows in the focus order than there are")
@@ -1903,13 +1900,8 @@ new_frame :: fn(g : ptr[mut ImGuiContext]) {
     g.current_item_flags = ImGuiItemFlags_Default_
     runtime.array_reset(&g.group_stack)
 
-    /*
-     * Docking
-     * Until DOCKING is ported
-     */
-    if IMGUI_DOCKING_PORTED {
-        dock_context_new_frame_update_docking(g)
-    }
+    // Docking
+    dock_context_new_frame_update_docking(g)
 
     /*
      * [DEBUG] Update debug features
@@ -2182,8 +2174,22 @@ render_dimmed_background_behind_window :: fn(g : ptr[mut ImGuiContext], window :
 
     // Draw over sibling docking nodes in the same docking tree
     if window_must(window.root_window).dock_is_active {
-        // Until DOCKING is ported, when no window is ever docked
-        not_ported("RenderDimmedBackgroundBehindWindow over docked windows isn't ported")
+        root_window_dock_tree :: window_must(window.root_window_dock_tree)
+        draw_list :: find_front_most_visible_child_window(root_window_dock_tree).draw_list
+        draw_list_channels_merge(draw_list)
+        if draw_list.cmd_buffer.count == 0 {
+            draw_list_add_draw_cmd(draw_list)
+        }
+        draw_list_push_clip_rect(draw_list, viewport_rect.min, viewport_rect.max, false)
+        // window->RootWindowDockTree->WindowRounding);
+        render_rect_filled_with_hole(
+            draw_list,
+            window_rect(root_window_dock_tree),
+            window_rect(window_must(window.root_window)),
+            col,
+            0.0
+        )
+        draw_list_pop_clip_rect(draw_list)
     }
 }
 
@@ -2391,13 +2397,8 @@ end_frame :: fn(g : ptr[mut ImGuiContext]) {
     // Update navigation: Ctrl+Tab, wrap-around requests
     nav_end_frame(g)
 
-    /*
-     * Update docking
-     * Until DOCKING is ported
-     */
-    if IMGUI_DOCKING_PORTED {
-        dock_context_end_frame(g)
-    }
+    // Update docking
+    dock_context_end_frame(g)
 
     set_current_viewport(g, null, null)
 
@@ -5220,38 +5221,35 @@ begin :: fn(
      */
     // Cannot be both
     assert(window.dock_node == null || window.dock_node_as_host == null, "ImGui: a window both docked and a dock host")
-    // Until DOCKING is ported
-    if IMGUI_DOCKING_PORTED {
-        if (g.next_window_data.has_flags & ImGuiNextWindowDataFlags_HasDock) != 0 {
-            set_window_dock(g, window, g.next_window_data.dock_id, g.next_window_data.dock_cond)
-        }
-        if first_begin_of_the_frame {
-            has_dock_node :: window.dock_id != 0 || window.dock_node != null
-            new_auto_dock_node :: !has_dock_node && get_window_always_want_own_tab_bar(g, window)
-            dock_node_was_visible :: window.dock_node_is_visible
-            dock_tab_was_visible :: window.dock_tab_is_visible
-            window.dock_is_active = false
-            window.dock_node_is_visible = false
-            window.dock_tab_is_visible = false
+    if (g.next_window_data.has_flags & ImGuiNextWindowDataFlags_HasDock) != 0 {
+        set_window_dock(g, window, g.next_window_data.dock_id, g.next_window_data.dock_cond)
+    }
+    if first_begin_of_the_frame {
+        has_dock_node :: window.dock_id != 0 || window.dock_node != null
+        new_auto_dock_node :: !has_dock_node && get_window_always_want_own_tab_bar(g, window)
+        dock_node_was_visible :: window.dock_node_is_visible
+        dock_tab_was_visible :: window.dock_tab_is_visible
+        window.dock_is_active = false
+        window.dock_node_is_visible = false
+        window.dock_tab_is_visible = false
 
-            if has_dock_node || new_auto_dock_node {
-                begin_docked(g, window, p_open)
-                flags = window.flags
-                if window.dock_is_active {
-                    assert(window.dock_node != null, "ImGui: a docked window without a dock node")
-                    // Docking currently overrides constraints
-                    g.next_window_data.has_flags &= ~ImGuiNextWindowDataFlags_HasSizeConstraint
-                }
+        if has_dock_node || new_auto_dock_node {
+            begin_docked(g, window, p_open)
+            flags = window.flags
+            if window.dock_is_active {
+                assert(window.dock_node != null, "ImGui: a docked window without a dock node")
+                // Docking currently overrides constraints
+                g.next_window_data.has_flags &= ~ImGuiNextWindowDataFlags_HasSizeConstraint
+            }
 
-                // Amend the Appearing flag
-                if window.dock_tab_is_visible
-                    && !dock_tab_was_visible
-                    && dock_node_was_visible
-                    && !window.appearing
-                    && !window_was_appearing {
-                    window.appearing = true
-                    set_window_condition_allow_flags(window, .Appearing, true)
-                }
+            // Amend the Appearing flag
+            if window.dock_tab_is_visible
+                && !dock_tab_was_visible
+                && dock_node_was_visible
+                && !window.appearing
+                && !window_was_appearing {
+                window.appearing = true
+                set_window_condition_allow_flags(window, .Appearing, true)
             }
         }
     }
@@ -6539,8 +6537,7 @@ begin :: fn(
             g.tooltip_previous_window = window
         }
 
-        // Until DOCKING is ported
-        if IMGUI_DOCKING_PORTED && (g.io.config_flags & ImGuiConfigFlags_DockingEnable) != 0 {
+        if (g.io.config_flags & ImGuiConfigFlags_DockingEnable) != 0 {
             /*
              * Docking: Dragging a dockable window (or any of its children) turns it into a drag and drop source.
              * We need to do this _before_ we overwrite window->DC.LastItemId below because

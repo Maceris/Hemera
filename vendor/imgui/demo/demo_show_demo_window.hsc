@@ -112,6 +112,7 @@ DemoState :: struct {
     demo_window_widgets_vertical_sliders           : DemoWindowWidgetsVerticalSlidersState,
     demo_window_layout                             : DemoWindowLayoutState,
     demo_window_popups                             : DemoWindowPopupsState,
+    demo_window_tables                             : DemoWindowTablesState,
     demo_window_inputs                             : DemoWindowInputsState,
     show_example_menu_file                         : ShowExampleMenuFileState,
     example_app_console                            : ExampleAppConsole,
@@ -125,6 +126,7 @@ DemoState :: struct {
     show_example_app_fullscreen                    : ShowExampleAppFullscreenState,
     show_example_app_custom_rendering              : ShowExampleAppCustomRenderingState,
     example_app_property_editor                    : ExampleAppPropertyEditor,
+    show_example_app_dock_space                    : ShowExampleAppDockSpaceState,
     show_example_app_documents                     : ShowExampleAppDocumentsState,
     /** ShowExampleAppAssetsBrowser's static, on the heap once it's first shown. */
     example_app_assets_browser : ptr[mut ExampleAssetsBrowser]?,
@@ -136,6 +138,7 @@ free_demo_state :: fn(state : ptr[mut DemoState]) {
     free_demo_window_widgets_state(state)
     free_demo_window_layout_state(&state.demo_window_layout)
     free_demo_window_popups_state(&state.demo_window_popups)
+    free_demo_window_tables_state(&state.demo_window_tables)
     free_demo_window_inputs_state(&state.demo_window_inputs)
     free_example_app_console(&state.example_app_console)
     free_show_example_app_log_state(&state.show_example_app_log)
@@ -181,8 +184,8 @@ show_demo_window :: fn(g : ptr[mut imgui.ImGuiContext], state : ptr[mut DemoStat
      * Important: Process the Docking app first, as explicit DockSpace() nodes need to be submitted early (read comments
      * near the DockSpace function)
      */
-    if demo_data.show_app_dock_space && DEMO_EXAMPLE_APP_DOCK_SPACE_PORTED {
-        show_example_app_dock_space(g, &demo_data.show_app_dock_space)
+    if demo_data.show_app_dock_space {
+        show_example_app_dock_space(g, &state.show_example_app_dock_space, &demo_data.show_app_dock_space)
     }
     // ...process the Document app next, as it may also use a DockSpace()
     if demo_data.show_app_documents {
@@ -852,10 +855,7 @@ show_demo_window :: fn(g : ptr[mut imgui.ImGuiContext], state : ptr[mut DemoStat
     demo_window_widgets(g, state, demo_data)
     demo_window_layout(g, &state.demo_window_layout, &state.show_example_menu_file)
     demo_window_popups(g, &state.demo_window_popups, &state.show_example_menu_file)
-    // Until DemoWindowTables is ported
-    if DEMO_WINDOW_TABLES_PORTED {
-        demo_window_tables(g)
-    }
+    demo_window_tables(g, &state.demo_window_tables)
     demo_window_inputs(g, &state.demo_window_inputs)
 
     // End of ShowDemoWindow()

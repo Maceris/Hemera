@@ -181,9 +181,10 @@ clear_window_settings_forgets_a_window #test :: fn(t : ptr[mut testing.T]) -> te
 
     clear_ini_settings(g)
     testing.expect(t, chunk_stream_empty(&g.settings_windows), "clear_ini_settings drops every window's settings")
-    testing.expect_eq(t, g.settings_handlers.count, 2, "and keeps the handlers")
+    testing.expect_eq(t, g.settings_handlers.count, 3, "and keeps the handlers")
     testing.expect(t, find_settings_handler(g, "Window") != null, "the window handler")
-    testing.expect(t, find_settings_handler(g, "Table") != null, "and the table handler")
+    testing.expect(t, find_settings_handler(g, "Table") != null, "the table handler")
+    testing.expect(t, find_settings_handler(g, "Docking") != null, "and the docking handler")
     return .Ok
 }
 

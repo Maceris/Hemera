@@ -708,22 +708,19 @@ nav_restore_last_child_nav_window :: fn(window #escaping : ptr[mut ImGuiWindow])
         }
         case None => {}
     }
-    // Until DOCKING is ported
-    if IMGUI_DOCKING_PORTED {
-        match window.dock_node_as_host {
-            case Some(dock_node) => {
-                match dock_node.tab_bar {
-                    case Some(tab_bar) => {
-                        match tab_bar_find_most_recently_selected_tab_for_active_window(tab_bar) {
-                            case Some(tab) => return tab.window
-                            case None => {}
-                        }
+    match window.dock_node_as_host {
+        case Some(dock_node) => {
+            match dock_node.tab_bar {
+                case Some(tab_bar) => {
+                    match tab_bar_find_most_recently_selected_tab_for_active_window(tab_bar) {
+                        case Some(tab) => return tab.window
+                        case None => {}
                     }
-                    case None => {}
                 }
+                case None => {}
             }
-            case None => {}
         }
+        case None => {}
     }
     return window
 }

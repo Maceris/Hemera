@@ -388,12 +388,7 @@ show_example_app_documents :: fn(
 
             // Create a DockSpace node where any window can be docked
             dockspace_id :: imgui.get_id(g, "MyDockSpace")
-            // Until Docking is ported
-            if imgui.IMGUI_DOCKING_PORTED {
-                // Upstream passes no window class (NULL), which the stub's signature can't take yet
-                window_class := imgui.ImGuiWindowClass.{}
-                _ = imgui.dock_space(g, dockspace_id, f32.[0, 0], imgui.ImGuiDockNodeFlags_None, &window_class)
-            }
+            _ = imgui.dock_space(g, dockspace_id)
 
             // Create Windows
             for &doc, doc_n in app.documents {

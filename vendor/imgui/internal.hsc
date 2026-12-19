@@ -184,6 +184,13 @@ imgui_debug_log_io :: fn(g : ptr[mut ImGuiContext], format_string : string, args
     }
 }
 
+/** IMGUI_DEBUG_LOG_DOCKING: logged when g.debug_log_flags has EventDocking. */
+imgui_debug_log_docking :: fn(g : ptr[mut ImGuiContext], format_string : string, args : any...) {
+    if (g.debug_log_flags & ImGuiDebugLogFlags_EventDocking) != 0 {
+        imgui_debug_log(g, format_string, args)
+    }
+}
+
 /** IMGUI_DEBUG_LOG_INPUTROUTING: logged when g.debug_log_flags has EventInputRouting. */
 imgui_debug_log_inputrouting :: fn(g : ptr[mut ImGuiContext], format_string : string, args : any...) {
     if (g.debug_log_flags & ImGuiDebugLogFlags_EventInputRouting) != 0 {
@@ -3270,52 +3277,65 @@ ImGuiDockNode :: struct {
     want_hidden_tab_bar_toggle : bool,
 }
 
+/** ImGuiDockNode::IsRootNode: whether the node has no parent. */
 dock_node_is_root_node :: fn(dock_node : ptr[ImGuiDockNode]) -> bool {
-    not_ported("ImGuiDockNode::IsRootNode isn't ported")
+    return dock_node.parent_node == null
 }
 
+/** ImGuiDockNode::IsDockSpace: whether the node is a dockspace's (ImGuiDockNodeFlags_DockSpace in merged_flags). */
 dock_node_is_dock_space :: fn(dock_node : ptr[ImGuiDockNode]) -> bool {
-    not_ported("ImGuiDockNode::IsDockSpace isn't ported")
+    return (dock_node.merged_flags & ImGuiDockNodeFlags_DockSpace) != 0
 }
 
+/** ImGuiDockNode::IsFloatingNode: whether the node is a root that isn't a dockspace, so carries its own host window. */
 dock_node_is_floating_node :: fn(dock_node : ptr[ImGuiDockNode]) -> bool {
-    not_ported("ImGuiDockNode::IsFloatingNode isn't ported")
+    return dock_node.parent_node == null && (dock_node.merged_flags & ImGuiDockNodeFlags_DockSpace) == 0
 }
 
+/** ImGuiDockNode::IsCentralNode: whether the node is its dockspace's central node. */
 dock_node_is_central_node :: fn(dock_node : ptr[ImGuiDockNode]) -> bool {
-    not_ported("ImGuiDockNode::IsCentralNode isn't ported")
+    return (dock_node.merged_flags & ImGuiDockNodeFlags_CentralNode) != 0
 }
 
+// Hidden tab bar can be shown back by clicking the small triangle
 dock_node_is_hidden_tab_bar :: fn(dock_node : ptr[ImGuiDockNode]) -> bool {
-    not_ported("ImGuiDockNode::IsHiddenTabBar isn't ported")
+    return (dock_node.merged_flags & ImGuiDockNodeFlags_HiddenTabBar) != 0
 }
 
+// Never show a tab bar
 dock_node_is_no_tab_bar :: fn(dock_node : ptr[ImGuiDockNode]) -> bool {
-    not_ported("ImGuiDockNode::IsNoTabBar isn't ported")
+    return (dock_node.merged_flags & ImGuiDockNodeFlags_NoTabBar) != 0
 }
 
+/** ImGuiDockNode::IsSplitNode: whether the node is split in two child nodes. */
 dock_node_is_split_node :: fn(dock_node : ptr[ImGuiDockNode]) -> bool {
-    not_ported("ImGuiDockNode::IsSplitNode isn't ported")
+    return dock_node.child_nodes[0] != null
 }
 
+/** ImGuiDockNode::IsLeafNode: whether the node has no child nodes, so holds windows. */
 dock_node_is_leaf_node :: fn(dock_node : ptr[ImGuiDockNode]) -> bool {
-    not_ported("ImGuiDockNode::IsLeafNode isn't ported")
+    return dock_node.child_nodes[0] == null
 }
 
+/** ImGuiDockNode::IsEmpty: whether the node has neither child nodes nor windows. */
 dock_node_is_empty :: fn(dock_node : ptr[ImGuiDockNode]) -> bool {
-    not_ported("ImGuiDockNode::IsEmpty isn't ported")
+    return dock_node.child_nodes[0] == null && dock_node.windows.count == 0
 }
 
+/** ImGuiDockNode::Rect: the node's rectangle, from pos and size, in screen pixels. */
 dock_node_rect :: fn(dock_node : ptr[ImGuiDockNode]) -> ImRect {
-    not_ported("ImGuiDockNode::Rect isn't ported")
+    return ImRect.{dock_node.pos, dock_node.pos + dock_node.size}
 }
 
+/** ImGuiDockNode::SetLocalFlags: local_flags set, and merged_flags with them. */
 dock_node_set_local_flags :: fn(dock_node : ptr[mut ImGuiDockNode], flags : ImGuiDockNodeFlags) {
-    not_ported("ImGuiDockNode::SetLocalFlags isn't ported")
+    dock_node.local_flags = flags
+    dock_node_update_merged_flags(dock_node)
 }
 
+/** ImGuiDockNode::UpdateMergedFlags: merged_flags worked out again from the shared, local and windows' flags. */
 dock_node_update_merged_flags :: fn(dock_node : ptr[mut ImGuiDockNode]) {
-    not_ported("ImGuiDockNode::UpdateMergedFlags isn't ported")
+    dock_node.merged_flags = dock_node.shared_flags | dock_node.local_flags | dock_node.local_flags_in_windows
 }
 
 /*
@@ -5915,28 +5935,54 @@ get_key_owner_data :: fn(g : ptr[mut ImGuiContext], key : ImGuiKey) -> ptr[mut I
     return &g.keys_owner_data[index]
 }
 
+/** DockNodeGetRootNode: the root of the node's tree, the node itself when it has no parent. */
 dock_node_get_root_node :: fn(node : ptr[mut ImGuiDockNode]) -> ptr[mut ImGuiDockNode] {
-    not_ported("ImGui::DockNodeGetRootNode isn't ported")
+    it := node
+    loop {
+        it = it.parent_node or_break
+    }
+    return it
 }
 
+/** DockNodeIsInHierarchyOf: whether parent is the node or one of its ancestors; false for a null node. */
 dock_node_is_in_hierarchy_of :: fn(node : ptr[mut ImGuiDockNode]?, parent : ptr[mut ImGuiDockNode]) -> bool {
-    not_ported("ImGui::DockNodeIsInHierarchyOf isn't ported")
+    it := node
+    loop {
+        current :: it or_break
+        if current == parent {
+            return true
+        }
+        it = current.parent_node
+    }
+    return false
 }
 
+/** DockNodeGetDepth: how many ancestors the node has, 0 for a root. */
 dock_node_get_depth :: fn(node : ptr[ImGuiDockNode]) -> i32 {
-    not_ported("ImGui::DockNodeGetDepth isn't ported")
+    depth : i32 = 0
+    it := node.parent_node
+    loop {
+        parent :: it or_break
+        it = parent.parent_node
+        depth += 1
+    }
+    return depth
 }
 
+/** DockNodeGetWindowMenuButtonId: the ID of the node's window menu button, "#COLLAPSE" seeded with its ID. */
 dock_node_get_window_menu_button_id :: fn(node : ptr[ImGuiDockNode]) -> ImGuiID {
-    not_ported("ImGui::DockNodeGetWindowMenuButtonId isn't ported")
+    return im_hash_str("#COLLAPSE", node.id)
 }
 
+/** GetWindowDockNode: the dock node of the current window (which has to be set), null when it isn't docked. */
 get_window_dock_node :: fn(g : ptr[mut ImGuiContext]) -> ptr[mut ImGuiDockNode]? {
-    not_ported("ImGui::GetWindowDockNode isn't ported")
+    return current_window_must(g).dock_node
 }
 
+/** DockBuilderGetCentralNode: the central node of the tree a node of this ID is in; null with no such node. */
 dock_builder_get_central_node :: fn(g : ptr[mut ImGuiContext], node_id : ImGuiID) -> ptr[mut ImGuiDockNode]? {
-    not_ported("ImGui::DockBuilderGetCentralNode isn't ported")
+    node :: dock_builder_get_node(g, node_id) or_return null
+    return dock_node_get_root_node(node).central_node
 }
 
 // Focus scope we are outputting into, set by push_focus_scope()

@@ -4043,7 +4043,7 @@ widgets_tabbar_append_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Out
 
 /** Test Dockspace within a TabItem. */
 widgets_tabbar_dockspace #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    needs(t, TAB_BAR_TESTS_PORTED && imgui.IMGUI_DOCKING_PORTED)?
+    needs(t, TAB_BAR_TESTS_PORTED)?
     return run_test(
         t,
         ImGuiTest.{category = "widgets", name = "widgets_tabbar_dockspace", gui_func = widgets_tabbar_dockspace_gui}
@@ -4055,9 +4055,7 @@ widgets_tabbar_dockspace_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.O
     _ = imgui.begin(g, "Test Window", flags = NO_SAVED)
     if imgui.begin_tab_bar(g, "TabBar", imgui.ImGuiTabBarFlags_None) {
         if begin_tab_item_no_close(g, "TabItem", imgui.ImGuiTabItemFlags_None) {
-            // Upstream passes a NULL window class; dock_space's isn't optional yet (Docking isn't ported)
-            window_class :: imgui.ImGuiWindowClass.{}
-            _ = imgui.dock_space(g, imgui.get_id(g, "Hello"), f32.[0, 0], imgui.ImGuiDockNodeFlags_None, &window_class)
+            _ = imgui.dock_space(g, imgui.get_id(g, "Hello"), f32.[0, 0], imgui.ImGuiDockNodeFlags_None, null)
             imgui.end_tab_item(g)
         }
         imgui.end_tab_bar(g)

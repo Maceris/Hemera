@@ -312,10 +312,21 @@ window_move_window :: fn(
     if (window.flags & imgui.ImGuiWindowFlags_NoTitleBar) == 0 {
         grab = window_titlebar_point(window)
     }
+    /*
+     * Moving a window isn't docking it: Shift is held through the drag (unless io.config_docking_with_shift has Shift
+     * dock), so a title bar let go over another window's doesn't dock into it
+     */
+    hold_shift :: !g.io.config_docking_with_shift
+    if hold_shift {
+        key_down(ctx, imgui.ImGuiMod_Shift)
+    }
     mouse_move_to_pos(ctx, grab)
     mouse_down(ctx)
     mouse_move_to_pos(ctx, grab + target - window.pos)
     mouse_up(ctx)
+    if hold_shift {
+        key_up(ctx, imgui.ImGuiMod_Shift)
+    }
     // A modal over the window keeps it from being dragged, as it would a user's drag: that isn't the driver failing
     if window.pos != target && !is_blocked_by_modal(g, window) {
         report(ctx, "WindowMove: the window isn't where it was moved to", flags)
@@ -1500,8 +1511,14 @@ scroll_verify_scroll_max :: fn(ctx : ptr[mut ImGuiTestContext], ref : string) {
 // [SECTION] Docking
 
 /**
- * DockInto(): dock one window into another. Docking isn't ported: it records a failure (unless NoError), so a test
- * reaching it is gated on docking.
+ * Whether the driver's docking actions are ported: dock_into below is a stand-in that records a failure, so a test
+ * that docks is gated on this, as it was on docking itself until the library's docking was ported.
+ */
+DRIVER_DOCKING_PORTED :: false
+
+/**
+ * DockInto(): dock one window into another. A stand-in until the driver's docking is ported: it records a failure
+ * (unless NoError), so a test reaching it is gated on DRIVER_DOCKING_PORTED.
  */
 dock_into :: fn(
     ctx : ptr[mut ImGuiTestContext],
