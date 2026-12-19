@@ -111,18 +111,12 @@ demo_window_popups :: fn(g : ptr[mut imgui.ImGuiContext], state : ptr[mut DemoWi
             _ = imgui.open_popup(g, "my_toggle_popup")
         }
         if imgui.begin_popup(g, "my_toggle_popup") {
-            // Until Widgets: Menus is ported
-            if imgui.WIDGETS_MENU_PORTED {
-                for i in 0..<names.count {
-                    _ = imgui.menu_item_bool_ptr(g, names[i], "", &state.toggles[i], true)
-                }
-                if imgui.begin_menu(g, "Sub-menu", true) {
-                    _ = imgui.menu_item(g, "Click me", "", false, true)
-                    imgui.end_menu(g)
-                }
+            for i in 0..<names.count {
+                _ = imgui.menu_item_bool_ptr(g, names[i], "", &state.toggles[i], true)
             }
-            else {
-                imgui.text_disabled(g, "(MenuItem and BeginMenu aren't ported yet)")
+            if imgui.begin_menu(g, "Sub-menu", true) {
+                _ = imgui.menu_item(g, "Click me", "", false, true)
+                imgui.end_menu(g)
             }
 
             imgui.separator(g)
@@ -133,25 +127,19 @@ demo_window_popups :: fn(g : ptr[mut imgui.ImGuiContext], state : ptr[mut DemoWi
                 _ = imgui.open_popup(g, "another popup")
             }
             if imgui.begin_popup(g, "another popup") {
-                // Until Widgets: Menus is ported
-                if imgui.WIDGETS_MENU_PORTED {
-                    for i in 0..<names.count {
-                        _ = imgui.menu_item_bool_ptr(g, names[i], "", &state.toggles[i], true)
-                    }
-                    if imgui.begin_menu(g, "Sub-menu", true) {
-                        _ = imgui.menu_item(g, "Click me", "", false, true)
-                        if imgui.button(g, "Stacked Popup") {
-                            _ = imgui.open_popup(g, "another popup")
-                        }
-                        if imgui.begin_popup(g, "another popup") {
-                            imgui.text(g, "I am the last one here.")
-                            imgui.end_popup(g)
-                        }
-                        imgui.end_menu(g)
-                    }
+                for i in 0..<names.count {
+                    _ = imgui.menu_item_bool_ptr(g, names[i], "", &state.toggles[i], true)
                 }
-                else {
-                    imgui.text_disabled(g, "(MenuItem and BeginMenu aren't ported yet)")
+                if imgui.begin_menu(g, "Sub-menu", true) {
+                    _ = imgui.menu_item(g, "Click me", "", false, true)
+                    if imgui.button(g, "Stacked Popup") {
+                        _ = imgui.open_popup(g, "another popup")
+                    }
+                    if imgui.begin_popup(g, "another popup") {
+                        imgui.text(g, "I am the last one here.")
+                        imgui.end_popup(g)
+                    }
+                    imgui.end_menu(g)
                 }
                 imgui.end_popup(g)
             }
@@ -163,25 +151,22 @@ demo_window_popups :: fn(g : ptr[mut imgui.ImGuiContext], state : ptr[mut DemoWi
             _ = imgui.open_popup(g, "my_file_popup")
         }
         if imgui.begin_popup(g, "my_file_popup", imgui.ImGuiWindowFlags_MenuBar) {
-            // Until Widgets: Menus is ported
-            if imgui.WIDGETS_MENU_PORTED {
-                if imgui.begin_menu_bar(g) {
-                    if imgui.begin_menu(g, "File", true) {
-                        // Until Example App: Main Menu Bar is ported
-                        if DEMO_EXAMPLE_APP_MAIN_MENU_BAR_PORTED {
-                            show_example_menu_file(g)
-                        }
-                        else {
-                            imgui.text_disabled(g, "(ShowExampleMenuFile isn't ported yet)")
-                        }
-                        imgui.end_menu(g)
+            if imgui.begin_menu_bar(g) {
+                if imgui.begin_menu(g, "File", true) {
+                    // Until Example App: Main Menu Bar is ported
+                    if DEMO_EXAMPLE_APP_MAIN_MENU_BAR_PORTED {
+                        show_example_menu_file(g)
                     }
-                    if imgui.begin_menu(g, "Edit", true) {
-                        _ = imgui.menu_item(g, "Dummy", "", false, true)
-                        imgui.end_menu(g)
+                    else {
+                        imgui.text_disabled(g, "(ShowExampleMenuFile isn't ported yet)")
                     }
-                    imgui.end_menu_bar(g)
+                    imgui.end_menu(g)
                 }
+                if imgui.begin_menu(g, "Edit", true) {
+                    _ = imgui.menu_item(g, "Dummy", "", false, true)
+                    imgui.end_menu(g)
+                }
+                imgui.end_menu_bar(g)
             }
             imgui.text(g, "Hello from popup!")
             _ = imgui.button(g, "This is a dummy button..")
@@ -282,17 +267,11 @@ demo_window_popups :: fn(g : ptr[mut imgui.ImGuiContext], state : ptr[mut DemoWi
             )
             buf : u8[64]
             // ### operator override ID ignoring the preceding label
-            label :: format_to_buffer(buf[..], "Button: %###Button", text_of_buffer(state.name[..]))
+            label :: format_to_buffer(buf[..], "Button: %###Button", imgui.text_before_zero(state.name[..]))
             _ = imgui.button(g, label)
             if imgui.begin_popup_context_item(g) {
                 imgui.text(g, "Edit name:")
-                // Until Widgets: InputText is ported
-                if imgui.WIDGETS_INPUT_TEXT_PORTED {
-                    _ = imgui.input_text(g, "##edit", state.name[..])
-                }
-                else {
-                    imgui.text_disabled(g, "(InputText isn't ported yet)")
-                }
+                _ = imgui.input_text(g, "##edit", state.name[..])
                 if imgui.button(g, "Close") {
                     imgui.close_current_popup(g)
                 }
@@ -345,15 +324,12 @@ demo_window_popups :: fn(g : ptr[mut imgui.ImGuiContext], state : ptr[mut DemoWi
             _ = imgui.open_popup(g, "Stacked 1")
         }
         if imgui.begin_popup_modal(g, "Stacked 1", null, imgui.ImGuiWindowFlags_MenuBar) {
-            // Until Widgets: Menus is ported
-            if imgui.WIDGETS_MENU_PORTED {
-                if imgui.begin_menu_bar(g) {
-                    if imgui.begin_menu(g, "File", true) {
-                        if imgui.menu_item(g, "Some menu item", "", false, true) {}
-                        imgui.end_menu(g)
-                    }
-                    imgui.end_menu_bar(g)
+            if imgui.begin_menu_bar(g) {
+                if imgui.begin_menu(g, "File", true) {
+                    if imgui.menu_item(g, "Some menu item", "", false, true) {}
+                    imgui.end_menu(g)
                 }
+                imgui.end_menu_bar(g)
             }
             imgui.text(g, "Hello from Stacked The First\nUsing style.Colors[ImGuiCol_ModalWindowDimBg] behind it.")
 
@@ -398,22 +374,16 @@ demo_window_popups :: fn(g : ptr[mut imgui.ImGuiContext], state : ptr[mut DemoWi
         )
         imgui.separator(g)
 
-        // Until Widgets: Menus is ported
-        if imgui.WIDGETS_MENU_PORTED {
-            _ = imgui.menu_item(g, "Menu item", "Ctrl+M", false, true)
-            if imgui.begin_menu(g, "Menu inside a regular window", true) {
-                // Until Example App: Main Menu Bar is ported
-                if DEMO_EXAMPLE_APP_MAIN_MENU_BAR_PORTED {
-                    show_example_menu_file(g)
-                }
-                else {
-                    imgui.text_disabled(g, "(ShowExampleMenuFile isn't ported yet)")
-                }
-                imgui.end_menu(g)
+        _ = imgui.menu_item(g, "Menu item", "Ctrl+M", false, true)
+        if imgui.begin_menu(g, "Menu inside a regular window", true) {
+            // Until Example App: Main Menu Bar is ported
+            if DEMO_EXAMPLE_APP_MAIN_MENU_BAR_PORTED {
+                show_example_menu_file(g)
             }
-        }
-        else {
-            imgui.text_disabled(g, "(MenuItem and BeginMenu aren't ported yet)")
+            else {
+                imgui.text_disabled(g, "(ShowExampleMenuFile isn't ported yet)")
+            }
+            imgui.end_menu(g)
         }
         imgui.separator(g)
         imgui.tree_pop(g)

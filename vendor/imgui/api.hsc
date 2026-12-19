@@ -3484,7 +3484,7 @@ selection_basic_storage_get_storage_id_from_index :: fn(
  * Convenient if you want to quickly wire multi-select API on e.g. an array of bool or items storing their own selection
  * state.
  */
-ImGuiSelectionExternalStorage :: struct {
+ImGuiSelectionExternalStorage :: struct #scoped {
     /**
      * User data for use by adapter function                                // e.g. selection.user_data =
      * (void*)my_items;

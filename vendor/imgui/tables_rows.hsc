@@ -18,7 +18,7 @@ table_get_row_index :: fn(g : ptr[mut ImGuiContext]) -> i32 {
 }
 
 // [Public] Starts into the first cell of a new row
-table_next_row :: fn(g : ptr[mut ImGuiContext], row_flags : ImGuiTableRowFlags, row_min_height : f32) {
+table_next_row :: fn(g : ptr[mut ImGuiContext], row_flags : ImGuiTableRowFlags = 0, row_min_height : f32 = 0.0) {
     not_ported("TableNextRow isn't ported")
 }
 

@@ -132,7 +132,7 @@ example_tree_create_demo_tree :: fn() -> ptr[mut ExampleTreeNode] {
         )
         uid += 1
         node_l1 :: example_tree_create_node(name, uid, node_l0)
-        number_of_childs :: text_of_buffer(node_l1.name[..]).count
+        number_of_childs :: imgui.text_before_zero(node_l1.name[..]).count
         for idx_l1 in 0..<number_of_childs {
             child_name :: format_to_buffer(name_buf[..], "Child %", idx_l1)
             uid += 1

@@ -33,9 +33,11 @@ log_begin :: fn(g : ptr[mut ImGuiContext], flags : ImGuiLogFlags, auto_open_dept
 /*
  * Important: doesn't copy underlying data, use carefully (prefix/suffix must be in scope at the time of the next
  * LogRenderedText)
+ * Ported ahead of LOGGING/CAPTURING: the widgets call it whenever they draw, as upstream's do.
  */
-log_set_next_text_decoration :: fn(g : ptr[mut ImGuiContext], prefix : string, suffix : string) {
-    not_ported("LogSetNextTextDecoration isn't ported")
+log_set_next_text_decoration :: fn(g : ptr[mut ImGuiContext], prefix #escaping : string, suffix #escaping : string) {
+    g.log_next_prefix = prefix
+    g.log_next_suffix = suffix
 }
 
 log_to_tty :: fn(g : ptr[mut ImGuiContext], auto_open_depth : i32) {

@@ -131,18 +131,15 @@ demo_window_layout :: fn(g : ptr[mut imgui.ImGuiContext], state : ptr[mut DemoWi
             }
             imgui.push_style_var_float(g, imgui.ImGuiStyleVar.ChildRounding, 5.0)
             _ = imgui.begin_child(g, "ChildR", f32.[0, 15 * ref_sz], imgui.ImGuiChildFlags_Borders, window_flags)
-            // Until Widgets: Menus is ported
-            if imgui.WIDGETS_MENU_PORTED {
-                if !state.disable_menu && imgui.begin_menu_bar(g) {
-                    if imgui.begin_menu(g, "Menu", true) {
-                        // Until Example App: Main Menu Bar is ported
-                        if DEMO_EXAMPLE_APP_MAIN_MENU_BAR_PORTED {
-                            show_example_menu_file(g)
-                        }
-                        imgui.end_menu(g)
+            if !state.disable_menu && imgui.begin_menu_bar(g) {
+                if imgui.begin_menu(g, "Menu", true) {
+                    // Until Example App: Main Menu Bar is ported
+                    if DEMO_EXAMPLE_APP_MAIN_MENU_BAR_PORTED {
+                        show_example_menu_file(g)
                     }
-                    imgui.end_menu_bar(g)
+                    imgui.end_menu(g)
                 }
+                imgui.end_menu_bar(g)
             }
             // Until Tables are ported
             if imgui.TABLES_MAIN_PORTED {
@@ -770,12 +767,9 @@ demo_window_layout :: fn(g : ptr[mut imgui.ImGuiContext], state : ptr[mut DemoWi
                 imgui.ImGuiChildFlags_Borders,
                 child_flags
             )
-            // Until Widgets: Menus is ported
-            if imgui.WIDGETS_MENU_PORTED {
-                if imgui.begin_menu_bar(g) {
-                    imgui.text_unformatted(g, "abc")
-                    imgui.end_menu_bar(g)
-                }
+            if imgui.begin_menu_bar(g) {
+                imgui.text_unformatted(g, "abc")
+                imgui.end_menu_bar(g)
             }
             if scroll_to_off {
                 imgui.set_scroll_y(g, state.scroll_to_off_px)
@@ -1045,7 +1039,7 @@ demo_window_layout :: fn(g : ptr[mut imgui.ImGuiContext], state : ptr[mut DemoWi
                 imgui.text(g, "Tables:")
                 // Until Tables are ported
                 if imgui.TABLES_MAIN_PORTED {
-                    if imgui.begin_table(g, "table", 4, imgui.ImGuiTableFlags_Borders, f32.[0, 0], 0.0) {
+                    if imgui.begin_table(g, "table", 4, imgui.ImGuiTableFlags_Borders) {
                         for n in 0..<4 {
                             _ = imgui.table_next_column(g)
                             imgui.text(g, "Width %{.2}", imgui.get_content_region_avail(g).x)
@@ -1059,37 +1053,31 @@ demo_window_layout :: fn(g : ptr[mut imgui.ImGuiContext], state : ptr[mut DemoWi
                 imgui.text(g, "Columns:")
                 // Until Tables: Legacy Columns is ported
                 if imgui.TABLES_LEGACY_COLUMNS_PORTED {
-                    imgui.columns(g, 4, "", true)
+                    imgui.columns(g, 4)
                     for n in 0..<4 {
-                        imgui.text(g, "Width %{.2}", imgui.get_column_width(g, -1))
+                        imgui.text(g, "Width %{.2}", imgui.get_column_width(g))
                         imgui.next_column(g)
                     }
-                    imgui.columns(g, 1, "", true)
+                    imgui.columns(g, 1)
                 }
                 else {
                     imgui.text_disabled(g, "(Columns isn't ported yet)")
                 }
             }
-            // Until Widgets: Tab Bars and Tab Items are ported
-            if imgui.WIDGETS_TAB_BAR_PORTED && imgui.WIDGETS_TAB_ITEM_PORTED {
-                if state.show_tab_bar && imgui.begin_tab_bar(g, "Hello", 0) {
-                    if imgui.begin_tab_item(g, "OneOneOne") {
-                        imgui.end_tab_item(g)
-                    }
-                    if imgui.begin_tab_item(g, "TwoTwoTwo") {
-                        imgui.end_tab_item(g)
-                    }
-                    if imgui.begin_tab_item(g, "ThreeThreeThree") {
-                        imgui.end_tab_item(g)
-                    }
-                    if imgui.begin_tab_item(g, "FourFourFour") {
-                        imgui.end_tab_item(g)
-                    }
-                    imgui.end_tab_bar(g)
+            if state.show_tab_bar && imgui.begin_tab_bar(g, "Hello", 0) {
+                if imgui.begin_tab_item(g, "OneOneOne") {
+                    imgui.end_tab_item(g)
                 }
-            }
-            else if state.show_tab_bar {
-                imgui.text_disabled(g, "(BeginTabBar isn't ported yet)")
+                if imgui.begin_tab_item(g, "TwoTwoTwo") {
+                    imgui.end_tab_item(g)
+                }
+                if imgui.begin_tab_item(g, "ThreeThreeThree") {
+                    imgui.end_tab_item(g)
+                }
+                if imgui.begin_tab_item(g, "FourFourFour") {
+                    imgui.end_tab_item(g)
+                }
+                imgui.end_tab_bar(g)
             }
             if state.show_child {
                 _ = imgui.begin_child(g, "child", f32.[0, 0], imgui.ImGuiChildFlags_Borders)

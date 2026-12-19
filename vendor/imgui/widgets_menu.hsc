@@ -558,9 +558,7 @@ begin_menu_ex :: fn(g : ptr[mut ImGuiContext], label : string, icon : string, en
             pos.y + window.dc.curr_line_text_base_offset
         ]
         pressed = selectable(g, "", menu_is_open, selectable_flags, label_size)
-        if g.log_enabled {
-            log_set_next_text_decoration(g, "[", "]")
-        }
+        log_set_next_text_decoration(g, "[", "]")
         render_text(g, text_pos, label_shown, false)
         pop_style_var(g)
         /*
@@ -592,9 +590,7 @@ begin_menu_ex :: fn(g : ptr[mut ImGuiContext], label : string, icon : string, en
             selectable_flags | ImGuiSelectableFlags_SpanAvailWidth,
             f32.[min_w, label_size.y]
         )
-        if g.log_enabled {
-            log_set_next_text_decoration(g, "", ">")
-        }
+        log_set_next_text_decoration(g, "", ">")
         render_text(g, f32.[text_pos.x + cast[f32](offsets.offset_label), text_pos.y], label_shown, false)
         if icon_w > 0 {
             render_text(g, f32.[text_pos.x + cast[f32](offsets.offset_icon), text_pos.y], icon)
@@ -969,9 +965,7 @@ menu_item_ex :: fn(
             }
             if shortcut_w > 0 {
                 push_style_color(g, .Text, style.colors[cast[usize](ImGuiCol.TextDisabled)])
-                if g.log_enabled {
-                    log_set_next_text_decoration(g, "(", ")")
-                }
+                log_set_next_text_decoration(g, "(", ")")
                 render_text(g, text_pos + f32.[cast[f32](offsets.offset_shortcut) + stretch_w, 0], shortcut, false)
                 pop_style_color(g)
             }

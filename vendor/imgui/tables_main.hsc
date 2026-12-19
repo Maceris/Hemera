@@ -44,9 +44,9 @@ begin_table :: fn(
     g : ptr[mut ImGuiContext],
     str_id : string,
     columns_count : i32,
-    flags : ImGuiTableFlags,
-    outer_size : ImVec2,
-    inner_width : f32
+    flags : ImGuiTableFlags = 0,
+    outer_size : ImVec2 = f32.[0.0, 0.0],
+    inner_width : f32 = 0.0
 ) -> bool {
     not_ported("BeginTable isn't ported")
 }
@@ -166,9 +166,9 @@ table_setup_column_apply :: fn(
 table_setup_column :: fn(
     g : ptr[mut ImGuiContext],
     label : string,
-    flags : ImGuiTableColumnFlags,
-    init_width_or_weight : f32,
-    user_data : ImGuiID
+    flags : ImGuiTableColumnFlags = 0,
+    init_width_or_weight : f32 = 0.0,
+    user_data : ImGuiID = 0
 ) {
     not_ported("TableSetupColumn isn't ported")
 }

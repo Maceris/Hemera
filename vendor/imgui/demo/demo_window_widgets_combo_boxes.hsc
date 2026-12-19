@@ -145,13 +145,7 @@ demo_window_widgets_combo_boxes :: fn(
             }
             imgui.set_next_item_shortcut(g, imgui.ImGuiMod_Ctrl | cast[imgui.ImGuiKeyChord](imgui.ImGuiKey.F))
             imgui.set_next_item_width(g, -imgui.FLT_MIN)
-            // Until Widgets: InputText is ported (ImGuiTextFilter::Draw is an InputText)
-            if imgui.WIDGETS_INPUT_TEXT_PORTED {
-                _ = imgui.text_filter_draw_with_hint(g, &state.filter, "##Filter", "Filter (incl -excl)")
-            }
-            else {
-                imgui.text_disabled(g, "(InputText isn't ported yet)")
-            }
+            _ = imgui.text_filter_draw_with_hint(g, &state.filter, "##Filter", "Filter (incl -excl)")
 
             for n in 0..<items.count {
                 is_selected :: state.item_selected_idx == cast[i32](n)

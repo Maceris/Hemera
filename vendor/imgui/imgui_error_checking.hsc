@@ -541,7 +541,7 @@ error_log :: fn(g : ptr[mut ImGuiContext], msg : string) -> bool {
     // Output to debug log
     window :: g.current_window
     window_name :: match window {
-        case Some(it) => string_of_bytes(it.name)
+        case Some(it) => text_before_zero(it.name)
         case None => "NULL"
     }
 

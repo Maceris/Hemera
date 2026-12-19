@@ -139,19 +139,13 @@ demo_window_widgets_querying_statuses :: fn(
         if item_type == 4 {
             ret = imgui.slider_float(g, "ITEM: SliderFloat", &state.col4f[0], 0.0, 1.0)
         }
-        // Until Widgets: InputText is ported
-        if imgui.WIDGETS_INPUT_TEXT_PORTED {
-            // Testing input text (which handles tabbing)
-            if item_type == 5 {
-                ret = imgui.input_text(g, "ITEM: InputText", state.str[..])
-            }
-            // Testing input text (which uses a child window)
-            if item_type == 6 {
-                ret = imgui.input_text_multiline(g, "ITEM: InputTextMultiline", state.str[..], f32.[0, 0])
-            }
+        // Testing input text (which handles tabbing)
+        if item_type == 5 {
+            ret = imgui.input_text(g, "ITEM: InputText", state.str[..])
         }
-        else if item_type == 5 || item_type == 6 {
-            imgui.text_disabled(g, "(InputText isn't ported yet)")
+        // Testing input text (which uses a child window)
+        if item_type == 6 {
+            ret = imgui.input_text_multiline(g, "ITEM: InputTextMultiline", state.str[..], f32.[0, 0])
         }
         // Testing +/- buttons on scalar input
         if item_type == 7 {
@@ -160,9 +154,6 @@ demo_window_widgets_querying_statuses :: fn(
         // Testing multi-component items (IsItemXXX flags are reported merged)
         if item_type == 8 {
             ret = imgui.input_float3(g, "ITEM: InputFloat3", cast[ptr[mut f32[3]]](&state.col4f), "%{.3}", 0)
-        }
-        else if item_type == 7 || item_type == 8 {
-            imgui.text_disabled(g, "(InputFloat isn't ported yet)")
         }
         // Testing multi-component items (IsItemXXX flags are reported merged)
         if item_type == 9 {
@@ -174,13 +165,7 @@ demo_window_widgets_querying_statuses :: fn(
         }
         // Testing menu item (they use ImGuiButtonFlags_PressedOnRelease button policy)
         if item_type == 11 {
-            // Until Widgets: Menus is ported
-            if imgui.WIDGETS_MENU_PORTED {
-                ret = imgui.menu_item(g, "ITEM: MenuItem", "", false, true)
-            }
-            else {
-                imgui.text_disabled(g, "(MenuItem isn't ported yet)")
-            }
+            ret = imgui.menu_item(g, "ITEM: MenuItem", "", false, true)
         }
         // Testing tree node
         if item_type == 12 {
@@ -292,14 +277,8 @@ demo_window_widgets_querying_statuses :: fn(
             imgui.end_disabled(g)
         }
 
-        // Until Widgets: InputText is ported
-        if imgui.WIDGETS_INPUT_TEXT_PORTED {
-            buf : u8[1]
-            _ = imgui.input_text(g, "unused", buf[..], imgui.ImGuiInputTextFlags_ReadOnly)
-        }
-        else {
-            imgui.text_disabled(g, "(InputText isn't ported yet)")
-        }
+        buf : u8[1]
+        _ = imgui.input_text(g, "unused", buf[..], imgui.ImGuiInputTextFlags_ReadOnly)
         imgui.same_line(g)
         help_marker(
             g,
@@ -464,14 +443,8 @@ demo_window_widgets_querying_statuses :: fn(
             _ = imgui.begin(g, "Title bar Hovered/Active tests", &state.test_window)
             // <-- This is using IsItemHovered()
             if imgui.begin_popup_context_item(g) {
-                // Until Widgets: Menus is ported
-                if imgui.WIDGETS_MENU_PORTED {
-                    if imgui.menu_item(g, "Close", "", false, true) {
-                        state.test_window = false
-                    }
-                }
-                else {
-                    imgui.text_disabled(g, "(MenuItem isn't ported yet)")
+                if imgui.menu_item(g, "Close", "", false, true) {
+                    state.test_window = false
                 }
                 imgui.end_popup(g)
             }

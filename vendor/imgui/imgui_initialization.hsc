@@ -384,6 +384,9 @@ shutdown :: fn(g : ptr[mut ImGuiContext]) {
     runtime.array_free(&g.clipboard_handler_data)
     runtime.array_free(&g.menus_id_submitted_this_frame)
     input_text_state_clear_free_memory(&g.input_text_state)
+    // Upstream's destructor frees these
+    runtime.array_free(&g.input_text_state.callback_text_backup)
+    runtime.array_free(&g.input_text_state.read_only_text)
     text_index_clear(g, &g.input_text_line_index)
     input_text_deactivated_state_clear_free_memory(&g.input_text_deactivated_state)
 

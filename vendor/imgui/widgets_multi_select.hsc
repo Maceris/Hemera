@@ -43,8 +43,8 @@ debug_log_multi_select_requests :: fn(g : ptr[mut ImGuiContext], function : stri
                 function,
                 req.range_first_item,
                 req.range_last_item,
-                req.range_first_item,
-                req.range_last_item,
+                cast[u64](req.range_first_item),
+                cast[u64](req.range_last_item),
                 if req.selected { 1 } else { 0 },
                 req.range_direction
             )
@@ -487,7 +487,7 @@ multi_select_item_header :: fn(
     g : ptr[mut ImGuiContext],
     id : ImGuiID,
     p_selected : ptr[mut bool],
-    p_button_flags : ptr[mut ImGuiButtonFlags]? = null
+    p_button_flags : ptr[mut ImGuiButtonFlags]?
 ) {
     ms :: g.current_multi_select or_else intrinsics.trap()
 
@@ -1001,14 +1001,14 @@ debug_node_multi_select_state :: fn(g : ptr[mut ImGuiContext], storage : ptr[mut
         g,
         "RangeSrcItem = % (0x%{X}), RangeSelected = %",
         storage.range_src_item,
-        storage.range_src_item,
+        cast[u64](storage.range_src_item),
         storage.range_selected
     )
     text(
         g,
         "NavIdItem = % (0x%{X}), NavIdSelected = %",
         storage.nav_id_item,
-        storage.nav_id_item,
+        cast[u64](storage.nav_id_item),
         storage.nav_id_selected
     )
     // Provided by user

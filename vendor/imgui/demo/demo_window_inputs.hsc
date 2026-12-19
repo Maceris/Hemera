@@ -457,21 +457,15 @@ demo_window_inputs :: fn(g : ptr[mut imgui.ImGuiContext], state : ptr[mut DemoWi
         if imgui.tree_node(g, "Tabbing") {
             imgui_demo_marker(g, 8446, "Inputs & Focus/Tabbing")
             imgui.text(g, "Use Tab/Shift+Tab to cycle through keyboard editable fields.")
-            // Until Widgets: InputText is ported
-            if imgui.WIDGETS_INPUT_TEXT_PORTED {
-                _ = imgui.input_text(g, "1", state.tabbing_buf[..])
-                _ = imgui.input_text(g, "2", state.tabbing_buf[..])
-                _ = imgui.input_text(g, "3", state.tabbing_buf[..])
-                imgui.push_item_flag(g, imgui.ImGuiItemFlags_NoTabStop, true)
-                _ = imgui.input_text(g, "4 (tab skip)", state.tabbing_buf[..])
-                imgui.same_line(g)
-                help_marker(g, "Item won't be cycled through when using TAB or Shift+Tab.")
-                imgui.pop_item_flag(g)
-                _ = imgui.input_text(g, "5", state.tabbing_buf[..])
-            }
-            else {
-                imgui.text_disabled(g, "(InputText isn't ported yet)")
-            }
+            _ = imgui.input_text(g, "1", state.tabbing_buf[..])
+            _ = imgui.input_text(g, "2", state.tabbing_buf[..])
+            _ = imgui.input_text(g, "3", state.tabbing_buf[..])
+            imgui.push_item_flag(g, imgui.ImGuiItemFlags_NoTabStop, true)
+            _ = imgui.input_text(g, "4 (tab skip)", state.tabbing_buf[..])
+            imgui.same_line(g)
+            help_marker(g, "Item won't be cycled through when using TAB or Shift+Tab.")
+            imgui.pop_item_flag(g)
+            _ = imgui.input_text(g, "5", state.tabbing_buf[..])
             imgui.tree_pop(g)
         }
 
@@ -484,39 +478,33 @@ demo_window_inputs :: fn(g : ptr[mut imgui.ImGuiContext], state : ptr[mut DemoWi
             focus_3 :: imgui.button(g, "Focus on 3")
             has_focus := 0
 
-            // Until Widgets: InputText is ported
-            if imgui.WIDGETS_INPUT_TEXT_PORTED {
-                if focus_1 {
-                    imgui.set_keyboard_focus_here(g)
-                }
-                _ = imgui.input_text(g, "1", state.focus_buf[..])
-                if imgui.is_item_active(g) {
-                    has_focus = 1
-                }
-
-                if focus_2 {
-                    imgui.set_keyboard_focus_here(g)
-                }
-                _ = imgui.input_text(g, "2", state.focus_buf[..])
-                if imgui.is_item_active(g) {
-                    has_focus = 2
-                }
-
-                imgui.push_item_flag(g, imgui.ImGuiItemFlags_NoTabStop, true)
-                if focus_3 {
-                    imgui.set_keyboard_focus_here(g)
-                }
-                _ = imgui.input_text(g, "3 (tab skip)", state.focus_buf[..])
-                if imgui.is_item_active(g) {
-                    has_focus = 3
-                }
-                imgui.same_line(g)
-                help_marker(g, "Item won't be cycled through when using TAB or Shift+Tab.")
-                imgui.pop_item_flag(g)
+            if focus_1 {
+                imgui.set_keyboard_focus_here(g)
             }
-            else {
-                imgui.text_disabled(g, "(InputText and keyboard navigation aren't ported yet)")
+            _ = imgui.input_text(g, "1", state.focus_buf[..])
+            if imgui.is_item_active(g) {
+                has_focus = 1
             }
+
+            if focus_2 {
+                imgui.set_keyboard_focus_here(g)
+            }
+            _ = imgui.input_text(g, "2", state.focus_buf[..])
+            if imgui.is_item_active(g) {
+                has_focus = 2
+            }
+
+            imgui.push_item_flag(g, imgui.ImGuiItemFlags_NoTabStop, true)
+            if focus_3 {
+                imgui.set_keyboard_focus_here(g)
+            }
+            _ = imgui.input_text(g, "3 (tab skip)", state.focus_buf[..])
+            if imgui.is_item_active(g) {
+                has_focus = 3
+            }
+            imgui.same_line(g)
+            help_marker(g, "Item won't be cycled through when using TAB or Shift+Tab.")
+            imgui.pop_item_flag(g)
 
             if has_focus != 0 {
                 imgui.text(g, "Item with focus: %", has_focus)

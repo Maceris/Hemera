@@ -390,14 +390,9 @@ tab_item_ex :: fn(
         ImGuiButtonFlags_PressedOnClick
     })
         | ImGuiButtonFlags_AllowOverlap
-    /*
-     * FIXME: May be an opt-in property of the payload to disable this
-     * Until Drag and Drop is ported
-     */
-    if g.drag_drop_active && IMGUI_DRAG_AND_DROP_PORTED {
-        if !payload_is_data_type(&g.drag_drop_payload, IMGUI_PAYLOAD_TYPE_WINDOW) {
-            button_flags |= ImGuiButtonFlags_PressedOnDragDropHold
-        }
+    if g.drag_drop_active && !payload_is_data_type(&g.drag_drop_payload, IMGUI_PAYLOAD_TYPE_WINDOW) {
+        // FIXME: May be an opt-in property of the payload to disable this
+        button_flags |= ImGuiButtonFlags_PressedOnDragDropHold
     }
     hovered := false
     held := false
@@ -752,7 +747,7 @@ tab_item_calc_size :: fn(
 tab_item_calc_size_window :: fn(g : ptr[mut ImGuiContext], window : ptr[mut ImGuiWindow]) -> ImVec2 {
     return tab_item_calc_size(
         g,
-        string_of_bytes(window.name),
+        window_name(window),
         window.has_close_button || (window.flags & ImGuiWindowFlags_UnsavedDocument) != 0
     )
 }
@@ -962,9 +957,7 @@ tab_item_label_and_close_button :: fn(
             text_ellipsis_clip_bb.max.x -= button_sz * 1.00
         }
     }
-    if g.log_enabled {
-        log_set_next_text_decoration(g, "/", "\\")
-    }
+    log_set_next_text_decoration(g, "/", "\\")
     render_text_ellipsis(
         g,
         draw_list,

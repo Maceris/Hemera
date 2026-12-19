@@ -56,7 +56,7 @@ get_column_width_ex :: fn(columns : ptr[mut ImGuiOldColumns], column_index : i32
     not_ported("GetColumnWidthEx isn't ported")
 }
 
-get_column_width :: fn(g : ptr[mut ImGuiContext], column_index : i32) -> f32 {
+get_column_width :: fn(g : ptr[mut ImGuiContext], column_index : i32 = -1) -> f32 {
     not_ported("GetColumnWidth isn't ported")
 }
 
@@ -104,6 +104,6 @@ end_columns :: fn(g : ptr[mut ImGuiContext]) {
     not_ported("EndColumns isn't ported")
 }
 
-columns :: fn(g : ptr[mut ImGuiContext], columns_count : i32, id : string, borders : bool) {
+columns :: fn(g : ptr[mut ImGuiContext], columns_count : i32 = 1, id : string = "", borders : bool = true) {
     not_ported("Columns isn't ported")
 }

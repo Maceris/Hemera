@@ -276,10 +276,10 @@ focus_window :: fn(
                     g,
                     "[focus] FocusWindow(\"%\", UnlessBelowModal): prevented by \"%\".\n",
                     match window {
-                        case Some(it) => string_of_bytes(it.name)
+                        case Some(it) => window_name(it)
                         case None => "<NULL>"
                     },
-                    string_of_bytes(blocking_modal.name)
+                    window_name(blocking_modal)
                 )
                 match window {
                     case Some(it) => {

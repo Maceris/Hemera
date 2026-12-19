@@ -145,13 +145,7 @@ demo_window_widgets_basic :: fn(g : ptr[mut imgui.ImGuiContext], state : ptr[mut
              *   ImGuiInputTextFlags_CallbackResize.
              */
             imgui_demo_marker(g, 1075, "Widgets/Basic/InputText")
-            // Until Widgets: InputText is ported
-            if imgui.WIDGETS_INPUT_TEXT_PORTED {
-                _ = imgui.input_text(g, "input text", state.str0[..])
-            }
-            else {
-                imgui.text_disabled(g, "(InputText isn't ported yet)")
-            }
+            _ = imgui.input_text(g, "input text", state.str0[..])
             imgui.same_line(g)
             help_marker(
                 g,
@@ -168,10 +162,7 @@ demo_window_widgets_basic :: fn(g : ptr[mut imgui.ImGuiContext], state : ptr[mut
                     + "in imgui_demo.cpp)."
             )
 
-            // Until Widgets: InputText is ported
-            if imgui.WIDGETS_INPUT_TEXT_PORTED {
-                _ = imgui.input_text_with_hint(g, "input text (w/ hint)", "enter text here", state.str1[..])
-            }
+            _ = imgui.input_text_with_hint(g, "input text (w/ hint)", "enter text here", state.str1[..])
 
             imgui_demo_marker(g, 1094, "Widgets/Basic/InputInt, InputFloat")
             _ = imgui.input_int(g, "input int", &state.i0, 1, 100, 0)

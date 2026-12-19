@@ -147,7 +147,7 @@ tree_node_state_storage :: fn(window : ptr[mut ImGuiWindow]) -> ptr[mut ImGuiSto
  * @param flags Its flags: a leaf is always open, and ImGuiTreeNodeFlags_DefaultOpen is what's read when nothing is
  *     stored.
  */
-tree_node_get_open :: fn(g : ptr[mut ImGuiContext], storage_id : ImGuiID, flags : ImGuiTreeNodeFlags) -> bool {
+tree_node_get_open :: fn(g : ptr[mut ImGuiContext], storage_id : ImGuiID, flags : ImGuiTreeNodeFlags = 0) -> bool {
     if (flags & ImGuiTreeNodeFlags_Leaf) != 0 {
         return true
     }

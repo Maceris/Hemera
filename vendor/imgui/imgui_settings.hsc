@@ -14,6 +14,23 @@ IMGUI_SETTINGS_PORTED :: true
 
 // [SECTION] SETTINGS
 
+/*
+ * - UpdateSettings() [Internal]
+ * - MarkIniSettingsDirty() [Internal]
+ * - FindSettingsHandler() [Internal]
+ * - ClearIniSettings() [Internal]
+ * - LoadIniSettingsFromDisk()
+ * - LoadIniSettingsFromMemory()
+ * - SaveIniSettingsToDisk()
+ * - SaveIniSettingsToMemory()
+ *
+ * - CreateNewWindowSettings() [Internal]
+ * - FindWindowSettingsByID() [Internal]
+ * - FindWindowSettingsByWindow() [Internal]
+ * - ClearWindowSettings() [Internal]
+ * - WindowSettingsHandler_***() [Internal]
+ */
+
 // Called by NewFrame()
 update_settings :: fn(g : ptr[mut ImGuiContext]) {
     // Load settings on first frame (if not explicitly loaded manually before)
@@ -164,7 +181,8 @@ load_ini_settings_from_disk :: fn(g : ptr[mut ImGuiContext], ini_filename : stri
  */
 /**
  * @param ini_data The .ini text.
- * @param ini_size How many bytes of ini_data to read, at most its count; 0 for all of it.
+ * @param ini_size How many bytes of ini_data to read, at most its count; 0 for all of it up to its first zero byte, as
+ *     strlen reads it.
  */
 load_ini_settings_from_memory :: fn(g : ptr[mut ImGuiContext], ini_data : string, ini_size : usize = 0) {
     assert(g.initialized, "LoadIniSettingsFromMemory: the context isn't initialized")
@@ -178,8 +196,8 @@ load_ini_settings_from_memory :: fn(g : ptr[mut ImGuiContext], ini_data : string
      * Upstream writes zero terminators within a writable copy; here each line and name is a part of the text, so the
      * copy is only kept, as upstream's is, to be browsed in Metrics.
      */
-    size :: if ini_size == 0 || ini_size > ini_data.count { ini_data.count } else { ini_size }
-    ini :: ini_data[0..<size]
+    size :: if ini_size == 0 { text_before_zero(string_bytes(ini_data)).count } else { ini_size }
+    ini :: ini_data[0..<min(size, ini_data.count)]
     text_buffer_resize(g, &g.settings_ini_data, 0)
     text_buffer_append(&g.settings_ini_data, ini)
     buf_end :: ini.count
@@ -488,6 +506,10 @@ window_settings_handler_read_line :: fn(
         settings.size = i16.[cast[i16](x), cast[i16](y)]
     }
     else if settings_scan(line, "ViewportId=0x", 16, &u1) == 1 {
+        /*
+         * Upstream reads "%08X", at most 8 digits: past 8 (which no .ini written here has) it keeps the first 8, and
+         * this the low 32 bits
+         */
         settings.viewport_id = cast[u32](u1)
     }
     else if settings_scan(line, "ViewportPos=", 0, &x, ",", 0, &y) == 2 {

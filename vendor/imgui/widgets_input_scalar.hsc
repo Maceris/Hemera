@@ -15,6 +15,28 @@ WIDGETS_INPUT_SCALAR_PORTED :: true
 // [SECTION] Widgets: InputScalar, InputFloat, InputInt, etc.
 
 /*
+ * - ImParseFormatFindStart() [Internal]
+ * - ImParseFormatFindEnd() [Internal]
+ * - ImParseFormatTrimDecorations() [Internal]
+ * - ImParseFormatSanitizeForPrinting() [Internal]
+ * - ImParseFormatSanitizeForScanning() [Internal]
+ * - ImParseFormatPrecision() [Internal]
+ * - TempInputText() [Internal]
+ * - TempInputScalar() [Internal]
+ * - InputScalar()
+ * - InputScalarN()
+ * - InputFloat()
+ * - InputFloat2()
+ * - InputFloat3()
+ * - InputFloat4()
+ * - InputInt()
+ * - InputInt2()
+ * - InputInt3()
+ * - InputInt4()
+ * - InputDouble()
+ */
+
+/*
  * The format helpers below read Hemera's format strings (docs/format_strings.md), not printf's (README, Writing the
  * Code): a placeholder is '%', then a value's number if it has one, then options in braces if it has them, as in
  * "%", "%2" and "%{08.3x}". Upstream's results that point into a format are the rest of it from there, as in
@@ -301,7 +323,7 @@ temp_input_text :: fn(
     id : ImGuiID,
     label : string,
     buf : mut u8[],
-    flags : ImGuiInputTextFlags,
+    flags : ImGuiInputTextFlags = 0,
     callback : ImGuiInputTextCallback? = null,
     user_data : rawptr = null
 ) -> bool {
@@ -366,8 +388,8 @@ temp_input_scalar :: fn(
     data_type : ImGuiDataType,
     p_data : mut rawptr,
     format_in : string,
-    p_clamp_min_in : rawptr,
-    p_clamp_max_in : rawptr
+    p_clamp_min_in : rawptr = null,
+    p_clamp_max_in : rawptr = null
 ) -> bool {
     /*
      * FIXME: May need to clarify display behavior if format doesn't contain %.

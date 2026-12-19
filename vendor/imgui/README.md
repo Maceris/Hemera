@@ -313,7 +313,9 @@ stb_textedit's hooks in `imgui_widgets.cpp` keep the names stb calls them by: `I
   is what's left, and finishing a section turns its tests on.
 * **A call into a section that isn't ported yet, on a path every frame takes, is gated on its constant**, so it
   doesn't stop the program: `if IMGUI_KEYBOARD_GAMEPAD_NAVIGATION_PORTED { nav_update(g) }`, with
-  `// Until <section> is ported` above it. The gate goes when the section lands; `grep '_PORTED {'` finds them.
+  `// Until <section> is ported` above it. The gate goes when the section lands, in the library and the demo alike,
+  with its `else` saying what isn't ported; `grep -rn '_PORTED'` finds them (a gate may be one term of an `&&`).
+  A gate is on the constant only: never on a condition of its own (`if g.log_enabled`) that upstream doesn't have.
 * **A workaround for a problem in Hemera itself has a comment starting `// Hemera:`**, saying what it works around, so
   it can be taken out when Hemera is fixed.
 * **Upstream's `IM_ASSERT_USER_ERROR(expr, msg)` is `im_assert_user_error(g, expr, msg)`**, which returns whether
@@ -323,7 +325,11 @@ stb_textedit's hooks in `imgui_widgets.cpp` keep the names stb calls them by: `I
   a position kept for later is a byte offset (`usize`), never a pointer: a pointer into a struct dangles once the
   struct is copied, as `ImGuiTextFilterItem.begin` would.
 * **User data a callee keeps (`void* user_data` stored for a callback) is `#escaping`**, so a caller passes a pointer
-  to the heap, never one of its own parameters: the test driver keeps `heap_self` for this.
+  to the heap, never one of its own parameters: the test driver keeps `heap_self` for this. A struct that only lives
+  for a call and points at the caller's state (`ImGuiInputTextCallbackData`, `ImGuiSelectionExternalStorage`) is
+  `#scoped` instead, so a caller can point it at its locals, as upstream's do.
+* **A zero-terminated text in a buffer is read with `text_before_zero`**, and a window's name with `window_name`,
+  never `string_of_bytes(window.name)`: the buffer holds the 0, and after a rename to a shorter name the old tail.
 * **`get_current_window` where upstream calls `GetCurrentWindow()`**, which marks the window written to (an implicit
   window is only drawn once it's written to). Where upstream calls `GetCurrentWindowRead()` or reads
   `g.CurrentWindow` trusting it's set, `current_window_must(g)`, which only reads; `g.current_window` itself where

@@ -83,16 +83,3 @@ format_to_buffer :: fn(buf : mut u8[], format_string : string, values : any...) 
     }
     return text_buffer.as_string(&text)
 }
-
-/*
- * The port's own: the text in a buffer upstream reads as a C string, up to its first zero (the whole buffer if it has
- * none).
- */
-text_of_buffer :: fn(buf : u8[]) -> string {
-    for i in 0..<buf.count {
-        if buf[i] == 0 {
-            return string_of_bytes(buf[0..<i])
-        }
-    }
-    return string_of_bytes(buf)
-}

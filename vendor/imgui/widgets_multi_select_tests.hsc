@@ -417,9 +417,8 @@ selection_external_storage_applies_requests #test :: fn(t : ptr[mut testing.T]) 
     ui :: new_ui()
     defer free_ui(ui)
     g :: ui.g
-    flags :: new(ExternalFlags)
-    defer free(flags)
-    storage := ImGuiSelectionExternalStorage.{user_data = flags, adapter_set_item_selected = external_set}
+    flags : ExternalFlags
+    storage := ImGuiSelectionExternalStorage.{user_data = &flags, adapter_set_item_selected = external_set}
     io := ImGuiMultiSelectIO.{items_count = 6}
     defer runtime.array_free(&io.requests)
     runtime.array_add(&io.requests, ImGuiSelectionRequest.{type_ = .SetAll, selected = true})
@@ -427,7 +426,7 @@ selection_external_storage_applies_requests #test :: fn(t : ptr[mut testing.T]) 
         &io.requests,
         ImGuiSelectionRequest.{type_ = .SetRange, selected = false, range_first_item = 2, range_last_item = 4}
     )
-    selection_external_storage_apply_requests(g, &storage, &io)
+    selection_external_storage_apply_requests(&storage, &io)
     expected :: bool.[true, true, false, false, false, true]
     for want, n in expected {
         testing.expect_eq(t, flags.selected[n], want, "SetAll, then 2 to 4 unselected")

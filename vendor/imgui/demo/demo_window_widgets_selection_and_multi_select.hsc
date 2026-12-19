@@ -13,14 +13,6 @@ import imgui from "vendor:imgui"
 /** Whether all of this section is ported. */
 DEMO_WINDOW_WIDGETS_SELECTION_AND_MULTI_SELECT_PORTED :: true
 
-/*
- * The port's own: whether what the multi-select demos call in the library is ported, BeginMultiSelect,
- * ImGuiSelectionBasicStorage's methods and the box-select BeginMultiSelect does. The demos gate on it until then.
- */
-SELECTION_AND_MULTI_SELECT_LIBRARY_PORTED :: imgui.WIDGETS_MULTI_SELECT_PORTED
-    && imgui.WIDGETS_MULTI_SELECT_HELPERS_PORTED
-    && imgui.WIDGETS_BOX_SELECT_PORTED
-
 /** The port's own: whether the tables the demos lay out in are ported (BeginTable, its rows, columns and headers). */
 SELECTION_AND_MULTI_SELECT_TABLES_PORTED :: imgui.TABLES_MAIN_PORTED
     && imgui.TABLES_ROWS_PORTED
@@ -315,14 +307,14 @@ example_dual_list_box_sort_items :: fn(dlb : ptr[mut ExampleDualListBox], n : us
 
 example_dual_list_box_show :: fn(g : ptr[mut imgui.ImGuiContext], dlb : ptr[mut ExampleDualListBox]) {
     // if (ImGui::Checkbox("Sorted", &OptKeepSorted) && OptKeepSorted) { SortItems(0); SortItems(1); }
-    if imgui.begin_table(g, "split", 3, imgui.ImGuiTableFlags_None, f32.[0, 0], 0.0) {
+    if imgui.begin_table(g, "split", 3) {
         // Left side
-        imgui.table_setup_column(g, "", imgui.ImGuiTableColumnFlags_WidthStretch, 0.0, 0)
+        imgui.table_setup_column(g, "", imgui.ImGuiTableColumnFlags_WidthStretch)
         // Buttons
-        imgui.table_setup_column(g, "", imgui.ImGuiTableColumnFlags_WidthFixed, 0.0, 0)
+        imgui.table_setup_column(g, "", imgui.ImGuiTableColumnFlags_WidthFixed)
         // Right side
-        imgui.table_setup_column(g, "", imgui.ImGuiTableColumnFlags_WidthStretch, 0.0, 0)
-        imgui.table_next_row(g, 0, 0.0)
+        imgui.table_setup_column(g, "", imgui.ImGuiTableColumnFlags_WidthStretch)
+        imgui.table_next_row(g)
 
         request_move_selected : i32 = -1
         request_move_all : i32 = -1
@@ -503,12 +495,8 @@ DemoWindowWidgetsSelectionAndMultiSelectState :: struct {
     table_selection : imgui.ImGuiSelectionBasicStorage,
 
     // Multi-Select (checkboxes)
-    /*
-     * Upstream: items, in the "Multi-Select (checkboxes)" block, all false. On the heap, made the first time the demo
-     * is shown, since the ImGuiSelectionExternalStorage handed to ApplyRequests points at it and the state may be
-     * anywhere.
-     */
-    checkbox_items : ptr[mut bool[20]]?,
+    /** Upstream: items, in the "Multi-Select (checkboxes)" block */
+    checkbox_items : bool[20],
     /** Upstream: flags, in the "Multi-Select (checkboxes)" block */
     checkbox_flags : imgui.ImGuiMultiSelectFlags = imgui.ImGuiMultiSelectFlags_NoAutoSelect
         | imgui.ImGuiMultiSelectFlags_NoAutoClear
@@ -559,11 +547,6 @@ free_demo_window_widgets_selection_and_multi_select_state :: fn(
     }
     state.deletion_items = null
     array_free(&state.deletion_selection.base.storage.data)
-    match state.checkbox_items {
-        case Some(items) => free(items)
-        case None => {}
-    }
-    state.checkbox_items = null
     free_example_dual_list_box(&state.dlb)
     array_free(&state.table_selection.storage.data)
     for i in 0..<3 {
@@ -605,34 +588,6 @@ selection_and_multi_select_checkbox_set_item_selected :: fn(
 }
 
 /*
- * The port's own: the checkboxes of "Multi-Select (checkboxes)" inside its child window, upstream's code in place,
- * apart since its items are on the heap.
- */
-selection_and_multi_select_checkbox_list :: fn(
-    g : ptr[mut imgui.ImGuiContext],
-    flags : imgui.ImGuiMultiSelectFlags,
-    items #escaping : ptr[mut bool[20]]
-) {
-    storage_wrapper := imgui.ImGuiSelectionExternalStorage.{}
-    storage_wrapper.user_data = cast[rawptr](items)
-    storage_wrapper.adapter_set_item_selected = selection_and_multi_select_checkbox_set_item_selected
-    match imgui.begin_multi_select(g, flags, -1, cast[i32](items.count)) {
-        case Some(ms_io) => imgui.selection_external_storage_apply_requests(g, &storage_wrapper, ms_io)
-        case None => {}
-    }
-    for n in 0..<20 {
-        buf : u8[32]
-        label :: format_to_buffer(buf[..], "Item %", n)
-        imgui.set_next_item_selection_user_data(g, cast[imgui.ImGuiSelectionUserData](n))
-        _ = imgui.checkbox(g, label, &items[n])
-    }
-    match imgui.end_multi_select(g) {
-        case Some(ms_io) => imgui.selection_external_storage_apply_requests(g, &storage_wrapper, ms_io)
-        case None => {}
-    }
-}
-
-/*
  * ExampleTreeFuncs: upstream's local struct of static functions for the "Multi-Select (trees)" demo, each a function
  * named for it here.
  */
@@ -660,7 +615,7 @@ example_tree_funcs_draw_node :: fn(
      */
     imgui.set_next_item_selection_user_data(g, cast[imgui.ImGuiSelectionUserData](cast[uintptr](node)))
     imgui.set_next_item_storage_id(g, cast[imgui.ImGuiID](node.uid))
-    if imgui.tree_node_ex(g, text_of_buffer(node.name[..]), tree_node_flags) {
+    if imgui.tree_node_ex(g, imgui.text_before_zero(node.name[..]), tree_node_flags) {
         for child in node.childs {
             example_tree_funcs_draw_node(g, child, selection)
         }
@@ -689,7 +644,7 @@ example_tree_funcs_tree_close_and_unselect_child_nodes :: fn(
     else {
         0
     }
-    if depth == 0 || imgui.tree_node_get_open(g, cast[imgui.ImGuiID](node.uid), 0) {
+    if depth == 0 || imgui.tree_node_get_open(g, cast[imgui.ImGuiID](node.uid)) {
         for child in node.childs {
             unselected_count += example_tree_funcs_tree_close_and_unselect_child_nodes(g, child, selection, depth + 1)
         }
@@ -752,7 +707,7 @@ example_tree_funcs_tree_set_all_in_open_nodes :: fn(
     if node.parent != null {
         imgui.selection_basic_storage_set_item_selected(selection, cast[imgui.ImGuiID](node.uid), selected)
     }
-    if node.parent == null || imgui.tree_node_get_open(g, cast[imgui.ImGuiID](node.uid), 0) {
+    if node.parent == null || imgui.tree_node_get_open(g, cast[imgui.ImGuiID](node.uid)) {
         for child in node.childs {
             example_tree_funcs_tree_set_all_in_open_nodes(g, child, selection, selected)
         }
@@ -782,7 +737,7 @@ example_tree_funcs_tree_get_next_node_in_visible_order :: fn(
     }
 
     // Recurse into childs. Query storage to tell if the node is open.
-    if curr_node.childs.count > 0 && imgui.tree_node_get_open(g, cast[imgui.ImGuiID](curr_node.uid), 0) {
+    if curr_node.childs.count > 0 && imgui.tree_node_get_open(g, cast[imgui.ImGuiID](curr_node.uid)) {
         return curr_node.childs[0]
     }
 
@@ -872,44 +827,38 @@ demo_window_widgets_selection_and_multi_select :: fn(
             imgui.bullet_text(g, "Click and drag to box-select.")
             imgui.text(g, "Tip: Use 'Demo->Tools->Debug Log->Selection' to see selection requests as they happen.")
 
-            // Until Widgets: Multi-Select, its helpers and Box-Select are ported
-            if SELECTION_AND_MULTI_SELECT_LIBRARY_PORTED {
-                // Use default selection.Adapter: Pass index to SetNextItemSelectionUserData(), store index in Selection
-                ITEMS_COUNT :: 50
-                selection :: &state.multi_selection
-                imgui.text(g, "Selection: %/%", selection.size, ITEMS_COUNT)
+            // Use default selection.Adapter: Pass index to SetNextItemSelectionUserData(), store index in Selection
+            ITEMS_COUNT :: 50
+            selection :: &state.multi_selection
+            imgui.text(g, "Selection: %/%", selection.size, ITEMS_COUNT)
 
-                // The BeginChild() has no purpose for selection logic, other that offering a scrolling region.
-                if imgui.begin_child(
-                    g,
-                    "##Basket",
-                    f32.[-imgui.FLT_MIN, imgui.get_font_size(g) * 20],
-                    imgui.ImGuiChildFlags_FrameStyle | imgui.ImGuiChildFlags_ResizeY
-                ) {
-                    flags :: imgui.ImGuiMultiSelectFlags_ClearOnEscape | imgui.ImGuiMultiSelectFlags_BoxSelect1d
-                    match imgui.begin_multi_select(g, flags, selection.size, ITEMS_COUNT) {
-                        case Some(ms_io) => imgui.selection_basic_storage_apply_requests(g, selection, ms_io)
-                        case None => {}
-                    }
-
-                    for n in 0..<ITEMS_COUNT {
-                        buf : u8[64]
-                        label :: format_to_buffer(buf[..], "Object %{05}: %", n, example_name_of(cast[u64](n)))
-                        item_is_selected :: imgui.selection_basic_storage_contains(selection, cast[imgui.ImGuiID](n))
-                        imgui.set_next_item_selection_user_data(g, cast[imgui.ImGuiSelectionUserData](n))
-                        _ = imgui.selectable(g, label, item_is_selected)
-                    }
-
-                    match imgui.end_multi_select(g) {
-                        case Some(ms_io) => imgui.selection_basic_storage_apply_requests(g, selection, ms_io)
-                        case None => {}
-                    }
+            // The BeginChild() has no purpose for selection logic, other that offering a scrolling region.
+            if imgui.begin_child(
+                g,
+                "##Basket",
+                f32.[-imgui.FLT_MIN, imgui.get_font_size(g) * 20],
+                imgui.ImGuiChildFlags_FrameStyle | imgui.ImGuiChildFlags_ResizeY
+            ) {
+                flags :: imgui.ImGuiMultiSelectFlags_ClearOnEscape | imgui.ImGuiMultiSelectFlags_BoxSelect1d
+                match imgui.begin_multi_select(g, flags, selection.size, ITEMS_COUNT) {
+                    case Some(ms_io) => imgui.selection_basic_storage_apply_requests(g, selection, ms_io)
+                    case None => {}
                 }
-                imgui.end_child(g)
+
+                for n in 0..<ITEMS_COUNT {
+                    buf : u8[64]
+                    label :: format_to_buffer(buf[..], "Object %{05}: %", n, example_name_of(cast[u64](n)))
+                    item_is_selected :: imgui.selection_basic_storage_contains(selection, cast[imgui.ImGuiID](n))
+                    imgui.set_next_item_selection_user_data(g, cast[imgui.ImGuiSelectionUserData](n))
+                    _ = imgui.selectable(g, label, item_is_selected)
+                }
+
+                match imgui.end_multi_select(g) {
+                    case Some(ms_io) => imgui.selection_basic_storage_apply_requests(g, selection, ms_io)
+                    case None => {}
+                }
             }
-            else {
-                imgui.text_disabled(g, "(BeginMultiSelect isn't ported yet)")
-            }
+            imgui.end_child(g)
             imgui.tree_pop(g)
         }
 
@@ -924,55 +873,46 @@ demo_window_widgets_selection_and_multi_select :: fn(
 
             ITEMS_COUNT :: 10000
             imgui.text(g, "Selection: %/%", selection.size, ITEMS_COUNT)
-            // Until Widgets: Multi-Select, its helpers and Box-Select are ported
-            if SELECTION_AND_MULTI_SELECT_LIBRARY_PORTED {
-                if imgui.begin_child(
-                    g,
-                    "##Basket",
-                    f32.[-imgui.FLT_MIN, imgui.get_font_size(g) * 20],
-                    imgui.ImGuiChildFlags_FrameStyle | imgui.ImGuiChildFlags_ResizeY
-                ) {
-                    flags :: imgui.ImGuiMultiSelectFlags_ClearOnEscape | imgui.ImGuiMultiSelectFlags_BoxSelect1d
-                    range_src_item : imgui.ImGuiSelectionUserData = -1
-                    match imgui.begin_multi_select(g, flags, selection.size, ITEMS_COUNT) {
-                        case Some(ms_io) => {
-                            imgui.selection_basic_storage_apply_requests(g, selection, ms_io)
-                            range_src_item = ms_io.range_src_item
-                        }
-                        case None => {}
+            if imgui.begin_child(
+                g,
+                "##Basket",
+                f32.[-imgui.FLT_MIN, imgui.get_font_size(g) * 20],
+                imgui.ImGuiChildFlags_FrameStyle | imgui.ImGuiChildFlags_ResizeY
+            ) {
+                flags :: imgui.ImGuiMultiSelectFlags_ClearOnEscape | imgui.ImGuiMultiSelectFlags_BoxSelect1d
+                range_src_item : imgui.ImGuiSelectionUserData = -1
+                match imgui.begin_multi_select(g, flags, selection.size, ITEMS_COUNT) {
+                    case Some(ms_io) => {
+                        imgui.selection_basic_storage_apply_requests(g, selection, ms_io)
+                        range_src_item = ms_io.range_src_item
                     }
+                    case None => {}
+                }
 
-                    clipper := imgui.ImGuiListClipper.{}
-                    imgui.list_clipper_begin(g, &clipper, ITEMS_COUNT)
-                    if range_src_item != -1 {
-                        // Ensure RangeSrc item is not clipped.
-                        imgui.list_clipper_include_item_by_index(&clipper, cast[i32](range_src_item))
-                    }
-                    loop {
-                        for n in clipper.display_start..<clipper.display_end {
-                            buf : u8[64]
-                            label :: format_to_buffer(buf[..], "Object %{05}: %", n, example_name_of(cast[u64](n)))
-                            item_is_selected :: imgui.selection_basic_storage_contains(
-                                selection,
-                                cast[imgui.ImGuiID](n)
-                            )
-                            imgui.set_next_item_selection_user_data(g, cast[imgui.ImGuiSelectionUserData](n))
-                            _ = imgui.selectable(g, label, item_is_selected)
-                        }
-                    }
-                    while imgui.list_clipper_step(g, &clipper)
-                    imgui.free_list_clipper(g, &clipper)
-
-                    match imgui.end_multi_select(g) {
-                        case Some(ms_io) => imgui.selection_basic_storage_apply_requests(g, selection, ms_io)
-                        case None => {}
+                clipper := imgui.ImGuiListClipper.{}
+                imgui.list_clipper_begin(g, &clipper, ITEMS_COUNT)
+                if range_src_item != -1 {
+                    // Ensure RangeSrc item is not clipped.
+                    imgui.list_clipper_include_item_by_index(&clipper, cast[i32](range_src_item))
+                }
+                loop {
+                    for n in clipper.display_start..<clipper.display_end {
+                        buf : u8[64]
+                        label :: format_to_buffer(buf[..], "Object %{05}: %", n, example_name_of(cast[u64](n)))
+                        item_is_selected :: imgui.selection_basic_storage_contains(selection, cast[imgui.ImGuiID](n))
+                        imgui.set_next_item_selection_user_data(g, cast[imgui.ImGuiSelectionUserData](n))
+                        _ = imgui.selectable(g, label, item_is_selected)
                     }
                 }
-                imgui.end_child(g)
+                while imgui.list_clipper_step(g, &clipper)
+                imgui.free_list_clipper(g, &clipper)
+
+                match imgui.end_multi_select(g) {
+                    case Some(ms_io) => imgui.selection_basic_storage_apply_requests(g, selection, ms_io)
+                    case None => {}
+                }
             }
-            else {
-                imgui.text_disabled(g, "(BeginMultiSelect isn't ported yet)")
-            }
+            imgui.end_child(g)
             imgui.tree_pop(g)
         }
 
@@ -989,13 +929,7 @@ demo_window_widgets_selection_and_multi_select :: fn(
          */
         if imgui.tree_node(g, "Multi-Select (with deletion)") {
             imgui_demo_marker(g, 3146, "Widgets/Selection State/Multi-Select (with deletion)")
-            // Until Widgets: Multi-Select, its helpers and Box-Select are ported
-            if SELECTION_AND_MULTI_SELECT_LIBRARY_PORTED {
-                selection_and_multi_select_with_deletion(g, state)
-            }
-            else {
-                imgui.text_disabled(g, "(BeginMultiSelect isn't ported yet)")
-            }
+            selection_and_multi_select_with_deletion(g, state)
             imgui.tree_pop(g)
         }
 
@@ -1012,9 +946,9 @@ demo_window_widgets_selection_and_multi_select :: fn(
 
             /*
              * Show
-             * Until Widgets: Multi-Select, its helpers, Box-Select and Tables are ported
+             * Until Tables are ported
              */
-            if SELECTION_AND_MULTI_SELECT_LIBRARY_PORTED && SELECTION_AND_MULTI_SELECT_TABLES_PORTED {
+            if SELECTION_AND_MULTI_SELECT_TABLES_PORTED {
                 example_dual_list_box_show(g, dlb)
             }
             else {
@@ -1031,8 +965,8 @@ demo_window_widgets_selection_and_multi_select :: fn(
 
             ITEMS_COUNT :: 10000
             imgui.text(g, "Selection: %/%", selection.size, ITEMS_COUNT)
-            // Until Widgets: Multi-Select, its helpers, Box-Select and Tables are ported
-            if SELECTION_AND_MULTI_SELECT_LIBRARY_PORTED && SELECTION_AND_MULTI_SELECT_TABLES_PORTED {
+            // Until Tables are ported
+            if SELECTION_AND_MULTI_SELECT_TABLES_PORTED {
                 if imgui.begin_table(
                     g,
                     "##Basket",
@@ -1041,8 +975,8 @@ demo_window_widgets_selection_and_multi_select :: fn(
                     f32.[0.0, imgui.get_font_size(g) * 20],
                     0.0
                 ) {
-                    imgui.table_setup_column(g, "Object", 0, 0.0, 0)
-                    imgui.table_setup_column(g, "Action", 0, 0.0, 0)
+                    imgui.table_setup_column(g, "Object")
+                    imgui.table_setup_column(g, "Action")
                     imgui.table_setup_scroll_freeze(g, 0, 1)
                     imgui.table_headers_row(g)
 
@@ -1064,7 +998,7 @@ demo_window_widgets_selection_and_multi_select :: fn(
                     }
                     loop {
                         for n in clipper.display_start..<clipper.display_end {
-                            imgui.table_next_row(g, 0, 0.0)
+                            imgui.table_next_row(g)
                             _ = imgui.table_next_column(g)
                             imgui.push_id_int(g, n)
                             buf : u8[64]
@@ -1132,27 +1066,34 @@ demo_window_widgets_selection_and_multi_select :: fn(
                 imgui.ImGuiMultiSelectFlags_BoxSelect2d
             )
 
-            // Until Widgets: Multi-Select, its helpers and Box-Select are ported
-            if SELECTION_AND_MULTI_SELECT_LIBRARY_PORTED {
-                if imgui.begin_child(
-                    g,
-                    "##Basket",
-                    f32.[-imgui.FLT_MIN, imgui.get_font_size(g) * 20],
-                    imgui.ImGuiChildFlags_Borders | imgui.ImGuiChildFlags_ResizeY
-                ) {
-                    if state.checkbox_items == null {
-                        state.checkbox_items = new(bool[20])
-                    }
-                    match state.checkbox_items {
-                        case Some(items) => selection_and_multi_select_checkbox_list(g, state.checkbox_flags, items)
-                        case None => {}
-                    }
+            if imgui.begin_child(
+                g,
+                "##Basket",
+                f32.[-imgui.FLT_MIN, imgui.get_font_size(g) * 20],
+                imgui.ImGuiChildFlags_Borders | imgui.ImGuiChildFlags_ResizeY
+            ) {
+                items :: &state.checkbox_items
+                ms_io := imgui.begin_multi_select(g, state.checkbox_flags, -1, cast[i32](items.count))
+                storage_wrapper : imgui.ImGuiSelectionExternalStorage
+                storage_wrapper.user_data = cast[rawptr](items)
+                storage_wrapper.adapter_set_item_selected = selection_and_multi_select_checkbox_set_item_selected
+                match ms_io {
+                    case Some(it) => imgui.selection_external_storage_apply_requests(&storage_wrapper, it)
+                    case None => {}
                 }
-                imgui.end_child(g)
+                for n in 0..<20 {
+                    buf : u8[32]
+                    label :: format_to_buffer(buf[..], "Item %", n)
+                    imgui.set_next_item_selection_user_data(g, cast[imgui.ImGuiSelectionUserData](n))
+                    _ = imgui.checkbox(g, label, &items[n])
+                }
+                ms_io = imgui.end_multi_select(g)
+                match ms_io {
+                    case Some(it) => imgui.selection_external_storage_apply_requests(&storage_wrapper, it)
+                    case None => {}
+                }
             }
-            else {
-                imgui.text_disabled(g, "(BeginMultiSelect isn't ported yet)")
-            }
+            imgui.end_child(g)
 
             imgui.tree_pop(g)
         }
@@ -1193,37 +1134,31 @@ demo_window_widgets_selection_and_multi_select :: fn(
                 imgui.ImGuiMultiSelectFlags_BoxSelect1d
             )
 
-            // Until Widgets: Multi-Select, its helpers and Box-Select are ported
-            if SELECTION_AND_MULTI_SELECT_LIBRARY_PORTED {
-                for selection_scope_n in 0..<SCOPES_COUNT {
-                    imgui.push_id_int(g, cast[i32](selection_scope_n))
-                    selection :: &state.selections_data[selection_scope_n]
-                    match imgui.begin_multi_select(g, flags^, selection.size, ITEMS_COUNT) {
-                        case Some(ms_io) => imgui.selection_basic_storage_apply_requests(g, selection, ms_io)
-                        case None => {}
-                    }
-
-                    imgui.separator_text(g, "Selection scope")
-                    imgui.text(g, "Selection size: %/%", selection.size, ITEMS_COUNT)
-
-                    for n in 0..<ITEMS_COUNT {
-                        buf : u8[64]
-                        label :: format_to_buffer(buf[..], "Object %{05}: %", n, example_name_of(cast[u64](n)))
-                        item_is_selected :: imgui.selection_basic_storage_contains(selection, cast[imgui.ImGuiID](n))
-                        imgui.set_next_item_selection_user_data(g, cast[imgui.ImGuiSelectionUserData](n))
-                        _ = imgui.selectable(g, label, item_is_selected)
-                    }
-
-                    // Apply multi-select requests
-                    match imgui.end_multi_select(g) {
-                        case Some(ms_io) => imgui.selection_basic_storage_apply_requests(g, selection, ms_io)
-                        case None => {}
-                    }
-                    imgui.pop_id(g)
+            for selection_scope_n in 0..<SCOPES_COUNT {
+                imgui.push_id_int(g, cast[i32](selection_scope_n))
+                selection :: &state.selections_data[selection_scope_n]
+                match imgui.begin_multi_select(g, flags^, selection.size, ITEMS_COUNT) {
+                    case Some(ms_io) => imgui.selection_basic_storage_apply_requests(g, selection, ms_io)
+                    case None => {}
                 }
-            }
-            else {
-                imgui.text_disabled(g, "(BeginMultiSelect isn't ported yet)")
+
+                imgui.separator_text(g, "Selection scope")
+                imgui.text(g, "Selection size: %/%", selection.size, ITEMS_COUNT)
+
+                for n in 0..<ITEMS_COUNT {
+                    buf : u8[64]
+                    label :: format_to_buffer(buf[..], "Object %{05}: %", n, example_name_of(cast[u64](n)))
+                    item_is_selected :: imgui.selection_basic_storage_contains(selection, cast[imgui.ImGuiID](n))
+                    imgui.set_next_item_selection_user_data(g, cast[imgui.ImGuiSelectionUserData](n))
+                    _ = imgui.selectable(g, label, item_is_selected)
+                }
+
+                // Apply multi-select requests
+                match imgui.end_multi_select(g) {
+                    case Some(ms_io) => imgui.selection_basic_storage_apply_requests(g, selection, ms_io)
+                    case None => {}
+                }
+                imgui.pop_id(g)
             }
             imgui.tree_pop(g)
         }
@@ -1264,42 +1199,31 @@ demo_window_widgets_selection_and_multi_select :: fn(
             }
             imgui.text(g, "Selection size: %", selection.size)
 
-            // Until Widgets: Multi-Select, its helpers and Box-Select are ported
-            if SELECTION_AND_MULTI_SELECT_LIBRARY_PORTED {
-                if imgui.begin_child(
-                    g,
-                    "##Tree",
-                    f32.[-imgui.FLT_MIN, imgui.get_font_size(g) * 20],
-                    imgui.ImGuiChildFlags_FrameStyle | imgui.ImGuiChildFlags_ResizeY
-                ) {
-                    match demo_data.demo_tree {
-                        case Some(tree) => {
-                            ms_flags :: imgui.ImGuiMultiSelectFlags_ClearOnEscape
-                                | imgui.ImGuiMultiSelectFlags_BoxSelect2d
-                            match imgui.begin_multi_select(g, ms_flags, selection.size, -1) {
-                                case Some(
-                                    ms_io
-                                ) => example_tree_funcs_apply_selection_requests(g, ms_io, tree, selection)
-                                case None => {}
-                            }
-                            for node in tree.childs {
-                                example_tree_funcs_draw_node(g, node, selection)
-                            }
-                            match imgui.end_multi_select(g) {
-                                case Some(
-                                    ms_io
-                                ) => example_tree_funcs_apply_selection_requests(g, ms_io, tree, selection)
-                                case None => {}
-                            }
+            if imgui.begin_child(
+                g,
+                "##Tree",
+                f32.[-imgui.FLT_MIN, imgui.get_font_size(g) * 20],
+                imgui.ImGuiChildFlags_FrameStyle | imgui.ImGuiChildFlags_ResizeY
+            ) {
+                match demo_data.demo_tree {
+                    case Some(tree) => {
+                        ms_flags :: imgui.ImGuiMultiSelectFlags_ClearOnEscape | imgui.ImGuiMultiSelectFlags_BoxSelect2d
+                        match imgui.begin_multi_select(g, ms_flags, selection.size, -1) {
+                            case Some(ms_io) => example_tree_funcs_apply_selection_requests(g, ms_io, tree, selection)
+                            case None => {}
                         }
-                        case None => {}
+                        for node in tree.childs {
+                            example_tree_funcs_draw_node(g, node, selection)
+                        }
+                        match imgui.end_multi_select(g) {
+                            case Some(ms_io) => example_tree_funcs_apply_selection_requests(g, ms_io, tree, selection)
+                            case None => {}
+                        }
                     }
+                    case None => {}
                 }
-                imgui.end_child(g)
             }
-            else {
-                imgui.text_disabled(g, "(BeginMultiSelect isn't ported yet)")
-            }
+            imgui.end_child(g)
 
             imgui.tree_pop(g)
         }
@@ -1583,12 +1507,6 @@ selection_and_multi_select_advanced :: fn(
 
     imgui.text(g, "Selection size: %/%", selection.base.size, items.count)
 
-    // Until Widgets: Multi-Select, its helpers and Box-Select are ported
-    if !SELECTION_AND_MULTI_SELECT_LIBRARY_PORTED {
-        imgui.text_disabled(g, "(BeginMultiSelect isn't ported yet)")
-        return void
-    }
-
     // Until Tables are ported, shown without the table
     show_in_table :: state.show_in_table && SELECTION_AND_MULTI_SELECT_TABLES_PORTED
     use_drag_drop :: state.use_drag_drop
@@ -1651,8 +1569,8 @@ selection_and_multi_select_advanced :: fn(
                 f32.[0, 0],
                 0.0
             )
-            imgui.table_setup_column(g, "", imgui.ImGuiTableColumnFlags_WidthStretch, 0.70, 0)
-            imgui.table_setup_column(g, "", imgui.ImGuiTableColumnFlags_WidthStretch, 0.30, 0)
+            imgui.table_setup_column(g, "", imgui.ImGuiTableColumnFlags_WidthStretch, 0.70)
+            imgui.table_setup_column(g, "", imgui.ImGuiTableColumnFlags_WidthStretch, 0.30)
             // ImGui::PushStyleVarY(ImGuiStyleVar_ItemSpacing, 0.0f);
         }
 
@@ -1804,24 +1722,18 @@ selection_and_multi_select_advanced :: fn(
                     _ = imgui.table_next_column(g)
                     imgui.set_next_item_width(g, -imgui.FLT_MIN)
                     imgui.push_style_var(g, .FramePadding, f32.[0, 0])
-                    // Until Widgets: InputText is ported
-                    if imgui.WIDGETS_INPUT_TEXT_PORTED {
-                        /*
-                         * Upstream hands InputText the constant name itself, read-only; a copy here, since a string
-                         * can't be written through
-                         */
-                        category_buf : u8[32]
-                        category :: format_to_buffer(category_buf[..], "%", item_category)
-                        _ = imgui.input_text(
-                            g,
-                            "##NoLabel",
-                            category_buf[0..<min(category.count, category_buf.count)],
-                            imgui.ImGuiInputTextFlags_ReadOnly
-                        )
-                    }
-                    else {
-                        imgui.text_unformatted(g, item_category)
-                    }
+                    /*
+                     * Upstream hands InputText the constant name itself, read-only; a copy here, since a string
+                     * can't be written through
+                     */
+                    category_buf : u8[32]
+                    category :: format_to_buffer(category_buf[..], "%", item_category)
+                    _ = imgui.input_text(
+                        g,
+                        "##NoLabel",
+                        category_buf[0..<min(category.count, category_buf.count)],
+                        imgui.ImGuiInputTextFlags_ReadOnly
+                    )
                     imgui.pop_style_var(g)
                 }
 

@@ -2114,6 +2114,12 @@ ImGuiInputTextState :: struct {
     last_move_direction_lr : i8,
     reload_selection_start : i32,
     reload_selection_end : i32,
+    /**
+     * The port's own: a read-only field's text, copied from the user's buf during its call with a 0 after it, which
+     * text_src views there. Upstream points TextSrc at buf itself (a field of the context can't view a caller's
+     * buffer here), and leaves TextA as it is, as this copy does.
+     */
+    read_only_text : u8[..],
 }
 
 input_text_state_clear_text :: fn(input_text_state : ptr[mut ImGuiInputTextState]) {

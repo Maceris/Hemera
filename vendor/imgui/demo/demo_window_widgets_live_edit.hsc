@@ -58,14 +58,8 @@ demo_window_widgets_live_edit :: fn(
         imgui.end_disabled(g)
 
         imgui.text(g, "Try typing '123' and seeing effect on backing value:")
-        // Until Widgets: InputText is ported
-        if imgui.WIDGETS_INPUT_TEXT_PORTED {
-            _ = imgui.input_text(g, "str", state.str[..])
-        }
-        else {
-            imgui.text_disabled(g, "(InputText isn't ported yet)")
-        }
-        imgui.text(g, "Backing value: \"%\"", text_of_buffer(state.str[..]))
+        _ = imgui.input_text(g, "str", state.str[..])
+        imgui.text(g, "Backing value: \"%\"", imgui.text_before_zero(state.str[..]))
         _ = imgui.input_int(g, "int", &state.i, 0, 0, 0)
         imgui.text(g, "Backing value: %", state.i)
         _ = imgui.slider_float(g, "float", &state.f, 0.0, 100.0)

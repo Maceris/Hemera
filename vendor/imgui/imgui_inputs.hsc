@@ -1474,7 +1474,7 @@ lock_wheeling_window :: fn(g : ptr[mut ImGuiContext], window #escaping : ptr[mut
         return void
     }
     match window {
-        case Some(it) => imgui_debug_log_io(g, "[io] LockWheelingWindow() \"%\"\n", string_of_bytes(it.name))
+        case Some(it) => imgui_debug_log_io(g, "[io] LockWheelingWindow() \"%\"\n", window_name(it))
         case None => imgui_debug_log_io(g, "[io] LockWheelingWindow() \"%\"\n", "NULL")
     }
     g.wheeling_window = window

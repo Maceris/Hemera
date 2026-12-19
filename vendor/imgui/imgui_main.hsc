@@ -3301,12 +3301,7 @@ find_window_by_name :: fn(g : ptr[mut ImGuiContext], name : string) -> ptr[mut I
  * strlen reads it, since a rename to a shorter name (im_strdupcpy) keeps the buffer and the old name's tail after it.
  */
 window_name :: fn(window : ptr[ImGuiWindow]) -> string {
-    for i in 0..<window.name.count {
-        if window.name[i] == 0 {
-            return string_of_bytes(window.name[0..<i])
-        }
-    }
-    return string_of_bytes(window.name)
+    return text_before_zero(window.name)
 }
 
 /** ApplyWindowSettings: a window's place, size and collapsed state from its .ini settings, when there are some. */
@@ -7690,7 +7685,7 @@ set_nav_focus_scope :: fn(g : ptr[mut ImGuiContext], focus_scope_id : ImGuiID) {
 // Focus = move navigation cursor, set scrolling, set focus window.
 focus_item :: fn(g : ptr[mut ImGuiContext]) {
     window :: current_window_must(g)
-    imgui_debug_log_focus(g, "FocusItem(0x%{08x}) in window \"%\"\n", g.last_item_data.id, string_of_bytes(window.name))
+    imgui_debug_log_focus(g, "FocusItem(0x%{08x}) in window \"%\"\n", g.last_item_data.id, window_name(window))
     // FIXME: Opt-in flags for this?
     if g.drag_drop_active || g.moving_window != null {
         imgui_debug_log_focus(g, "FocusItem() ignored while DragDropActive!\n")
@@ -7726,7 +7721,7 @@ set_keyboard_focus_here :: fn(g : ptr[mut ImGuiContext], offset : i32 = 0) {
     window :: current_window_must(g)
     // -1 is allowed but not below
     assert(offset >= -1, "ImGui: SetKeyboardFocusHere's offset is -1 or more")
-    imgui_debug_log_focus(g, "SetKeyboardFocusHere(%) in window \"%\"\n", offset, string_of_bytes(window.name))
+    imgui_debug_log_focus(g, "SetKeyboardFocusHere(%) in window \"%\"\n", offset, window_name(window))
 
     /*
      * It makes sense in the vast majority of cases to never interrupt a drag and drop.

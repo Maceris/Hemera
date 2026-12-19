@@ -73,26 +73,20 @@ demo_window_widgets_tabs :: fn(g : ptr[mut imgui.ImGuiContext], state : ptr[mut 
         if imgui.tree_node(g, "Basic") {
             imgui_demo_marker(g, 3765, "Widgets/Tabs/Basic")
             tab_bar_flags : imgui.ImGuiTabBarFlags = imgui.ImGuiTabBarFlags_None
-            // Until Widgets: tab bars are ported
-            if imgui.WIDGETS_TAB_BAR_PORTED && imgui.WIDGETS_TAB_ITEM_PORTED {
-                if imgui.begin_tab_bar(g, "MyTabBar", tab_bar_flags) {
-                    if imgui.begin_tab_item(g, "Avocado") {
-                        imgui.text(g, "This is the Avocado tab!\nblah blah blah blah blah")
-                        imgui.end_tab_item(g)
-                    }
-                    if imgui.begin_tab_item(g, "Broccoli") {
-                        imgui.text(g, "This is the Broccoli tab!\nblah blah blah blah blah")
-                        imgui.end_tab_item(g)
-                    }
-                    if imgui.begin_tab_item(g, "Cucumber") {
-                        imgui.text(g, "This is the Cucumber tab!\nblah blah blah blah blah")
-                        imgui.end_tab_item(g)
-                    }
-                    imgui.end_tab_bar(g)
+            if imgui.begin_tab_bar(g, "MyTabBar", tab_bar_flags) {
+                if imgui.begin_tab_item(g, "Avocado") {
+                    imgui.text(g, "This is the Avocado tab!\nblah blah blah blah blah")
+                    imgui.end_tab_item(g)
                 }
-            }
-            else {
-                imgui.text_disabled(g, "(BeginTabBar isn't ported yet)")
+                if imgui.begin_tab_item(g, "Broccoli") {
+                    imgui.text(g, "This is the Broccoli tab!\nblah blah blah blah blah")
+                    imgui.end_tab_item(g)
+                }
+                if imgui.begin_tab_item(g, "Cucumber") {
+                    imgui.text(g, "This is the Cucumber tab!\nblah blah blah blah blah")
+                    imgui.end_tab_item(g)
+                }
+                imgui.end_tab_bar(g)
             }
             imgui.separator(g)
             imgui.tree_pop(g)
@@ -147,23 +141,17 @@ demo_window_widgets_tabs :: fn(g : ptr[mut imgui.ImGuiContext], state : ptr[mut 
              * Passing a bool* to BeginTabItem() is similar to passing one to Begin():
              * the underlying bool will be set to false when the tab is closed.
              */
-            // Until Widgets: tab bars are ported
-            if imgui.WIDGETS_TAB_BAR_PORTED && imgui.WIDGETS_TAB_ITEM_PORTED {
-                if imgui.begin_tab_bar(g, "MyTabBar", state.tab_bar_flags) {
-                    for n in 0..<opened.count {
-                        if opened[n] && imgui.begin_tab_item(g, names[n], &opened[n], imgui.ImGuiTabItemFlags_None) {
-                            imgui.text(g, "This is the % tab!", names[n])
-                            if (n & 1) != 0 {
-                                imgui.text(g, "I am an odd tab.")
-                            }
-                            imgui.end_tab_item(g)
+            if imgui.begin_tab_bar(g, "MyTabBar", state.tab_bar_flags) {
+                for n in 0..<opened.count {
+                    if opened[n] && imgui.begin_tab_item(g, names[n], &opened[n], imgui.ImGuiTabItemFlags_None) {
+                        imgui.text(g, "This is the % tab!", names[n])
+                        if (n & 1) != 0 {
+                            imgui.text(g, "I am an odd tab.")
                         }
+                        imgui.end_tab_item(g)
                     }
-                    imgui.end_tab_bar(g)
                 }
-            }
-            else {
-                imgui.text_disabled(g, "(BeginTabBar isn't ported yet)")
+                imgui.end_tab_bar(g)
             }
             imgui.separator(g)
             imgui.tree_pop(g)
@@ -191,77 +179,71 @@ demo_window_widgets_tabs :: fn(g : ptr[mut imgui.ImGuiContext], state : ptr[mut 
             // Expose some other flags which are useful to showcase how they interact with Leading/Trailing tabs
             edit_tab_bar_fitting_policy_flags(g, &state.leading_trailing_tab_bar_flags)
 
-            // Until Widgets: tab bars are ported
-            if imgui.WIDGETS_TAB_BAR_PORTED && imgui.WIDGETS_TAB_ITEM_PORTED {
-                if imgui.begin_tab_bar(g, "MyTabBar", state.leading_trailing_tab_bar_flags) {
-                    // Demo a Leading TabItemButton(): click the "?" button to open a menu
-                    if state.show_leading_button {
-                        if imgui.tab_item_button(
-                            g,
-                            "?",
-                            imgui.ImGuiTabItemFlags_Leading | imgui.ImGuiTabItemFlags_NoTooltip
-                        ) {
-                            _ = imgui.open_popup(g, "MyHelpMenu")
-                        }
+            if imgui.begin_tab_bar(g, "MyTabBar", state.leading_trailing_tab_bar_flags) {
+                // Demo a Leading TabItemButton(): click the "?" button to open a menu
+                if state.show_leading_button {
+                    if imgui.tab_item_button(
+                        g,
+                        "?",
+                        imgui.ImGuiTabItemFlags_Leading | imgui.ImGuiTabItemFlags_NoTooltip
+                    ) {
+                        _ = imgui.open_popup(g, "MyHelpMenu")
                     }
-                    if imgui.begin_popup(g, "MyHelpMenu") {
-                        _ = imgui.selectable(g, "Hello!")
-                        imgui.end_popup(g)
-                    }
-
-                    // Demo Leading/Trailing Tabs
-                    if state.show_leading_trailing_tabs {
-                        if imgui.begin_tab_item(g, "Leading", null, imgui.ImGuiTabItemFlags_Leading) {
-                            imgui.end_tab_item(g)
-                        }
-                        if imgui.begin_tab_item(g, "Trailing", null, imgui.ImGuiTabItemFlags_Trailing) {
-                            imgui.end_tab_item(g)
-                        }
-                    }
-
-                    /*
-                     * Demo Trailing Tabs: click the "+" button to add a new tab.
-                     * (In your app you may want to use a font icon instead of the "+")
-                     * We submit it before the regular tabs, but thanks to the ImGuiTabItemFlags_Trailing flag it will
-                     * always appear at the end.
-                     */
-                    if state.show_trailing_button {
-                        if imgui.tab_item_button(
-                            g,
-                            "+",
-                            imgui.ImGuiTabItemFlags_Trailing | imgui.ImGuiTabItemFlags_NoTooltip
-                        ) {
-                            // Add new tab
-                            array_add(&state.active_tabs, state.next_tab_id)
-                            state.next_tab_id += 1
-                        }
-                    }
-
-                    // Submit our regular tabs
-                    n : usize = 0
-                    loop {
-                        open := true
-                        name_buf : u8[16]
-                        name :: format_to_buffer(name_buf[..], "%{04}", state.active_tabs[n])
-                        if imgui.begin_tab_item(g, name, &open, imgui.ImGuiTabItemFlags_None) {
-                            imgui.text(g, "This is the % tab!", name)
-                            imgui.end_tab_item(g)
-                        }
-
-                        if !open {
-                            array_remove(&state.active_tabs, n)
-                        }
-                        else {
-                            n += 1
-                        }
-                    }
-                    while n < state.active_tabs.count
-
-                    imgui.end_tab_bar(g)
                 }
-            }
-            else {
-                imgui.text_disabled(g, "(BeginTabBar isn't ported yet)")
+                if imgui.begin_popup(g, "MyHelpMenu") {
+                    _ = imgui.selectable(g, "Hello!")
+                    imgui.end_popup(g)
+                }
+
+                // Demo Leading/Trailing Tabs
+                if state.show_leading_trailing_tabs {
+                    if imgui.begin_tab_item(g, "Leading", null, imgui.ImGuiTabItemFlags_Leading) {
+                        imgui.end_tab_item(g)
+                    }
+                    if imgui.begin_tab_item(g, "Trailing", null, imgui.ImGuiTabItemFlags_Trailing) {
+                        imgui.end_tab_item(g)
+                    }
+                }
+
+                /*
+                 * Demo Trailing Tabs: click the "+" button to add a new tab.
+                 * (In your app you may want to use a font icon instead of the "+")
+                 * We submit it before the regular tabs, but thanks to the ImGuiTabItemFlags_Trailing flag it will
+                 * always appear at the end.
+                 */
+                if state.show_trailing_button {
+                    if imgui.tab_item_button(
+                        g,
+                        "+",
+                        imgui.ImGuiTabItemFlags_Trailing | imgui.ImGuiTabItemFlags_NoTooltip
+                    ) {
+                        // Add new tab
+                        array_add(&state.active_tabs, state.next_tab_id)
+                        state.next_tab_id += 1
+                    }
+                }
+
+                // Submit our regular tabs
+                n : usize = 0
+                loop {
+                    open := true
+                    name_buf : u8[16]
+                    name :: format_to_buffer(name_buf[..], "%{04}", state.active_tabs[n])
+                    if imgui.begin_tab_item(g, name, &open, imgui.ImGuiTabItemFlags_None) {
+                        imgui.text(g, "This is the % tab!", name)
+                        imgui.end_tab_item(g)
+                    }
+
+                    if !open {
+                        array_remove(&state.active_tabs, n)
+                    }
+                    else {
+                        n += 1
+                    }
+                }
+                while n < state.active_tabs.count
+
+                imgui.end_tab_bar(g)
             }
             imgui.separator(g)
             imgui.tree_pop(g)

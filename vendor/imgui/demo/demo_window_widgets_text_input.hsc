@@ -235,129 +235,105 @@ demo_window_widgets_text_input :: fn(
                 &state.multiline_flags,
                 imgui.ImGuiInputTextFlags_CtrlEnterForNewLine
             )
-            // Until Widgets: InputText is ported
-            if imgui.WIDGETS_INPUT_TEXT_PORTED {
-                _ = imgui.input_text_multiline(
-                    g,
-                    "##source",
-                    state.text[..],
-                    f32.[-imgui.FLT_MIN, imgui.get_text_line_height(g) * 16],
-                    state.multiline_flags
-                )
-            }
-            else {
-                imgui.text_disabled(g, "(InputTextMultiline isn't ported yet)")
-            }
+            _ = imgui.input_text_multiline(
+                g,
+                "##source",
+                state.text[..],
+                f32.[-imgui.FLT_MIN, imgui.get_text_line_height(g) * 16],
+                state.multiline_flags
+            )
             imgui.tree_pop(g)
         }
 
         if imgui.tree_node(g, "Filtered Text Input") {
             imgui_demo_marker(g, 4109, "Widgets/Text Input/Filtered Text Input")
-            // Until Widgets: InputText is ported
-            if imgui.WIDGETS_INPUT_TEXT_PORTED {
-                _ = imgui.input_text(g, "default", state.filtered_buf1[..])
-                _ = imgui.input_text(g, "decimal", state.filtered_buf2[..], imgui.ImGuiInputTextFlags_CharsDecimal)
-                _ = imgui.input_text(
-                    g,
-                    "hexadecimal",
-                    state.filtered_buf3[..],
-                    imgui.ImGuiInputTextFlags_CharsHexadecimal | imgui.ImGuiInputTextFlags_CharsUppercase
-                )
-                _ = imgui.input_text(g, "uppercase", state.filtered_buf4[..], imgui.ImGuiInputTextFlags_CharsUppercase)
-                _ = imgui.input_text(g, "no blank", state.filtered_buf5[..], imgui.ImGuiInputTextFlags_CharsNoBlank)
-                // Use CharFilter callback to replace characters.
-                _ = imgui.input_text(
-                    g,
-                    "casing swap",
-                    state.filtered_buf6[..],
-                    imgui.ImGuiInputTextFlags_CallbackCharFilter,
-                    text_filters_filter_casing_swap
-                )
-                // Use CharFilter callback to disable some characters.
-                _ = imgui.input_text(
-                    g,
-                    "\"imgui\"",
-                    state.filtered_buf7[..],
-                    imgui.ImGuiInputTextFlags_CallbackCharFilter,
-                    text_filters_filter_im_gui_letters
-                )
-            }
-            else {
-                imgui.text_disabled(g, "(InputText isn't ported yet)")
-            }
+            _ = imgui.input_text(g, "default", state.filtered_buf1[..])
+            _ = imgui.input_text(g, "decimal", state.filtered_buf2[..], imgui.ImGuiInputTextFlags_CharsDecimal)
+            _ = imgui.input_text(
+                g,
+                "hexadecimal",
+                state.filtered_buf3[..],
+                imgui.ImGuiInputTextFlags_CharsHexadecimal | imgui.ImGuiInputTextFlags_CharsUppercase
+            )
+            _ = imgui.input_text(g, "uppercase", state.filtered_buf4[..], imgui.ImGuiInputTextFlags_CharsUppercase)
+            _ = imgui.input_text(g, "no blank", state.filtered_buf5[..], imgui.ImGuiInputTextFlags_CharsNoBlank)
+            // Use CharFilter callback to replace characters.
+            _ = imgui.input_text(
+                g,
+                "casing swap",
+                state.filtered_buf6[..],
+                imgui.ImGuiInputTextFlags_CallbackCharFilter,
+                text_filters_filter_casing_swap
+            )
+            // Use CharFilter callback to disable some characters.
+            _ = imgui.input_text(
+                g,
+                "\"imgui\"",
+                state.filtered_buf7[..],
+                imgui.ImGuiInputTextFlags_CallbackCharFilter,
+                text_filters_filter_im_gui_letters
+            )
             imgui.tree_pop(g)
         }
 
         if imgui.tree_node(g, "Password Input") {
             imgui_demo_marker(g, 4141, "Widgets/Text Input/Password input")
-            // Until Widgets: InputText is ported
-            if imgui.WIDGETS_INPUT_TEXT_PORTED {
-                _ = imgui.input_text(g, "password", state.password[..], imgui.ImGuiInputTextFlags_Password)
-                imgui.same_line(g)
-                help_marker(g, "Display all characters as '*'.\nDisable clipboard cut and copy.\nDisable logging.\n")
-                _ = imgui.input_text_with_hint(
-                    g,
-                    "password (w/ hint)",
-                    "<password>",
-                    state.password[..],
-                    imgui.ImGuiInputTextFlags_Password
-                )
-                _ = imgui.input_text(g, "password (clear)", state.password[..])
-            }
-            else {
-                imgui.text_disabled(g, "(InputText isn't ported yet)")
-            }
+            _ = imgui.input_text(g, "password", state.password[..], imgui.ImGuiInputTextFlags_Password)
+            imgui.same_line(g)
+            help_marker(g, "Display all characters as '*'.\nDisable clipboard cut and copy.\nDisable logging.\n")
+            _ = imgui.input_text_with_hint(
+                g,
+                "password (w/ hint)",
+                "<password>",
+                state.password[..],
+                imgui.ImGuiInputTextFlags_Password
+            )
+            _ = imgui.input_text(g, "password (clear)", state.password[..])
             imgui.tree_pop(g)
         }
 
         if imgui.tree_node(g, "Completion, History, Edit Callbacks") {
             imgui_demo_marker(g, 4152, "Widgets/Text Input/Completion, History, Edit Callbacks")
-            // Until Widgets: InputText is ported
-            if imgui.WIDGETS_INPUT_TEXT_PORTED {
-                _ = imgui.input_text(
-                    g,
-                    "Completion",
-                    state.callback_buf1[..],
-                    imgui.ImGuiInputTextFlags_CallbackCompletion,
-                    text_input_funcs_my_callback
-                )
-                imgui.same_line(g)
-                help_marker(
-                    g,
-                    "Here we append \"..\" each time Tab is pressed. "
-                        + "See 'Examples>Console' for a more meaningful demonstration of using this callback."
-                )
+            _ = imgui.input_text(
+                g,
+                "Completion",
+                state.callback_buf1[..],
+                imgui.ImGuiInputTextFlags_CallbackCompletion,
+                text_input_funcs_my_callback
+            )
+            imgui.same_line(g)
+            help_marker(
+                g,
+                "Here we append \"..\" each time Tab is pressed. "
+                    + "See 'Examples>Console' for a more meaningful demonstration of using this callback."
+            )
 
-                _ = imgui.input_text(
-                    g,
-                    "History",
-                    state.callback_buf2[..],
-                    imgui.ImGuiInputTextFlags_CallbackHistory,
-                    text_input_funcs_my_callback
-                )
-                imgui.same_line(g)
-                help_marker(
-                    g,
-                    "Here we replace and select text each time Up/Down are pressed. "
-                        + "See 'Examples>Console' for a more meaningful demonstration of using this callback."
-                )
+            _ = imgui.input_text(
+                g,
+                "History",
+                state.callback_buf2[..],
+                imgui.ImGuiInputTextFlags_CallbackHistory,
+                text_input_funcs_my_callback
+            )
+            imgui.same_line(g)
+            help_marker(
+                g,
+                "Here we replace and select text each time Up/Down are pressed. "
+                    + "See 'Examples>Console' for a more meaningful demonstration of using this callback."
+            )
 
-                _ = imgui.input_text(
-                    g,
-                    "Edit",
-                    state.callback_buf3[..],
-                    imgui.ImGuiInputTextFlags_CallbackEdit,
-                    text_input_funcs_my_callback,
-                    &state.edit_count
-                )
-                imgui.same_line(g)
-                help_marker(g, "Here we toggle the casing of the first character on every edit + count edits.")
-                imgui.same_line(g)
-                imgui.text(g, "(%)", state.edit_count)
-            }
-            else {
-                imgui.text_disabled(g, "(InputText isn't ported yet)")
-            }
+            _ = imgui.input_text(
+                g,
+                "Edit",
+                state.callback_buf3[..],
+                imgui.ImGuiInputTextFlags_CallbackEdit,
+                text_input_funcs_my_callback,
+                &state.edit_count
+            )
+            imgui.same_line(g)
+            help_marker(g, "Here we toggle the casing of the first character on every edit + count edits.")
+            imgui.same_line(g)
+            imgui.text(g, "(%)", state.edit_count)
 
             imgui.tree_pop(g)
         }
@@ -390,19 +366,13 @@ demo_window_widgets_text_input :: fn(
             if state.my_str.count == 0 {
                 array_add(&state.my_str, 0)
             }
-            // Until Widgets: InputText is ported
-            if imgui.WIDGETS_INPUT_TEXT_PORTED {
-                _ = text_input_funcs_my_input_text_multiline(
-                    g,
-                    "##MyStr",
-                    &state.my_str,
-                    f32.[-imgui.FLT_MIN, imgui.get_text_line_height(g) * 16],
-                    state.resize_flags
-                )
-            }
-            else {
-                imgui.text_disabled(g, "(InputTextMultiline isn't ported yet)")
-            }
+            _ = text_input_funcs_my_input_text_multiline(
+                g,
+                "##MyStr",
+                &state.my_str,
+                f32.[-imgui.FLT_MIN, imgui.get_text_line_height(g) * 16],
+                state.resize_flags
+            )
             imgui.text(g, "Data: %\nSize: %\nCapacity: %", state.my_str.data, state.my_str.count, state.my_str.capacity)
             imgui.tree_pop(g)
         }
@@ -415,13 +385,7 @@ demo_window_widgets_text_input :: fn(
                 &state.eliding_flags,
                 imgui.ImGuiInputTextFlags_ElideLeft
             )
-            // Until Widgets: InputText is ported
-            if imgui.WIDGETS_INPUT_TEXT_PORTED {
-                _ = imgui.input_text(g, "Path", state.eliding_buf1[..], state.eliding_flags)
-            }
-            else {
-                imgui.text_disabled(g, "(InputText isn't ported yet)")
-            }
+            _ = imgui.input_text(g, "Path", state.eliding_buf1[..], state.eliding_flags)
             imgui.tree_pop(g)
         }
 
@@ -445,13 +409,7 @@ demo_window_widgets_text_input :: fn(
                 &state.misc_flags,
                 imgui.ImGuiInputTextFlags_NoUndoRedo
             )
-            // Until Widgets: InputText is ported
-            if imgui.WIDGETS_INPUT_TEXT_PORTED {
-                _ = imgui.input_text(g, "Hello", state.misc_buf1[..], state.misc_flags)
-            }
-            else {
-                imgui.text_disabled(g, "(InputText isn't ported yet)")
-            }
+            _ = imgui.input_text(g, "Hello", state.misc_buf1[..], state.misc_flags)
             imgui.tree_pop(g)
         }
 

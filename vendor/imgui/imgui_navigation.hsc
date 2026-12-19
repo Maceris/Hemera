@@ -70,7 +70,7 @@ set_nav_cursor_visible_after_move :: fn(g : ptr[mut ImGuiContext]) {
 set_nav_window :: fn(g : ptr[mut ImGuiContext], window #escaping : ptr[mut ImGuiWindow]?) {
     if g.nav_window != window {
         imgui_debug_log_focus(g, "[focus] SetNavWindow(\"%\")\n", match window {
-            case Some(it) => string_of_bytes(it.name)
+            case Some(it) => window_name(it)
             case None => "<NULL>"
         })
         g.nav_window = window
@@ -1457,6 +1457,7 @@ nav_update_create_move_request :: fn(g : ptr[mut ImGuiContext]) {
         rect_add_rect(&g.nav_scoring_no_clip_rect, scoring_rect)
     }
 
+    // [DEBUG] Pre-bias: fill scoring_rect, grown by 1, on the foreground draw list, IM_COL32(255, 100, 0, 80)
     if g.nav_move_submitted {
         root_for_nav :: window_must(window.root_window_for_nav)
         nav_bias_scoring_rect(
@@ -1472,6 +1473,7 @@ nav_update_create_move_request :: fn(g : ptr[mut ImGuiContext]) {
      * nav_score_item().
      */
     assert(!rect_is_inverted(&scoring_rect), "ImGui: an inverted scoring rectangle")
+    // [DEBUG] Post-bias: the same; then nav_scoring_no_clip_rect, if not inverted, IM_COL32(100, 255, 0, 80)
     g.nav_scoring_rect = scoring_rect
     // g.nav_scoring_no_clip_rect.Add(scoring_rect);
 }

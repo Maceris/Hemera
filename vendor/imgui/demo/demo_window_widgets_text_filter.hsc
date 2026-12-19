@@ -51,13 +51,7 @@ demo_window_widgets_text_filter :: fn(
                 + "  -xxx       hide lines containing \"xxx\""
         )
         imgui.set_next_item_width(g, -imgui.FLT_MIN)
-        // Until Widgets: InputText is ported
-        if imgui.WIDGETS_INPUT_TEXT_PORTED {
-            _ = imgui.text_filter_draw_with_hint(g, filter, "##Filter", "Filter (incl -excl)")
-        }
-        else {
-            imgui.text_disabled(g, "(InputTextWithHint isn't ported yet)")
-        }
+        _ = imgui.text_filter_draw_with_hint(g, filter, "##Filter", "Filter (incl -excl)")
         if imgui.begin_child(
             g,
             "##items",

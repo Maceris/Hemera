@@ -883,7 +883,7 @@ tab_bar_get_current_tab :: fn(tab_bar : ptr[mut ImGuiTabBar]) -> ptr[mut ImGuiTa
  */
 tab_bar_get_tab_name :: fn(tab_bar : ptr[mut ImGuiTabBar], tab : ptr[mut ImGuiTabItem]) -> string {
     match tab.window {
-        case Some(window) => return string_of_bytes(window.name)
+        case Some(window) => return window_name(window)
         case None => {}
     }
     if tab.name_offset == -1 {
@@ -1239,10 +1239,7 @@ tab_bar_process_reorder :: fn(g : ptr[mut ImGuiContext], tab_bar : ptr[mut ImGui
     tab_bar.tabs[to] = item_tmp
 
     if (tab_bar.flags & ImGuiTabBarFlags_SaveSettings) != 0 {
-        // Until Settings is ported
-        if IMGUI_SETTINGS_PORTED {
-            mark_ini_settings_dirty_none(g)
-        }
+        mark_ini_settings_dirty_none(g)
     }
     return true
 }

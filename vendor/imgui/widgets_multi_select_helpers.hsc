@@ -311,7 +311,6 @@ selection_basic_storage_apply_requests :: fn(
  * @param ms_io The requests; a SetAll goes over its items_count items.
  */
 selection_external_storage_apply_requests :: fn(
-    g : ptr[mut ImGuiContext],
     selection_external_storage : ptr[mut ImGuiSelectionExternalStorage],
     ms_io : ptr[mut ImGuiMultiSelectIO]
 ) {

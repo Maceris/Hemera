@@ -105,7 +105,7 @@ input_text_test_key :: fn(
 
 /** The text in a buffer, up to its zero. */
 input_text_test_text :: fn(buf : u8[]) -> string {
-    return input_text_cstr(string_of_bytes(buf))
+    return text_before_zero(buf)
 }
 
 /** A UiFixture whose Ctrl is Ctrl (upstream defaults to Cmd on macOS), with an in-memory clipboard. */
@@ -402,6 +402,8 @@ read_only_takes_no_edits #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome 
     testing.expect_eq(t, input_text_test_get_clipboard(g), "mix", "from the user's buffer")
     state :: testing.require_some(t, get_input_text_state(g, g.active_id), "the active field has the state")?
     testing.expect_eq(t, state.text_src, "", "outside the call, a read-only field's text_src is empty")
+    // Upstream's #9354: a read-only field leaves TextA as it was, never allocated here
+    testing.expect_eq(t, state.text_a.count, 0, "a read-only field's text isn't copied into text_a")
     return .Ok
 }
 

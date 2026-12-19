@@ -156,16 +156,8 @@ demo_window_widgets_text :: fn(g : ptr[mut imgui.ImGuiContext], state : ptr[mut 
             )
             imgui.text(g, "Hiragana: \u{304B}\u{304D}\u{304F}\u{3051}\u{3053} (kakikukeko)")
             imgui.text(g, "Kanjis: \u{65E5}\u{672C}\u{8A9E} (nihongo)")
-            /*
-             * static char buf[32] = u8"NIHONGO"; // <- this is how you would write it with C++11, using real kanjis
-             * Until Widgets: InputText is ported
-             */
-            if imgui.WIDGETS_INPUT_TEXT_PORTED {
-                _ = imgui.input_text(g, "UTF-8 input", state.buf[..])
-            }
-            else {
-                imgui.text_disabled(g, "(InputText isn't ported yet)")
-            }
+            // static char buf[32] = u8"NIHONGO"; // <- this is how you would write it with C++11, using real kanjis
+            _ = imgui.input_text(g, "UTF-8 input", state.buf[..])
             imgui.tree_pop(g)
         }
         imgui.tree_pop(g)

@@ -171,7 +171,7 @@ demo_window_widgets_selectables :: fn(
                     for i in 0..<10 {
                         label_buf : u8[32]
                         label :: format_to_buffer(label_buf[..], "Item %", i)
-                        imgui.table_next_row(g, 0, 0.0)
+                        imgui.table_next_row(g)
                         _ = imgui.table_next_column(g)
                         _ = imgui.selectable_bool_ptr(g, label, &selected[i], imgui.ImGuiSelectableFlags_SpanAllColumns)
                         _ = imgui.table_next_column(g)

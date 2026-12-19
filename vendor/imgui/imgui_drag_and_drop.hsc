@@ -486,7 +486,8 @@ accept_drag_drop_payload :: fn(
          * For extern drag sources affecting OS window focus, it's easier to just test !IsMouseDown() instead of
          * IsMouseReleased()
          */
-        payload.delivery = was_accepted_previously && !drag_drop_mouse_down(g, g.drag_drop_mouse_button)
+        payload.delivery = was_accepted_previously
+            && !is_mouse_down(g, cast[ImGuiMouseButton](g.drag_drop_mouse_button))
     }
     if !payload.delivery && (flags & ImGuiDragDropFlags_AcceptBeforeDelivery) == 0 {
         return null

@@ -306,13 +306,8 @@ show_demo_window :: fn(g : ptr[mut imgui.ImGuiContext], state : ptr[mut DemoStat
      *     ImGui::PushItemWidth(ImGui::GetFontSize() * -12);
      */
 
-    /*
-     * Menu Bar
-     * Until Widgets: Menus is ported
-     */
-    if imgui.WIDGETS_MENU_PORTED {
-        demo_window_menu_bar(g, demo_data)
-    }
+    // Menu Bar
+    demo_window_menu_bar(g, demo_data)
 
     imgui.text(g, "dear imgui says hello! (%) (%)", imgui.DEAR_IMGUI_VERSION, imgui.DEAR_IMGUI_VERSION_NUM)
     imgui.spacing(g)
@@ -792,7 +787,7 @@ show_demo_window :: fn(g : ptr[mut imgui.ImGuiContext], state : ptr[mut DemoStat
         imgui_demo_marker(g, 709, "Window options")
         // Until Tables are ported
         if imgui.TABLES_MAIN_PORTED {
-            if imgui.begin_table(g, "split", 3, 0, f32.[0, 0], 0.0) {
+            if imgui.begin_table(g, "split", 3) {
                 _ = imgui.table_next_column(g)
                 _ = imgui.checkbox(g, "No titlebar", &s.no_titlebar)
                 _ = imgui.table_next_column(g)

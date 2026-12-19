@@ -10,7 +10,8 @@ import intrinsics from "base:intrinsics"
  *
  * A text's positions are byte offsets into it, as stb_textedit's are, and where upstream hands a pointer into a text
  * along, the port gives the text and an offset (README, Writing the Code). ImGuiInputTextState.text_src is a view of
- * text_a, which a read-only field's text is copied into while it's active (input_text_ex says why).
+ * text_a, or of a read-only field's text copied into read_only_text during its call
+ * (input_text_state_load_read_only_text says why).
  */
 
 /** Whether all of this section is ported, so the suite's tests that need it run. */
@@ -103,9 +104,9 @@ input_text_calc_text_size :: fn(
     g : ptr[mut ImGuiContext],
     text : string,
     text_end_display : usize,
-    out_remaining : ptr[mut usize]?,
-    out_offset : ptr[mut ImVec2]?,
-    flags : ImDrawTextFlags
+    out_remaining : ptr[mut usize]? = null,
+    out_offset : ptr[mut ImVec2]? = null,
+    flags : ImDrawTextFlags = 0
 ) -> ImVec2 {
     obj :: &g.input_text_state
     assert(text_end_display <= text.count, "InputTextCalcTextSize: the end shown is past the text")
@@ -151,20 +152,7 @@ input_text_state_text :: fn(obj : ptr[ImGuiInputTextState]) -> string {
  * ImStrlen on a buffer the user edits: the bytes before its first zero, all of them when it has none. The port's own.
  */
 input_text_buf_strlen :: fn(buf : u8[]) -> i32 {
-    for c, i in buf {
-        if c == 0 {
-            return cast[i32](i)
-        }
-    }
-    return cast[i32](buf.count)
-}
-
-/**
- * A text up to its first zero byte, as C reads a zero-terminated string; all of it when it has none. The port's own.
- */
-input_text_cstr :: fn(text : string) -> string {
-    n :: input_text_buf_strlen(string_bytes(text))
-    return text[0..<min(cast[usize](n), text.count)]
+    return cast[i32](text_before_zero(buf).count)
 }
 
 /**
@@ -1210,7 +1198,7 @@ input_text_line_index_build :: fn(
                 array_add(&line_index.offsets, cast[i32](s))
             }
             size += 1
-            line :: input_text_cstr(buf[min(s, buf.count)..])
+            line :: text_before_zero(string_bytes(buf[min(s, buf.count)..]))
             match im_strchr_range(line, '\n') {
                 case Some(rest) => {
                     s += line.count - rest.count + 1
@@ -1537,7 +1525,7 @@ input_text_ex :: fn(
         state.want_reload_user_buf = false
         input_text_reconcile_undo_state(
             state,
-            input_text_state_text(state),
+            input_text_state_get_text(state),
             string_of_bytes(buf[0..<min(cast[usize](new_len), buf.count)])
         )
         // we use +1 to make sure that .Data is always pointing to at least an empty string.
@@ -1645,16 +1633,10 @@ input_text_ex :: fn(
     if init_make_active && g.active_id != id {
         assert(has_state && state.id == id, "InputText: activated without its state")
         set_active_id(g, id, window)
-        // Until KEYBOARD/GAMEPAD NAVIGATION is ported
-        if IMGUI_NAVIGATION_PORTED {
-            set_focus_id(g, id, window)
-        }
+        set_focus_id(g, id, window)
         focus_window(g, window)
         if input_requested_by_nav {
-            // Until KEYBOARD/GAMEPAD NAVIGATION is ported
-            if IMGUI_NAVIGATION_PORTED {
-                set_nav_cursor_visible_after_move(g)
-            }
+            set_nav_cursor_visible_after_move(g)
         }
     }
     if g.active_id == id {
@@ -1706,10 +1688,13 @@ input_text_ex :: fn(
          */
     }
     if has_state {
+        // Upstream: state->TextSrc = is_readonly ? buf : state->TextA.Data; a read-only field's text is a copy here
         if is_readonly {
             input_text_state_load_read_only_text(state, buf)
         }
-        state.text_src = string_of_bytes(state.text_a[..])
+        else {
+            state.text_src = string_of_bytes(state.text_a[..])
+        }
     }
 
     /*
@@ -2132,7 +2117,7 @@ input_text_ex :: fn(
             }
         }
         else if is_paste {
-            clipboard :: input_text_cstr(get_clipboard_text(g))
+            clipboard :: text_before_zero(string_bytes(get_clipboard_text(g)))
             // Filter pasted buffer
             clipboard_filtered : u8[..]
             array_reserve(&clipboard_filtered, clipboard.count + 1)
@@ -2181,7 +2166,7 @@ input_text_ex :: fn(
                 value_changed = true
                 stb_textedit_replace(state, state.stb, string_bytes(""))
             }
-            else if input_text_state_text(state) != input_text_cstr(string_of_bytes(state.text_to_revert_to[..])) {
+            else if input_text_state_text(state) != text_before_zero(state.text_to_revert_to[..]) {
                 revert_text :: string_of_bytes(
                     state.text_to_revert_to[0..<state.text_to_revert_to.count
                         - min(cast[usize](1), state.text_to_revert_to.count)]
@@ -2309,11 +2294,14 @@ input_text_ex :: fn(
                     state.edited_this_frame = true
                     input_text_state_cursor_anim_reset(state)
                     if is_readonly {
-                        // Upstream's text_src is buf itself here, so it reads the callback's text
+                        // Upstream: its text_src is buf itself, so it reads the callback's text; a copy here
                         input_text_state_load_read_only_text(state, buf)
                     }
                 }
-                state.text_src = string_of_bytes(state.text_a[..])
+                if !is_readonly {
+                    // text_src is a view of text_a, taken again since a resize callback may have moved it
+                    state.text_src = string_of_bytes(state.text_a[..])
+                }
             }
         }
 
@@ -2325,8 +2313,7 @@ input_text_ex :: fn(
             text :: input_text_state_text(state)
             if (g.last_item_data.item_flags & ImGuiItemFlags_LiveEditOnInputText) != 0 {
                 // Apply when modified
-                if text != input_text_cstr(string_of_bytes(buf))
-                    || (is_mixed && (state.edited_this_frame || validated)) {
+                if text != text_before_zero(buf) || (is_mixed && (state.edited_this_frame || validated)) {
                     apply_new_text = text
                     apply_new_text_length = state.text_len
                     value_changed = true
@@ -2335,7 +2322,7 @@ input_text_ex :: fn(
             else {
                 // Apply on validation/deactivation, otherwise cancel out previous apply attempts (e.g. revert)
                 value_changed = (validated || do_clear_active_id || revert_edit)
-                    && (text != input_text_cstr(string_of_bytes(buf)) || (is_mixed && validated))
+                    && (text != text_before_zero(buf) || (is_mixed && validated))
                 apply_new_text = if value_changed { text } else { null }
                 apply_new_text_length = if value_changed { state.text_len } else { 0 }
             }
@@ -2354,8 +2341,8 @@ input_text_ex :: fn(
          */
         if (g.active_id != id && is_item_deactivated(g))
             || (g.active_id == id && (flags & ImGuiInputTextFlags_TempInput) != 0) {
-            deactivated_text :: input_text_cstr(string_of_bytes(g.input_text_deactivated_state.text_a[..]))
-            if !is_readonly && deactivated_text != input_text_cstr(string_of_bytes(buf)) {
+            deactivated_text :: text_before_zero(g.input_text_deactivated_state.text_a[..])
+            if !is_readonly && deactivated_text != text_before_zero(buf) {
                 deactivated_a :: g.input_text_deactivated_state.text_a
                 apply_new_text = string_of_bytes(
                     deactivated_a[0..<deactivated_a.count - min(cast[usize](1), deactivated_a.count)]
@@ -2504,7 +2491,7 @@ input_text_ex :: fn(
             buf_display_end = null
         }
         else {
-            buf_display_end = input_text_cstr(buf_display).count
+            buf_display_end = text_before_zero(string_bytes(buf_display)).count
         }
     }
 
@@ -2693,7 +2680,7 @@ input_text_ex :: fn(
     if g.active_id != id && (flags & ImGuiInputTextFlags_ElideLeft) != 0 && !render_cursor && !render_selection {
         draw_pos.x = min(
             draw_pos.x,
-            frame_bb.max.x - calc_text_size(g, input_text_cstr(buf_display)).x - style.frame_padding.x
+            frame_bb.max.x - calc_text_size(g, text_before_zero(string_bytes(buf_display))).x - style.frame_padding.x
         )
     }
     // draw_scroll.x = state->Scroll.x; // Preserve scroll when inactive?
@@ -2818,19 +2805,23 @@ input_text_ex :: fn(
 }
 
 /**
- * A read-only field's text copied into text_a, which text_src views, with a zero after it. The port's own.
+ * A read-only field's text copied into read_only_text, with a zero after it, and text_src set to view it. The port's
+ * own.
  *
  * Upstream points a read-only field's TextSrc at the user's buf for the call. The port's text_src is a field of the
  * context, which can't hold a view of a caller's buffer (it may be on the caller's stack), so the text is copied
- * while the field has its state; the user's buf stays what's displayed and handed to callbacks, as upstream's.
+ * while the field has its state; the user's buf stays what's displayed and handed to callbacks, as upstream's, and
+ * text_a is left as upstream leaves it.
  */
 input_text_state_load_read_only_text :: fn(state : ptr[mut ImGuiInputTextState], buf : u8[]) {
-    n :: input_text_buf_strlen(buf)
-    if cast[usize](n) + 1 > state.text_a.count {
-        array_resize(&state.text_a, cast[usize](n) + 1)
+    n :: cast[usize](input_text_buf_strlen(buf))
+    array_resize(&state.read_only_text, n + 1)
+    input_text_copy_bytes(state.read_only_text[..], 0, buf[0..<min(n, buf.count)])
+    // Bounds: the resize above made it n + 1 long
+    if n < state.read_only_text.count {
+        state.read_only_text[n] = 0
     }
-    input_text_copy_bytes(state.text_a[..], 0, buf[0..<min(cast[usize](n), buf.count)])
-    state.text_a[min(cast[usize](n), state.text_a.count - 1)] = 0
+    state.text_src = string_of_bytes(state.read_only_text[..])
 }
 
 debug_node_input_text_state :: fn(g : ptr[mut ImGuiContext], state : ptr[mut ImGuiInputTextState]) {
