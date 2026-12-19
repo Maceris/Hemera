@@ -62,15 +62,20 @@ main :: fn() {
 
 /** Draw the demo into a window each frame, until it's asked to close. */
 show :: fn(win #escaping : ptr[mut window.Window]) {
-    atlas :: new(imgui.ImFontAtlas)
-    defer free(atlas)
-    if !imgui.font_atlas_build(atlas, SANS[0..<SANS.count], 16) {
-        println("the font didn't bake")
+    g :: imgui.create_context()
+    defer imgui.destroy_context(g)
+    renderer :: new(imgui_impl_cpu.Renderer)
+    defer free(renderer)
+    imgui_impl_cpu.init(renderer, &g.io)
+    defer imgui_impl_cpu.shutdown(renderer, &g.platform_io)
+    atlas :: g.io.fonts or_return void
+    cfg := imgui.ImFontConfig.{}
+    // The font's data is the program's: the atlas mustn't free it
+    cfg.font_data_owned_by_atlas = false
+    if imgui.font_atlas_add_font_from_memory_ttf(atlas, SANS[0..<SANS.count], 16, &cfg) == null {
+        println("the font didn't load")
         return void
     }
-    defer imgui.free_font_atlas(atlas)
-    g :: imgui.create_context(atlas)
-    defer imgui.destroy_context(g)
     g.style.window_rounding = 6
     g.style.frame_rounding = 3
     bd :: imgui_impl_window.init(&g.io, win)
@@ -104,7 +109,7 @@ show :: fn(win #escaping : ptr[mut window.Window]) {
             imgui.im_col32(115, 140, 153, 255)
         )
         match imgui.get_draw_data(g) {
-            case Some(draw_data) => imgui_impl_cpu.render_draw_data(target, atlas, draw_data)
+            case Some(draw_data) => imgui_impl_cpu.render_draw_data(target, renderer, draw_data)
             case None => {}
         }
 

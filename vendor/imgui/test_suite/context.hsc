@@ -255,8 +255,6 @@ ImGuiTestEngine :: struct {
      * (hemera_issues/bounds_across_packages); a test's items number in the hundreds at most.
      */
     items : ImGuiTestItemInfo[..],
-    /** The atlas the context draws text from. */
-    atlas : imgui.ImFontAtlas,
 }
 
 /** The item an ID names, if one was ever seen. */
@@ -407,11 +405,21 @@ ImGuiTestContext :: struct {
     finished : bool,
 }
 
-/** Make the context a test runs in: the default font, upstream's suite settings, and the driver's hooks. */
+/**
+ * Make the context a test runs in: the default font (ProggyClean, in the context's own atlas), upstream's suite
+ * settings, and the driver's hooks. There's no renderer: the atlas's textures are left as they're asked for.
+ */
 make_ui_context :: fn(engine #escaping : ptr[mut ImGuiTestEngine]) -> ptr[mut imgui.ImGuiContext] {
-    font :: imgui.PROGGY_CLEAN_TTF
-    _ = imgui.font_atlas_build(&engine.atlas, font[0..<font.count], FONT_SIZE)
-    g :: imgui.create_context(&engine.atlas)
+    g :: imgui.create_context()
+    g.io.backend_flags |= imgui.ImGuiBackendFlags_RendererHasTextures
+    match g.io.fonts {
+        case Some(atlas) => {
+            font_cfg := imgui.ImFontConfig.{}
+            font_cfg.size_pixels = FONT_SIZE
+            _ = imgui.font_atlas_add_font_default_bitmap(atlas, &font_cfg)
+        }
+        case None => {}
+    }
     g.io.display_size = DISPLAY_SIZE
     g.io.delta_time = FRAME_DELTA_TIME
     g.io.config_flags |= imgui.ImGuiConfigFlags_NavEnableKeyboard | imgui.ImGuiConfigFlags_DockingEnable
@@ -490,7 +498,6 @@ run_test_with_vars :: fn[V](t : ptr[mut testing.T], test #escaping : ImGuiTest, 
         imgui.render(ctx.ui_context)
     }
     imgui.destroy_context(ctx.ui_context)
-    imgui.free_font_atlas(&engine.atlas)
     array_free(&engine.items)
     free(engine)
     passed :: pass_failures_on(t, &ctx.t)

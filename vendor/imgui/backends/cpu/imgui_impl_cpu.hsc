@@ -6,10 +6,160 @@ import imgui from "vendor:imgui"
 
 /*
  * A renderer backend with no GPU, as imgui_impl_* backends are: ImDrawData's triangles rasterized into pixels, each
- * command's clip rectangle a scissor, its texture the font atlas sampled bilinearly, blended with
+ * command's clip rectangle a scissor, its texture sampled bilinearly and multiplying the vertex colour, blended with
  * SrcAlpha / OneMinusSrcAlpha as upstream's backends set up. Pixel centres are sampled, with the top-left rule so
  * triangles that share an edge don't both cover it, which matters for the translucent fringes anti-aliasing adds.
+ *
+ * It has ImGuiBackendFlags_RendererHasTextures: it keeps its own RGBA copy of each texture, made, updated and
+ * destroyed as ImDrawData::Textures asks, as upstream's backends keep theirs on the GPU.
  */
+
+/** A texture as the backend keeps it: RGBA bytes, width * 4 a row, top row first. */
+Texture :: struct {
+    /** The ImTextureID it's drawn by, which the backend gave it: never ImTextureID_Invalid. */
+    id     : imgui.ImTextureID,
+    pixels : u8[..],
+    width  : i32,
+    height : i32,
+}
+
+/** The backend's state: upstream's backends keep theirs in io.BackendRendererUserData. */
+Renderer :: struct {
+    /** Its textures, each its own, on the heap. */
+    textures : ptr[mut Texture][..],
+    /** The next texture's ImTextureID. */
+    next_id : imgui.ImTextureID = 1,
+}
+
+/**
+ * ImGui_ImplXXX_Init: the backend's name and flags set in the context's IO.
+ *
+ * @param renderer Its state, the caller's, kept for as long as the context draws through it.
+ */
+init :: fn(renderer : ptr[mut Renderer], io : ptr[mut imgui.ImGuiIO]) {
+    io.backend_renderer_name = "imgui_impl_cpu"
+    io.backend_flags |= imgui.ImGuiBackendFlags_RendererHasTextures // We can honor ImGuiPlatformIO::Textures[] requests during render.
+}
+
+/**
+ * ImGui_ImplXXX_Shutdown: every texture the backend made destroyed, as each's ImTextureData is told, and its state
+ * given back.
+ *
+ * @param platform_io The context's, whose textures are let go of.
+ */
+shutdown :: fn(renderer : ptr[mut Renderer], platform_io : ptr[mut imgui.ImGuiPlatformIO]) {
+    for tex in platform_io.textures {
+        if tex.ref_count == 1 {
+            destroy_texture(renderer, tex)
+        }
+    }
+    for texture in renderer.textures {
+        runtime.array_free(&texture.pixels)
+        free(texture)
+    }
+    runtime.array_free(&renderer.textures)
+}
+
+/** The backend's texture drawn by an ID, or null for one it didn't make. */
+find_texture :: fn(renderer : ptr[Renderer], id : imgui.ImTextureID) -> ptr[mut Texture]? {
+    for texture in renderer.textures {
+        if texture.id == id {
+            return texture
+        }
+    }
+    return null
+}
+
+/** The texture's pixels in a rectangle copied into the backend's copy, as RGBA whatever their format. */
+upload_rect :: fn(texture : ptr[mut Texture], tex : ptr[mut imgui.ImTextureData], x : i32, y : i32, w : i32, h : i32) {
+    pixels : mut u8[] = texture.pixels
+    for row in y..<(y + h) {
+        src :: imgui.texture_data_get_pixels_at(tex, x, row)
+        for col in cast[i32](0)..<w {
+            at :: cast[usize]((row * texture.width + x + col) * 4)
+            if tex.format == .Alpha8 {
+                from :: cast[usize](col)
+                if from < src.count && pixels.count >= 4 && at <= pixels.count - 4 {
+                    pixels[at] = 255
+                    pixels[at + 1] = 255
+                    pixels[at + 2] = 255
+                    pixels[at + 3] = src[from]
+                }
+            }
+            else {
+                from :: cast[usize](col * 4)
+                if src.count >= 4 && from <= src.count - 4 && pixels.count >= 4 && at <= pixels.count - 4 {
+                    pixels[at] = src[from]
+                    pixels[at + 1] = src[from + 1]
+                    pixels[at + 2] = src[from + 2]
+                    pixels[at + 3] = src[from + 3]
+                }
+            }
+        }
+    }
+}
+
+/** Let a texture go: the backend's copy freed, and the ImTextureData told. */
+destroy_texture :: fn(renderer : ptr[mut Renderer], tex : ptr[mut imgui.ImTextureData]) {
+    match find_texture(renderer, tex.tex_id) {
+        case Some(texture) => {
+            match runtime.array_find(renderer.textures, texture) {
+                case Some(at) => runtime.array_remove(&renderer.textures, at)
+                case None => {}
+            }
+            runtime.array_free(&texture.pixels)
+            free(texture)
+        }
+        case None => {}
+    }
+    // Clear identifiers and mark as destroyed (in order to allow e.g. calling InvalidateDeviceObjects while running)
+    imgui.texture_data_set_tex_id(tex, imgui.ImTextureID_Invalid)
+    tex.backend_user_data = null
+    imgui.texture_data_set_status(tex, .Destroyed)
+}
+
+/**
+ * ImGui_ImplXXX_UpdateTexture: carry out what a texture asks: made, its changed rectangles copied, or destroyed.
+ *
+ * @param tex One of ImDrawData::Textures; its status is OK after, or Destroyed.
+ */
+update_texture :: fn(renderer : ptr[mut Renderer], tex : ptr[mut imgui.ImTextureData]) {
+    if tex.status == .WantCreate {
+        // Create and upload new texture to graphics system
+        assert(
+            tex.tex_id == imgui.ImTextureID_Invalid && tex.backend_user_data == null,
+            "imgui_impl_cpu: the texture already exists"
+        )
+        texture :: new(Texture)
+        texture.id = renderer.next_id
+        renderer.next_id += 1
+        texture.width = tex.width
+        texture.height = tex.height
+        runtime.array_resize(&texture.pixels, cast[usize](tex.width * tex.height * 4))
+        upload_rect(texture, tex, 0, 0, tex.width, tex.height)
+        runtime.array_add(&renderer.textures, texture)
+
+        // Store identifiers
+        imgui.texture_data_set_tex_id(tex, texture.id)
+        imgui.texture_data_set_status(tex, .OK)
+    }
+    else if tex.status == .WantUpdates {
+        // Update selected blocks. We only ever write to textures regions which have never been used before!
+        match find_texture(renderer, tex.tex_id) {
+            case Some(texture) => {
+                for r in tex.updates {
+                    upload_rect(texture, tex, cast[i32](r.x), cast[i32](r.y), cast[i32](r.w), cast[i32](r.h))
+                }
+            }
+            case None => assert(false, "imgui_impl_cpu: an update to a texture it didn't make")
+        }
+        imgui.texture_data_set_status(tex, .OK)
+    }
+    else if tex.status == .WantDestroy {
+        // No frames are in flight on the CPU: it can go now
+        destroy_texture(renderer, tex)
+    }
+}
 
 /** Where the CPU backend draws: rows of blue, green, red and alpha bytes, width * 4 bytes each, top row first. */
 Target :: struct {
@@ -42,34 +192,40 @@ target_clear :: fn(target : ptr[mut Target], width : usize, height : usize, col 
     while at < pixels.count
 }
 
-/** One of the atlas's texels, its coordinates clamped to the texture as a GPU's clamp-to-edge does. */
-atlas_texel :: fn(atlas : ptr[imgui.ImFontAtlas], x : i64, y : i64) -> f32 {
-    if atlas.width == 0 || atlas.height == 0 {
-        return 1
+/** One of a texture's texels, 0 to 1 a channel, its coordinates clamped as a GPU's clamp-to-edge does. */
+texel :: fn(texture : ptr[mut Texture], x : i64, y : i64) -> imgui.ImVec4 {
+    if texture.width == 0 || texture.height == 0 {
+        return f32.[1, 1, 1, 1]
     }
-    cx :: cast[usize](clamp(x, 0, cast[i64](atlas.width) - 1))
-    cy :: cast[usize](clamp(y, 0, cast[i64](atlas.height) - 1))
-    at :: cy * atlas.width + cx
-    pixels :: atlas.pixels
-    // Bounds: the atlas has width * height pixels, which the checks don't know of its fields
-    if at < pixels.count {
-        return cast[f32](pixels[at]) / 255.0
+    cx :: cast[usize](clamp(x, 0, cast[i64](texture.width) - 1))
+    cy :: cast[usize](clamp(y, 0, cast[i64](texture.height) - 1))
+    at :: (cy * cast[usize](texture.width) + cx) * 4
+    pixels :: texture.pixels
+    // Bounds: the texture has width * height pixels, which the checks don't know of its fields
+    if pixels.count >= 4 && at <= pixels.count - 4 {
+        return f32.[
+            cast[f32](pixels[at]) / 255.0,
+            cast[f32](pixels[at + 1]) / 255.0,
+            cast[f32](pixels[at + 2]) / 255.0,
+            cast[f32](pixels[at + 3]) / 255.0
+        ]
     }
-    return 0
+    return f32.[0, 0, 0, 0]
 }
 
-/** The atlas's coverage at a UV, bilinear between the four nearest texels. */
-sample_atlas :: fn(atlas : ptr[imgui.ImFontAtlas], uv : imgui.ImVec2) -> f32 {
-    tx :: uv.x * cast[f32](atlas.width) - 0.5
-    ty :: uv.y * cast[f32](atlas.height) - 0.5
+/** A texture's colour at a UV, bilinear between the four nearest texels; white without a texture. */
+sample_texture :: fn(texture_in : ptr[mut Texture]?, uv : imgui.ImVec2) -> imgui.ImVec4 {
+    texture :: texture_in or_return f32.[1, 1, 1, 1]
+    tx :: uv.x * cast[f32](texture.width) - 0.5
+    ty :: uv.y * cast[f32](texture.height) - 0.5
     fx0 :: intrinsics.floor(tx)
     fy0 :: intrinsics.floor(ty)
     fx :: tx - fx0
     fy :: ty - fy0
     x0 :: cast[i64](fx0)
     y0 :: cast[i64](fy0)
-    top :: atlas_texel(atlas, x0, y0) * (1 - fx) + atlas_texel(atlas, x0 + 1, y0) * fx
-    bottom :: atlas_texel(atlas, x0, y0 + 1) * (1 - fx) + atlas_texel(atlas, x0 + 1, y0 + 1) * fx
+    top :: texel(texture, x0, y0) * (1 - fx) + texel(texture, x0 + 1, y0) * fx
+    bottom :: texel(texture, x0, y0 + 1) * (1 - fx) + texel(texture, x0 + 1, y0 + 1) * fx
     return top * (1 - fy) + bottom * fy
 }
 
@@ -109,10 +265,10 @@ ClipBox :: struct {
     y1 : i64,
 }
 
-/** Fill a triangle into the target: colours and UVs interpolated, the atlas sampled, blended over what's there. */
+/** Fill a triangle into the target: colours and UVs interpolated, the texture sampled, blended over what's there. */
 raster_triangle :: fn(
     target : ptr[mut Target],
-    atlas : ptr[imgui.ImFontAtlas],
+    texture : ptr[mut Texture]?,
     clip : ClipBox,
     v0 : imgui.ImDrawVert,
     v1_in : imgui.ImDrawVert,
@@ -154,8 +310,8 @@ raster_triangle :: fn(
             l1 :: w1 * inv_area
             l2 :: w2 * inv_area
             uv :: v0.uv * l0 + v1.uv * l1 + v2.uv * l2
-            col :: c0 * l0 + c1 * l1 + c2 * l2
-            alpha :: col.w * sample_atlas(atlas, uv)
+            col :: (c0 * l0 + c1 * l1 + c2 * l2) * sample_texture(texture, uv)
+            alpha :: col.w
             if alpha <= 0 {
                 continue
             }
@@ -171,16 +327,41 @@ raster_triangle :: fn(
 }
 
 /**
+ * What a frame's textures ask carried out, as render_draw_data does first: for a caller that draws only some frames,
+ * to keep up with the textures of those it doesn't.
+ *
+ * @param draw_data From render.
+ */
+update_textures :: fn(renderer : ptr[mut Renderer], draw_data : ptr[imgui.ImDrawData]) {
+    /*
+     * Catch up with texture updates. Most of the times, the list will have 1 element with an OK status, aka nothing to
+     * do. (This almost always points to ImGui::GetPlatformIO().Textures[] but is part of ImDrawData to allow overriding
+     * or disabling texture updates).
+     */
+    match draw_data.textures {
+        case Some(textures) => {
+            for tex in textures^ {
+                if tex.status != .OK {
+                    update_texture(renderer, tex)
+                }
+            }
+        }
+        case None => {}
+    }
+}
+
+/**
  * ImGui_ImplXXX_RenderDrawData: every command of every list, its triangles into the target.
  *
+ * @param renderer The backend's state, whose textures are made and updated as draw_data's textures ask first.
  * @param draw_data From render, its positions in the target's pixels.
- * @param atlas The texture every command samples: the spike has only the font atlas.
  */
-render_draw_data :: fn(target : ptr[mut Target], atlas : ptr[imgui.ImFontAtlas], draw_data : ptr[imgui.ImDrawData]) {
+render_draw_data :: fn(target : ptr[mut Target], renderer : ptr[mut Renderer], draw_data : ptr[imgui.ImDrawData]) {
+    update_textures(renderer, draw_data)
     for list in draw_data.cmd_lists {
         vtx :: list.vtx_buffer
         idx :: list.idx_buffer
-        for cmd in list.cmd_buffer {
+        for &cmd in list.cmd_buffer {
             clip :: ClipBox.{
                 x0 = max(cast[i64](intrinsics.floor(cmd.clip_rect.x)), 0),
                 y0 = max(cast[i64](intrinsics.floor(cmd.clip_rect.y)), 0),
@@ -190,6 +371,7 @@ render_draw_data :: fn(target : ptr[mut Target], atlas : ptr[imgui.ImFontAtlas],
             if clip.x0 >= clip.x1 || clip.y0 >= clip.y1 {
                 continue
             }
+            texture :: find_texture(renderer, imgui.draw_cmd_get_tex_id(cmd))
             first :: cast[usize](cmd.idx_offset)
             last :: first + cast[usize](cmd.elem_count)
             at := first
@@ -199,7 +381,7 @@ render_draw_data :: fn(target : ptr[mut Target], atlas : ptr[imgui.ImFontAtlas],
                     b :: cast[usize](idx[at + 1]) + cast[usize](cmd.vtx_offset)
                     c :: cast[usize](idx[at + 2]) + cast[usize](cmd.vtx_offset)
                     if a < vtx.count && b < vtx.count && c < vtx.count {
-                        raster_triangle(target, atlas, clip, vtx[a], vtx[b], vtx[c])
+                        raster_triangle(target, texture, clip, vtx[a], vtx[b], vtx[c])
                     }
                 }
                 at += 3

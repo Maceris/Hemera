@@ -456,6 +456,11 @@ im_floor :: fn(f : f32) -> f32 {
     return cast[f32](if f >= 0 || cast[f32](cast[i32](f)) == f { cast[i32](f) } else { cast[i32](f) - 1 })
 }
 
+/** ImCeil: upstream's macro for ceilf(), toward +infinity; for values an i32 holds. */
+im_ceil :: fn(f : f32) -> f32 {
+    return -im_floor(-f)
+}
+
 im_floor_vec2 :: fn(v : ImVec2) -> ImVec2 {
     return f32.[im_floor(v.x), im_floor(v.y)]
 }
@@ -4359,11 +4364,6 @@ ImGuiContext :: struct {
     /** Temporary text buffer */
     temp_buffer : u8[..],
     temp_keychord_name : u8[64],
-    /*
-     * The spike's own, which its code uses until this is ported as upstream's: then they go.
-     */
-    /** The atlas text is drawn from, the caller's, kept for as long as the context is used. */
-    atlas : ptr[ImFontAtlas],
 }
 
 // [SECTION] ImGuiWindowTempData, ImGuiWindow
@@ -5520,11 +5520,11 @@ window_pos_rel_to_abs :: fn(window : ptr[mut ImGuiWindow], p : ImVec2) -> ImVec2
 }
 
 get_pixel_density :: fn(g : ptr[mut ImGuiContext]) -> f32 {
-    not_ported("ImGui::GetPixelDensity isn't ported")
+    return g.current_pixel_density
 }
 
 get_rounded_font_size :: fn(size : f32) -> f32 {
-    not_ported("ImGui::GetRoundedFontSize isn't ported")
+    return im_round(size)
 }
 
 get_foreground_draw_list_window :: fn(g : ptr[mut ImGuiContext], window : ptr[mut ImGuiWindow]) -> ptr[mut ImDrawList] {
@@ -5751,8 +5751,8 @@ ImFontLoader :: struct {
         baked : ptr[mut ImFontBaked],
         loader_data_for_baked_src : rawptr,
         glyph_index : i32,
-        out_glyph : ptr[mut ImFontGlyph],
-        out_advance_x : ptr[mut f32]
+        out_glyph : ptr[mut ImFontGlyph]?,
+        out_advance_x : ptr[mut f32]?
     ) -> bool)?,
     /**
      * Size of backend data, Per Baked * Per Source. Buffers are managed by core to avoid excessive allocations.
@@ -5776,15 +5776,21 @@ ImFontAtlasRectId_GenerationMask_ :: (0x3FF00000)
 ImFontAtlasRectId_GenerationShift_ :: (20)
 
 im_font_atlas_rect_id_get_index :: fn(id : ImFontAtlasRectId) -> i32 {
-    not_ported("ImFontAtlasRectId_GetIndex isn't ported")
+    return id & ImFontAtlasRectId_IndexMask_
 }
 
 im_font_atlas_rect_id_get_generation :: fn(id : ImFontAtlasRectId) -> u32 {
-    not_ported("ImFontAtlasRectId_GetGeneration isn't ported")
+    return cast[u32](id & ImFontAtlasRectId_GenerationMask_) >> ImFontAtlasRectId_GenerationShift_
 }
 
 im_font_atlas_rect_id_make :: fn(index_idx : i32, gen_idx : i32) -> ImFontAtlasRectId {
-    not_ported("ImFontAtlasRectId_Make isn't ported")
+    assert(
+        index_idx >= 0
+            && index_idx <= ImFontAtlasRectId_IndexMask_
+            && gen_idx <= (ImFontAtlasRectId_GenerationMask_ >> ImFontAtlasRectId_GenerationShift_),
+        "ImFontAtlasRectId_Make: the index or the generation is out of range"
+    )
+    return index_idx | (gen_idx << ImFontAtlasRectId_GenerationShift_)
 }
 
 /*
@@ -5806,31 +5812,29 @@ ImFontAtlasRectEntry :: struct {
     is_used : u32,
 }
 
-// Data available to potential texture post-processing functions
-ImFontAtlasPostProcessData :: struct {
+/*
+ * Data available to potential texture post-processing functions
+ * Scoped: it's made on the stack around pointers its maker was given, and passed down by pointer.
+ */
+ImFontAtlasPostProcessData :: struct #scoped {
     font_atlas : ptr[mut ImFontAtlas]?,
     font       : ptr[mut ImFont]?,
     font_src   : ptr[mut ImFontConfig]?,
     font_baked : ptr[mut ImFontBaked]?,
     glyph      : ptr[mut ImFontGlyph]?,
-    pixels     : rawptr,
-    format     : ImTextureFormat,
-    pitch      : i32,
-    width      : i32,
-    height     : i32,
-}
-
-stbrp_node_im :: alias rawptr
-
-stbrp_context_opaque :: struct {
-    data : u8[80],
+    /** Upstream: void*; the block's pixels, from its top left to the end of what holds them, pitch bytes a row. */
+    pixels : mut u8[],
+    format : ImTextureFormat,
+    pitch  : i32,
+    width  : i32,
+    height : i32,
 }
 
 // Internal storage for incrementally packing and building a ImFontAtlas
 ImFontAtlasBuilder :: struct {
-    /** Actually 'stbrp_context' but we don't want to define this in the header file. */
-    pack_context : stbrp_context_opaque,
-    pack_nodes : rawptr[..],
+    /** Upstream: stbrp_context_opaque, as stbrp_context isn't in upstream's header; stb_rect_pack.hsc's is here. */
+    pack_context : stbrp_context,
+    pack_nodes : stbrp_node[..],
     rects : ImTextureRect[..],
     /** ImFontAtlasRectId -> index into Rects[] */
     rects_index : ImFontAtlasRectEntry[..],

@@ -1,5 +1,6 @@
 package imgui
 
+import intrinsics from "base:intrinsics"
 import runtime from "base:runtime"
 import testing from "std:testing"
 
@@ -412,36 +413,257 @@ sets_style_colors #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
 
 SANS :: #file_data("../../apps/compiler/test/back_end/fonts/NotoSans-Regular.ttf")
 
-bakes_an_atlas #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+/** An atlas on the heap with Noto Sans at 16 pixels, built as a backend with RendererHasTextures has it built. */
+new_atlas :: fn() -> (atlas : ptr[mut ImFontAtlas], font : ptr[mut ImFont]?) {
     atlas :: new(ImFontAtlas)
-    defer {
-        free_font_atlas(atlas)
-        free(atlas)
-    }
-    testing.require(t, font_atlas_build(atlas, SANS[0..<SANS.count], 16), "Noto Sans bakes")?
-    testing.expect_eq(t, atlas.width, ATLAS_WIDTH, "as wide as the atlas is")
-    testing.expect(t, atlas.height > 16 && atlas.height < 512, "as tall as the glyphs need")
-    testing.expect(t, !font_baked_find_glyph(atlas, 0x20).visible, "a space has no pixels")
-    a :: font_baked_find_glyph(atlas, 0x41)
-    testing.expect(t, a.visible && a.advance_x > 5 && a.advance_x < 16, "an A has pixels and an advance")
-    // Some of A's texels are covered
-    covered := 0
-    for y in a.pack_y..<(a.pack_y + a.pack_h) {
-        for x in a.pack_x..<(a.pack_x + a.pack_w) {
-            at :: y * atlas.width + x
-            if at < atlas.pixels.count && atlas.pixels[at] > 128 {
+    atlas^ = make_font_atlas()
+    cfg := ImFontConfig.{}
+    cfg.font_data_owned_by_atlas = false
+    font :: font_atlas_add_font_from_memory_ttf(atlas, SANS[0..<SANS.count], 16, &cfg)
+    im_font_atlas_update_new_frame(atlas, 1, true)
+    return atlas, font
+}
+
+free_atlas :: fn(atlas : ptr[mut ImFontAtlas]) {
+    free_font_atlas(atlas)
+    free(atlas)
+}
+
+/** How many of a glyph's texels in the atlas's texture are more than half covered. */
+covered_texels :: fn(tex : ptr[mut ImTextureData], glyph : ptr[ImFontGlyph]) -> i32 {
+    x0 :: cast[i32](glyph.u0 * cast[f32](tex.width) + 0.5)
+    y0 :: cast[i32](glyph.v0 * cast[f32](tex.height) + 0.5)
+    x1 :: cast[i32](glyph.u1 * cast[f32](tex.width) + 0.5)
+    y1 :: cast[i32](glyph.v1 * cast[f32](tex.height) + 0.5)
+    covered := cast[i32](0)
+    for y in y0..<y1 {
+        for x in x0..<x1 {
+            at :: cast[usize]((y * tex.width + x) * 4 + 3)
+            if at < tex.pixels.count && tex.pixels[at] > 128 {
                 covered += 1
             }
         }
     }
-    testing.expect(t, covered > 10, "A is drawn in its place")
-    // And its box's top left corner is empty: an A is narrow at the top
-    corner :: a.pack_y * atlas.width + a.pack_x
-    pixels :: atlas.pixels
-    testing.require(t, corner < pixels.count, "its box is in the atlas")?
-    testing.expect_eq(t, pixels[corner], 0, "around it, the atlas is clear")
-    size :: font_calc_text_size_a(atlas, 16, string_bytes("Hello"))
+    return covered
+}
+
+bakes_an_atlas #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    atlas, font_or_none :: new_atlas()
+    defer free_atlas(atlas)
+    font :: font_or_none or_else compute[ptr[mut ImFont]] {
+            return testing.require(t, false, "Noto Sans loads")
+        }
+    testing.expect(t, font_is_loaded(font) && atlas.fonts.count == 1, "the atlas has the font")
+    tex :: im_font_atlas_get_tex_data(atlas)
+    testing.expect(t, tex.format == .RGBA32 && tex.status == .WantCreate, "an RGBA texture for the backend to make")
+    testing.expect(t, im_is_power_of_two(tex.width) && im_is_power_of_two(tex.height), "a power of two each way")
+    testing.expect(t, atlas.tex_uv_white_pixel.x > 0 && atlas.tex_uv_white_pixel.x < 1, "the white pixel is in it")
+
+    baked :: font_get_font_baked(font, 16) or_else compute[ptr[mut ImFontBaked]] {
+            return testing.require(t, false, "the font bakes at 16")
+        }
+    testing.expect_eq(t, baked.size, 16, "at the size asked")
+    testing.expect(t, baked.ascent > 10 && baked.ascent < 20 && baked.descent < 0, "Noto's ascent and descent")
+    testing.expect_eq(t, font_baked_find_glyph(baked, cast[u32](' ')).visible, 0, "a space has no pixels")
+    a :: font_baked_find_glyph(baked, cast[u32]('A'))
+    testing.expect(t, a.visible != 0 && a.advance_x > 5 && a.advance_x < 16, "an A has pixels and an advance")
+    testing.expect(t, a.x1 > a.x0 && a.y1 > a.y0 && a.y0 > 0, "and a box below the line's top")
+    testing.expect(t, covered_texels(tex, a) > 10, "A is drawn in its place")
+    testing.expect(
+        t,
+        font_baked_is_glyph_loaded(baked, cast[u32]('A')) && !font_baked_is_glyph_loaded(baked, cast[u32]('B')),
+        "glyphs load as used"
+    )
+    // A character the font hasn't falls back to the fallback glyph
+    missing :: font_baked_find_glyph(baked, 0x4E00)
+    testing.expect(t, font_baked_find_glyph_no_fallback(baked, 0x4E00) == null, "no CJK in Noto Sans")
+    testing.expect_eq(t, missing.codepoint, font.fallback_char, "the fallback instead")
+    testing.expect(t, font.ellipsis_char != 0, "an ellipsis was found or made")
+
+    size :: font_calc_text_size_a(font, 16, FLT_MAX, 0, "Hello")
     testing.expect(t, size.x > 20 && size.x < 60 && size.y == 16, "Hello measures a line")
+    two_lines :: font_calc_text_size_a(font, 16, FLT_MAX, 0, "Hello\nHello, world")
+    testing.expect(t, two_lines.x > size.x && two_lines.y == 32, "two lines, as wide as the longer")
+    scaled :: font_calc_text_size_a(font, 32, FLT_MAX, 0, "Hello")
+    testing.expect(t, scaled.x > size.x * 1.8 && scaled.y == 32, "twice the size, about twice as wide")
+    return .Ok
+}
+
+loads_the_default_fonts #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    atlas :: new(ImFontAtlas)
+    atlas^ = make_font_atlas()
+    defer free_atlas(atlas)
+    bitmap :: font_atlas_add_font_default_bitmap(atlas) or_else compute[ptr[mut ImFont]] {
+            return testing.require(t, false, "ProggyClean loads")
+        }
+    vector :: font_atlas_add_font_default_vector(atlas) or_else compute[ptr[mut ImFont]] {
+            return testing.require(t, false, "ProggyForever loads")
+        }
+    im_font_atlas_update_new_frame(atlas, 1, true)
+    testing.expect_eq(t, font_get_debug_name(bitmap), "ProggyClean.ttf", "named as upstream names it")
+    testing.expect_eq(t, bitmap.legacy_size, 13, "ProggyClean is 13 pixels")
+    // ProggyClean is monospaced: 7 pixels a character at 13
+    size :: font_calc_text_size_a(bitmap, 13, FLT_MAX, 0, "Hello")
+    testing.expect_eq(t, size.x, 35, "five characters, 7 pixels each")
+    vector_baked :: font_get_font_baked(vector, 26) or_else compute[ptr[mut ImFontBaked]] {
+            return testing.require(t, false, "ProggyForever bakes at 26")
+        }
+    testing.expect(t, font_baked_find_glyph(vector_baked, cast[u32]('W')).visible != 0, "and draws its glyphs")
+    return .Ok
+}
+
+wraps_words #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    atlas, font_or_none :: new_atlas()
+    defer free_atlas(atlas)
+    font :: font_or_none or_else compute[ptr[mut ImFont]] {
+            return testing.require(t, false, "Noto Sans loads")
+        }
+    text :: "The quick brown fox"
+    one_word :: font_calc_text_size_a(font, 16, FLT_MAX, 0, "The quick")
+    // Wrapped just past "The quick", the line ends before the blank after it
+    wrap :: font_calc_word_wrap_position(font, 16, text, one_word.x + 2)
+    testing.expect_eq(t, wrap, 9, "wraps after 'quick'")
+    testing.expect_eq(
+        t,
+        im_text_calc_word_wrap_next_line_start(text[9..<text.count]),
+        "brown fox",
+        "the next line skips the blank"
+    )
+    testing.expect_eq(t, font_calc_word_wrap_position(font, 16, text, 1000), text.count, "no wrap when it all fits")
+    testing.expect_eq(t, font_calc_word_wrap_position(font, 16, "a\nb", 1000), 1, "a line break ends the line")
+    testing.expect_eq(t, font_calc_word_wrap_position(font, 16, text, 1), 1, "at least a character a line")
+    // "brown fox" may be wider than "The quick": "The quick brown" is two lines
+    wrapped :: font_calc_text_size_a(font, 16, FLT_MAX, one_word.x + 2, "The quick brown")
+    testing.expect(t, wrapped.y == 32 && wrapped.x <= one_word.x + 2, "two lines when wrapped")
+    remaining := cast[usize](0)
+    cut :: font_calc_text_size_a(font, 16, one_word.x, 0, text, &remaining)
+    testing.expect(t, remaining < 9 && remaining > 0 && cut.x < one_word.x, "max_width stops before what doesn't fit")
+    return .Ok
+}
+
+classifies_separators #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    bits :: G_CHAR_CLASSIFIER_IS_SEPARATOR_0000_007F[0..<G_CHAR_CLASSIFIER_IS_SEPARATOR_0000_007F.count]
+    testing.expect_eq(
+        t,
+        im_text_classifier_get(bits, cast[u32](' ')),
+        cast[u32](ImWcharClass.Blank),
+        "a space is blank"
+    )
+    testing.expect_eq(t, im_text_classifier_get(bits, cast[u32]('\t')), cast[u32](ImWcharClass.Blank), "a tab is blank")
+    testing.expect_eq(
+        t,
+        im_text_classifier_get(bits, cast[u32](',')),
+        cast[u32](ImWcharClass.Punct),
+        "a comma is punctuation"
+    )
+    testing.expect_eq(
+        t,
+        im_text_classifier_get(bits, cast[u32]('a')),
+        cast[u32](ImWcharClass.Other),
+        "a letter is neither"
+    )
+    cjk :: G_CHAR_CLASSIFIER_IS_SEPARATOR_3000_300F[0..<G_CHAR_CLASSIFIER_IS_SEPARATOR_3000_300F.count]
+    testing.expect_eq(t, im_text_classifier_get(cjk, 0), cast[u32](ImWcharClass.Blank), "U+3000 is blank")
+    testing.expect_eq(t, im_text_classifier_get(cjk, 2), cast[u32](ImWcharClass.Punct), "U+3002 is punctuation")
+    return .Ok
+}
+
+builds_glyph_ranges #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    builder := make_font_glyph_ranges_builder()
+    defer free_font_glyph_ranges_builder(&builder)
+    font_glyph_ranges_builder_add_text(&builder, "cab\u{4E00}")
+    font_glyph_ranges_builder_add_ranges(&builder, u32.[0x30, 0x32, 0])
+    ranges : u32[..]
+    defer runtime.array_free(cast[ptr[mut ImGuiID[..]]](&ranges))
+    font_glyph_ranges_builder_build_ranges(&builder, &ranges)
+    view : u32[] = ranges
+    testing.expect_eq(t, view.count, 7, "three ranges and a 0")
+    if view.count >= 7 {
+        testing.expect(t, view[0] == 0x30 && view[1] == 0x32, "the digits added")
+        testing.expect(t, view[2] == cast[u32]('a') && view[3] == cast[u32]('c'), "a to c from the text")
+        testing.expect(t, view[4] == 0x4E00 && view[5] == 0x4E00 && view[6] == 0, "the CJK character, then the end")
+    }
+    atlas := make_font_atlas()
+    default :: font_atlas_get_glyph_ranges_default(&atlas)
+    testing.expect(t, default.count == 3 && default[0] == 0x20 && default[1] == 0xFF, "Latin-1")
+    return .Ok
+}
+
+packs_rectangles #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    context_ := stbrp_context.{}
+    nodes : stbrp_node[64]
+    stbrp_init_target(&context_, 64, 64, nodes[0..<nodes.count])
+    rects : stbrp_rect[4]
+    for &r, i in rects {
+        r.id = cast[i32](i)
+        r.w = 30
+        r.h = 20 + cast[i32](i)
+    }
+    testing.expect(
+        t,
+        stbrp_pack_rects(&context_, nodes[0..<nodes.count], rects[0..<rects.count]),
+        "four 30-wide fit in 64 by 64"
+    )
+    for a, i in rects {
+        testing.expect(t, a.was_packed != 0 && a.x + a.w <= 64 && a.y + a.h <= 64, "each inside")
+        for b, j in rects {
+            if i < j {
+                apart :: a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y
+                testing.expect(t, apart, "none overlap")
+            }
+        }
+    }
+    big : stbrp_rect[1]
+    big[0].w = 65
+    big[0].h = 1
+    testing.expect(t, !stbrp_pack_rects(&context_, nodes[0..<nodes.count], big[0..<1]), "one too wide doesn't")
+    return .Ok
+}
+
+updates_textures #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    atlas, font_or_none :: new_atlas()
+    defer free_atlas(atlas)
+    font :: font_or_none or_else compute[ptr[mut ImFont]] {
+            return testing.require(t, false, "Noto Sans loads")
+        }
+    tex :: im_font_atlas_get_tex_data(atlas)
+    // The backend made it
+    texture_data_set_tex_id(tex, 42)
+    texture_data_set_status(tex, .OK)
+    im_font_atlas_update_new_frame(atlas, 2, true)
+    testing.expect(t, tex.updates.count == 0 && tex.status == .OK, "nothing to do")
+    baked :: font_get_font_baked(font, 16) or_else compute[ptr[mut ImFontBaked]] {
+            return testing.require(t, false, "the font bakes at 16")
+        }
+    q :: font_baked_find_glyph(baked, cast[u32]('Q'))
+    testing.expect(t, tex.status == .WantUpdates && tex.updates.count > 0, "a new glyph is an update to upload")
+    covers := false
+    for r in tex.updates {
+        x :: q.u0 * cast[f32](tex.width)
+        y :: q.v0 * cast[f32](tex.height)
+        if x >= cast[f32](r.x) && x < cast[f32](r.x + r.w) && y >= cast[f32](r.y) && y < cast[f32](r.y + r.h) {
+            covers = true
+        }
+    }
+    testing.expect(t, covers, "one of them where Q is")
+    texture_data_set_status(tex, .OK)
+    im_font_atlas_update_new_frame(atlas, 3, true)
+    testing.expect_eq(t, tex.updates.count, 0, "uploaded updates are cleared")
+
+    // Growing the texture makes a new one, and the old one is destroyed once the backend's let it go
+    old_width :: tex.width
+    old_height :: tex.height
+    im_font_atlas_texture_grow(atlas)
+    bigger :: im_font_atlas_get_tex_data(atlas)
+    testing.expect(t, bigger != tex && bigger.width * bigger.height > old_width * old_height, "a bigger texture")
+    testing.expect(t, bigger.status == .WantCreate && tex.want_destroy_next_frame, "the new one to make, the old to go")
+    testing.expect(t, covered_texels(bigger, font_baked_find_glyph(baked, cast[u32]('Q'))) > 5, "Q copied across")
+    im_font_atlas_update_new_frame(atlas, 4, true)
+    testing.expect(t, tex.status == .WantDestroy, "the backend's asked to let it go")
+    texture_data_set_tex_id(tex, ImTextureID_Invalid)
+    texture_data_set_status(tex, .Destroyed)
+    im_font_atlas_update_new_frame(atlas, 5, true)
+    testing.expect(t, atlas.tex_list.count == 1 && atlas.tex_list[0] == bigger, "then it's gone")
     return .Ok
 }
 
@@ -470,23 +692,28 @@ run_frame :: fn(g : ptr[mut ImGuiContext], mouse : ImVec2, down : bool) -> Frame
     return result
 }
 
-/** A context over a baked atlas, both on the heap. */
+/** A context with Noto Sans at 16 pixels in its own atlas, as a backend with RendererHasTextures sets it up. */
 UiFixture :: struct {
-    atlas : ImFontAtlas,
     g : ptr[mut ImGuiContext],
 }
 
 new_ui :: fn() -> ptr[mut UiFixture] {
     made :: new(UiFixture)
-    _ = font_atlas_build(&made.atlas, SANS[0..<SANS.count], 16)
-    made.g = create_context(&made.atlas)
+    made.g = create_context()
     made.g.io.display_size = f32.[640, 480]
+    made.g.io.backend_flags |= ImGuiBackendFlags_RendererHasTextures
+    atlas :: made.g.io.fonts or_else compute[ptr[mut ImFontAtlas]] {
+            assert(false, "the context has an atlas")
+            intrinsics.trap()
+        }
+    cfg := ImFontConfig.{}
+    cfg.font_data_owned_by_atlas = false
+    _ = font_atlas_add_font_from_memory_ttf(atlas, SANS[0..<SANS.count], 16, &cfg)
     return made
 }
 
 free_ui :: fn(ui : ptr[mut UiFixture]) {
     destroy_context(ui.g)
-    free_font_atlas(&ui.atlas)
     free(ui)
 }
 

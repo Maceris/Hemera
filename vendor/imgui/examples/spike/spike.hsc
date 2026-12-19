@@ -17,7 +17,13 @@ WIDTH :: 560
 HEIGHT :: 300
 
 /** A frame of the demo, the mouse where asked; gives back where the button is. */
-frame :: fn(g : ptr[mut imgui.ImGuiContext], mouse : imgui.ImVec2, down : bool, clicks : ptr[mut i32]) -> imgui.ImRect {
+frame :: fn(
+    g : ptr[mut imgui.ImGuiContext],
+    renderer : ptr[mut imgui_impl_cpu.Renderer],
+    mouse : imgui.ImVec2,
+    down : bool,
+    clicks : ptr[mut i32]
+) -> imgui.ImRect {
     imgui.io_add_mouse_pos_event(&g.io, mouse.x, mouse.y)
     imgui.io_add_mouse_button_event(&g.io, 0, down)
     imgui.new_frame(g)
@@ -50,6 +56,11 @@ frame :: fn(g : ptr[mut imgui.ImGuiContext], mouse : imgui.ImVec2, down : bool, 
     imgui.end(g)
 
     imgui.render(g)
+    // Only the last frame is drawn, but each one's textures are kept up with
+    match imgui.get_draw_data(g) {
+        case Some(draw_data) => imgui_impl_cpu.update_textures(renderer, draw_data)
+        case None => {}
+    }
     return button_rect
 }
 
@@ -84,13 +95,17 @@ bmp_of :: fn(target : ptr[imgui_impl_cpu.Target], into : ptr[mut u8[..]]) {
 }
 
 main :: fn() {
-    atlas :: new(imgui.ImFontAtlas)
-    if !imgui.font_atlas_build(atlas, SANS[0..<SANS.count], 16) {
-        println("the font didn't bake")
+    g :: imgui.create_context()
+    renderer :: new(imgui_impl_cpu.Renderer)
+    imgui_impl_cpu.init(renderer, &g.io)
+    atlas :: g.io.fonts or_return void
+    cfg := imgui.ImFontConfig.{}
+    // The font's data is the program's: the atlas mustn't free it
+    cfg.font_data_owned_by_atlas = false
+    if imgui.font_atlas_add_font_from_memory_ttf(atlas, SANS[0..<SANS.count], 16, &cfg) == null {
+        println("the font didn't load")
         return void
     }
-    write_atlas(atlas)
-    g :: imgui.create_context(atlas)
     g.style.window_rounding = 6
     g.style.frame_rounding = 3
     g.io.display_size = f32.[WIDTH, HEIGHT]
@@ -98,21 +113,21 @@ main :: fn() {
     away :: f32.[WIDTH - 1, HEIGHT - 1]
 
     // Two frames to measure and show the windows, then two clicks, then the mouse resting on the button
-    _ = frame(g, away, false, &clicks)
-    b := frame(g, away, false, &clicks)
+    _ = frame(g, renderer, away, false, &clicks)
+    b := frame(g, renderer, away, false, &clicks)
     centre :: (b.min + b.max) * 0.5
     for click in 0..<2 {
-        _ = frame(g, centre, false, &clicks)
-        _ = frame(g, centre, true, &clicks)
-        _ = frame(g, centre, false, &clicks)
+        _ = frame(g, renderer, centre, false, &clicks)
+        _ = frame(g, renderer, centre, true, &clicks)
+        _ = frame(g, renderer, centre, false, &clicks)
     }
-    _ = frame(g, centre, false, &clicks)
+    _ = frame(g, renderer, centre, false, &clicks)
 
     // How long a frame takes to build, and to rasterize
     frames :: 2000
     start :: time.monotonic()
     for each in 0..<frames {
-        _ = frame(g, centre, false, &clicks)
+        _ = frame(g, renderer, centre, false, &clicks)
     }
     built :: time.monotonic()
     target :: new(imgui_impl_cpu.Target)
@@ -121,7 +136,7 @@ main :: fn() {
             println("render left no draw data")
             return void
         }
-    imgui_impl_cpu.render_draw_data(target, atlas, draw_data)
+    imgui_impl_cpu.render_draw_data(target, renderer, draw_data)
     rastered :: time.monotonic()
     println(
         strings.format(
@@ -147,21 +162,27 @@ main :: fn() {
             or_else ""
     )
 
+    write_atlas(imgui.im_font_atlas_get_tex_data(atlas))
+
     array_free(&file)
     imgui_impl_cpu.free_target(target)
     free(target)
+    imgui_impl_cpu.shutdown(renderer, &g.platform_io)
+    free(renderer)
     imgui.destroy_context(g)
-    imgui.free_font_atlas(atlas)
-    free(atlas)
 }
 
-/** The atlas as a grey image, to look at. */
-write_atlas :: fn(atlas : ptr[imgui.ImFontAtlas]) {
+/** The atlas's texture, its glyphs as they were baked by the end, as a grey image to look at. */
+write_atlas :: fn(tex : ptr[imgui.ImTextureData]) {
     target :: new(imgui_impl_cpu.Target)
-    imgui_impl_cpu.target_clear(target, atlas.width, atlas.height, 0)
+    imgui_impl_cpu.target_clear(target, cast[usize](tex.width), cast[usize](tex.height), 0)
     pixels : mut u8[] = target.pixels
-    for value, at in atlas.pixels {
-        base :: at * 4
+    // RGBA, white with the coverage in alpha
+    for value, at in tex.pixels {
+        if at % 4 != 3 {
+            continue
+        }
+        base :: at - 3
         if base < pixels.count && base + 2 < pixels.count {
             pixels[base] = value
             pixels[base + 1] = value

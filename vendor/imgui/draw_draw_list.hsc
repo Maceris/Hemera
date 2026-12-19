@@ -3718,23 +3718,60 @@ draw_list_add_bezier_quadratic :: fn(
     draw_list_path_stroke(draw_list, col, thickness, flags)
 }
 
-/** AddText: text in the atlas's font at a size, its top left at a point, clipped to the list's clip rectangle. */
+/**
+ * AddText: text in a font at a size, its top left at a point, clipped to the list's clip rectangle.
+ *
+ * @param font_in The font; null for the shared data's.
+ * @param font_size_in In pixels; 0 for the shared data's.
+ * @param text UTF-8.
+ * @param wrap_width In pixels; 0 doesn't wrap.
+ * @param cpu_fine_clip_rect x1, y1, x2, y2: glyphs across it are cut on the CPU; null for none.
+ */
 draw_list_add_text_font :: fn(
-    dl : ptr[mut ImDrawList],
-    atlas : ptr[ImFontAtlas],
-    size : f32,
+    draw_list : ptr[mut ImDrawList],
+    font_in : ptr[mut ImFont]?,
+    font_size_in : f32,
     pos : ImVec2,
     col : u32,
-    text : u8[]
+    text : string,
+    wrap_width : f32 = 0.0,
+    cpu_fine_clip_rect : ptr[ImVec4]? = null
 ) {
     if (col & IM_COL32_A_MASK) == 0 {
         return void
     }
-    font_render_text(dl, atlas, size, pos, col, dl.cmd_header.clip_rect, text, false)
+
+    // Accept null ranges
+    if text.count == 0 || im_text_byte_at(text, 0) == 0 {
+        return void
+    }
+    // No need to strlen() here: font->RenderText() will do it and may early out.
+
+    // Pull default font/size from the shared ImDrawListSharedData instance
+    data :: draw_list.data or_else compute[ptr[mut ImDrawListSharedData]] {
+            assert(false, "ImDrawList::AddText: the draw list has no shared data")
+            intrinsics.trap()
+        }
+    font :: font_in or_else data.font or_return void
+    font_size :: if font_size_in == 0.0 { data.font_size } else { font_size_in }
+
+    clip_rect := draw_list.cmd_header.clip_rect
+    match cpu_fine_clip_rect {
+        case Some(fine) => {
+            clip_rect.x = max(clip_rect.x, fine.x)
+            clip_rect.y = max(clip_rect.y, fine.y)
+            clip_rect.z = min(clip_rect.z, fine.z)
+            clip_rect.w = min(clip_rect.w, fine.w)
+        }
+        case None => {}
+    }
+    flags :: if cpu_fine_clip_rect is_some { ImDrawTextFlags_CpuFineClip } else { ImDrawTextFlags_None }
+    font_render_text(font, draw_list, font_size, pos, col, clip_rect, text, wrap_width, flags)
 }
 
 draw_list_add_text :: fn(draw_list : ptr[mut ImDrawList], pos : ImVec2, col : u32, text : string) {
-    not_ported("ImDrawList::AddText isn't ported")
+    data :: draw_list.data or_return void
+    draw_list_add_text_font(draw_list, data.font, data.font_size, pos, col, text)
 }
 
 /**

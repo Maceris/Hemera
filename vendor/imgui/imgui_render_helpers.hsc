@@ -3,11 +3,9 @@ package imgui
 /*
  * Ported from Dear ImGui's imgui.cpp, Copyright (c) 2014-2026 Omar Cornut, under the MIT license in LICENSE.txt.
  *
- * imgui.cpp's section RENDER HELPERS. The text helpers draw through the spike's one-font atlas (g.atlas, and
- * draw_list_add_text_font's spike signature) until FONTS lands: upstream's draw with g.font through
- * ImDrawList::AddText. RenderTextWrapped and RenderTextEllipsis wait on that (AddText's wrap width,
- * ImFont::CalcTextSizeA and RenderChar), and RenderMouseCursor on the draw list's ImTextureRef and the atlas's mouse
- * cursor data.
+ * imgui.cpp's section RENDER HELPERS. RenderTextWrapped, RenderTextEllipsis and RenderMouseCursor aren't ported yet,
+ * though what they need (AddText's wrap width, ImFont::CalcTextSizeA and RenderChar, the atlas's mouse cursor data)
+ * now is.
  */
 
 /** Whether all of this section is ported, so the suite's tests that need it run. */
@@ -60,11 +58,11 @@ render_text :: fn(g : ptr[mut ImGuiContext], pos : ImVec2, text : string, hide_t
 
     draw_list_add_text_font(
         window.draw_list,
-        g.atlas,
+        g.font,
         g.font_size,
         pos,
         get_color_u32(g, .Text),
-        bytes[0..<text_display_end]
+        string_of_bytes(bytes[0..<text_display_end])
     )
     if g.log_enabled {
         log_rendered_text(g, &pos, string_of_bytes(bytes[0..<text_display_end]))
@@ -142,11 +140,11 @@ render_text_clipped_ex :: fn(
     bytes :: string_bytes(text)
     col :: get_color_u32(g, .Text)
     if need_clipping {
-        fine_clip_rect :: f32.[clip_min.x, clip_min.y, clip_max.x, clip_max.y]
-        font_render_text(draw_list, g.atlas, g.font_size, pos, col, fine_clip_rect, bytes, true)
+        fine_clip_rect : ImVec4 = f32.[clip_min.x, clip_min.y, clip_max.x, clip_max.y]
+        draw_list_add_text_font(draw_list, null, 0.0, pos, col, text, 0.0, &fine_clip_rect)
     }
     else {
-        draw_list_add_text_font(draw_list, g.atlas, g.font_size, pos, col, bytes)
+        draw_list_add_text_font(draw_list, null, 0.0, pos, col, text, 0.0, null)
     }
 }
 

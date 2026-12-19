@@ -35,10 +35,18 @@ a_context_without_an_atlas_makes_and_owns_one #test :: fn(t : ptr[mut testing.T]
 }
 
 a_context_over_a_shared_atlas_leaves_it_to_its_owner #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    ui :: new_ui()
-    defer free_ui(ui)
-    testing.expect(t, ui.g.io.fonts == &ui.atlas, "the context uses the atlas it was given")
-    testing.expect(t, ui.atlas.owner_context == null, "without owning it")
+    atlas :: new(ImFontAtlas)
+    atlas^ = make_font_atlas()
+    defer {
+        free_font_atlas(atlas)
+        free(atlas)
+    }
+    g :: create_context(atlas)
+    testing.expect(t, g.io.fonts == atlas, "the context uses the atlas it was given")
+    testing.expect(t, atlas.owner_context == null, "without owning it")
+    testing.expect(t, atlas.ref_count == 1 && g.font_atlases.count == 1, "registered with it")
+    destroy_context(g)
+    testing.expect(t, atlas.ref_count == 0, "and let go of when it's destroyed")
     return .Ok
 }
 

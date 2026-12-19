@@ -99,10 +99,7 @@ set_current_window :: fn(g : ptr[mut ImGuiContext], window #escaping : ptr[mut I
             }
             backup_skip_items :: it.skip_items
             it.skip_items = false
-            // Until FONTS/TEXTURES is ported
-            if IMGUI_FONTS_TEXTURES_PORTED {
-                update_current_font_size(g, 0)
-            }
+            update_current_font_size(g, 0)
 
             it.skip_items = backup_skip_items
             // Until KEYBOARD/GAMEPAD NAVIGATION is ported
@@ -125,11 +122,8 @@ gc_compact_transient_misc_buffers :: fn(g : ptr[mut ImGuiContext]) {
     if TABLES_GARBAGE_COLLECTION_PORTED {
         table_gc_compact_settings(g)
     }
-    // Until ImFontAtlas is ported
-    if DRAW_FONT_ATLAS_PORTED {
-        for atlas in g.font_atlases {
-            font_atlas_compact_cache(g, atlas)
-        }
+    for atlas in g.font_atlases {
+        font_atlas_compact_cache(atlas)
     }
 }
 
@@ -953,8 +947,11 @@ get_viewport_bg_fg_draw_list :: fn(
     if viewport.bg_fg_draw_lists_last_frame_active[drawlist_no] != g.frame_count {
         draw_list_reset_for_new_frame(draw_list)
         draw_list_set_pixel_density(draw_list, viewport.framebuffer_scale.x)
-        // Upstream: g.IO.Fonts->TexRef; the spike's atlas texture, until FONTS/TEXTURES is ported
-        draw_list_push_texture(draw_list, ImTextureRef.{tex_id = g.atlas.texture})
+        atlas :: g.io.fonts or_else compute[ptr[mut ImFontAtlas]] {
+                assert(false, "ImGui: the context has no font atlas")
+                intrinsics.trap()
+            }
+        draw_list_push_texture(draw_list, atlas.tex_ref)
         draw_list_push_clip_rect(draw_list, viewport.pos, viewport.pos + viewport.size, false)
         viewport.bg_fg_draw_lists_last_frame_active[drawlist_no] = g.frame_count
         viewport.bg_fg_draw_lists_last_time_active[drawlist_no] = cast[f32](g.time)
@@ -1623,26 +1620,12 @@ new_frame :: fn(g : ptr[mut ImGuiContext]) {
     // Update viewports (after processing input queue, so io.MouseHoveredViewport is set)
     update_viewports_new_frame(g)
 
-    /*
-     * Update texture list (collect destroyed textures, etc.)
-     * Until FONTS/TEXTURES is ported
-     */
-    if IMGUI_FONTS_TEXTURES_PORTED {
-        update_textures_new_frame(g)
-    }
+    // Update texture list (collect destroyed textures, etc.)
+    update_textures_new_frame(g)
 
     // Setup current font and draw list shared data
     setup_draw_list_shared_data(g)
-    // Until FONTS/TEXTURES is ported
-    if IMGUI_FONTS_TEXTURES_PORTED {
-        update_fonts_new_frame(g)
-    }
-    else {
-        // The spike's: the atlas's white pixel and lines, as SetCurrentFont gives them
-        data :: g.draw_list_shared_data
-        data.tex_uv_white_pixel = g.atlas.tex_uv_white_pixel
-        data.tex_uv_lines = &g.atlas.tex_uv_lines
-    }
+    update_fonts_new_frame(g)
 
     g.within_frame_scope = true
 
@@ -2476,10 +2459,7 @@ end_frame :: fn(g : ptr[mut ImGuiContext]) {
     // End frame
     g.within_frame_scope = false
     g.frame_count_ended = g.frame_count
-    // Until FONTS/TEXTURES is ported
-    if IMGUI_FONTS_TEXTURES_PORTED {
-        update_fonts_end_frame(g)
-    }
+    update_fonts_end_frame(g)
 
     // Initiate moving window + handle left-click and right-click focus
     update_mouse_moving_window_end_frame(g)
@@ -2511,10 +2491,7 @@ end_frame :: fn(g : ptr[mut ImGuiContext]) {
     g.windows_temp_sort_buffer = swapped
     g.io.metrics_active_windows = g.windows_active_count
 
-    // Until FONTS/TEXTURES is ported
-    if IMGUI_FONTS_TEXTURES_PORTED {
-        update_textures_end_frame(g)
-    }
+    update_textures_end_frame(g)
 
     // Unlock font atlas
     for atlas in g.font_atlases {
@@ -2642,11 +2619,8 @@ render :: fn(g : ptr[mut ImGuiContext]) {
     }
 
     if (g.io.backend_flags & ImGuiBackendFlags_RendererHasTextures) != 0 {
-        // Until FONTS/TEXTURES is ported
-        if IMGUI_FONTS_TEXTURES_PORTED {
-            for atlas in g.font_atlases {
-                im_font_atlas_debug_log_texture_requests(g, atlas)
-            }
+        for atlas in g.font_atlases {
+            im_font_atlas_debug_log_texture_requests(g, atlas)
         }
     }
 
@@ -2664,7 +2638,8 @@ calc_text_size :: fn(g : ptr[ImGuiContext], text : string, hide_text_after_doubl
     if end == 0 {
         return f32.[0, g.font_size]
     }
-    size :: font_calc_text_size_a(g.atlas, g.font_size, bytes[0..<end])
+    font :: g.font or_return f32.[0, g.font_size]
+    size :: font_calc_text_size_a(font, g.font_size, FLT_MAX, 0.0, string_of_bytes(bytes[0..<end]))
     return f32.[im_trunc(size.x + 0.99999), size.y]
 }
 
@@ -6241,8 +6216,15 @@ begin :: fn(
             "ImGui: a window's draw list not reset for the frame"
         )
         draw_list_set_pixel_density(window.draw_list, window_must_viewport(window).framebuffer_scale.x)
-        // Upstream: g.Font->OwnerAtlas->TexRef
-        draw_list_push_texture(window.draw_list, ImTextureRef.{tex_id = g.atlas.texture})
+        font :: g.font or_else compute[ptr[mut ImFont]] {
+                assert(false, "Begin: no current font")
+                intrinsics.trap()
+            }
+        owner_atlas :: font.owner_atlas or_else compute[ptr[mut ImFontAtlas]] {
+                assert(false, "Begin: the current font has no atlas")
+                intrinsics.trap()
+            }
+        draw_list_push_texture(window.draw_list, owner_atlas.tex_ref)
         push_clip_rect(g, host_rect.min, host_rect.max, false)
 
         /*

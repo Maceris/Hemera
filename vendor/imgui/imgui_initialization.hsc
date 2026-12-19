@@ -140,13 +140,11 @@ construct_context :: fn(ctx #escaping : ptr[mut ImGuiContext], shared_font_atlas
 
     atlas :: shared_font_atlas or_else compute[ptr[mut ImFontAtlas]] {
             owned :: new(ImFontAtlas)
+            owned^ = make_font_atlas()
             owned.owner_context = ctx
             give owned
         }
     ctx.io.fonts = atlas
-    // The spike's: until FONTS/TEXTURES is ported, text is drawn from the atlas at its baked size
-    ctx.atlas = atlas
-    ctx.font_size = atlas.font_size
 
     ctx.debug_flash_style_color_idx = cast[ImGuiCol](ImGuiCol_COUNT)
 }
@@ -253,14 +251,11 @@ initialize :: fn(g : ptr[mut ImGuiContext]) {
      */
     atlas :: g.io.fonts
     g.draw_list_shared_data.context_ = g.io.ctx
-    // Until FONTS/TEXTURES is ported
-    if IMGUI_FONTS_TEXTURES_PORTED {
-        match atlas {
-            case Some(it) => {
-                register_font_atlas(g, it)
-            }
-            case None => {}
+    match atlas {
+        case Some(it) => {
+            register_font_atlas(g, it)
         }
+        case None => {}
     }
 
     g.initialized = true
@@ -284,30 +279,27 @@ shutdown :: fn(g : ptr[mut ImGuiContext]) {
      * The fonts atlas can be used prior to calling NewFrame(), so we clear it even if g.Initialized is FALSE (which
      * would happen if we never called NewFrame)
      */
-    // Until FONTS/TEXTURES is ported
-    if IMGUI_FONTS_TEXTURES_PORTED {
-        for atlas in g.font_atlases {
-            unregister_font_atlas(g, atlas)
-            if atlas.owner_context == g.io.ctx {
-                assert(atlas.ref_count == 0, "Destroying context owning a ImFontAtlas which is still used elsewhere!")
-                if atlas.ref_count == 0 {
-                    atlas.locked = false
-                    free_font_atlas(atlas)
-                }
+    /*
+     * Upstream: a for over g.FontAtlases, which UnregisterFontAtlas erases from as it goes; here, the last one
+     * unregistered until there are none, so none is skipped.
+     */
+    loop {
+        atlas :: runtime.peek(g.font_atlases)
+        unregister_font_atlas(g, atlas)
+        if atlas.owner_context == g.io.ctx {
+            assert(atlas.ref_count == 0, "Destroying context owning a ImFontAtlas which is still used elsewhere!")
+            if atlas.ref_count == 0 {
+                atlas.locked = false
+                // Upstream: IM_DELETE(atlas)
+                free_font_atlas(atlas)
+                free(atlas)
             }
         }
     }
-    else {
-        // The atlas the context made, which isn't registered until FONTS/TEXTURES is ported
-        match g.io.fonts {
-            case Some(atlas) => {
-                if atlas.owner_context == g.io.ctx {
-                    free_font_atlas(atlas)
-                }
-            }
-            case None => {}
-        }
-    }
+    while g.font_atlases.count > 0
+    runtime.array_free(&g.font_atlases)
+    runtime.array_free(&g.user_textures)
+    runtime.array_free(&g.platform_io.textures)
     runtime.array_free(&g.draw_list_shared_data.temp_buffer)
 
     // Cleanup of other data are conditional on actually having initialized Dear ImGui.

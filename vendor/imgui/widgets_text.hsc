@@ -30,16 +30,14 @@ text_unformatted :: fn(g : ptr[mut ImGuiContext], line : string) {
     if window.skip_items {
         return void
     }
-    bytes :: string_bytes(line)
     text_pos :: window.dc.cursor_pos + f32.[0, window.dc.curr_line_text_base_offset]
-    size :: font_calc_text_size_a(g.atlas, g.font_size, bytes)
-    text_size :: f32.[im_trunc(size.x + 0.99999), size.y]
+    text_size :: calc_text_size(g, line, false)
     bb :: ImRect.{text_pos, text_pos + text_size}
     item_size(g, text_size, 0)
     if !item_add(g, bb, 0) {
         return void
     }
-    draw_list_add_text_font(window.draw_list, g.atlas, g.font_size, bb.min, get_color_u32(g, .Text), bytes)
+    draw_list_add_text_font(window.draw_list, g.font, g.font_size, bb.min, get_color_u32(g, .Text), line)
 }
 
 text :: fn(g : ptr[mut ImGuiContext], format_string : string, args : any...) {

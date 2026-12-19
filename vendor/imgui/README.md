@@ -28,6 +28,7 @@ Update these and this table together whenever a sync lands, so the next one know
 | `tables_*.hsc` | `imgui` | `imgui_tables.cpp`, a file to each section: `tables_main.hsc`, `tables_legacy_columns.hsc` |
 | `draw_*.hsc` | `imgui` | `imgui_draw.cpp`, a file to each section: `draw_draw_list.hsc`, `draw_font_atlas.hsc` |
 | `stb_textedit.hsc` | `imgui` | `imstb_textedit.h`, the text editing InputText does |
+| `stb_rect_pack.hsc` | `imgui` | `imstb_rectpack.h`, which packs the atlas's rectangles |
 | `draw_default_font_data.hsc` | `imgui` | `imgui_draw.cpp`'s Default font data sections, the fonts embedded from `fonts/` |
 | `fonts` | | The two default fonts, decoded from upstream's arrays, and their `LICENSE.txt` |
 | `package_info.hsc` | `imgui` | The commit and version followed |
@@ -331,7 +332,7 @@ hooks, which are function values in the context (`g.test_engine_hooks`), called 
 * **C and C++ build details**: `imconfig.h`'s options (the port is as upstream is with none set, but `ImWchar` is
   32 bits), compiler warnings, debugger hints, `IM_ASSERT` (Hemera's `assert`), and `ImVec2`'s operators.
 * **Upstream's backends.** The port has its own, over what Hemera has.
-* **`stb_truetype` and `stb_rect_pack`.** The atlas is baked with std/fonts and std/canvas.
+* **`stb_truetype`.** Glyphs are drawn with std/fonts and std/canvas; `stb_rect_pack` is ported, as the atlas's packer.
 * **The test engine**, as above.
 
 Where upstream fixes a problem the port can't have, the fix is skipped.
@@ -345,6 +346,7 @@ upstream file it's from and the license it's under.
 | --- | --- | --- | --- |
 | The library, the demo | Dear ImGui, Copyright (c) 2014-2026 Omar Cornut | MIT | `LICENSE.txt` |
 | `stb_textedit.hsc` | `imstb_textedit.h`: stb_textedit.h, Copyright (c) 2017 Sean Barrett, as Dear ImGui modified it | MIT or public domain | Upstream's license block, kept at the end of the file |
+| `stb_rect_pack.hsc` | `imstb_rectpack.h`: stb_rect_pack.h, Copyright (c) 2017 Sean Barrett, as Dear ImGui modified it | MIT or public domain | Upstream's license block, kept at the end of the file |
 | The default fonts' data | `fonts/ProggyClean.ttf`: ProggyClean, Copyright (c) 2004, 2005 Tristan Grimmer; `fonts/ProggyForever-Regular-minimal.ttf`: ProggyForever, Copyright (c) 2026 Disco Hello, Copyright (c) 2019, 2023 Tristan Grimmer; both decoded from the arrays in `imgui_draw.cpp` | MIT | `fonts/LICENSE.txt`, and upstream's comments, kept above each font's constant in `draw_default_font_data.hsc` |
 | `test_suite` | `imgui_test_suite`, Copyright (c) 2018-2026 Omar Cornut | MIT | `test_suite/LICENSE.txt`, a copy of the suite's own |
 

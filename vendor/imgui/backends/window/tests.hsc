@@ -19,9 +19,7 @@ last_event :: fn(g : ptr[mut imgui.ImGuiContext]) -> imgui.ImGuiInputEvent {
 }
 
 queues_the_windows_input #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    atlas :: new(imgui.ImFontAtlas)
-    defer free(atlas)
-    g :: imgui.create_context(atlas)
+    g :: imgui.create_context()
     defer imgui.destroy_context(g)
     io :: &g.io
 

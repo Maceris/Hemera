@@ -3980,7 +3980,7 @@ ImTextureData :: struct {
      * w    r   // Pointer to whole texture buffer holding 'Width*Height' pixels and 'Width*Height*BytesPerPixels'
      * bytes.
      */
-    pixels : ptr[mut u8]?,
+    pixels : u8[..], // Upstream: unsigned char*, IM_ALLOC'd; empty where upstream's is NULL
     /** w    r   // Bounding box encompassing all past and queued Updates[]. */
     used_rect : ImTextureRect,
     /** w    r   // Bounding box encompassing all queued Updates[]. */
@@ -4003,28 +4003,47 @@ ImTextureData :: struct {
     want_destroy_next_frame : bool,
 }
 
-texture_data_get_pixels :: fn(texture_data : ptr[mut ImTextureData]) -> rawptr {
-    not_ported("ImTextureData::GetPixels isn't ported")
+/**
+ * GetPixels: the whole texture's pixels.
+ *
+ * @return Width * Height * BytesPerPixel bytes, rows of get_pitch bytes, top row first; the texture's, until it's
+ *     destroyed or created again. Upstream: void*.
+ */
+texture_data_get_pixels :: fn(texture_data : ptr[mut ImTextureData]) -> mut u8[] {
+    assert(texture_data.pixels.count != 0, "ImTextureData::GetPixels: the texture has no pixels")
+    return texture_data.pixels
 }
 
-texture_data_get_pixels_at :: fn(texture_data : ptr[mut ImTextureData], x : i32, y : i32) -> rawptr {
-    not_ported("ImTextureData::GetPixelsAt isn't ported")
+/**
+ * GetPixelsAt: the texture's pixels from one of them on.
+ *
+ * @param x The pixel's column, from the left: from 0 to Width - 1.
+ * @param y The pixel's row, from the top: from 0 to Height - 1.
+ * @return The bytes from that pixel's first to the end of the texture, so a row from it is its first
+ *     (Width - x) * BytesPerPixel bytes, and the next row starts get_pitch bytes on. Upstream: void*, at the pixel.
+ */
+texture_data_get_pixels_at :: fn(texture_data : ptr[mut ImTextureData], x : i32, y : i32) -> mut u8[] {
+    assert(texture_data.pixels.count != 0, "ImTextureData::GetPixelsAt: the texture has no pixels")
+    pixels : mut u8[] = texture_data.pixels
+    at :: cast[usize]((x + y * texture_data.width) * texture_data.bytes_per_pixel)
+    assert(x >= 0 && y >= 0 && at <= pixels.count, "ImTextureData::GetPixelsAt: the pixel isn't in the texture")
+    return pixels[at..<pixels.count]
 }
 
 texture_data_get_size_in_bytes :: fn(texture_data : ptr[ImTextureData]) -> i32 {
-    not_ported("ImTextureData::GetSizeInBytes isn't ported")
+    return texture_data.width * texture_data.height * texture_data.bytes_per_pixel
 }
 
 texture_data_get_pitch :: fn(texture_data : ptr[ImTextureData]) -> i32 {
-    not_ported("ImTextureData::GetPitch isn't ported")
+    return texture_data.width * texture_data.bytes_per_pixel
 }
 
 texture_data_get_tex_ref :: fn(texture_data : ptr[mut ImTextureData]) -> ImTextureRef {
-    not_ported("ImTextureData::GetTexRef isn't ported")
+    return ImTextureRef.{tex_data = texture_data, tex_id = ImTextureID_Invalid}
 }
 
 texture_data_get_tex_id :: fn(texture_data : ptr[ImTextureData]) -> ImTextureID {
-    not_ported("ImTextureData::GetTexID isn't ported")
+    return texture_data.tex_id
 }
 
 /*
@@ -4034,11 +4053,14 @@ texture_data_get_tex_id :: fn(texture_data : ptr[ImTextureData]) -> ImTextureID 
  *   resources), but we immediately set the texture back in _WantCreate mode.
  */
 texture_data_set_tex_id :: fn(texture_data : ptr[mut ImTextureData], tex_id : ImTextureID) {
-    not_ported("ImTextureData::SetTexID isn't ported")
+    texture_data.tex_id = tex_id
 }
 
 texture_data_set_status :: fn(texture_data : ptr[mut ImTextureData], status : ImTextureStatus) {
-    not_ported("ImTextureData::SetStatus isn't ported")
+    texture_data.status = status
+    if status == .Destroyed && !texture_data.want_destroy_next_frame && texture_data.pixels.count != 0 {
+        texture_data.status = .WantCreate
+    }
 }
 
 // [SECTION] Font API (ImFontConfig, ImFontGlyph, ImFontAtlasFlags, ImFontAtlas, ImFontGlyphRangesBuilder, ImFont)
@@ -4047,10 +4069,11 @@ texture_data_set_status :: fn(texture_data : ptr[mut ImTextureData], status : Im
 ImFontConfig :: struct {
     /** <auto>   // Name (strictly to ease debugging, hence limited size buffer) */
     name : u8[40],
-    /** TTF/OTF data */
-    font_data : rawptr,
-    /** TTF/OTF data size */
-    font_data_size : i32,
+    /**
+     * TTF/OTF data. Upstream: void* FontData and int FontDataSize; a view knows its size. It isn't on the stack: the
+     * atlas keeps it, and frees it with free_array when font_data_owned_by_atlas.
+     */
+    font_data : u8[],
     /**
      * true     // TTF/OTF data ownership taken by the owner ImFontAtlas (will delete memory itself). SINCE 1.92, THE
      * DATA NEEDS TO PERSIST FOR WHOLE DURATION OF ATLAS.
@@ -4087,14 +4110,14 @@ ImFontConfig :: struct {
      * NULL     // *LEGACY* THE ARRAY DATA NEEDS TO PERSIST AS LONG AS THE FONT IS ALIVE. Pointer to a user-provided
      * list of Unicode range (2 value per range, values are inclusive, zero-terminated list).
      */
-    glyph_ranges : ptr[u32]?,
+    glyph_ranges : u32[], // Upstream: const ImWchar*; empty where upstream's is NULL, still zero-terminated otherwise
     /**
      * NULL     // Pointer to a small user-provided list of Unicode ranges (2 value per range, values are inclusive,
      * zero-terminated list). This is very close to glyph_ranges[] but designed to exclude ranges from a font source,
      * when merging fonts with overlapping glyphs. Use "Input Glyphs Overlap Detection Tool" to find about your
      * overlapping ranges.
      */
-    glyph_exclude_ranges : ptr[u32]?,
+    glyph_exclude_ranges : u32[], // Upstream: const ImWchar*; empty where upstream's is NULL, still zero-terminated otherwise
     /**
      * 0, 0     // Offset (in pixels) all glyphs from this font input. Absolute value for default size, other sizes will
      * scale this value.
@@ -4154,7 +4177,7 @@ ImFontGlyph :: struct {
      */
     colored : u32,
     /** Flag to indicate glyph has no visible pixels (e.g. space). Allow early out when rendering. */
-    visible : bool, // Upstream: u32; the spike's, until this is ported
+    visible : u32,
     /** Index of source in parent font */
     source_idx : u32,
     /** 0x0000..0x10FFFF */
@@ -4191,14 +4214,6 @@ ImFontGlyph :: struct {
     v1 : f32,
     /** [Internal] ImFontAtlasRectId value (FIXME: Cold data, could be moved elsewhere?) */
     pack_id : i32 = -1,
-    /*
-     * The spike's own, which its code uses until this is ported as upstream's: then they go.
-     */
-    /** Its place in the atlas, in pixels, while it's packed. */
-    pack_x : usize,
-    pack_y : usize,
-    pack_w : usize,
-    pack_h : usize,
 }
 
 /*
@@ -4211,27 +4226,52 @@ ImFontGlyphRangesBuilder :: struct {
 }
 
 // Upstream's ImFontGlyphRangesBuilder() does more than set fields: make_font_glyph_ranges_builder.
+/** ImFontGlyphRangesBuilder(): every code point unused; free_font_glyph_ranges_builder gives its bits back. */
 make_font_glyph_ranges_builder :: fn() -> ImFontGlyphRangesBuilder {
-    not_ported("ImFontGlyphRangesBuilder::ImFontGlyphRangesBuilder isn't ported")
+    builder := ImFontGlyphRangesBuilder.{}
+    font_glyph_ranges_builder_clear(&builder)
+    return builder
 }
 
-font_glyph_ranges_builder_clear :: fn(
-    g : ptr[mut ImGuiContext],
-    font_glyph_ranges_builder : ptr[mut ImFontGlyphRangesBuilder]
-) {
-    not_ported("ImFontGlyphRangesBuilder::Clear isn't ported")
+/** ~ImFontGlyphRangesBuilder: its bits given back. */
+free_font_glyph_ranges_builder :: fn(font_glyph_ranges_builder : ptr[mut ImFontGlyphRangesBuilder]) {
+    // Hemera: a generic bound to u32[..] and to ImGuiID[..] collides, so u32[..] goes as the alias's
+    runtime.array_free(cast[ptr[mut ImGuiID[..]]](&font_glyph_ranges_builder.used_chars))
 }
 
+font_glyph_ranges_builder_clear :: fn(font_glyph_ranges_builder : ptr[mut ImFontGlyphRangesBuilder]) {
+    size_in_bytes :: (IM_UNICODE_CODEPOINT_MAX + 1) / 8
+    // Hemera: a generic bound to u32[..] and to ImGuiID[..] collides, so u32[..] goes as the alias's
+    runtime.array_resize(
+        cast[ptr[mut ImGuiID[..]]](&font_glyph_ranges_builder.used_chars),
+        cast[usize](size_in_bytes / size_of(u32))
+    )
+    for &bits in font_glyph_ranges_builder.used_chars {
+        bits^ = 0
+    }
+}
+
+/** Get bit n in the array */
 font_glyph_ranges_builder_get_bit :: fn(font_glyph_ranges_builder : ptr[ImFontGlyphRangesBuilder], n : usize) -> bool {
-    not_ported("ImFontGlyphRangesBuilder::GetBit isn't ported")
+    off :: n >> 5
+    mask :: cast[u32](1) << cast[u32](n & 31)
+    // Bounds: n is a code point, at most IM_UNICODE_CODEPOINT_MAX, which clear made room for
+    assert(off < font_glyph_ranges_builder.used_chars.count, "ImFontGlyphRangesBuilder::GetBit: n isn't a code point")
+    return (font_glyph_ranges_builder.used_chars[off] & mask) != 0
 }
 
+/** Set bit n in the array */
 font_glyph_ranges_builder_set_bit :: fn(font_glyph_ranges_builder : ptr[mut ImFontGlyphRangesBuilder], n : usize) {
-    not_ported("ImFontGlyphRangesBuilder::SetBit isn't ported")
+    off :: n >> 5
+    mask :: cast[u32](1) << cast[u32](n & 31)
+    // Bounds: n is a code point, at most IM_UNICODE_CODEPOINT_MAX, which clear made room for
+    assert(off < font_glyph_ranges_builder.used_chars.count, "ImFontGlyphRangesBuilder::SetBit: n isn't a code point")
+    font_glyph_ranges_builder.used_chars[off] |= mask
 }
 
+/** Add character */
 font_glyph_ranges_builder_add_char :: fn(font_glyph_ranges_builder : ptr[mut ImFontGlyphRangesBuilder], c : u32) {
-    not_ported("ImFontGlyphRangesBuilder::AddChar isn't ported")
+    font_glyph_ranges_builder_set_bit(font_glyph_ranges_builder, cast[usize](c))
 }
 
 ImFontAtlasRectId :: alias i32
@@ -4379,28 +4419,17 @@ ImFontAtlas :: struct {
     ref_count : i32,
     /** Context which own the atlas will be in charge of updating and destroying it. */
     owner_context : ptr[mut ImGuiContext]?,
-    /*
-     * The spike's own, which its code uses until this is ported as upstream's: then they go.
-     */
-    /** The texture: one byte of coverage a pixel, rows of width bytes. */
-    pixels : u8[..],
-    width : usize,
-    height : usize,
-    /** What the renderer knows it by. */
-    texture : ImTextureID = 1,
-    tex_uv_lines : ImVec4[DRAWLIST_TEX_LINES_COUNT],
-    /** The size baked, in pixels: a line's height, as upstream's FontSize. */
-    font_size : f32,
-    /** Above and below the baseline, in pixels; descent is negative. */
-    ascent             : f32,
-    descent            : f32,
-    glyphs             : ImFontGlyph[GLYPH_COUNT],
-    fallback_advance_x : f32,
 }
 
 // Upstream's ImFontAtlas() does more than set fields: make_font_atlas.
+/**
+ * ImFontAtlas(): no fonts, no texture yet. The fields' defaults are upstream's, so this is ImFontAtlas.{}.
+ *
+ * An atlas is kept where its fonts can point back at it, which is on the heap: new(ImFontAtlas), then
+ * atlas^ = make_font_atlas(), or a context's own io.fonts. free_font_atlas gives back what it holds.
+ */
 make_font_atlas :: fn() -> ImFontAtlas {
-    not_ported("ImFontAtlas::ImFontAtlas isn't ported")
+    return ImFontAtlas.{}
 }
 
 /*
@@ -4524,11 +4553,27 @@ ImFont :: struct {
 }
 
 font_is_loaded :: fn(font : ptr[ImFont]) -> bool {
-    not_ported("ImFont::IsLoaded isn't ported")
+    return font.owner_atlas is_some
 }
 
+/**
+ * GetDebugName: the name of the font's first source (ImFontConfig::Name).
+ *
+ * @return Up to its terminating zero; "<unknown>" with no sources. Its source's, until the atlas's sources change.
+ */
 font_get_debug_name :: fn(font : ptr[ImFont]) -> string {
-    not_ported("ImFont::GetDebugName isn't ported")
+    if font.sources.count == 0 {
+        return "<unknown>"
+    }
+    src :: font.sources[0]
+    length := cast[usize](0)
+    for c in src.name {
+        if c == 0 {
+            break
+        }
+        length += 1
+    }
+    return string_of(&src.name[0], length)
 }
 
 // This is provided for consistency (but we don't actually use this)
