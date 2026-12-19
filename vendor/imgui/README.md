@@ -1,0 +1,223 @@
+# Dear ImGui
+
+A port of [Dear ImGui](https://github.com/ocornut/imgui)'s docking branch to Hemera, imported as `vendor:imgui`. It
+follows upstream's code as closely as Hemera allows, so later upstream commits can be brought over hunk by hunk. This
+file says which commit it matches, how to bring later ones over, and the rules for writing the port: how names
+change, what stands in for C++'s overloads, globals and printf, and what isn't ported.
+
+It's in progress: what's here so far is the spike, enough of the draw list, the font atlas, windows, Text and Button
+to measure what the whole port costs.
+
+## Where the Port Is
+
+| Upstream | Commit | Recorded in |
+| --- | --- | --- |
+| `ocornut/imgui`, branch `docking` (1.93.2 WIP, 19312) | `59cd7cafc206d694cc0564d440778af9940ab4be` | `DEAR_IMGUI_COMMIT`, `DEAR_IMGUI_VERSION`, `DEAR_IMGUI_VERSION_NUM` in `package_info.hsc` |
+| `ocornut/imgui_test_engine`, branch `main` | `b17993d806e77670f9db1ea9229f5b6971ef0ed8` | Not ported yet: `test_suite`'s `IMGUI_TEST_ENGINE_COMMIT` once it is |
+
+Update these and this table together whenever a sync lands, so the next one knows where to start.
+
+## Layout
+
+| Folder or file | Package | What it holds, from upstream |
+| --- | --- | --- |
+| `api.hsc` | `imgui` | The types, enums, flags, macros and inline functions of `imgui.h` |
+| `internal.hsc` | `imgui` | The types, enums, flags, macros and inline functions of `imgui_internal.h` |
+| `imgui.hsc` | `imgui` | `imgui.cpp` |
+| `widgets.hsc` | `imgui` | `imgui_widgets.cpp` |
+| `tables.hsc` | `imgui` | `imgui_tables.cpp` |
+| `draw.hsc` | `imgui` | `imgui_draw.cpp` |
+| `package_info.hsc` | `imgui` | The commit and version followed |
+| `tests.hsc` | `imgui` | The port's own tests, run with `hemera --test` |
+| `backends/cpu` | `imgui_impl_cpu`, imported from `vendor:imgui/backends/cpu` | A renderer that draws `ImDrawData` into BGRA pixels, with no GPU (the port's own; upstream has none) |
+| `examples/spike` | `spike` | A program that draws two windows through the CPU backend |
+| `tools` | | Scripts for syncs (below) |
+| `LICENSE.txt` | | Upstream's MIT license, which the port is under too |
+
+Planned: `stb_textedit.hsc` from `imstb_textedit.h`, for InputText; `backends/window` (over std/window) and
+`backends/vulkan` (over `vendor:vulkan`); `demo`, from `imgui_demo.cpp`; and `test_suite`, from the test engine's
+`imgui_test_suite` (MIT), with its own small driver, since the engine itself is under a different license and isn't
+copied or translated.
+
+Within a file, everything is in upstream's order, under upstream's `[SECTION]` titles, each as one line
+(`// [SECTION] ImDrawList`), so a hunk of an upstream diff has an obvious place to go. A helper of the port's own goes
+next to what uses it. If `imgui.hsc` gets too big to work with, it's split at those sections, as
+`imgui_<section>.hsc`, never by some other grouping.
+
+## Bringing Later Upstream Commits Over
+
+1. Fetch upstream and list what's new:
+   `git log --oneline <DEAR_IMGUI_COMMIT>..origin/docking -- imgui.cpp imgui.h imgui_internal.h imgui_widgets.cpp imgui_tables.cpp imgui_draw.cpp imgui_demo.cpp imstb_textedit.h`.
+2. Sort the commits: behavior and API changes to port, and ones that don't apply (see
+   [What Isn't Ported](#what-isnt-ported)).
+3. Where upstream reworked the same code several times, port the net result (`git diff <old>..<new> -- <file>`)
+   rather than replaying each commit.
+4. For a new overload, pick its name by the [overload rules](#overloads), counting its uses with
+   `tools/overload_uses.py`, and add it to the [table](#overloaded-functions). Overloads already in the table keep
+   their names, whatever later counts say.
+5. Check the `// Upstream` comments in code a change touches (below): one may be fixed by it, or need doing again.
+6. Run `hemera --check --test .` here, then update the commits above.
+
+## Names
+
+C++ names are kept where Hemera can say the same thing, so the port reads like upstream and searches find both.
+They change only where Hemera has no counterpart, or where upstream's spelling is C++'s own idiom.
+
+| Upstream | Port | Example |
+| --- | --- | --- |
+| Types, `Im` and `ImGui` kept | As upstream | `ImDrawList`, `ImGuiWindow`, `ImVec2`, `ImGuiID` |
+| Enums that are one value at a time | An enum of upstream's name, its members upstream's without the prefix | `ImGuiCol_Text` → `ImGuiCol.Text`, `.Text` |
+| An enum's `_COUNT` | A constant of upstream's name | `ImGuiCol_COUNT` |
+| Flags, OR'd together | A `distinct alias` of upstream's name, its values constants of upstream's names | `ImGuiWindowFlags_NoTitleBar : ImGuiWindowFlags : 1 << 0` |
+| `ImGui::` functions | Snake case, in package `imgui` | `ImGui::BeginChild` → `imgui.begin_child` |
+| Fields | Snake case, a leading `_` dropped | `DisplaySize` → `display_size`, `_VtxWritePtr` → `vtx_write_ptr` |
+| Methods | `<type>_<method>` in snake case, the type without `Im` or `ImGui`, taking the struct first | `draw_list->AddLine(...)` → `draw_list_add_line(draw_list, ...)` |
+| A method or function whose name starts with `_` | The `_` dropped; where that's a name upstream has too, `_internal` after it | `_ResetForNewFrame` → `draw_list_reset_for_new_frame`, `_AddLine` → `draw_list_add_line_internal` |
+| Constructors that only set fields | Field defaults | `ImGuiStyle()` → `ImGuiStyle.{}` |
+| Other constructors, destructors | `make_<type>` and `free_<type>`, as std names them | `make_font_atlas`, `free_font_atlas` |
+| `Im` helpers that are kept | Snake case, `im_` kept | `ImHashStr` → `im_hash_str`, `ImTrunc` → `im_trunc` |
+| Typedefs of C's sized integers | Hemera's own | `ImU32` → `u32`, `ImS64` → `i64`, `ImWchar` → `u32` |
+| Macros that are values | A constant of the macro's name | `IM_DRAWLIST_ARCFAST_TABLE_SIZE`, `IM_COL32_WHITE` |
+| Macros that take arguments | A function of the macro's name in snake case, a leading `_` dropped | `IM_COL32(r, g, b, a)` → `im_col32(r, g, b, a)`, `_GetStrokePos` → `get_stroke_pos` |
+
+Functions and fields are snake case because they're what every line of a program using the port reads, and calls
+in two styles would make it look foreign. A Hemera name can't start with `_`, so upstream's leading underscore, its
+mark for internal, can't be kept. Types and constants keep upstream's spelling: they're what names the
+things. A method's type goes into its name, as a C binding's would, because Hemera has no methods and names clash
+between types and with `ImGui::`: `Clear` is a method of three types, and `PushClipRect` both a method of
+`ImDrawList` and a function of `ImGui::`. The type there is without `Im` or `ImGui`, since a function's name is snake
+case already, and the prefix is only there to tell methods apart.
+
+## Overloads
+
+Hemera has no overloading. For a set of overloads:
+
+1. **Merge what Hemera doesn't need apart.**
+   * A string as a pointer and an end, or a pointer to its terminating zero, is one `string`:
+     `GetID(str_id_begin, str_id_end)` is `get_id(g, str_id)`.
+   * printf's `...` and `va_list` overloads are one function taking Hemera's format string and values, `..args`
+     ([format strings](../../docs/format_strings.md)): `TreeNode(str_id, fmt, ...)` and `TreeNodeV` are one.
+   * Overloads that differ only by an integer type are one generic: `CheckboxFlags`'s `int*`, `unsigned int*`,
+     `ImS64*` and `ImU64*` are `checkbox_flags[T]`.
+   * Overloads that differ only by taking the context, now that every function takes it, are one: `GetIO()` and
+     `GetIO(ctx)` are `get_io(g)`.
+   * A merged overload's uses count toward the one it merged into.
+2. **One keeps the bare name.** A function of `imgui.h` before one of `imgui_internal.h`; then the most used, counted
+   by `tools/overload_uses.py` over upstream's library, its demo and the test suite; a tie goes to the one declared
+   first. The ID functions, `PushID`, `GetID`, `TreePush`, `TreeNode`, `TreeNodeEx`, all keep the string one bare, so
+   the same kind of ID goes to the same name in each: `PushID(int)` is used more than `PushID(const char*)`, but
+   their IDs are used together.
+3. **The others get a suffix:** the types of their parameters, from the first that differs from the bare one's,
+   as few as tell it apart from the rest, each written as:
+
+   | Parameter | Suffix |
+   | --- | --- |
+   | `const char*`, a string | `str` |
+   | `const char* const[]`, strings | `str_array` |
+   | `int`, `unsigned int`, `float`, `bool` | `int`, `uint`, `float`, `bool` |
+   | `ImU32`, `ImS64` and other sized integers | `u32`, `s64` and so on |
+   | `ImGuiID` | `id` |
+   | `const void*` | `ptr` |
+   | A pointer to write a value to, like `bool*` | The value's suffix, then `_ptr`: `bool_ptr` |
+   | `ImVec2`, `ImVec4` | `vec2`, `vec4` |
+   | A callback | `fn` |
+   | A struct, or a pointer to one | Its type's snake case without `Im` or `ImGui`: `window`, `table_temp_data` |
+   | A flags or enum type | The same: `input_flags` |
+   | None, where the bare one takes some | `none` |
+
+## Overloaded Functions
+
+The names, as the rules above pick them, with the uses counted at `59cd7cafc` (library, demo, test suite). Methods
+aren't listed: their type in their names tells them apart.
+
+| Upstream | Bare | Others |
+| --- | --- | --- |
+| `Begin` | `begin` | |
+| `BeginChild(str_id)`, `(id)` | `begin_child`: 178 | `begin_child_id`: 7 |
+| `CheckboxFlags`, four integer types | `checkbox_flags[T]` | |
+| `CollapsingHeader(label)`, `(label, p_visible)` | `collapsing_header`: 33 | `collapsing_header_bool_ptr`: 2 |
+| `Combo(..., items_separated_by_zeros)`, `(..., items[])`, `(..., getter)` | `combo`: 18 | `combo_str_array`: 13, `combo_fn`: 3 |
+| `GetColorU32(idx)`, `(ImVec4)`, `(ImU32)` | `get_color_u32`: 133 | `get_color_u32_vec4`: 18, `get_color_u32_u32`: 11 |
+| `GetID(str)`, `(begin, end)`, `(ptr)`, `(int)` | `get_id`: 208 | `get_id_ptr`: 7, `get_id_int`: 3 |
+| `GetIDWithSeed(begin, end, seed)`, `(n, seed)` | `get_id_with_seed`: 3 | `get_id_with_seed_int`: 1 |
+| `GetIO()`, `(ctx)`; `GetPlatformIO()`, `(ctx)` | `get_io`, `get_platform_io` | |
+| `IsKeyChordPressed(chord)`, internal `(chord, flags, owner_id)` | `is_key_chord_pressed` | `is_key_chord_pressed_input_flags` |
+| `IsKeyDown(key)`, internal `(key, owner_id)` | `is_key_down` | `is_key_down_id` |
+| `IsKeyPressed(key, repeat)`, internal `(key, flags, owner_id)` | `is_key_pressed` | `is_key_pressed_input_flags` |
+| `IsKeyReleased(key)`, internal `(key, owner_id)` | `is_key_released` | `is_key_released_id` |
+| `IsMouseClicked(button, repeat)`, internal `(button, flags, owner_id)` | `is_mouse_clicked` | `is_mouse_clicked_input_flags` |
+| `IsMouseDoubleClicked`, `IsMouseDown`, `IsMouseReleased(button)`, internal `(button, owner_id)` | `is_mouse_double_clicked`, `is_mouse_down`, `is_mouse_released` | `is_mouse_double_clicked_id`, `is_mouse_down_id`, `is_mouse_released_id` |
+| `IsPopupOpen(str_id)`, internal `(id)` | `is_popup_open` | `is_popup_open_id` |
+| `IsRectVisible(size)`, `(rect_min, rect_max)` | `is_rect_visible`: 1 | `is_rect_visible_vec2`: 1 |
+| `ListBox(..., items[])`, `(..., getter)` | `list_box`: 3 | `list_box_fn`: 1 |
+| `MarkIniSettingsDirty()`, `(window)` | `mark_ini_settings_dirty`: 8, the window's | `mark_ini_settings_dirty_none`: 7 |
+| `MenuItem(..., selected)`, `(..., p_selected)` | `menu_item`: 175 | `menu_item_bool_ptr`: 24 |
+| `OpenPopup(str_id)`, `(id)` | `open_popup` | `open_popup_id` |
+| `PlotHistogram`, `PlotLines(values)`, `(getter)` | `plot_histogram`, `plot_lines` | `plot_histogram_fn`, `plot_lines_fn` |
+| `PushID(str)`, `(begin, end)`, `(ptr)`, `(int)` | `push_id`: 50 | `push_id_int`: 76, `push_id_ptr`: 9 |
+| `PushStyleColor(idx, ImU32)`, `(idx, ImVec4)` | `push_style_color`, the `ImVec4`: 49 | `push_style_color_u32`: 9 |
+| `PushStyleVar(idx, float)`, `(idx, ImVec2)` | `push_style_var`, the `ImVec2`: 78 | `push_style_var_float`: 28 |
+| `RadioButton(label, active)`, `(label, v, v_button)` | `radio_button`, the `int*`: 38 | `radio_button_bool`: 22 |
+| `Selectable(..., selected)`, `(..., p_selected)` | `selectable`: 129 | `selectable_bool_ptr`: 15 |
+| `SetItemKeyOwner(key)`, internal `(key, flags)` | `set_item_key_owner` | `set_item_key_owner_input_flags` |
+| `SetScrollX`, `SetScrollY`, `SetScrollFromPosX`, `SetScrollFromPosY`, internal with a window first | `set_scroll_x` and so on | `set_scroll_x_window` and so on |
+| `SetWindowCollapsed`, `SetWindowPos`, `SetWindowSize`, `SetWindowFocus`, with a name first, internal with a window first | `set_window_pos` and so on | `set_window_pos_str`, `set_window_pos_window` and so on |
+| `Shortcut(chord, flags)`, internal `(chord, flags, owner_id)` | `shortcut` | `shortcut_id` |
+| `TabBarQueueFocus(tab_bar, tab)`, `(tab_bar, tab_name)` | `tab_bar_queue_focus`: 6 | `tab_bar_queue_focus_str`: 2 |
+| `TabItemCalcSize(label, ...)`, `(window)` | `tab_item_calc_size`: 5 | `tab_item_calc_size_window`: 3 |
+| `TableGcCompactTransientBuffers(table)`, `(temp_data)` | `table_gc_compact_transient_buffers`: 1 | `table_gc_compact_transient_buffers_table_temp_data`: 1 |
+| `TableGetColumnName(column_n)`, internal `(table, column_n)` | `table_get_column_name` | `table_get_column_name_table` |
+| `TreeNode(label)`, `(str_id, fmt, ...)`, `(ptr_id, fmt, ...)`, and `TreeNodeV` | `tree_node`: 157 | `tree_node_str`: 24, `tree_node_ptr`: 14 |
+| `TreeNodeEx(label, flags)`, `(str_id, flags, fmt, ...)`, `(ptr_id, flags, fmt, ...)`, and `TreeNodeExV` | `tree_node_ex`: 41 | `tree_node_ex_str`: 4, `tree_node_ex_ptr`: 9 |
+| `TreePush(str_id)`, `(ptr_id)` | `tree_push` | `tree_push_ptr` |
+| `Value(prefix, bool)`, `(int)`, `(unsigned int)`, `(float)` | `value` | `value_int[T]`, the two integers; `value_float` |
+
+Where no count is given, the bare one is decided before counting: by the header, the ID rule, or a merge.
+
+## Writing the Code
+
+* **The context is `g : ptr[mut ImGuiContext]`, the first parameter of every function that reads upstream's
+  `GImGui`.** Hemera has no mutable globals. It isn't kept in Hemera's context either: what the bounds checks know a
+  call leaves is tied to the pointers it's given, so the context's arrays stay proven only as a parameter, and each
+  thread passes its own context rather than sharing one.
+* **Strings are `string`**, and text in a buffer the user edits is a `u8[]`.
+* **Format strings are Hemera's** (`%` for each value, `%{.3}` for a precision): `Text("%d items", n)` is
+  `text(g, "% items", n)`, and the demo's and tests' strings are written that way.
+* **C++ defaults stay defaults.** Hemera has default parameters, so no `Ex` function is made up for them; upstream's
+  own `Ex` functions keep their names.
+* **Upstream's `Im` helpers that Hemera or std already has aren't ported:** `ImMin`, `ImMax`, `ImClamp`, `ImLerp`,
+  `ImSqrt`, `ImFabs`, `ImStrlen`, `ImVector` (a dynamic array), `ImFormatString` and the like are Hemera's own. A
+  helper whose behavior is upstream's own, like `ImTrunc`, which casts toward zero, is kept with its `im_` name.
+* **`ImVec2` and `ImVec4` are fixed arrays**, `alias f32[2]` and `alias f32[4]`: their arithmetic is built in, so
+  upstream's operators aren't needed.
+* **Style values and behavior stay upstream's**, so the demo and the suite's tests mean the same thing here.
+* **Upstream's comments are kept**, their names changed to the port's. They explain the code, and they help find
+  where a later diff goes.
+* **A change in behavior has a comment starting `// Upstream`**, saying what upstream does and why this doesn't, so
+  a sync can find them all: `// Upstream points normals and sqr_lengths into one temp buffer; ...`.
+* **A check that's only there for the bounds checks has a comment starting `// Bounds:`**, saying what the check
+  can't prove without it, so they can be found and taken out as the checks prove more.
+
+## What Isn't Ported
+
+* **Obsolete and deprecated API.** Names upstream keeps only for compatibility, like `IMGUI_DISABLE_OBSOLETE_*`'s,
+  aren't here; the port has only the current ones.
+* **C and C++ build details**: `imconfig.h`'s options (the port is as upstream is with none set, but `ImWchar` is
+  32 bits), compiler warnings, debugger hints, `IM_ASSERT` (Hemera's `assert`), and `ImVec2`'s operators.
+* **Upstream's backends.** The port has its own, over what Hemera has.
+* **`stb_truetype` and `stb_rect_pack`.** The atlas is baked with std/fonts and std/canvas.
+* **The test engine**, as above.
+
+Where upstream fixes a problem the port can't have, the fix is skipped.
+
+## Tools
+
+`tools/overload_uses.py` counts the calls to each overload, from clang's AST of upstream's sources:
+
+```
+clang++ -std=c++17 -fsyntax-only -Xclang -ast-dump -I. imgui.cpp > imgui.txt
+python tools/overload_uses.py names.txt lib=imgui.txt demo=imgui_demo.txt suite=imgui_tests_core.txt ...
+```
+
+`names.txt` lists the names to count, one to a line. The test suite's files need the test engine's folders and
+upstream's `backends` on the include path, and `-DIMGUI_ENABLE_TEST_ENGINE -DIMGUI_BROKEN_TESTS=0`.
