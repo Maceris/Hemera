@@ -92,6 +92,54 @@ between types and with `ImGui::`: `Clear` is a method of three types, and `PushC
 `ImDrawList` and a function of `ImGui::`. The type there is without `Im` or `ImGui`, since a function's name is snake
 case already, and the prefix is only there to tell methods apart.
 
+## Types
+
+What each C++ type becomes, in a signature or a field. The skeleton's generator (`tools/`) follows this table, and a
+reviewer checks against it; where it doesn't say, ask before inventing.
+
+| Upstream | Port | Notes |
+| --- | --- | --- |
+| `int`, `unsigned int`, `short`, `char` as a number | `i32`, `u32`, `i16`, `i8` | `size_t` is `usize`, `ImS8`... `ImU64` their sizes (Names) |
+| `float`, `double` | `f32`, `f64` | |
+| `bool` | `bool` | |
+| `const char*` text | `string` | `""` where upstream passes `NULL` for none, unless upstream tells `NULL` from `""`: then `string?` |
+| `const char* text, const char* text_end` | One `string` | `text_end` of `NULL` (to the terminator) is the whole string |
+| `char* buf, size_t buf_size`, text the user edits | `u8[]` | Its count is the size |
+| `T*` that's written through, an out parameter | `ptr[mut T]` | `ptr[mut T]?` where upstream allows `NULL`, like `bool* p_open = NULL` |
+| `const T*`, `const T&` of a struct | `ptr[T]` | |
+| `const T&` of `ImVec2`, `ImVec4`, `ImRect` | `T`, by value | They're 8 to 16 bytes |
+| `float v[3]`, `int v[4]`, a fixed array parameter | `ptr[mut f32[3]]`, `ptr[mut i32[4]]` | |
+| `T*` fields that point at another object | `ptr[mut T]?`, or `ptr[mut T]` where upstream never leaves it `NULL` | |
+| `void* user_data` | `rawptr` | |
+| A function pointer typedef | `alias fn(...)` of upstream's name | Its `user_data` stays a separate `rawptr` parameter or field, as upstream has it |
+| `ImVector<T>` | `T[..]`, from the context's allocator | |
+| `ImSpan<T>` | `T[]` | |
+| `ImBitArray`, `ImBitVector`, `ImPool`, `ImChunkStream`, `ImStableVector`, `ImSpanAllocator`, `ImGuiStorage`, `ImGuiTextBuffer` | Kept, upstream's names, generic structs where upstream's are templates (`ImPool[T]`, `ImBitArray[BITCOUNT, OFFSET]`) | Their behavior is upstream's own; their methods are named as methods are (Names) |
+| `ImVec2ih` | `i16[2]` | As `ImVec2` is `f32[2]` |
+| `union` | A struct `#union`, its members upstream's | There are four |
+| A bitfield, `ImU32 Count : 8;` | A plain field of the declared type, `count : u32` | Hemera has none; the structs get a little bigger, and nothing reads their layout |
+| `IM_NEW`, `IM_DELETE`, `IM_ALLOC`, `IM_FREE` | runtime's `new` and `free`, and arrays, from the context's allocator | `SetAllocatorFunctions` isn't ported: Hemera's allocator is the context's |
+| `IM_ASSERT` | `assert` | |
+| `IM_STATIC_ASSERT`, `IM_ARRAYSIZE`, `IM_OFFSETOF` | `#assert`, `.count`, `offset_of` | |
+
+## Upstream's Statics
+
+Hemera has no mutable globals, and no function-level `static`. Each kind of upstream `static` has one place to go:
+
+* **A table filled once and then only read**, like the character classifier's: a constant, worked out at compile
+  time.
+* **A `static const`**: a constant.
+* **The library's own mutable statics**, the few there are (the debug windows' search buffer and options): fields of
+  `ImGuiContext`, in a struct of the port's own at the end, with a `// Upstream` comment naming each static.
+* **`GImGui`**: `g`, passed in (Writing the Code).
+* **The demo's** (about 388, every checkbox and slider's value): each demo function's statics are fields of a struct
+  named for it, `DemoWindowWidgetsBasic` → `DemoWindowWidgetsBasicState`, with upstream's initial values as field
+  defaults. `DemoState` holds one of each, the caller owns it, and `show_demo_window(g, &state)` passes each function
+  its own: `demo_window_widgets_basic(g, &state.demo_window_widgets_basic)`. Inside, `clicked` reads
+  `state.clicked`, and nothing else changes.
+* **The suite's** (31): fields of the test's own variables, which the driver keeps for each test as upstream's
+  `GetVars<T>()` does.
+
 ## Overloads
 
 Hemera has no overloading. For a set of overloads:
