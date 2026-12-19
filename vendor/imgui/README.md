@@ -310,6 +310,39 @@ stb_textedit's hooks in `imgui_widgets.cpp` keep the names stb calls them by: `I
 * **A suite test that needs what isn't ported yet skips itself**, with `needs(t, IMGUI_POPUPS_PORTED)?` first: each
   section's file has its constant, named for the file, set true when it's all ported. A run passes, its skipped count
   is what's left, and finishing a section turns its tests on.
+* **A call into a section that isn't ported yet, on a path every frame takes, is gated on its constant**, so it
+  doesn't stop the program: `if IMGUI_KEYBOARD_GAMEPAD_NAVIGATION_PORTED { nav_update(g) }`, with
+  `// Until <section> is ported` above it. The gate goes when the section lands; `grep '_PORTED {'` finds them.
+* **A workaround for a problem in Hemera itself has a comment starting `// Hemera:`**, saying what it works around, so
+  it can be taken out when Hemera is fixed.
+* **Upstream's `IM_ASSERT_USER_ERROR(expr, msg)` is `im_assert_user_error(g, expr, msg)`**, which returns whether
+  `expr` held after reporting the error the way the context is set to; its `_RET` form is
+  `if !im_assert_user_error(g, expr, msg) { return void }`. `IM_DEBUG_BREAK` is `intrinsics.trap()`.
+* **Where upstream hands out a pointer into a text, the port gives the rest of the text from there**, a `string`, and
+  a position kept for later is a byte offset (`usize`), never a pointer: a pointer into a struct dangles once the
+  struct is copied, as `ImGuiTextFilterItem.begin` would.
+* **User data a callee keeps (`void* user_data` stored for a callback) is `#escaping`**, so a caller passes a pointer
+  to the heap, never one of its own parameters: the test driver keeps `heap_self` for this.
+* **`get_current_window` where upstream calls `GetCurrentWindow()`**, which marks the window written to (an implicit
+  window is only drawn once it's written to); `get_current_window_read` where upstream calls `GetCurrentWindowRead()`,
+  and `g.current_window` where upstream reads `g.CurrentWindow`.
+* **Draw lists, the atlas and fonts take no `g`**: a draw list reaches its context through its shared data
+  (`data.context_`), as upstream's do, and the atlas logs through the context it was given.
+* **A table is a constant array made by a `#run` function**, and a lookup in it returns the entry by value: a pointer
+  into a constant can't be handed out.
+
+Hemera idioms that come up translating upstream's C++:
+
+* A vector literal is `f32.[x, y]`: `ImVec2.[x, y]` reads as an array of `ImVec2`, and an untyped `.[x, y]` isn't
+  accepted.
+* `while (c) { ... }` is `loop { ... } while c` or a `for`; a backward loop is `for i in 0..<n #reverse`.
+* `if (T* p = f())` is `p := f() or_else ...` or a `match`; `or_else break` and `or_else return` don't compile, and a
+  `match` can't be the right-hand side of an assignment or of `&&`, so those become a `match` statement.
+* Two values written together in a format are `%1%2`, since `%%` is a literal `%`.
+* A parameter named like a builtin (`clamp`) or an import (`text_buffer`) hides it: rename the parameter, or import
+  as another name.
+* The bounds checks forget what they knew of an array across a call, `testing.expect` included: in a test, read an
+  element through a helper that checks its index, or copy the value out first.
 
 ## The Test Suite
 
