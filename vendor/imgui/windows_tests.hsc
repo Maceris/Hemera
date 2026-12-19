@@ -197,3 +197,57 @@ resizes_by_its_corner_grip #test :: fn(t : ptr[mut testing.T]) -> testing.Outcom
     testing.expect(t, window.auto_fit_frames_x <= 0 && window.auto_fit_frames_y <= 0, "and no longer fitted")
     return .Ok
 }
+
+reading_the_window_after_begin_leaves_the_title_bar_hovered #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    ui :: new_ui()
+    defer free_ui(ui)
+    g :: ui.g
+    window :: run_window_frame(g, NOWHERE, false)
+    _ = run_window_frame(g, NOWHERE, false)
+    title_bar :: window.pos + f32.[30, 5]
+    _ = run_window_frame(g, title_bar, false)
+
+    // Upstream's getters read g.CurrentWindow, so they leave WriteAccessed alone, which IsItemHovered reads
+    g.io.mouse_pos = title_bar
+    new_frame(g)
+    _ = begin(g, "W")
+    _ = get_scroll_y(g)
+    _ = get_cursor_pos(g)
+    _ = get_id(g, "x")
+    testing.expect(t, !window.write_accessed, "reading the window doesn't mark it written")
+    testing.expect(t, is_item_hovered(g), "so the title bar is still the hovered item")
+    end(g)
+    render(g)
+    return .Ok
+}
+
+an_empty_child_and_resize_grips_leave_no_nav_layer #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    ui :: new_ui()
+    defer free_ui(ui)
+    g :: ui.g
+    g.io.mouse_pos = NOWHERE
+    new_frame(g)
+    // No title bar, whose collapse button is a Menu layer item upstream too
+    _ = begin(g, "W", null, ImGuiWindowFlags_NoTitleBar)
+    window :: get_current_window(g)
+    testing.expect_eq(t, window.dc.nav_layers_active_mask_next, 0, "resize grips are added with NoNav")
+    _ = begin_child(g, "child", f32.[50, 50])
+    end_child(g)
+    testing.expect_eq(t, window.dc.nav_layers_active_mask_next, 0, "and so is an empty child, in its parent")
+    testing.expect(t, (g.last_item_data.item_flags & ImGuiItemFlags_NoNav) != 0, "which it says")
+    end(g)
+    render(g)
+    return .Ok
+}
+
+a_window_renamed_shorter_reads_its_new_name #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    ui :: new_ui()
+    defer free_ui(ui)
+    g :: ui.g
+    window :: run_window_frame(g, NOWHERE, false)
+    testing.expect_eq(t, window_name(window), "W", "its name")
+    window.name = im_strdupcpy(g, window.name, null, "A longer name")
+    window.name = im_strdupcpy(g, window.name, null, "Short")
+    testing.expect_eq(t, window_name(window), "Short", "up to the first 0, as strlen reads it")
+    return .Ok
+}

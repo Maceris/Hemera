@@ -5465,7 +5465,7 @@ table_settings_get_column_settings :: fn(
 
 // Tables: Internals
 get_current_table :: fn(g : ptr[mut ImGuiContext]) -> ptr[mut ImGuiTable]? {
-    not_ported("ImGui::GetCurrentTable isn't ported")
+    return g.current_table
 }
 
 table_get_instance_data :: fn(table : ptr[mut ImGuiTable], instance_no : i32) -> ptr[mut ImGuiTableInstanceData]? {
@@ -5479,7 +5479,7 @@ table_get_instance_id :: fn(table : ptr[mut ImGuiTable], instance_no : i32) -> I
 // [SECTION] ImGui internal API
 
 get_scale :: fn(g : ptr[mut ImGuiContext]) -> f32 {
-    not_ported("ImGui::GetScale isn't ported")
+    return g.style.main_scale
 }
 
 /** GetCurrentWindowRead: the window Begun last and not yet Ended; null outside Begin and End. */
@@ -5500,24 +5500,43 @@ get_current_window :: fn(g : ptr[mut ImGuiContext]) -> ptr[mut ImGuiWindow] {
     return window
 }
 
-set_window_parent_window_for_focus_route :: fn(window : ptr[mut ImGuiWindow], parent_window : ptr[mut ImGuiWindow]?) {
-    not_ported("ImGui::SetWindowParentWindowForFocusRoute isn't ported")
+/**
+ * g.CurrentWindow, where upstream reads it directly or through GetCurrentWindowRead() and trusts it's set, as it is
+ * between Begin and End: unlike get_current_window, it leaves write_accessed alone, which IsItemHovered and EndFrame
+ * read to tell whether anything was submitted since Begin. Its being null is a fault in the caller.
+ */
+current_window_must :: fn(g : ptr[mut ImGuiContext]) -> ptr[mut ImGuiWindow] {
+    return g.current_window or_else compute[ptr[mut ImGuiWindow]] {
+            assert(false, "ImGui: an item outside Begin and End")
+            intrinsics.trap()
+        }
+}
+
+set_window_parent_window_for_focus_route :: fn(
+    window : ptr[mut ImGuiWindow],
+    parent_window #escaping : ptr[mut ImGuiWindow]?
+) {
+    window.parent_window_for_focus_route = parent_window
 }
 
 window_rect_abs_to_rel :: fn(window : ptr[mut ImGuiWindow], r : ImRect) -> ImRect {
-    not_ported("ImGui::WindowRectAbsToRel isn't ported")
+    off :: window.dc.cursor_start_pos
+    return ImRect.{f32.[r.min.x - off.x, r.min.y - off.y], f32.[r.max.x - off.x, r.max.y - off.y]}
 }
 
 window_rect_rel_to_abs :: fn(window : ptr[mut ImGuiWindow], r : ImRect) -> ImRect {
-    not_ported("ImGui::WindowRectRelToAbs isn't ported")
+    off :: window.dc.cursor_start_pos
+    return ImRect.{f32.[r.min.x + off.x, r.min.y + off.y], f32.[r.max.x + off.x, r.max.y + off.y]}
 }
 
 window_pos_abs_to_rel :: fn(window : ptr[mut ImGuiWindow], p : ImVec2) -> ImVec2 {
-    not_ported("ImGui::WindowPosAbsToRel isn't ported")
+    off :: window.dc.cursor_start_pos
+    return f32.[p.x - off.x, p.y - off.y]
 }
 
 window_pos_rel_to_abs :: fn(window : ptr[mut ImGuiWindow], p : ImVec2) -> ImVec2 {
-    not_ported("ImGui::WindowPosRelToAbs isn't ported")
+    off :: window.dc.cursor_start_pos
+    return f32.[p.x + off.x, p.y + off.y]
 }
 
 get_pixel_density :: fn(g : ptr[mut ImGuiContext]) -> f32 {
@@ -5529,7 +5548,12 @@ get_rounded_font_size :: fn(size : f32) -> f32 {
 }
 
 get_foreground_draw_list_window :: fn(g : ptr[mut ImGuiContext], window : ptr[mut ImGuiWindow]) -> ptr[mut ImDrawList] {
-    not_ported("ImGui::GetForegroundDrawList isn't ported")
+    // Upstream passes window->Viewport, which a window has from its first Begin on
+    return get_viewport_bg_fg_draw_list(g, window_must_viewport(window), 1, "##Foreground")
+        or_else compute[ptr[mut ImDrawList]] {
+            assert(false, "ImGui: no foreground draw list")
+            intrinsics.trap()
+        }
 }
 
 /** ImGui::LocalizeGetMsg: the text registered for key, or "*Missing Text*" when there's none. */
@@ -5540,24 +5564,25 @@ localize_get_msg :: fn(g : ptr[mut ImGuiContext], key : ImGuiLocKey) -> string {
 
 // #ifndef IMGUI_DISABLE_OBSOLETE_FUNCTIONS
 scroll_to_bring_rect_into_view :: fn(g : ptr[mut ImGuiContext], window : ptr[mut ImGuiWindow], rect : ImRect) {
-    not_ported("ImGui::ScrollToBringRectIntoView isn't ported")
+    scroll_to_rect(g, window, rect, ImGuiScrollFlags_KeepVisibleEdgeY)
 }
 
 // Basic Accessors
 get_item_status_flags :: fn(g : ptr[mut ImGuiContext]) -> ImGuiItemStatusFlags {
-    not_ported("ImGui::GetItemStatusFlags isn't ported")
+    return g.last_item_data.status_flags
 }
 
 get_active_id :: fn(g : ptr[mut ImGuiContext]) -> ImGuiID {
-    not_ported("ImGui::GetActiveID isn't ported")
+    return g.active_id
 }
 
 get_focus_id :: fn(g : ptr[mut ImGuiContext]) -> ImGuiID {
-    not_ported("ImGui::GetFocusID isn't ported")
+    return g.nav_id
 }
 
 item_size_rect :: fn(g : ptr[mut ImGuiContext], bb : ImRect, text_baseline_y : f32 = -1.0) {
-    not_ported("ImGui::ItemSize isn't ported")
+    // FIXME: This is a misleading API since we expect CursorPos to be bb.Min.
+    item_size(g, rect_get_size(&bb), text_baseline_y)
 }
 
 /*

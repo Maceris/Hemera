@@ -264,10 +264,11 @@ initialize :: fn(g : ptr[mut ImGuiContext]) {
 // This function is merely here to free heap allocations.
 /** Shutdown: what the context holds freed, settings saved; called by destroy_context. */
 shutdown :: fn(g : ptr[mut ImGuiContext]) {
-    assert(g.io.backend_platform_user_data == null, "Forgot to shutdown Platform backend?")
-    assert(g.io.backend_renderer_user_data == null, "Forgot to shutdown Renderer backend?")
+    _ = im_assert_user_error(g, g.io.backend_platform_user_data == null, "Forgot to shutdown Platform backend?")
+    _ = im_assert_user_error(g, g.io.backend_renderer_user_data == null, "Forgot to shutdown Renderer backend?")
     for viewport in g.viewports {
-        assert(
+        _ = im_assert_user_error(
+            g,
             viewport.renderer_user_data == null
                 && viewport.platform_user_data == null
                 && viewport.platform_handle == null,

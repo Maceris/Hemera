@@ -93,21 +93,21 @@ window_get_id_from_rectangle :: fn(window : ptr[mut ImGuiWindow], r_abs : ImRect
 
 /** PushID: a string's ID pushed on the current window's ID stack, the seed of the IDs after it until PopID. */
 push_id :: fn(g : ptr[mut ImGuiContext], str_id : string) {
-    window :: get_current_window(g)
+    window :: current_window_must(g)
     id :: window_get_id(g, window, str_id)
     array_add(&window.id_stack, id)
 }
 
 /** PushID(const void*): a pointer's ID pushed on the current window's ID stack. */
 push_id_ptr :: fn(g : ptr[mut ImGuiContext], ptr_id : rawptr) {
-    window :: get_current_window(g)
+    window :: current_window_must(g)
     id :: window_get_id_ptr(g, window, ptr_id)
     array_add(&window.id_stack, id)
 }
 
 /** PushID(int): an integer's ID pushed on the current window's ID stack. */
 push_id_int :: fn(g : ptr[mut ImGuiContext], int_id : i32) {
-    window :: get_current_window(g)
+    window :: current_window_must(g)
     id :: window_get_id_int(g, window, int_id)
     array_add(&window.id_stack, id)
 }
@@ -115,7 +115,7 @@ push_id_int :: fn(g : ptr[mut ImGuiContext], int_id : i32) {
 // Push a given id value ignoring the ID stack as a seed.
 /** PushOverrideID: an ID pushed on the current window's ID stack as it is, not hashed with the stack's top. */
 push_override_id :: fn(g : ptr[mut ImGuiContext], id : ImGuiID) {
-    window :: get_current_window(g)
+    window :: current_window_must(g)
     if g.debug_hook_id_info_id == id {
         debug_hook_id_info(g, id, .ID, null, null)
     }
@@ -150,7 +150,7 @@ get_id_with_seed_int :: fn(g : ptr[mut ImGuiContext], n : i32, seed : ImGuiID) -
 
 /** PopID: the current window's ID stack's top taken off; an error (ErrorLog) when only the window's own ID is left. */
 pop_id :: fn(g : ptr[mut ImGuiContext]) {
-    window :: get_current_window(g)
+    window :: current_window_must(g)
     if !(window.id_stack.count > 1) {
         if error_log(g, "Calling PopID() too many times!") {
             assert(false, "Calling PopID() too many times!")
@@ -162,18 +162,18 @@ pop_id :: fn(g : ptr[mut ImGuiContext]) {
 
 /** GetID: a string's ID in the current window, as the next item labelled with it would have. */
 get_id :: fn(g : ptr[mut ImGuiContext], str_id : string) -> ImGuiID {
-    window :: get_current_window(g)
+    window :: current_window_must(g)
     return window_get_id(g, window, str_id)
 }
 
 /** GetID(const void*): a pointer's ID in the current window. */
 get_id_ptr :: fn(g : ptr[mut ImGuiContext], ptr_id : rawptr) -> ImGuiID {
-    window :: get_current_window(g)
+    window :: current_window_must(g)
     return window_get_id_ptr(g, window, ptr_id)
 }
 
 /** GetID(int): an integer's ID in the current window. */
 get_id_int :: fn(g : ptr[mut ImGuiContext], int_id : i32) -> ImGuiID {
-    window :: get_current_window(g)
+    window :: current_window_must(g)
     return window_get_id_int(g, window, int_id)
 }

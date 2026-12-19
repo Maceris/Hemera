@@ -1,6 +1,7 @@
 package imgui
 
 import runtime from "base:runtime"
+import linear_algebra as linalg from "std:linear_algebra"
 
 /*
  * Ported from Dear ImGui's imgui.cpp, Copyright (c) 2014-2026 Omar Cornut, under the MIT license in LICENSE.txt.
@@ -29,7 +30,7 @@ IMGUI_LAYOUT_PORTED :: true
  *     for none.
  */
 item_size :: fn(g : ptr[mut ImGuiContext], size : ImVec2, text_baseline_y : f32 = -1.0) {
-    window :: get_current_window(g)
+    window :: current_window_must(g)
     if window.skip_items {
         return void
     }
@@ -99,7 +100,7 @@ item_size :: fn(g : ptr[mut ImGuiContext], size : ImVec2, text_baseline_y : f32 
  *     an offset.
  */
 same_line :: fn(g : ptr[mut ImGuiContext], offset_from_start_x : f32 = 0.0, spacing_w : f32 = -1.0) {
-    window :: get_current_window(g)
+    window :: current_window_must(g)
     if window.skip_items {
         return void
     }
@@ -131,7 +132,7 @@ same_line :: fn(g : ptr[mut ImGuiContext], offset_from_start_x : f32 = 0.0, spac
 
 /** GetCursorScreenPos: where the next item goes, in screen coordinates. */
 get_cursor_screen_pos :: fn(g : ptr[mut ImGuiContext]) -> ImVec2 {
-    window :: get_current_window(g)
+    window :: current_window_must(g)
     return window.dc.cursor_pos
 }
 
@@ -150,19 +151,19 @@ set_cursor_screen_pos :: fn(g : ptr[mut ImGuiContext], pos : ImVec2) {
  */
 /** GetCursorPos: where the next item goes, from the window's top left, scrolling included. */
 get_cursor_pos :: fn(g : ptr[mut ImGuiContext]) -> ImVec2 {
-    window :: get_current_window(g)
+    window :: current_window_must(g)
     return window.dc.cursor_pos - window.pos + window.scroll
 }
 
 /** GetCursorPosX: get_cursor_pos's x. */
 get_cursor_pos_x :: fn(g : ptr[mut ImGuiContext]) -> f32 {
-    window :: get_current_window(g)
+    window :: current_window_must(g)
     return window.dc.cursor_pos.x - window.pos.x + window.scroll.x
 }
 
 /** GetCursorPosY: get_cursor_pos's y. */
 get_cursor_pos_y :: fn(g : ptr[mut ImGuiContext]) -> f32 {
-    window :: get_current_window(g)
+    window :: current_window_must(g)
     return window.dc.cursor_pos.y - window.pos.y + window.scroll.y
 }
 
@@ -192,7 +193,7 @@ set_cursor_pos_y :: fn(g : ptr[mut ImGuiContext], y : f32) {
 
 /** GetCursorStartPos: where the window's first item went, from its top left. */
 get_cursor_start_pos :: fn(g : ptr[mut ImGuiContext]) -> ImVec2 {
-    window :: get_current_window(g)
+    window :: current_window_must(g)
     return window.dc.cursor_start_pos - window.pos
 }
 
@@ -237,7 +238,7 @@ set_next_item_width :: fn(g : ptr[mut ImGuiContext], item_width : f32) {
  *     default.
  */
 push_item_width :: fn(g : ptr[mut ImGuiContext], item_width : f32) {
-    window :: get_current_window(g)
+    window :: current_window_must(g)
     array_add(&window.dc.item_width_stack, window.dc.item_width) // Backup current width
     window.dc.item_width = if item_width == 0 { window.dc.item_width_default } else { item_width }
     g.next_item_data.has_flags &= ~ImGuiNextItemDataFlags_HasWidth
@@ -251,7 +252,7 @@ push_item_width :: fn(g : ptr[mut ImGuiContext], item_width : f32) {
  * @param w_full All of them, gaps included, in pixels.
  */
 push_multi_items_widths :: fn(g : ptr[mut ImGuiContext], components : i32, w_full : f32) {
-    window :: get_current_window(g)
+    window :: current_window_must(g)
     assert(components > 0, "PushMultiItemsWidths takes at least one component")
     style :: &g.style
     array_add(&window.dc.item_width_stack, window.dc.item_width) // Backup current width
@@ -270,7 +271,7 @@ push_multi_items_widths :: fn(g : ptr[mut ImGuiContext], components : i32, w_ful
  * PopItemWidth: the item width PushItemWidth (or PushMultiItemsWidths) replaced back; an error (ErrorLog) when none.
  */
 pop_item_width :: fn(g : ptr[mut ImGuiContext]) {
-    window :: get_current_window(g)
+    window :: current_window_must(g)
     if window.dc.item_width_stack.count <= 0 {
         if error_log(g, "Calling PopItemWidth() too many times!") {
             assert(false, "Calling PopItemWidth() too many times!")
@@ -286,7 +287,7 @@ pop_item_width :: fn(g : ptr[mut ImGuiContext]) {
  */
 /** CalcItemWidth: the next item's width, in whole pixels, at least 1 when it's set from the right edge. */
 calc_item_width :: fn(g : ptr[mut ImGuiContext]) -> f32 {
-    window :: get_current_window(g)
+    window :: current_window_must(g)
     w := if (g.next_item_data.has_flags & ImGuiNextItemDataFlags_HasWidth) != 0 {
         g.next_item_data.width
     }
@@ -365,7 +366,7 @@ get_frame_height_with_spacing :: fn(g : ptr[mut ImGuiContext]) -> f32 {
  * column's or table cell's), in pixels.
  */
 get_content_region_avail :: fn(g : ptr[mut ImGuiContext]) -> ImVec2 {
-    window :: get_current_window(g)
+    window :: current_window_must(g)
     mx :: if window.dc.current_columns != null || g.current_table != null {
         window.work_rect.max
     }
@@ -382,7 +383,7 @@ get_content_region_avail :: fn(g : ptr[mut ImGuiContext]) -> ImVec2 {
  */
 /** BeginGroup: the items until EndGroup laid out from here, and then taken as one item. */
 begin_group :: fn(g : ptr[mut ImGuiContext]) {
-    window :: get_current_window(g)
+    window :: current_window_must(g)
 
     array_resize(&g.group_stack, g.group_stack.count + 1)
     group_data :: &g.group_stack[g.group_stack.count - 1]
@@ -412,7 +413,7 @@ begin_group :: fn(g : ptr[mut ImGuiContext]) {
 
 /** EndGroup: the items since BeginGroup taken as one item, its rectangle theirs, and the cursor moved past it. */
 end_group :: fn(g : ptr[mut ImGuiContext]) {
-    window :: get_current_window(g)
+    window :: current_window_must(g)
     assert(g.group_stack.count > 0, "Mismatched BeginGroup()/EndGroup() calls")
 
     group_data :: g.group_stack[g.group_stack.count - 1]
@@ -423,14 +424,14 @@ end_group :: fn(g : ptr[mut ImGuiContext]) {
     }
 
     // Include LastItemData.Rect.Max as a workaround for e.g. EndTable() undershooting with CursorMaxPos report. (#7543)
-    group_max :: im_max_vec2(
-        im_max_vec2(window.dc.cursor_max_pos, g.last_item_data.rect.max),
+    group_max :: linalg.maximum(
+        linalg.maximum(window.dc.cursor_max_pos, g.last_item_data.rect.max),
         group_data.backup_cursor_pos
     )
     group_bb :: ImRect.{group_data.backup_cursor_pos, group_max}
     window.dc.cursor_pos = group_data.backup_cursor_pos
     window.dc.cursor_pos_prev_line = group_data.backup_cursor_pos_prev_line
-    window.dc.cursor_max_pos = im_max_vec2(group_data.backup_cursor_max_pos, group_bb.max)
+    window.dc.cursor_max_pos = linalg.maximum(group_data.backup_cursor_max_pos, group_bb.max)
     window.dc.indent = group_data.backup_indent
     window.dc.group_offset = group_data.backup_group_offset
     window.dc.curr_line_size = group_data.backup_curr_line_size
@@ -495,9 +496,4 @@ end_group :: fn(g : ptr[mut ImGuiContext]) {
     if g.debug_show_group_rects {
         draw_list_add_rect(window.draw_list, group_bb.min, group_bb.max, im_col32(255, 0, 255, 255)) // [Debug]
     }
-}
-
-/** ImMax(ImVec2, ImVec2): each of two vectors' components, the larger; the port's, beside its users, for upstream's. */
-im_max_vec2 :: fn(lhs : ImVec2, rhs : ImVec2) -> ImVec2 {
-    return f32.[max(lhs.x, rhs.x), max(lhs.y, rhs.y)]
 }

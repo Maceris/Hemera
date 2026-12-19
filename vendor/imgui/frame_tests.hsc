@@ -259,3 +259,62 @@ unused_windows_are_compacted_and_awoken #test :: fn(t : ptr[mut testing.T]) -> t
     testing.expect_eq(t, draw_data.cmd_lists.count, 1, "and drawn")
     return .Ok
 }
+
+a_shortcuts_activation_lasts_one_frame #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    ui :: new_ui()
+    defer free_ui(ui)
+    g :: ui.g
+    run_empty_frame(g)
+    // As ItemHandleShortcut() leaves it, for NavUpdate to clear at the next frame
+    g.nav_activate_id = 1234
+    g.nav_activate_down_id = 1234
+    g.nav_activate_pressed_id = 1234
+    g.nav_activate_flags = ImGuiActivateFlags_FromShortcut
+    run_empty_frame(g)
+    testing.expect(
+        t,
+        g.nav_activate_id == 0 && g.nav_activate_down_id == 0 && g.nav_activate_pressed_id == 0,
+        "cleared by the next new_frame"
+    )
+    testing.expect_eq(t, g.nav_activate_flags, ImGuiActivateFlags_None, "with its flags")
+    return .Ok
+}
+
+background_and_foreground_lists_join_the_shared_data #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    ui :: new_ui()
+    defer free_ui(ui)
+    g :: ui.g
+    g.io.mouse_pos = f32.[600, 400]
+    new_frame(g)
+    background :: get_background_draw_list(g, get_main_viewport(g)) or_else compute[ptr[mut ImDrawList]] {
+            return testing.require(t, false, "a background list")
+        }
+    foreground :: get_foreground_draw_list(g, get_main_viewport(g)) or_else compute[ptr[mut ImDrawList]] {
+            return testing.require(t, false, "a foreground list")
+        }
+    found := 0
+    for draw_list in g.draw_list_shared_data.draw_lists {
+        if draw_list == background || draw_list == foreground {
+            found += 1
+        }
+    }
+    testing.expect_eq(t, found, 2, "both are in the shared data's list, so texture swaps reach them")
+    render(g)
+    return .Ok
+}
+
+a_software_mouse_cursor_is_drawn_in_front #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    ui :: new_ui()
+    defer free_ui(ui)
+    g :: ui.g
+    g.io.mouse_draw_cursor = true
+    g.io.mouse_pos = f32.[100, 100]
+    new_frame(g)
+    render(g)
+    foreground :: get_foreground_draw_list(g, get_main_viewport(g)) or_else compute[ptr[mut ImDrawList]] {
+            return testing.require(t, false, "the cursor made a foreground list")
+        }
+    // Its shadow twice, its border and its fill: four images of four vertices each
+    testing.expect_eq(t, foreground.vtx_buffer.count, 16, "the arrow's four images")
+    return .Ok
+}

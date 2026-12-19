@@ -1,5 +1,6 @@
 package imgui
 
+import intrinsics from "base:intrinsics"
 import text_buffer from "std:text_buffer"
 
 /*
@@ -565,11 +566,11 @@ set_shortcut_routing :: fn(
     // Add ImGuiMod_XXXX when a corresponding ImGuiKey_LeftXXX/ImGuiKey_RightXXX is specified.
     key_chord :: fixup_key_chord(key_chord_in)
 
-    /*
-     * [DEBUG] Debug break requested by user
-     * Upstream breaks into the debugger when g.debug_break_in_shortcut_routing == key_chord: IM_DEBUG_BREAK is a
-     * debugger hint, which isn't ported.
-     */
+    // [DEBUG] Debug break requested by user
+    if g.debug_break_in_shortcut_routing == key_chord {
+        // Upstream: IM_DEBUG_BREAK(), a breakpoint the debugger can continue from
+        intrinsics.trap()
+    }
 
     if (flags & ImGuiInputFlags_RouteUnlessBgFocused) != 0 {
         if g.nav_window == null {
@@ -631,7 +632,7 @@ set_shortcut_routing :: fn(
     focus_scope_id := g.current_focus_scope_id
     if (flags & ImGuiInputFlags_RouteFromRootWindow) != 0 {
         // See push_focus_scope() call in begin()
-        match get_current_window(g).root_window {
+        match current_window_must(g).root_window {
             case Some(root_window) => {
                 focus_scope_id = root_window.id
             }
@@ -961,7 +962,7 @@ get_mouse_clicked_count :: fn(g : ptr[mut ImGuiContext], button : ImGuiMouseButt
 // FIXME: This is close to what begin_drag_drop_source() is doing, maybe rework.
 last_item_overlay_button_for_null_id :: fn(g : ptr[mut ImGuiContext], mouse_button : ImGuiMouseButton) -> ImGuiID {
     assert(g.last_item_data.id == 0, "ImGui: the last item has an ID")
-    window :: get_current_window(g)
+    window :: current_window_must(g)
     id :: window_get_id_from_rectangle(window, g.last_item_data.rect)
     index :: mouse_button_index(mouse_button)
     // Bounds: mouse_button_index asserted it
@@ -1042,7 +1043,7 @@ is_mouse_hovering_rect :: fn(g : ptr[mut ImGuiContext], r_min : ImVec2, r_max : 
     // Clip
     rect_clipped := ImRect.{r_min, r_max}
     if clip {
-        rect_clipped = rect_clip_with(rect_clipped, get_current_window(g).clip_rect)
+        rect_clipped = rect_clip_with(rect_clipped, current_window_must(g).clip_rect)
     }
 
     // Hit testing, expanded for touch input
@@ -1688,6 +1689,8 @@ set_next_frame_want_capture_mouse :: fn(g : ptr[mut ImGuiContext], want_capture_
 
 get_input_source_name :: fn(source : ImGuiInputSource) -> string {
     input_source_names :: string.["None", "Mouse", "Keyboard", "Gamepad"]
+    // Hemera: a constant array's count isn't constant to #assert
+    assert(input_source_names.count == ImGuiInputSource_COUNT, "ImGui: a name for each ImGuiInputSource")
     index :: cast[usize](source)
     if index >= input_source_names.count {
         return "Unknown"
@@ -1697,6 +1700,8 @@ get_input_source_name :: fn(source : ImGuiInputSource) -> string {
 
 get_mouse_source_name :: fn(source : ImGuiMouseSource) -> string {
     mouse_source_names :: string.["Mouse", "TouchScreen", "Pen"]
+    // Hemera: a constant array's count isn't constant to #assert
+    assert(mouse_source_names.count == ImGuiMouseSource_COUNT, "ImGui: a name for each ImGuiMouseSource")
     index :: cast[usize](source)
     if index >= mouse_source_names.count {
         return "Unknown"

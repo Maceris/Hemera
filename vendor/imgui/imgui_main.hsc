@@ -49,6 +49,11 @@ free_window :: fn(g : ptr[mut ImGuiContext], window : ptr[mut ImGuiWindow]) {
     runtime.array_free(&window.dc.child_windows)
     runtime.array_free(&window.dc.item_width_stack)
     runtime.array_free(&window.dc.text_wrap_pos_stack)
+    // ColumnsStorage.clear_destruct(): each one's columns and splitter, then the array
+    for &columns in window.columns_storage {
+        runtime.array_free(&columns.columns)
+        draw_list_splitter_clear_free_memory(&columns.splitter)
+    }
     runtime.array_free(&window.columns_storage)
     storage_clear(g, &window.state_storage)
     free(window)
@@ -115,7 +120,7 @@ set_current_window :: fn(g : ptr[mut ImGuiContext], window #escaping : ptr[mut I
 gc_compact_transient_misc_buffers :: fn(g : ptr[mut ImGuiContext]) {
     runtime.array_free(&g.item_flags_stack)
     runtime.array_free(&g.group_stack)
-    text_index_clear(g, &g.io.ctx.input_text_line_index)
+    text_index_clear(g, &g.input_text_line_index)
     g.multi_select_temp_data_stacked = 0
     runtime.array_free(&g.multi_select_temp_data)
     // Until TABLES' garbage collection is ported
@@ -424,7 +429,7 @@ apply_hover_flags_for_tooltip :: fn(
  * @param flags_in ImGuiHoveredFlags_AllowedMaskForIsItemHovered's flags only; others are an error (ErrorLog).
  */
 is_item_hovered :: fn(g : ptr[mut ImGuiContext], flags_in : ImGuiHoveredFlags = ImGuiHoveredFlags_None) -> bool {
-    window :: get_current_window(g)
+    window :: current_window_must(g)
     flags := flags_in
     if !((flags & ~ImGuiHoveredFlags_AllowedMaskForIsItemHovered) == 0) {
         if error_log(g, "Invalid flags for IsItemHovered()!") {
@@ -588,7 +593,7 @@ is_item_hovered :: fn(g : ptr[mut ImGuiContext], flags_in : ImGuiHoveredFlags = 
  * @param item_flags The item's flags, g.last_item_data.item_flags after an ItemAdd.
  */
 item_hoverable :: fn(g : ptr[mut ImGuiContext], bb : ImRect, id : ImGuiID, item_flags : ImGuiItemFlags) -> bool {
-    window :: get_current_window(g)
+    window :: current_window_must(g)
 
     /*
      * Detect ID conflicts
@@ -665,7 +670,9 @@ item_hoverable :: fn(g : ptr[mut ImGuiContext], bb : ImRect, id : ImGuiID, item_
         if id == g.last_item_data.id
             && (g.last_item_data.status_flags & ImGuiItemStatusFlags_HasShortcut) != 0
             && g.active_id != id {
-            if is_item_hovered(g, ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_DelayNormal) {
+            // Until TOOLTIPS is ported
+            if IMGUI_TOOLTIPS_PORTED
+                && is_item_hovered(g, ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_DelayNormal) {
                 set_tooltip(g, "%", get_key_chord_name(g, g.last_item_data.shortcut))
             }
         }
@@ -712,7 +719,7 @@ item_hoverable :: fn(g : ptr[mut ImGuiContext], bb : ImRect, id : ImGuiID, item_
  * IsClippedEx: whether an item's rectangle is outside the current window's clip rectangle, and needn't be processed.
  */
 is_clipped_ex :: fn(g : ptr[mut ImGuiContext], bb : ImRect, id : ImGuiID) -> bool {
-    window :: get_current_window(g)
+    window :: current_window_must(g)
     if !rect_overlaps(bb, window.clip_rect) {
         if id == 0
             || (id != g.active_id && id != g.active_id_previous_frame && id != g.nav_id && id != g.nav_activate_id) {
@@ -779,7 +786,7 @@ calc_wrap_width_for_pos :: fn(g : ptr[mut ImGuiContext], pos : ImVec2, wrap_pos_
         return 0
     }
 
-    window :: get_current_window(g)
+    window :: current_window_must(g)
     wrap_pos_x := wrap_pos_x_in
     if wrap_pos_x == 0 {
         /*
@@ -964,7 +971,10 @@ get_viewport_bg_fg_draw_list :: fn(
  *
  * @param viewport The viewport; null for the current window's.
  */
-get_background_draw_list :: fn(g : ptr[mut ImGuiContext], viewport : ptr[mut ImGuiViewport]?) -> ptr[mut ImDrawList]? {
+get_background_draw_list :: fn(
+    g : ptr[mut ImGuiContext],
+    viewport : ptr[mut ImGuiViewport]? = null
+) -> ptr[mut ImDrawList]? {
     chosen :: viewport or_else cast[ptr[mut ImGuiViewport]](window_must_viewport(window_must(g.current_window)))
     return get_viewport_bg_fg_draw_list(g, cast[ptr[mut ImGuiViewportP]](chosen), 0, "##Background")
 }
@@ -974,13 +984,16 @@ get_background_draw_list :: fn(g : ptr[mut ImGuiContext], viewport : ptr[mut ImG
  *
  * @param viewport The viewport; null for the current window's.
  */
-get_foreground_draw_list :: fn(g : ptr[mut ImGuiContext], viewport : ptr[mut ImGuiViewport]?) -> ptr[mut ImDrawList]? {
+get_foreground_draw_list :: fn(
+    g : ptr[mut ImGuiContext],
+    viewport : ptr[mut ImGuiViewport]? = null
+) -> ptr[mut ImDrawList]? {
     chosen :: viewport or_else cast[ptr[mut ImGuiViewport]](window_must_viewport(window_must(g.current_window)))
     return get_viewport_bg_fg_draw_list(g, cast[ptr[mut ImGuiViewportP]](chosen), 1, "##Foreground")
 }
 
 /** GetDrawListSharedData: what the context's draw lists share, there for as long as the context is. */
-get_draw_list_shared_data :: fn(g : ptr[mut ImGuiContext]) -> ptr[mut ImDrawListSharedData]? {
+get_draw_list_shared_data :: fn(g : ptr[mut ImGuiContext]) -> ptr[mut ImDrawListSharedData] {
     return g.draw_list_shared_data
 }
 
@@ -1303,7 +1316,7 @@ update_mouse_moving_window_end_frame :: fn(g : ptr[mut ImGuiContext]) {
                 case None => false
             }
             ref_window :: if hovered_window_above_modal { hovered_window } else { modal }
-            close_popups_over_window(g, ref_window or_else intrinsics.trap(), true)
+            close_popups_over_window(g, ref_window, true)
         }
     }
 }
@@ -1541,8 +1554,7 @@ setup_draw_list_shared_data :: fn(g : ptr[mut ImGuiContext]) {
     if g.io.config_debug_draw_list_defaults_to_stroke_legacy {
         data.initial_draw_flags |= ImDrawFlags_StrokeLegacy
     }
-    // Until ImFontAtlas is ported: the spike's atlas bakes no round corners
-    if (atlas_flags & ImFontAtlasFlags_NoBakedRoundCorners) == 0 && DRAW_FONT_ATLAS_PORTED {
+    if (atlas_flags & ImFontAtlasFlags_NoBakedRoundCorners) == 0 {
         data.initial_draw_flags |= ImDrawFlags_UseTexForRoundCorners | ImDrawFlags_AllowTexForRoundCorners_
     }
     if (g.io.backend_flags & ImGuiBackendFlags_RendererHasVtxOffset) != 0 {
@@ -1811,6 +1823,16 @@ new_frame :: fn(g : ptr[mut ImGuiContext]) {
      */
     if IMGUI_NAVIGATION_PORTED {
         nav_update(g)
+    }
+    else {
+        /*
+         * NavUpdate's clearing of the activation request, which ItemHandleShortcut() makes: without it, one shortcut
+         * would leave its item activated for good.
+         */
+        g.nav_activate_id = 0
+        g.nav_activate_down_id = 0
+        g.nav_activate_pressed_id = 0
+        g.nav_activate_flags = ImGuiActivateFlags_None
     }
 
     // Update mouse input state
@@ -2216,7 +2238,11 @@ find_bottom_most_visible_window_within_begin_stack :: fn(
     parent_window : ptr[mut ImGuiWindow]
 ) -> ptr[mut ImGuiWindow]? {
     bottom_most_visible_window := parent_window
-    for i in 0..=cast[usize](max(find_window_display_index(g, parent_window), 0)) #reverse {
+    display_index :: find_window_display_index(g, parent_window)
+    if display_index < 0 {
+        return bottom_most_visible_window
+    }
+    for i in 0..=cast[usize](display_index) #reverse {
         // Bounds: the display index is one of g.windows', which the checks can't see
         if i >= g.windows.count {
             continue
@@ -2357,9 +2383,7 @@ end_frame :: fn(g : ptr[mut ImGuiContext]) {
     if g.frame_count_ended == g.frame_count {
         return void
     }
-    // IM_ASSERT_USER_ERROR_RET
-    if !g.within_frame_scope {
-        assert(false, "Forgot to call ImGui::NewFrame()?")
+    if !im_assert_user_error(g, g.within_frame_scope, "Forgot to call ImGui::NewFrame()?") {
         return void
     }
 
@@ -2631,16 +2655,43 @@ render :: fn(g : ptr[mut ImGuiContext]) {
  * Calculate text size. Text can be multi-line. Optionally ignore text after a ## marker.
  * CalcTextSize("") should return ImVec2(0.0f, g.FontSize)
  */
-/** CalcTextSize: a label's size in the current font, its "##" part hidden when asked. */
-calc_text_size :: fn(g : ptr[ImGuiContext], text : string, hide_text_after_double_hash : bool = false) -> ImVec2 {
+/**
+ * CalcTextSize: a label's size in the current font, its "##" part hidden when asked.
+ *
+ * @param wrap_width The width lines wrap at, in pixels; 0 or less for none.
+ * @return Its size in pixels, the width rounded up to a whole pixel.
+ */
+calc_text_size :: fn(
+    g : ptr[ImGuiContext],
+    text : string,
+    hide_text_after_double_hash : bool = false,
+    wrap_width : f32 = -1.0
+) -> ImVec2 {
     bytes :: string_bytes(text)
-    end :: if hide_text_after_double_hash { find_rendered_text_end(bytes) } else { bytes.count }
-    if end == 0 {
-        return f32.[0, g.font_size]
+    // Hide anything after a '##' string
+    text_display_end :: if hide_text_after_double_hash { find_rendered_text_end(bytes) } else { bytes.count }
+
+    font_size :: g.font_size
+    if text_display_end == 0 {
+        return f32.[0.0, font_size]
     }
-    font :: g.font or_return f32.[0, g.font_size]
-    size :: font_calc_text_size_a(font, g.font_size, FLT_MAX, 0.0, string_of_bytes(bytes[0..<end]))
-    return f32.[im_trunc(size.x + 0.99999), size.y]
+    font :: g.font or_return f32.[0.0, font_size]
+    text_size := font_calc_text_size_a(
+        font,
+        font_size,
+        FLT_MAX,
+        wrap_width,
+        string_of_bytes(bytes[0..<text_display_end])
+    )
+
+    /*
+     * Round
+     * (see 7b0bf230, 4622fa4b6, #791 for details about this.)
+     * FIXME: Add a way to disable this.
+     */
+    text_size.x = im_ceil_fast(text_size.x)
+
+    return text_size
 }
 
 /*
@@ -2823,7 +2874,7 @@ is_item_focused :: fn(g : ptr[mut ImGuiContext]) -> bool {
      * When the window is collapsed (SkipItems==true) that last item will never be overwritten so we need to detect the
      * case.
      */
-    window :: get_current_window(g)
+    window :: current_window_must(g)
     if g.last_item_data.id == window.id && window.write_accessed {
         return false
     }
@@ -3001,7 +3052,7 @@ begin_child_ex :: fn(
     child_flags : ImGuiChildFlags,
     window_flags : ImGuiWindowFlags
 ) -> bool {
-    parent_window :: get_current_window(g)
+    parent_window :: current_window_must(g)
     assert(id != 0, "ImGui: begin_child_ex with ID 0")
     child_flags := child_flags
     window_flags := window_flags
@@ -3136,7 +3187,7 @@ begin_child_ex :: fn(
         pop_style_color(g, 1)
     }
 
-    child_window :: get_current_window(g)
+    child_window :: current_window_must(g)
     child_window.child_id = id
 
     /*
@@ -3172,7 +3223,7 @@ begin_child_ex :: fn(
 
 /** EndChild: the current child window's done; it's an item of its parent from here, its size the item's. */
 end_child :: fn(g : ptr[mut ImGuiContext]) {
-    child_window :: get_current_window(g)
+    child_window :: current_window_must(g)
 
     backup_within_end_child_id :: g.within_end_child_id
     // Mismatched BeginChild()/EndChild() calls
@@ -3182,7 +3233,7 @@ end_child :: fn(g : ptr[mut ImGuiContext]) {
     child_size :: child_window.size
     end(g)
     if child_window.begin_count == 1 {
-        parent_window :: get_current_window(g)
+        parent_window :: current_window_must(g)
         bb :: ImRect.{parent_window.dc.cursor_pos, parent_window.dc.cursor_pos + child_size}
         item_size(g, child_size)
         nav_flattened :: (child_window.child_flags & ImGuiChildFlags_NavFlattened) != 0
@@ -3212,8 +3263,7 @@ end_child :: fn(g : ptr[mut ImGuiContext]) {
              * - We could later decide to not apply this path if ImGuiChildFlags_FrameStyle or ImGuiChildFlags_Borders
              *   is set.
              */
-            // Upstream: ItemAdd(bb, child_window->ChildId, NULL, ImGuiItemFlags_NoNav)
-            _ = item_add(g, bb, child_window.child_id)
+            _ = item_add(g, bb, child_window.child_id, null, ImGuiItemFlags_NoNav)
 
             // But when flattened we directly reach items, adjust active layer mask accordingly
             if nav_flattened {
@@ -3299,13 +3349,17 @@ find_window_by_name :: fn(g : ptr[mut ImGuiContext], name : string) -> ptr[mut I
     return find_window_by_id(g, id)
 }
 
-/** A window's name, as Begin was last given it with its title shown, without the terminating 0 upstream keeps. */
+/**
+ * A window's name, as Begin was last given it with its title shown: its buffer up to the first 0, as upstream's
+ * strlen reads it, since a rename to a shorter name (im_strdupcpy) keeps the buffer and the old name's tail after it.
+ */
 window_name :: fn(window : ptr[ImGuiWindow]) -> string {
-    count := window.name.count
-    if count > 0 && window.name[count - 1] == 0 {
-        count -= 1
+    for i in 0..<window.name.count {
+        if window.name[i] == 0 {
+            return string_of_bytes(window.name[0..<i])
+        }
     }
-    return string_of_bytes(window.name[0..<count])
+    return string_of_bytes(window.name)
 }
 
 /** ApplyWindowSettings: a window's place, size and collapsed state from its .ini settings, when there are some. */
@@ -4145,9 +4199,12 @@ update_window_manual_resize :: fn(
         handle_rect :: get_window_resize_handle_rect(window, handle_n, grip_hover_inner_size, grip_hover_outer_size)
         // == GetWindowResizeHandleID(handle_n)
         handle_id :: window_get_id_int(g, window, handle_n)
-        // Upstream: ItemAdd(handle_rect, handle_id, NULL, ImGuiItemFlags_NoNav)
-        _ = item_add(g, handle_rect, handle_id)
-        // Upstream: ButtonBehavior(..., ImGuiButtonFlags_FlattenChildren | ImGuiButtonFlags_NoNavFocus)
+        _ = item_add(g, handle_rect, handle_id, null, ImGuiItemFlags_NoNav)
+        /*
+         * Until Widgets: Main is ported: upstream passes ImGuiButtonFlags_FlattenChildren |
+         * ImGuiButtonFlags_NoNavFocus, which the spike's button_behavior doesn't take, so a handle under a child window
+         * isn't hovered.
+         */
         state :: button_behavior(g, handle_rect, handle_id)
         hovered := state.hovered
         held :: state.held
@@ -4768,7 +4825,10 @@ render_window_decorations :: fn(
                     r :: ImRect.{p, p + f32.[unhide_sz_hit, unhide_sz_hit]}
                     unhide_id :: window_get_id(g, window, "#UNHIDE")
                     keep_alive_id(g, unhide_id)
-                    // Upstream: ButtonBehavior(r, unhide_id, &hovered, &held, ImGuiButtonFlags_FlattenChildren)
+                    /*
+                     * Until Widgets: Main is ported: upstream passes ImGuiButtonFlags_FlattenChildren, the spike's
+                     * doesn't
+                     */
                     state :: button_behavior(g, r, unhide_id)
                     if state.pressed {
                         node.want_hidden_tab_bar_toggle = true
@@ -5959,8 +6019,26 @@ begin :: fn(
 
         /*
          * [Test Engine] Register whole window in the item system (before submitting further decorations)
-         * Upstream registers the window with its test engine here, under IMGUI_ENABLE_TEST_ENGINE; the port has none.
          */
+        if g.test_engine_hook_items {
+            assert(window.id_stack.count == 1, "ImGui: a window's ID stack holds more than its own ID at Begin")
+            /*
+             * As window.id_stack[0] == window.id here, make sure TestEngine doesn't erroneously see window as parent of
+             * itself.
+             */
+            array_resize(&window.id_stack, 0)
+            window.dc.nav_layer_current = .Menu
+            imgui_test_engine_item_add(g, window.id, window_rect(window), null)
+            imgui_test_engine_item_info(
+                g,
+                window.id,
+                window_name(window),
+                if g.hovered_window == window { ImGuiItemStatusFlags_HoveredRect } else { ImGuiItemStatusFlags_None }
+            )
+            // Upstream sets the size back to 1, keeping [0]; Hemera's resize zeroes what it grows, so it's added again
+            array_add(&window.id_stack, window.id)
+            window.dc.nav_layer_current = .Main
+        }
 
         /*
          * Decide if we are going to handle borders and resize grips
@@ -6466,8 +6544,7 @@ begin :: fn(
          * - Position window behind the modal that is not a begin-parent of this window.
          */
         if want_focus {
-            // Upstream: FocusWindow(window, ImGuiFocusRequestFlags_UnlessBelowModal)
-            focus_window(g, window)
+            focus_window(g, window, ImGuiFocusRequestFlags_UnlessBelowModal)
         }
         if want_focus && g.nav_window == window {
             /*
@@ -6600,8 +6677,7 @@ begin :: fn(
          * after Begin(). This is useful to allow creating context menus on title bar only, etc.
          */
         window.dc.window_item_status_flags = ImGuiItemStatusFlags_None
-        // Upstream: IsMouseHoveringRect(title_bar_rect.Min, title_bar_rect.Max, false)
-        if rect_contains(title_bar_rect, g.io.mouse_pos) {
+        if is_mouse_hovering_rect(g, title_bar_rect.min, title_bar_rect.max, false) {
             window.dc.window_item_status_flags |= ImGuiItemStatusFlags_HoveredRect
         }
         set_last_item_data_for_window(g, window, title_bar_rect)
@@ -6611,11 +6687,12 @@ begin :: fn(
             debug_locate_item_resolve_with_last_item(g)
         }
 
-        /*
-         * [Test Engine] Register title bar / tab with MoveId.
-         * Upstream registers the title bar with its test engine here, under IMGUI_ENABLE_TEST_ENGINE; the port has
-         * none.
-         */
+        // [Test Engine] Register title bar / tab with MoveId.
+        if (window.flags & ImGuiWindowFlags_NoTitleBar) == 0 {
+            window.dc.nav_layer_current = .Menu
+            imgui_test_engine_item_add(g, g.last_item_data.id, g.last_item_data.rect, &g.last_item_data)
+            window.dc.nav_layer_current = .Main
+        }
     }
     else {
         // Skip refresh always mark active
@@ -6623,16 +6700,8 @@ begin :: fn(
             set_window_active_for_skip_refresh(window)
         }
 
-        /*
-         * Append
-         * Until VIEWPORTS is ported
-         */
-        if IMGUI_VIEWPORTS_PORTED {
-            set_current_viewport(g, window, window_must_viewport(window))
-        }
-        else {
-            g.current_viewport = window.viewport
-        }
+        // Append
+        set_current_viewport(g, window, window.viewport)
         set_current_window(g, window)
         next_window_data_clear_flags(&g.next_window_data)
         set_last_item_data_for_window(g, window, window_title_bar_rect(window))
@@ -6784,7 +6853,7 @@ begin :: fn(
 
 /** End: the current window's done; its clip rectangle, focus scope and stack entry popped, its parent current again. */
 end :: fn(g : ptr[mut ImGuiContext]) {
-    window :: get_current_window(g)
+    window :: current_window_must(g)
 
     // Error checking: verify that user hasn't called End() too many times!
     if g.current_window_stack.count <= 1 && g.within_frame_scope_with_implicit_window {
@@ -6887,13 +6956,7 @@ end :: fn(g : ptr[mut ImGuiContext]) {
     )
     match g.current_window {
         case Some(current) => {
-            // Until VIEWPORTS is ported
-            if IMGUI_VIEWPORTS_PORTED {
-                set_current_viewport(g, current, window_must_viewport(current))
-            }
-            else {
-                g.current_viewport = current.viewport
-            }
+            set_current_viewport(g, current, current.viewport)
         }
         case None => {}
     }
@@ -7011,14 +7074,14 @@ end_disabled_override_reenable :: fn(g : ptr[mut ImGuiContext]) {
  * @param wrap_local_pos_x In pixels from the window's left, scrolled; 0 for the window's right edge, below 0 for none.
  */
 push_text_wrap_pos :: fn(g : ptr[mut ImGuiContext], wrap_local_pos_x : f32 = 0.0) {
-    window :: get_current_window(g)
+    window :: current_window_must(g)
     array_add(&window.dc.text_wrap_pos_stack, window.dc.text_wrap_pos)
     window.dc.text_wrap_pos = wrap_local_pos_x
 }
 
 /** PopTextWrapPos: the text wrap position before the last PushTextWrapPos back; an error (ErrorLog) when none. */
 pop_text_wrap_pos :: fn(g : ptr[mut ImGuiContext]) {
-    window :: get_current_window(g)
+    window :: current_window_must(g)
     if !(window.dc.text_wrap_pos_stack.count > 0) {
         if error_log(g, "Calling PopTextWrapPos() too many times!") {
             assert(false, "Calling PopTextWrapPos() too many times!")
@@ -7033,8 +7096,7 @@ get_combined_root_window :: fn(
     window_in : ptr[mut ImGuiWindow],
     popup_hierarchy : bool,
     dock_hierarchy : bool
-) -> ptr[mut ImGuiWindow]? {
-    // Upstream never returns null; the optional is the header's
+) -> ptr[mut ImGuiWindow] {
     window := window_in
     last_window : ptr[mut ImGuiWindow]? = null
     loop {
@@ -7058,7 +7120,7 @@ is_window_child_of :: fn(
     popup_hierarchy : bool,
     dock_hierarchy : bool
 ) -> bool {
-    window_root :: window_must(get_combined_root_window(window_in, popup_hierarchy, dock_hierarchy))
+    window_root :: get_combined_root_window(window_in, popup_hierarchy, dock_hierarchy)
     if window_root == potential_parent {
         return true
     }
@@ -7148,11 +7210,11 @@ is_window_hovered :: fn(g : ptr[mut ImGuiContext], flags : ImGuiHoveredFlags = 0
 
     if (flags & ImGuiHoveredFlags_AnyWindow) == 0 {
         // Not inside a Begin()/End()
-        cur_window := get_current_window(g)
+        cur_window := current_window_must(g)
         popup_hierarchy :: (flags & ImGuiHoveredFlags_NoPopupHierarchy) == 0
         dock_hierarchy :: (flags & ImGuiHoveredFlags_DockHierarchy) != 0
         if (flags & ImGuiHoveredFlags_RootWindow) != 0 {
-            cur_window = window_must(get_combined_root_window(cur_window, popup_hierarchy, dock_hierarchy))
+            cur_window = get_combined_root_window(cur_window, popup_hierarchy, dock_hierarchy)
         }
 
         result : bool
@@ -7195,29 +7257,29 @@ is_window_hovered :: fn(g : ptr[mut ImGuiContext], flags : ImGuiHoveredFlags = 0
 
 /** GetWindowDockID: the current window's dock ID, 0 when it isn't docked. */
 get_window_dock_id :: fn(g : ptr[mut ImGuiContext]) -> ImGuiID {
-    return get_current_window(g).dock_id
+    return current_window_must(g).dock_id
 }
 
 /** IsWindowDocked: whether the current window is docked this frame. */
 is_window_docked :: fn(g : ptr[mut ImGuiContext]) -> bool {
-    return get_current_window(g).dock_is_active
+    return current_window_must(g).dock_is_active
 }
 
 /** GetWindowWidth: the current window's width, in pixels. */
 get_window_width :: fn(g : ptr[mut ImGuiContext]) -> f32 {
-    window :: get_current_window(g)
+    window :: current_window_must(g)
     return window.size.x
 }
 
 /** GetWindowHeight: the current window's height, in pixels; its title bar's when collapsed. */
 get_window_height :: fn(g : ptr[mut ImGuiContext]) -> f32 {
-    window :: get_current_window(g)
+    window :: current_window_must(g)
     return window.size.y
 }
 
 /** GetWindowPos: the current window's top left corner, in screen pixels. */
 get_window_pos :: fn(g : ptr[mut ImGuiContext]) -> ImVec2 {
-    window :: get_current_window(g)
+    window :: current_window_must(g)
     return window.pos
 }
 
@@ -7273,7 +7335,7 @@ set_window_pos_window :: fn(
 
 /** SetWindowPos: set_window_pos_window on the current window. */
 set_window_pos :: fn(g : ptr[mut ImGuiContext], pos : ImVec2, cond : ImGuiCond = .None) {
-    window :: get_current_window(g)
+    window :: current_window_must(g)
     set_window_pos_window(g, window, pos, cond)
 }
 
@@ -7287,7 +7349,7 @@ set_window_pos_str :: fn(g : ptr[mut ImGuiContext], name : string, pos : ImVec2,
 
 /** GetWindowSize: the current window's size, in pixels; its title bar's when collapsed. */
 get_window_size :: fn(g : ptr[mut ImGuiContext]) -> ImVec2 {
-    window :: get_current_window(g)
+    window :: current_window_must(g)
     return window.size
 }
 
@@ -7353,7 +7415,7 @@ set_window_size_window :: fn(
 
 /** SetWindowSize: set_window_size_window on the current window. */
 set_window_size :: fn(g : ptr[mut ImGuiContext], size : ImVec2, cond : ImGuiCond = .None) {
-    set_window_size_window(g, get_current_window(g), size, cond)
+    set_window_size_window(g, current_window_must(g), size, cond)
 }
 
 /** SetWindowSize(const char*, ...): set_window_size_window on the window by that name, when there is one. */
@@ -7400,18 +7462,18 @@ set_window_hidden_and_skip_items_for_current_frame :: fn(window : ptr[mut ImGuiW
 
 /** SetWindowCollapsed: set_window_collapsed_window on the current window. */
 set_window_collapsed :: fn(g : ptr[mut ImGuiContext], collapsed : bool, cond : ImGuiCond = .None) {
-    set_window_collapsed_window(get_current_window(g), collapsed, cond)
+    set_window_collapsed_window(current_window_must(g), collapsed, cond)
 }
 
 /** IsWindowCollapsed: whether the current window is collapsed. */
 is_window_collapsed :: fn(g : ptr[mut ImGuiContext]) -> bool {
-    window :: get_current_window(g)
+    window :: current_window_must(g)
     return window.collapsed
 }
 
 /** IsWindowAppearing: whether the current window is appearing this frame, Begun after not being. */
 is_window_appearing :: fn(g : ptr[mut ImGuiContext]) -> bool {
-    window :: get_current_window(g)
+    window :: current_window_must(g)
     return window.appearing
 }
 
@@ -7593,7 +7655,10 @@ get_window_dpi_scale :: fn(g : ptr[mut ImGuiContext]) -> f32 {
 /** GetWindowViewport: the viewport the current window is in. */
 get_window_viewport :: fn(g : ptr[mut ImGuiContext]) -> ptr[mut ImGuiViewport] {
     current_viewport :: g.current_viewport or_else intrinsics.trap()
-    assert(current_viewport == get_current_window(g).viewport, "ImGui: the current viewport isn't the current window's")
+    assert(
+        current_viewport == current_window_must(g).viewport,
+        "ImGui: the current viewport isn't the current window's"
+    )
     return cast[ptr[mut ImGuiViewport]](current_viewport)
 }
 
@@ -7626,7 +7691,7 @@ get_font_tex_uv_white_pixel :: fn(g : ptr[mut ImGuiContext]) -> ImVec2 {
 push_focus_scope :: fn(g : ptr[mut ImGuiContext], id : ImGuiID) {
     data := ImGuiFocusScopeData.{}
     data.id = id
-    data.window_id = get_current_window(g).id
+    data.window_id = current_window_must(g).id
     array_add(&g.focus_scope_stack, data)
     g.current_focus_scope_id = id
 }
@@ -7733,24 +7798,24 @@ set_item_default_focus :: fn(g : ptr[mut ImGuiContext]) {
 
 /** SetStateStorage: where the current window's items keep their state; null for the window's own. */
 set_state_storage :: fn(g : ptr[mut ImGuiContext], tree #escaping : ptr[mut ImGuiStorage]?) {
-    window :: get_current_window(g)
+    window :: current_window_must(g)
     window.dc.state_storage = tree or_else &window.state_storage
 }
 
 /** GetStateStorage: where the current window's items keep their state. */
 get_state_storage :: fn(g : ptr[mut ImGuiContext]) -> ptr[mut ImGuiStorage]? {
-    window :: get_current_window(g)
+    window :: current_window_must(g)
     return window.dc.state_storage
 }
 
 /** IsRectVisible: whether a rectangle of that size, at the cursor, isn't clipped away. */
 is_rect_visible :: fn(g : ptr[mut ImGuiContext], size : ImVec2) -> bool {
-    window :: get_current_window(g)
+    window :: current_window_must(g)
     return rect_overlaps(window.clip_rect, ImRect.{window.dc.cursor_pos, window.dc.cursor_pos + size})
 }
 
 /** IsRectVisible(min, max): whether the rectangle, in screen pixels, isn't clipped away. */
 is_rect_visible_vec2 :: fn(g : ptr[mut ImGuiContext], rect_min : ImVec2, rect_max : ImVec2) -> bool {
-    window :: get_current_window(g)
+    window :: current_window_must(g)
     return rect_overlaps(window.clip_rect, ImRect.{rect_min, rect_max})
 }

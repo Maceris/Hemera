@@ -77,7 +77,7 @@ is_window_focused :: fn(g : ptr[mut ImGuiContext], flags : ImGuiFocusedFlags = I
     popup_hierarchy :: (flags & ImGuiFocusedFlags_NoPopupHierarchy) == 0
     dock_hierarchy :: (flags & ImGuiFocusedFlags_DockHierarchy) != 0
     if (flags & ImGuiFocusedFlags_RootWindow) != 0 {
-        cur_window = get_combined_root_window(cur_window, popup_hierarchy, dock_hierarchy) or_else cur_window
+        cur_window = get_combined_root_window(cur_window, popup_hierarchy, dock_hierarchy)
     }
 
     if (flags & ImGuiFocusedFlags_ChildWindows) != 0 {
@@ -100,13 +100,12 @@ find_window_focus_index :: fn(g : ptr[mut ImGuiContext], window : ptr[mut ImGuiW
     return order
 }
 
-/*
- * Upstream's root_window is set by begin, never NULL after it; a window that's been through none, or a spike begin
- * that doesn't set it, is taken as its own root.
+/**
+ * Whether a window is its own root window (upstream's `window->RootWindow == window`): not a child. The port's own.
+ * False before the window's first Begin, which sets root_window.
  */
-/** Whether a window is its own root window: not a child. The port's own. */
 is_window_own_root :: fn(window : ptr[mut ImGuiWindow]) -> bool {
-    return (window.root_window or_else window) == window
+    return window.root_window == window
 }
 
 update_window_in_focus_order_list :: fn(
@@ -353,9 +352,8 @@ focus_window :: fn(
     dock_node : ptr[mut ImGuiDockNode]? = null
     match window {
         case Some(it) => {
-            // Upstream asserts root_window_dock_tree is set: as with root_window, a window that has none is its own
-            focus_front_window = it.root_window or_else it
-            display_front_window = it.root_window_dock_tree or_else it
+            focus_front_window = window_must(it.root_window)
+            display_front_window = window_must(it.root_window_dock_tree)
             dock_node = it.dock_node
         }
         case None => {}

@@ -53,27 +53,40 @@ button_behavior :: fn(g : ptr[mut ImGuiContext], bb : ImRect, id : ImGuiID) -> B
     return state
 }
 
-button_ex :: fn(g : ptr[mut ImGuiContext], label : string, size_arg : ImVec2, flags : ImGuiButtonFlags) -> bool {
-    not_ported("ButtonEx isn't ported")
-}
-
 /**
- * Button: a framed label that's pressed by a click let go over it.
+ * ButtonEx: a framed label that's pressed by a click let go over it.
+ *
+ * Until Widgets: Main is ported, button_behavior is the spike's, which takes no flags: only
+ * ImGuiButtonFlags_AlignTextBaseLine, which ButtonEx reads itself, has an effect.
  *
  * @param label Shown, up to any "##", and its ID within the window.
  * @param size_arg 0 for each side to fit the label, below 0 for that far from the window's right or bottom.
+ * @param flags ImGuiButtonFlags_AlignTextBaseLine to move it down to the line's text baseline when its padding is
+ *     smaller.
  * @return Whether it was pressed this frame.
  */
-button :: fn(g : ptr[mut ImGuiContext], label : string, size_arg : ImVec2 = f32.[0, 0]) -> bool {
+button_ex :: fn(
+    g : ptr[mut ImGuiContext],
+    label : string,
+    size_arg : ImVec2 = f32.[0, 0],
+    flags : ImGuiButtonFlags = ImGuiButtonFlags_None
+) -> bool {
     window :: get_current_window(g)
     if window.skip_items {
         return false
     }
+
     style :: &g.style
     id :: window_get_id(g, window, label)
     label_size :: calc_text_size(g, label, true)
+
     pos := window.dc.cursor_pos
-    if window.dc.curr_line_text_base_offset > style.frame_padding.y {
+    /*
+     * Try to vertically align buttons that are smaller/have no padding so that text baseline matches (bit hacky, since
+     * it shouldn't be a flag)
+     */
+    if (flags & ImGuiButtonFlags_AlignTextBaseLine) != 0
+        && style.frame_padding.y < window.dc.curr_line_text_base_offset {
         pos.y += window.dc.curr_line_text_base_offset - style.frame_padding.y
     }
     size :: calc_item_size(
@@ -82,12 +95,16 @@ button :: fn(g : ptr[mut ImGuiContext], label : string, size_arg : ImVec2 = f32.
         label_size.x + style.frame_padding.x * 2,
         label_size.y + style.frame_padding.y * 2
     )
+
     bb :: ImRect.{pos, pos + size}
     item_size(g, size, style.frame_padding.y)
     if !item_add(g, bb, id) {
         return false
     }
+
     state :: button_behavior(g, bb, id)
+
+    // Render
     col :: get_color_u32(
         g,
         if state.held && state.hovered {
@@ -100,7 +117,12 @@ button :: fn(g : ptr[mut ImGuiContext], label : string, size_arg : ImVec2 = f32.
             ImGuiCol.Button
         }
     )
+    render_nav_cursor(g, bb, id)
     render_frame(g, bb.min, bb.max, col, true, style.frame_rounding)
+
+    if g.log_enabled {
+        log_set_next_text_decoration(g, "[", "]")
+    }
     render_text_clipped(
         g,
         bb.min + style.frame_padding,
@@ -110,8 +132,26 @@ button :: fn(g : ptr[mut ImGuiContext], label : string, size_arg : ImVec2 = f32.
         style.button_text_align,
         &bb
     )
+
+    /*
+     * Automatically close popups
+     * if (pressed && !(flags & ImGuiButtonFlags_DontClosePopups) && (window->Flags & ImGuiWindowFlags_Popup))
+     *    CloseCurrentPopup();
+     */
+
     imgui_test_engine_item_info(g, id, label, g.last_item_data.status_flags)
     return state.pressed
+}
+
+/**
+ * Button: a framed label that's pressed by a click let go over it.
+ *
+ * @param label Shown, up to any "##", and its ID within the window.
+ * @param size_arg 0 for each side to fit the label, below 0 for that far from the window's right or bottom.
+ * @return Whether it was pressed this frame.
+ */
+button :: fn(g : ptr[mut ImGuiContext], label : string, size_arg : ImVec2 = f32.[0, 0]) -> bool {
+    return button_ex(g, label, size_arg, ImGuiButtonFlags_None)
 }
 
 // Small buttons fits within text without additional vertical spacing.
@@ -150,7 +190,7 @@ arrow_button :: fn(g : ptr[mut ImGuiContext], str_id : string, dir : ImGuiDir) -
 // Button to close a window
 /** CloseButton: a window's close button, a cross, font-size square, at pos; whether it was clicked. */
 close_button :: fn(g : ptr[mut ImGuiContext], id : ImGuiID, pos : ImVec2) -> bool {
-    window :: get_current_window(g)
+    window :: current_window_must(g)
 
     /*
      * Tweak 1: Shrink hit-testing area if button covers an abnormally large proportion of the visible region. That's
@@ -218,7 +258,7 @@ collapse_button :: fn(
     pos : ImVec2,
     dock_node : ptr[mut ImGuiDockNode]?
 ) -> bool {
-    window :: get_current_window(g)
+    window :: current_window_must(g)
 
     bb :: ImRect.{pos, pos + f32.[g.font_size, g.font_size]}
     is_clipped :: !item_add(g, bb, id)
@@ -322,7 +362,7 @@ scrollbar_ex :: fn(
  * - Read about ImTextureID/ImTextureRef here: https://github.com/ocornut/imgui/wiki/Image-Loading-and-Displaying-Examples
  * - 'uv0' and 'uv1' are texture coordinates. Read about them from the same link above.
  */
-im_age_with_bg :: fn(
+image_with_bg :: fn(
     g : ptr[mut ImGuiContext],
     tex_ref : ImTextureRef,
     image_size : ImVec2,
@@ -334,11 +374,11 @@ im_age_with_bg :: fn(
     not_ported("ImageWithBg isn't ported")
 }
 
-im_age :: fn(g : ptr[mut ImGuiContext], tex_ref : ImTextureRef, image_size : ImVec2, uv0 : ImVec2, uv1 : ImVec2) {
+image :: fn(g : ptr[mut ImGuiContext], tex_ref : ImTextureRef, image_size : ImVec2, uv0 : ImVec2, uv1 : ImVec2) {
     not_ported("Image isn't ported")
 }
 
-im_age_button_ex :: fn(
+image_button_ex :: fn(
     g : ptr[mut ImGuiContext],
     id : ImGuiID,
     tex_ref : ImTextureRef,
@@ -358,7 +398,7 @@ im_age_button_ex :: fn(
  * - ImageButton() draws a background based on regular Button() color + optionally an inner background if specified.
  *   (#8165) // FIXME: Maybe that's not the best design?
  */
-im_age_button :: fn(
+image_button :: fn(
     g : ptr[mut ImGuiContext],
     str_id : string,
     tex_ref : ImTextureRef,

@@ -53,7 +53,7 @@ item_add :: fn(
     nav_bb_arg : ptr[ImRect]? = null,
     extra_flags : ImGuiItemFlags = 0
 ) -> bool {
-    window :: get_current_window(g)
+    window :: current_window_must(g)
 
     /*
      * Set item data
@@ -91,7 +91,8 @@ item_add :: fn(
              * g.CurrentFocusScopeId)' test.
              */
             window.dc.nav_layers_active_mask_next |= cast[i16](1 << cast[u32](window.dc.nav_layer_current))
-            if g.nav_id == id || g.nav_any_request {
+            // Until KEYBOARD/GAMEPAD NAVIGATION is ported
+            if IMGUI_NAVIGATION_PORTED && (g.nav_id == id || g.nav_any_request) {
                 nav_window :: g.nav_window or_else compute[ptr[mut ImGuiWindow]] {
                         assert(false, "a navigation request has a window")
                         intrinsics.trap()

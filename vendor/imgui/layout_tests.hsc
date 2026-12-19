@@ -189,13 +189,7 @@ item_queries_read_the_last_item #test :: fn(t : ptr[mut testing.T]) -> testing.O
     return .Ok
 }
 
-/** Whether ImRect's methods (internal.hsc's helpers) are ported: EndGroup and GetItemRectSize use GetSize. */
-RECT_HELPERS_PORTED :: true
-
 groups_are_one_item #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    if !RECT_HELPERS_PORTED {
-        return testing.skip(t, "needs ImRect::GetSize")
-    }
     ui :: new_ui()
     defer free_ui(ui)
     g :: ui.g
@@ -297,5 +291,70 @@ finds_where_a_label_is_shown_to #test :: fn(t : ptr[mut testing.T]) -> testing.O
     testing.expect_eq(t, find_rendered_text_end(string_bytes("##hidden")), 0, "none of it")
     testing.expect_eq(t, find_rendered_text_end(string_bytes("a#b")), 3, "one # is shown")
     testing.expect_eq(t, find_rendered_text_end(string_bytes("")), 0, "empty")
+    return .Ok
+}
+
+measures_wrapped_text #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    ui :: new_ui()
+    defer free_ui(ui)
+    g :: ui.g
+    _ = begin_layout_frame(g)
+    text :: "a few words, wrapped at a narrow width"
+    one_line :: calc_text_size(g, text)
+    wrapped :: calc_text_size(g, text, false, 60)
+    testing.expect_eq(t, one_line.y, g.font_size, "unwrapped, one line")
+    testing.expect(t, wrapped.y >= g.font_size * 3, "wrapped at 60 pixels, several")
+    testing.expect(t, wrapped.x <= 60 && wrapped.x < one_line.x, "none wider than the wrap width")
+    testing.expect_eq(t, one_line.x, im_ceil_fast(one_line.x), "widths are rounded up to whole pixels")
+    end_layout_frame(g)
+    return .Ok
+}
+
+render_text_wrapped_and_with_an_ellipsis #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    ui :: new_ui()
+    defer free_ui(ui)
+    g :: ui.g
+    window :: begin_layout_frame(g)
+    draw_list :: window.draw_list
+    pos :: get_cursor_screen_pos(g)
+    text :: "Some text to cut"
+
+    before_full :: draw_list.vtx_buffer.count
+    render_text_ellipsis(g, draw_list, pos, pos + f32.[1000, 20], 1000, text)
+    full :: draw_list.vtx_buffer.count - before_full
+
+    before_cut :: draw_list.vtx_buffer.count
+    render_text_ellipsis(g, draw_list, pos, pos + f32.[40, 20], 40, text)
+    cut :: draw_list.vtx_buffer.count - before_cut
+    testing.expect(t, cut > 0 && cut < full, "cut short where it doesn't fit, the ellipsis after what's left")
+
+    before_wrapped :: draw_list.vtx_buffer.count
+    render_text_wrapped(g, pos, text, 30)
+    testing.expect_eq(t, draw_list.vtx_buffer.count - before_wrapped, full, "wrapped, every glyph still drawn")
+    before_empty :: draw_list.vtx_buffer.count
+    render_text_wrapped(g, pos, "", 30)
+    testing.expect_eq(t, draw_list.vtx_buffer.count, before_empty, "nothing for no text")
+    end_layout_frame(g)
+    return .Ok
+}
+
+a_button_aligns_to_the_text_baseline_only_when_asked #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    ui :: new_ui()
+    defer free_ui(ui)
+    g :: ui.g
+    _ = begin_layout_frame(g)
+    push_style_var(g, .FramePadding, f32.[4, 10])
+    _ = button(g, "Tall")
+    tall :: g.last_item_data.rect
+    pop_style_var(g)
+    push_style_var(g, .FramePadding, f32.[4, 0])
+    same_line(g)
+    _ = button(g, "Plain")
+    testing.expect_eq(t, g.last_item_data.rect.min.y, tall.min.y, "Button passes no flags: at the line's top")
+    same_line(g)
+    _ = button_ex(g, "Aligned", f32.[0, 0], ImGuiButtonFlags_AlignTextBaseLine)
+    testing.expect_eq(t, g.last_item_data.rect.min.y, tall.min.y + 10, "with AlignTextBaseLine, down to its baseline")
+    pop_style_var(g)
+    end_layout_frame(g)
     return .Ok
 }

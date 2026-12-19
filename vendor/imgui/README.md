@@ -324,8 +324,13 @@ stb_textedit's hooks in `imgui_widgets.cpp` keep the names stb calls them by: `I
 * **User data a callee keeps (`void* user_data` stored for a callback) is `#escaping`**, so a caller passes a pointer
   to the heap, never one of its own parameters: the test driver keeps `heap_self` for this.
 * **`get_current_window` where upstream calls `GetCurrentWindow()`**, which marks the window written to (an implicit
-  window is only drawn once it's written to); `get_current_window_read` where upstream calls `GetCurrentWindowRead()`,
-  and `g.current_window` where upstream reads `g.CurrentWindow`.
+  window is only drawn once it's written to). Where upstream calls `GetCurrentWindowRead()` or reads
+  `g.CurrentWindow` trusting it's set, `current_window_must(g)`, which only reads; `g.current_window` itself where
+  upstream checks it for null.
+* **A gate or `// Upstream` note waiting on a section is looked at again when that section lands**, and so is the code
+  around a gated call: when the gate skips a function that clears state every frame (`nav_update`), whatever else sets
+  that state needs clearing where the call would have been.
+* **`IM_ASSERT_USER_ERROR` is always `im_assert_user_error`**, never spelled out by hand.
 * **Draw lists, the atlas and fonts take no `g`**: a draw list reaches its context through its shared data
   (`data.context_`), as upstream's do, and the atlas logs through the context it was given. A draw list is made with
   `make_draw_list` (or given its shared data with `draw_list_set_draw_list_shared_data`), never by setting `.data`,

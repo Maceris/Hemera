@@ -109,7 +109,7 @@ debug_check_version_and_data_layout :: fn(
  * - See https://github.com/ocornut/imgui/issues/5548 for more details.
  */
 error_check_using_set_cursor_pos_to_extend_parent_boundaries :: fn(g : ptr[mut ImGuiContext]) {
-    window :: get_current_window(g)
+    window :: current_window_must(g)
     assert(window.dc.is_set_pos, "ImGui: no set_cursor_pos to check")
     window.dc.is_set_pos = false
     if window.dc.cursor_pos.x <= window.dc.cursor_max_pos.x && window.dc.cursor_pos.y <= window.dc.cursor_max_pos.y {
@@ -283,7 +283,7 @@ error_check_new_frame_sanity_checks :: fn(g : ptr[mut ImGuiContext]) {
             assert(pio.platform_get_window_size != null, "Platform init didn't install handlers?")
             assert(pio.platform_set_window_size != null, "Platform init didn't install handlers?")
             assert(pio.monitors.count > 0, "Platform init didn't setup Monitors list?")
-            assert(g.viewports.count > 0, "Platform init didn't setup main viewport.")
+            // Bounds: upstream reads g.Viewports[0] trusting the main viewport is there, as it is from CreateContext on
             if g.viewports.count > 0 {
                 main_viewport :: g.viewports[0]
                 assert(
@@ -690,7 +690,7 @@ begin_error_tooltip :: fn(g : ptr[mut ImGuiContext]) -> bool {
             | ImGuiWindowFlags_AlwaysAutoResize
     )
     pop_style_color(g)
-    current_window :: get_current_window(g)
+    current_window :: current_window_must(g)
     if is_visible && current_window.begin_count == 1 {
         separator_text(g, "MESSAGE FROM DEAR IMGUI")
         bring_window_to_display_front(g, current_window)

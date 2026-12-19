@@ -79,7 +79,7 @@ calc_next_scroll_from_scroll_target_and_clamp :: fn(window : ptr[mut ImGuiWindow
 
 /** ScrollToItem: the current window scrolled to show the last item, by ScrollToRectEx's rules. */
 scroll_to_item :: fn(g : ptr[mut ImGuiContext], flags : ImGuiScrollFlags = ImGuiScrollFlags_None) {
-    window :: get_current_window(g)
+    window :: current_window_must(g)
     _ = scroll_to_rect_ex(g, window, g.last_item_data.nav_rect, flags)
 }
 
@@ -212,25 +212,25 @@ scroll_to_rect_ex :: fn(
 
 /** GetScrollX: the current window's horizontal scroll, in pixels, 0 to get_scroll_max_x. */
 get_scroll_x :: fn(g : ptr[mut ImGuiContext]) -> f32 {
-    window :: get_current_window(g)
+    window :: current_window_must(g)
     return window.scroll.x
 }
 
 /** GetScrollY: the current window's vertical scroll, in pixels, 0 to get_scroll_max_y. */
 get_scroll_y :: fn(g : ptr[mut ImGuiContext]) -> f32 {
-    window :: get_current_window(g)
+    window :: current_window_must(g)
     return window.scroll.y
 }
 
 /** GetScrollMaxX: how far the current window can scroll horizontally, in pixels. */
 get_scroll_max_x :: fn(g : ptr[mut ImGuiContext]) -> f32 {
-    window :: get_current_window(g)
+    window :: current_window_must(g)
     return window.scroll_max.x
 }
 
 /** GetScrollMaxY: how far the current window can scroll vertically, in pixels. */
 get_scroll_max_y :: fn(g : ptr[mut ImGuiContext]) -> f32 {
-    window :: get_current_window(g)
+    window :: current_window_must(g)
     return window.scroll_max.y
 }
 
@@ -250,12 +250,12 @@ set_scroll_y_window :: fn(window : ptr[mut ImGuiWindow], scroll_y : f32) {
 
 /** SetScrollX: the current window's horizontal scroll target, in pixels. */
 set_scroll_x :: fn(g : ptr[mut ImGuiContext], scroll_x : f32) {
-    set_scroll_x_window(get_current_window(g), scroll_x)
+    set_scroll_x_window(current_window_must(g), scroll_x)
 }
 
 /** SetScrollY: the current window's vertical scroll target, in pixels. */
 set_scroll_y :: fn(g : ptr[mut ImGuiContext], scroll_y : f32) {
-    set_scroll_y_window(get_current_window(g), scroll_y)
+    set_scroll_y_window(current_window_must(g), scroll_y)
 }
 
 /*
@@ -302,18 +302,18 @@ set_scroll_from_pos_y_window :: fn(window : ptr[mut ImGuiWindow], local_y : f32,
 
 /** SetScrollFromPosX: set_scroll_from_pos_x_window on the current window. */
 set_scroll_from_pos_x :: fn(g : ptr[mut ImGuiContext], local_x : f32, center_x_ratio : f32 = 0.5) {
-    set_scroll_from_pos_x_window(get_current_window(g), local_x, center_x_ratio)
+    set_scroll_from_pos_x_window(current_window_must(g), local_x, center_x_ratio)
 }
 
 /** SetScrollFromPosY: set_scroll_from_pos_y_window on the current window. */
 set_scroll_from_pos_y :: fn(g : ptr[mut ImGuiContext], local_y : f32, center_y_ratio : f32 = 0.5) {
-    set_scroll_from_pos_y_window(get_current_window(g), local_y, center_y_ratio)
+    set_scroll_from_pos_y_window(current_window_must(g), local_y, center_y_ratio)
 }
 
 // center_x_ratio: 0.0f left of last item, 0.5f horizontal center of last item, 1.0f right of last item.
 /** SetScrollHereX: the current window scrolled to show the last item, snapping to the edge when it's near one. */
 set_scroll_here_x :: fn(g : ptr[mut ImGuiContext], center_x_ratio : f32 = 0.5) {
-    window :: get_current_window(g)
+    window :: current_window_must(g)
     spacing_x :: max(window.window_padding.x, g.style.item_spacing.x)
     target_pos_x :: math.lerp(
         g.last_item_data.rect.min.x - spacing_x,
@@ -329,7 +329,7 @@ set_scroll_here_x :: fn(g : ptr[mut ImGuiContext], center_x_ratio : f32 = 0.5) {
 // center_y_ratio: 0.0f top of last item, 0.5f vertical center of last item, 1.0f bottom of last item.
 /** SetScrollHereY: the current window scrolled to show the last line, snapping to the edge when it's near one. */
 set_scroll_here_y :: fn(g : ptr[mut ImGuiContext], center_y_ratio : f32 = 0.5) {
-    window :: get_current_window(g)
+    window :: current_window_must(g)
     spacing_y :: max(window.window_padding.y, g.style.item_spacing.y)
     target_pos_y :: math.lerp(
         window.dc.cursor_pos_prev_line.y - spacing_y,

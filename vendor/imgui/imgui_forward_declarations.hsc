@@ -4,11 +4,11 @@ package imgui
  * Ported from Dear ImGui's imgui.cpp, Copyright (c) 2014-2026 Omar Cornut, under the MIT license in LICENSE.txt.
  *
  * imgui.cpp's section FORWARD DECLARATIONS
- * : its functions, stubs until they're ported.
+ * : its constants and statics.
  */
 
 /** Whether all of this section is ported, so the suite's tests that need it run. */
-IMGUI_FORWARD_DECLARATIONS_PORTED :: false
+IMGUI_FORWARD_DECLARATIONS_PORTED :: true
 
 /*
  * imgui.cpp's static constants, from the end of its section INCLUDES, which has no file of its own.
