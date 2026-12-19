@@ -120,6 +120,18 @@ namespace hemera::lexer {
 	}
 
 	/// <summary>
+	/// Whether the e or E at the next character starts a number's exponent: a digit follows it, or a + or - and then a
+	/// digit. Otherwise the number ends before it.
+	/// </summary>
+	static bool exponent_follows(Tokenizer& tokenizer) {
+		char after = peek_char(tokenizer, 1);
+		if (after == '+' || after == '-') {
+			after = peek_char(tokenizer, 2);
+		}
+		return after >= '0' && after <= '9';
+	}
+
+	/// <summary>
 	/// Fetches the current character, and then increments the column number.
 	/// If we ran off the end of a line, returns a newline and resets the
 	/// column number.
@@ -458,10 +470,13 @@ namespace hemera::lexer {
 				goto switch_start;
 			case 'e':
 			case 'E':
+				if (!exponent_follows(tokenizer)) {
+					break;
+				}
 				state = State::integer_exponent;
 				result_type = TokenType::LITERAL_FLOATING_POINT;
 				next_char(tokenizer, input_stream);
-				if (peek_char(tokenizer) == '-') {
+				if (peek_char(tokenizer) == '-' || peek_char(tokenizer) == '+') {
 					next_char(tokenizer, input_stream);
 				}
 				goto switch_start;
@@ -553,10 +568,13 @@ namespace hemera::lexer {
 				goto switch_start;
 			case 'e':
 			case 'E':
+				if (!exponent_follows(tokenizer)) {
+					break;
+				}
 				state = State::integer_exponent;
 				LOG_ASSERT(result_type == TokenType::LITERAL_FLOATING_POINT);
 				next_char(tokenizer, input_stream);
-				if (peek_char(tokenizer) == '-') {
+				if (peek_char(tokenizer) == '-' || peek_char(tokenizer) == '+') {
 					next_char(tokenizer, input_stream);
 				}
 				goto switch_start;

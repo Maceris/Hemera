@@ -233,8 +233,8 @@ EXP2_0_32 : f32 : 0.1535920892e-3
 EXP2_1_32 : f32 : 0.1339262701e-2
 EXP2_2_32 : f32 : 0.9618384764e-2
 EXP2_3_32 : f32 : 0.5550347269e-1
-EXP2_4_32 : f32 : 0.2402264476e + 0
-EXP2_5_32 : f32 : 0.6931471825e + 0
+EXP2_4_32 : f32 : 0.2402264476
+EXP2_5_32 : f32 : 0.6931471825
 
 /** exp2 on lanes: x less its nearest whole number q, the polynomial, scaled by 2^q. */
 // SPEC: SLEEF sleefsimdsp.c xexp2f
@@ -415,7 +415,7 @@ ASIN_0_32 : f32 : 0.4197454825e-1
 ASIN_1_32 : f32 : 0.2424046025e-1
 ASIN_2_32 : f32 : 0.4547423869e-1
 ASIN_3_32 : f32 : 0.7495029271e-1
-ASIN_4_32 : f32 : 0.1666677296e + 0
+ASIN_4_32 : f32 : 0.1666677296
 
 /** asin's polynomial less 1, over x³, in x². */
 asin_polynomial_32 :: fn[n : usize](x2 : vector[f32, n]) -> vector[f32, n] {
