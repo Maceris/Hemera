@@ -5,6 +5,7 @@ import maps from "std:maps"
 import strings from "std:strings"
 import testing from "std:testing"
 import text_buffer from "std:text_buffer"
+import imgui_demo from "vendor:imgui/demo"
 import imgui from ".."
 
 /*
@@ -24,10 +25,10 @@ import imgui from ".."
  * the clipboard; suite_helpers.hsc has what the suite's tests share that isn't a context method.
  *
  * References are paths of IDs separated by "/", hashed as push_id would: "Window/Item" from the reference set_ref set,
- * "//Window/Item" from nothing, "//$FOCUSED/Item" from the focused window, "/Item" from the reference's window, "$$5"
- * the integer 5 as push_id_int hashes it, "$$(ptr)0x1234" a pointer as push_id_ptr hashes it, "\/" a slash inside a
- * name, "\$" a dollar sign that starts no literal, and "**" + "/Item" an item anywhere below the window (or ID) before
- * the "**", child windows included.
+ * "//Window/Item" from nothing, "//$FOCUSED/Item" from the focused window, "/Item" from the reference's window (in the
+ * GUI function, from the window it's submitting), "$$5" the integer 5 as push_id_int hashes it, "$$(ptr)0x1234" a
+ * pointer as push_id_ptr hashes it, "\/" a slash inside a name, "\$" a dollar sign that starts no literal, and "**" +
+ * "/Item" an item anywhere below the window (or ID) before the "**", child windows included.
  */
 
 // [SECTION] Flags and settings
@@ -48,6 +49,14 @@ ImGuiTestFlags_NoRecoveryWarnings : ImGuiTestFlags : 1 << 2
 
 /** Needs multiple viewports: skipped until they're ported. */
 ImGuiTestFlags_RequireViewports : ImGuiTestFlags : 1 << 3
+
+/**
+ * The port's own: show upstream's suite app's own windows every frame, before the GUI function, as its app does
+ * around every test (TestSuite_ShowUI, show_app_ui): the demo window, "Hello, world!" and "Another Window". Upstream
+ * runs all its tests in one context with them there; here each test has a context of its own, and only the tests that
+ * use them, the ones that drive the demo, have them, so the others' windows stay where they expect them.
+ */
+ImGuiTestFlags_ShowAppUi : ImGuiTestFlags : 1 << 4
 
 /** ImGuiTestOpFlags: how an action on an item goes. */
 ImGuiTestOpFlags :: distinct alias u32
@@ -107,8 +116,13 @@ DISPLAY_SIZE :: f32.[1280, 800]
 /** The default font's size, in pixels: upstream's ProggyClean is 13. */
 FONT_SIZE : f32 : 13
 
-/** Whether the demo window (imgui_demo.cpp) is ported: a test with no GUI function of its own runs over it upstream. */
-DEMO_PORTED :: false
+/**
+ * Whether the demo window (imgui_demo.cpp) is ported, ShowDemoWindow and the sections the suite's tests that drive it
+ * go through: a test with no GUI function of its own runs over it upstream (ImGuiTestFlags_ShowAppUi here). A test
+ * reaching a part of the demo that isn't ported yet (its tables, the style editor, the example apps) says so in its
+ * needs.
+ */
+DEMO_PORTED :: imgui_demo.DEMO_SHOW_DEMO_WINDOW_PORTED
 
 /**
  * Whether the IO event queue the driver's mouse and keyboard go through is ported: the io_add_*_event functions, which
@@ -332,8 +346,12 @@ ImGuiTestEngine :: struct {
     wildcard_rest_count : usize,
     /** The ID of the path before the "**"; 0 for anywhere. */
     wildcard_root_id : imgui.ImGuiID,
-    /** The first item that matched; 0 until one does. */
+    /** The first item that matched, not counting a child window's own item; 0 until one does. */
     wildcard_found_id : imgui.ImGuiID,
+    /**
+     * The first child window's own item that matched (wildcard_match_item), kept in case nothing else does; 0 if none.
+     */
+    wildcard_child_found_id : imgui.ImGuiID,
 }
 
 /** The item an ID names, if one was ever seen: good until another item is added. */
@@ -371,7 +389,7 @@ hook_item_add :: fn(
             info.rect_clipped = clip_rect(bb, window.clip_rect)
             info.nav_layer = window.dc.nav_layer_current
             if engine.wildcard_active {
-                wildcard_match_item(engine, window, id)
+                wildcard_match_item(g, engine, window, id)
             }
         }
         case None => {}
@@ -475,8 +493,62 @@ ImGuiTestContext :: struct {
     frame_open : bool,
     /** Whether the GUI function is on its first frame. */
     first_gui_frame : bool,
+    /** Whether the GUI function is running, for a path starting with "/" to start from the window it's in. */
+    in_gui_func : bool,
     /** Set by finish. */
     finished : bool,
+    /** Upstream's suite app's state, for ImGuiTestFlags_ShowAppUi; null without it. */
+    app : ptr[mut TestSuiteApp]?,
+}
+
+/** What upstream's suite app keeps for its own windows (TestSuite_ShowUI's statics, and its ClearColor). */
+TestSuiteApp :: struct {
+    show_demo_window    : bool   = true,
+    show_another_window : bool,
+    f                   : f32,
+    counter             : i32,
+    clear_color         : f32[3] = f32.[0.45, 0.55, 0.60],
+    /** The demo window's statics. */
+    demo : imgui_demo.DemoState,
+}
+
+/**
+ * TestSuite_ShowUI(), the suite app's own windows (imgui_test_suite.cpp, MIT), as ImGuiTestFlags_ShowAppUi shows them
+ * each frame; the test engine's own windows, which it shows first, aren't the port's.
+ */
+show_app_ui :: fn(g : ptr[mut imgui.ImGuiContext], app : ptr[mut TestSuiteApp]) {
+    // 1. Show the big demo window
+    if app.show_demo_window {
+        imgui_demo.show_demo_window(g, &app.demo, &app.show_demo_window)
+    }
+
+    // 2. Show a simple window that we create ourselves. We use a Begin/End pair to created a named window.
+    {
+        _ = imgui.begin(g, "Hello, world!")
+        imgui.text(g, "This is some useful text.")
+        _ = imgui.checkbox(g, "Demo Window", &app.show_demo_window)
+        _ = imgui.checkbox(g, "Another Window", &app.show_another_window)
+        _ = imgui.slider_float(g, "float", &app.f, 0.0, 1.0)
+        _ = imgui.color_edit3(g, "clear color", &app.clear_color)
+        if imgui.button(g, "Button") {
+            app.counter += 1
+        }
+        imgui.same_line(g)
+        imgui.text(g, "counter = %", app.counter)
+        framerate :: g.io.framerate
+        imgui.text(g, "Application average %{.3} ms/frame (%{.1} FPS)", 1000.0 / framerate, framerate)
+        imgui.end(g)
+    }
+
+    // 3. Show another simple window.
+    if app.show_another_window {
+        _ = imgui.begin(g, "Another Window", &app.show_another_window)
+        imgui.text(g, "Hello from another window!")
+        if imgui.button(g, "Close Me") {
+            app.show_another_window = false
+        }
+        imgui.end(g)
+    }
 }
 
 /**
@@ -575,6 +647,13 @@ run_test_with_vars :: fn[V](
     ctx.ui_context = make_ui_context(engine)
     ctx.test = test
     ctx.vars = own_vars
+    if (test.flags & ImGuiTestFlags_ShowAppUi) != 0 {
+        /*
+         * Hemera: new gives the defaults; storing TestSuiteApp.{} through the pointer as well makes the build take
+         * minutes more (hemera_issues/big_literal_store)
+         */
+        ctx.app = new(TestSuiteApp)
+    }
     match test.prior_gui_func {
         case Some(prior_gui_func) => run_prior_gui_func(ctx, prior_gui_func)
         case None => {}
@@ -609,6 +688,13 @@ run_test_with_vars :: fn[V](
         case None => {}
     }
     imgui.destroy_context(ctx.ui_context)
+    match ctx.app {
+        case Some(app) => {
+            imgui_demo.free_demo_state(&app.demo)
+            free(app)
+        }
+        case None => {}
+    }
     maps.map_free(&engine.items)
     free(engine)
     passed :: pass_failures_on(t, &ctx.t)
@@ -735,6 +821,10 @@ yield :: fn(ctx : ptr[mut ImGuiTestContext], count : i32 = 1) {
         imgui.new_frame(g)
         ctx.frame_open = true
         ctx.frame_count += 1
+        match ctx.app {
+            case Some(app) => show_app_ui(g, app)
+            case None => {}
+        }
         match ctx.test.gui_func {
             case Some(gui_func) => run_gui_func(ctx, gui_func)
             case None => {}
@@ -755,7 +845,10 @@ run_gui_func :: fn(ctx : ptr[mut ImGuiTestContext], gui_func : ImGuiTestFunc) {
     if recover {
         imgui.error_recovery_store_state(g, &state)
     }
-    if gui_func(ctx) is_error {
+    ctx.in_gui_func = true
+    outcome :: gui_func(ctx)
+    ctx.in_gui_func = false
+    if outcome is_error {
         /*
          * The check that ended it already failed the test: what it left open, closed here or by end_frame's recovery,
          * is closed without asserting, so the run goes on to the next test. The context is the test's own.
@@ -849,31 +942,92 @@ draw_callback_test_context :: fn(parent_list : ptr[imgui.ImDrawList]) -> ptr[mut
 
 /**
  * SetRef(): the reference relative paths start from, from nothing (a leading "//" changes nothing), so "" clears it to
- * 0; if it names a window, uncollapse it (unless NoAutoUncollapse).
+ * 0; if it names a window, uncollapse it (unless NoAutoUncollapse). The reference's window, which a path starting with
+ * "/" starts from, is read from the path without running a frame: the window its longest leading part names
+ * ("//Window/Item" is in "Window", "Parent\/Child_1234/Item" in that child window), whether or not the item exists.
  */
 set_ref :: fn(ctx : ptr[mut ImGuiTestContext], ref : string) {
-    set_ref_id(ctx, get_id_seed(ctx, ref, 0))
+    set_ref_and_window(ctx, get_id_seed(ctx, ref, 0), ref_path_window_id(ctx, ref))
 }
 
 /** SetRef(ImGuiWindow*): a window as the reference, uncollapsed (unless NoAutoUncollapse). */
 set_ref_window :: fn(ctx : ptr[mut ImGuiTestContext], window : ptr[mut imgui.ImGuiWindow]) {
-    set_ref_id(ctx, window.id)
+    set_ref_and_window(ctx, window.id, window.id)
 }
 
-/** SetRef(ImGuiID): an ID as the reference; if it's a window's, uncollapse it (unless NoAutoUncollapse). */
+/**
+ * SetRef(ImGuiID): an ID as the reference; if it's a window's, uncollapse it (unless NoAutoUncollapse). Otherwise the
+ * reference's window is the window of the item with that ID, looked up after a frame and waited for as item_info waits;
+ * none if there's no such item, which isn't a failure.
+ */
 set_ref_id :: fn(ctx : ptr[mut ImGuiTestContext], id : imgui.ImGuiID) {
+    window_id : imgui.ImGuiID = 0
+    if id != 0 {
+        if imgui.find_window_by_id(ctx.ui_context, id) != null {
+            window_id = id
+        }
+        else {
+            yield(ctx)
+            match item_info_id(ctx, id, ImGuiTestOpFlags_NoError).window {
+                case Some(window) => window_id = window.id
+                case None => {}
+            }
+        }
+    }
+    set_ref_and_window(ctx, id, window_id)
+}
+
+/** Set the reference and its window, uncollapsing the window if the reference is the window itself. */
+set_ref_and_window :: fn(ctx : ptr[mut ImGuiTestContext], id : imgui.ImGuiID, window_id : imgui.ImGuiID) {
     ctx.ref_id = id
-    ctx.ref_window_id = 0
-    if id == 0 {
+    ctx.ref_window_id = window_id
+    if id == 0 || id != window_id {
         return void
     }
     match imgui.find_window_by_id(ctx.ui_context, id) {
-        case Some(window) => {
-            ctx.ref_window_id = id
-            uncollapse_ref_window(ctx, window)
-        }
+        case Some(window) => uncollapse_ref_window(ctx, window)
         case None => {}
     }
+}
+
+/**
+ * The window a reference path is in, as set_ref reads it, without a frame: the window named by its longest leading
+ * part (whole segments, from nothing, after "//" or "//$FOCUSED", which names the focused window); 0 if no part names a
+ * window, or the path has a wildcard.
+ */
+ref_path_window_id :: fn(ctx : ptr[mut ImGuiTestContext], ref : string) -> imgui.ImGuiID {
+    g :: ctx.ui_context
+    path := ref
+    seed : imgui.ImGuiID = 0
+    found : imgui.ImGuiID = 0
+    if strings.starts_with(path, "//$FOCUSED") {
+        path = strings.slice(path, 10, path.count)
+        match g.nav_window {
+            case Some(window) => {
+                seed = window.id
+                found = window.id
+            }
+            case None => return 0
+        }
+    }
+    else if strings.starts_with(path, "//") {
+        path = strings.slice(path, 2, path.count)
+    }
+    if find_wildcard(path) != null {
+        return found
+    }
+    bytes :: string_bytes(path)
+    for i in 0..=bytes.count {
+        // Each end of a segment: an unescaped "/", or the path's end
+        if i < bytes.count && (bytes[i] != 0x2F || (i > 0 && bytes[i - 1] == 0x5C)) {
+            continue
+        }
+        id :: hash_path(strings.slice(path, 0, i), seed)
+        if i > 0 && imgui.find_window_by_id(g, id) != null {
+            found = id
+        }
+    }
+    return found
 }
 
 /** Uncollapse the window set_ref named, unless the test asked not to. */
@@ -924,6 +1078,15 @@ get_id_seed :: fn(
     else if strings.starts_with(path, "//") {
         path = strings.slice(path, 2, path.count)
         id = 0
+    }
+    else if strings.starts_with(path, "/") && ctx.in_gui_func {
+        // In the GUI function, the window it's submitting
+        path = strings.slice(path, 1, path.count)
+        id = 0
+        match ctx.ui_context.current_window {
+            case Some(window) => id = window.id
+            case None => {}
+        }
     }
     else if strings.starts_with(path, "/") && ctx.ref_window_id != 0 {
         path = strings.slice(path, 1, path.count)
@@ -1111,6 +1274,10 @@ hex_digit_value :: fn(c : u8) -> u64 {
  * is in; with base "" and no seed, any item matches. rest naming base's own window (or, with no base, a window) is that
  * window. Items are matched as they're submitted, over up to ITEM_WAIT_FRAMES frames.
  *
+ * A child window's own item, the one BeginChild submits for it in its parent, is matched only if nothing else is:
+ * the wildcard then "ChildD" names the button "ChildD" in the child window "ChildD", as the suite's tests mean it,
+ * not the child window.
+ *
  * @param base The path before the "**", hashed from seed; "" for seed itself.
  * @param rest The path after it, with no wildcard; "" for base itself.
  * @param flags NoError: don't record a failure when nothing matches.
@@ -1135,6 +1302,7 @@ get_id_wildcard :: fn(
     }
     // Without a frame, if the item is right below a window of base's tree and was submitted this frame or the last
     root_window :: imgui.find_window_by_id(g, root_id)
+    child_found_id : imgui.ImGuiID = 0
     for window in g.windows {
         match root_window {
             case Some(r) => {
@@ -1150,7 +1318,12 @@ get_id_wildcard :: fn(
         }
         id :: hash_path(rest, window.id)
         if current_item(ctx, id) != null {
-            return id
+            if find_child_window(g, id) == null {
+                return id
+            }
+            if child_found_id == 0 {
+                child_found_id = id
+            }
         }
     }
     engine :: ctx.engine
@@ -1162,12 +1335,19 @@ get_id_wildcard :: fn(
     for attempt in 0..<ITEM_WAIT_FRAMES {
         engine.wildcard_root_id = root_id
         engine.wildcard_found_id = 0
+        engine.wildcard_child_found_id = 0
         engine.wildcard_active = true
         // The frame open now has its items submitted already: match over the next whole one
         yield(ctx)
         engine.wildcard_active = false
         if engine.wildcard_found_id != 0 {
             return engine.wildcard_found_id
+        }
+        if engine.wildcard_child_found_id != 0 {
+            return engine.wildcard_child_found_id
+        }
+        if child_found_id != 0 {
+            return child_found_id
         }
     }
     report(ctx, "no item matches the wildcard reference", flags)
@@ -1176,9 +1356,15 @@ get_id_wildcard :: fn(
 
 /**
  * While get_id_wildcard looks: whether an item submitted now, in the current window with its ID stack as it is,
- * matches the wildcard, as get_id_wildcard says; the first that does is kept.
+ * matches the wildcard, as get_id_wildcard says; the first that does is kept, in wildcard_found_id, or if it's a child
+ * window's own item, in wildcard_child_found_id.
  */
-wildcard_match_item :: fn(engine : ptr[mut ImGuiTestEngine], window : ptr[mut imgui.ImGuiWindow], id : imgui.ImGuiID) {
+wildcard_match_item :: fn(
+    g : ptr[mut imgui.ImGuiContext],
+    engine : ptr[mut ImGuiTestEngine],
+    window : ptr[mut imgui.ImGuiWindow],
+    id : imgui.ImGuiID
+) {
     if engine.wildcard_found_id != 0 {
         return void
     }
@@ -1204,7 +1390,12 @@ wildcard_match_item :: fn(engine : ptr[mut ImGuiTestEngine], window : ptr[mut im
             under_root = true
         }
         if under_root && hash_path(rest, stack_id) == id {
-            engine.wildcard_found_id = id
+            if find_child_window(g, id) == null {
+                engine.wildcard_found_id = id
+            }
+            else if engine.wildcard_child_found_id == 0 {
+                engine.wildcard_child_found_id = id
+            }
             return void
         }
     }

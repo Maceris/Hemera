@@ -237,8 +237,8 @@ window_resize_window :: fn(ctx : ptr[mut ImGuiTestContext], window : ptr[mut img
 
 /**
  * Drag a resize handle by delta, in pixels: to it (its window focused first if needed), press, move, let go. A handle
- * whose middle is off the main viewport can't be hovered, and a click there would land on no window and take the
- * focus away: its window is given the size at once instead, as a teleport, keeping its focus and position.
+ * whose middle is off the main viewport (on any side) can't be hovered, and a click there would land on no window and
+ * take the focus away: its window is given the size at once instead, as a teleport, keeping its focus and position.
  */
 window_resize_drag :: fn(ctx : ptr[mut ImGuiTestContext], handle_id : imgui.ImGuiID, delta : imgui.ImVec2) {
     g :: ctx.ui_context
@@ -247,7 +247,8 @@ window_resize_drag :: fn(ctx : ptr[mut ImGuiTestContext], handle_id : imgui.ImGu
         case Some(window) => {
             viewport :: imgui.get_main_viewport(g) or_return void
             middle :: (handle.rect_full.min + handle.rect_full.max) * 0.5
-            if middle.x >= viewport.pos.x + viewport.size.x || middle.y >= viewport.pos.y + viewport.size.y {
+            viewport_rect :: imgui.ImRect.{min = viewport.pos, max = viewport.pos + viewport.size}
+            if !imgui.rect_contains(viewport_rect, middle) {
                 imgui.set_window_size_window(g, window, window.size + delta, .None)
                 yield(ctx)
                 return void
@@ -265,7 +266,8 @@ window_resize_drag :: fn(ctx : ptr[mut ImGuiTestContext], handle_id : imgui.ImGu
 
 /**
  * WindowMove(): move a window by dragging it, so that its point at pivot (0 to 1 on each axis, of its size) lands on
- * pos, in screen pixels; checks it got there. A window with a title bar is dragged by it, one without by its padding.
+ * pos, in screen pixels; checks it got there, unless a modal popup blocks it (is_blocked_by_modal), as the suite
+ * expects. A window with a title bar is dragged by it, one without by its padding.
  */
 window_move :: fn(
     ctx : ptr[mut ImGuiTestContext],
@@ -314,9 +316,19 @@ window_move_window :: fn(
     mouse_down(ctx)
     mouse_move_to_pos(ctx, grab + target - window.pos)
     mouse_up(ctx)
-    if window.pos != target {
+    // A modal over the window keeps it from being dragged, as it would a user's drag: that isn't the driver failing
+    if window.pos != target && !is_blocked_by_modal(g, window) {
         report(ctx, "WindowMove: the window isn't where it was moved to", flags)
     }
+}
+
+/**
+ * Whether a modal popup that's open and visible keeps a window from being interacted with: the window isn't in the
+ * modal's begin stack (the modal itself, or a window begun inside it).
+ */
+is_blocked_by_modal :: fn(g : ptr[mut imgui.ImGuiContext], window : ptr[mut imgui.ImGuiWindow]) -> bool {
+    modal :: imgui.get_top_most_and_visible_popup_modal(g) or_return false
+    return !imgui.is_window_within_begin_stack_of(window, modal)
 }
 
 // [SECTION] Items
@@ -501,6 +513,23 @@ item_hold :: fn(ctx : ptr[mut ImGuiTestContext], ref : string, seconds : f32) {
     mouse_up(ctx)
 }
 
+/**
+ * ItemHoldForFrames(): press an item with the left button, hold it for a number of frames, then let go.
+ *
+ * @param ref The item's reference, made reachable as item_click makes it.
+ * @param frames How many frames the button is held past the one that sees the press; 0 or less holds it for that one.
+ */
+item_hold_for_frames :: fn(ctx : ptr[mut ImGuiTestContext], ref : string, frames : i32) {
+    if !mouse_move_item(ctx, item_ref_id(ctx, ref)) {
+        return void
+    }
+    mouse_down(ctx)
+    if frames > 0 {
+        yield(ctx, frames)
+    }
+    mouse_up(ctx)
+}
+
 /** ItemDragWithDelta(): press an item with the left button, drag it by delta, in pixels, and let go. */
 item_drag_with_delta :: fn(ctx : ptr[mut ImGuiTestContext], ref : string, delta : imgui.ImVec2) {
     item_drag_with_delta_id(ctx, item_ref_id(ctx, ref), delta)
@@ -656,7 +685,8 @@ item_is_checked :: fn(ctx : ptr[mut ImGuiTestContext], ref : string) -> bool {
 
 /**
  * Check or uncheck a checkable item by clicking it, if it isn't already, and check it took (a failure recorded unless
- * flags has NoError). A menu item that closes its menu when clicked leaves nothing to check.
+ * flags has NoError). A menu item that closes its menu when clicked leaves nothing to check: an item not submitted in
+ * the frame after the click isn't checked.
  */
 item_set_checked_id :: fn(
     ctx : ptr[mut ImGuiTestContext],
@@ -676,8 +706,15 @@ item_set_checked_id :: fn(
         return void
     }
     item_click_id(ctx, id, .Left, flags)
-    after :: item_info_id(ctx, id, flags | ImGuiTestOpFlags_NoError)
-    if after.id != 0 && ((after.status_flags & imgui.ImGuiItemStatusFlags_Checked) != 0) != checked {
+    /*
+     * Only an item submitted in this frame says how it is now: a menu item whose click closed its menu was last
+     * submitted in the click's frame, with the state it had before
+     */
+    after :: current_item(ctx, id) or_return void
+    if after.timestamp_main != ctx.ui_context.frame_count {
+        return void
+    }
+    if ((after.status_flags & imgui.ImGuiItemStatusFlags_Checked) != 0) != checked {
         report(ctx, "ItemCheck/ItemUncheck: the item isn't as asked after clicking it", flags)
     }
 }
@@ -925,6 +962,35 @@ item_action_all_id :: fn(
     return actioned
 }
 
+/**
+ * ItemAction(): do an action to one item, as item_action_all does to each it gathers: move the mouse over it (Hover,
+ * which mouse_move does with the flags given), click it, open or close it, check or uncheck it, activate it for text
+ * input or with navigation. An action that doesn't apply (opening an item that's open) does nothing.
+ *
+ * @param ctx The test's context.
+ * @param action What to do.
+ * @param ref The item.
+ * @param flags The options of the actions it goes through (NoFocusWindow keeps a popup over the item open).
+ */
+item_action :: fn(
+    ctx : ptr[mut ImGuiTestContext],
+    action : ImGuiTestAction,
+    ref : string,
+    flags : ImGuiTestOpFlags = ImGuiTestOpFlags_None
+) {
+    id :: item_ref_id(ctx, ref, flags)
+    match action {
+        case .Hover => mouse_move_id(ctx, id, flags)
+        case .Click => item_click_id(ctx, id, .Left, flags)
+        case _ => {
+            info :: item_info_id(ctx, id, flags)
+            if info.id != 0 {
+                _ = item_act(ctx, action, info)
+            }
+        }
+    }
+}
+
 /** Do an action to one item, if it applies to it: whether it did. */
 item_act :: fn(ctx : ptr[mut ImGuiTestContext], action : ImGuiTestAction, item : ImGuiTestItemInfo) -> bool {
     flags :: item.status_flags
@@ -986,66 +1052,144 @@ menu_uncheck :: fn(ctx : ptr[mut ImGuiTestContext], ref : string) {
 
 /**
  * MenuAction(): open each menu of a path in turn, "Menu/Submenu/Item", and do action to the last item: click, check
- * or uncheck it.
+ * or uncheck it, hover it, or open it.
+ *
+ * The path's first menu is found from the reference as any item is, or from nothing ("//") or the focused window
+ * ("//$FOCUSED/"). Leading segments that name a window ("##MainMenuBar/Menu") only take the lookup into that window.
+ * In a window with a menu bar, a first menu that isn't the window's own item is looked up in the bar, under the
+ * "##MenuBar" ID BeginMenuBar pushes, so "Menu/Item" is written for a window's menu bar. Each later item is in the
+ * popup window its menu opened (BeginPopupMenuEx's "###Menu_00" and on, by depth), found through the open popup stack,
+ * whichever window is focused: a sub-menu opened by hovering takes the focus, and clicking a menu gives it back to the
+ * window the menu is in.
+ *
+ * A menu on the path that's open already is entered by hovering it, as clicking it again would close it; once a popup
+ * of the path is open, nothing is focused on the way (focusing the window under an open menu closes the menu).
  */
 menu_action :: fn(ctx : ptr[mut ImGuiTestContext], action : ImGuiTestAction, ref : string) {
+    g :: ctx.ui_context
     path := ref
-    prefix := ""
+    base_id := ctx.ref_id
     if strings.starts_with(path, "//$FOCUSED/") {
         path = strings.slice(path, 11, path.count)
-        prefix = "//$FOCUSED/"
+        base_id = 0
+        match g.nav_window {
+            case Some(window) => base_id = window.id
+            case None => report(ctx, "//$FOCUSED with no window focused", ImGuiTestOpFlags_None)
+        }
     }
     else if strings.starts_with(path, "//") {
         path = strings.slice(path, 2, path.count)
-        prefix = "//"
+        base_id = 0
     }
-    storage : u8[512]
-    first := true
+    // The popup window the last menu opened, which the next item is in; null before the first menu
+    popup : ptr[mut imgui.ImGuiWindow]? = null
     start : usize = 0
     loop {
         end :: strings.find(path, "/", start) or_else path.count
         segment :: strings.slice(path, start, end)
         start = end + 1
         last :: start > path.count
-        item := text_buffer.make(storage)
-        text_buffer.append(&item, if first { prefix } else { "//$FOCUSED/" })
-        /*
-         * A first menu with no prefix is the reference window's; when it isn't there and the window has a menu bar,
-         * it's in the bar, under the "##MenuBar" ID BeginMenuBar pushes, as "Menu/Item" is written for a window's
-         * menu bar.
-         */
-        if first && prefix.count == 0 && item_info(ctx, segment, ImGuiTestOpFlags_NoError).id == 0 {
-            match get_window_by_ref(ctx, "") {
-                case Some(window) => {
-                    if (window.flags & imgui.ImGuiWindowFlags_MenuBar) != 0 {
-                        text_buffer.append(&item, "##MenuBar/")
-                    }
+        id : imgui.ImGuiID = 0
+        flags := ImGuiTestOpFlags_None
+        match popup {
+            case Some(menu_window) => {
+                id = hash_path(segment, menu_window.id)
+                flags = ImGuiTestOpFlags_NoFocusWindow
+            }
+            case None => {
+                // A window on the way to the first menu: look in it from here on
+                window_id :: hash_path(segment, base_id)
+                if !last && imgui.find_window_by_id(g, window_id) != null {
+                    base_id = window_id
+                    continue
                 }
-                case None => {}
+                id = menu_first_item_id(ctx, base_id, segment)
             }
         }
-        text_buffer.append(&item, segment)
-        item_ref :: text_buffer.as_string(&item)
-        info :: item_info(ctx, item_ref)
+        info :: item_info_id(ctx, id)
         if info.id == 0 {
             return void
         }
-        if last && action == .Check {
-            item_set_checked_id(ctx, info.id, true, ImGuiTestOpFlags_None)
+        opened :: (info.status_flags & imgui.ImGuiItemStatusFlags_Opened) != 0
+        if opened {
+            flags |= ImGuiTestOpFlags_NoFocusWindow
         }
-        else if last && action == .Uncheck {
-            item_set_checked_id(ctx, info.id, false, ImGuiTestOpFlags_None)
+        if last {
+            match action {
+                case .Check => item_set_checked_id(ctx, info.id, true, flags)
+                case .Uncheck => item_set_checked_id(ctx, info.id, false, flags)
+                case .Hover => mouse_move_id(ctx, info.id, flags)
+                case .Open => {
+                    if !opened {
+                        item_click_id(ctx, info.id, .Left, flags)
+                    }
+                }
+                case _ => item_click_id(ctx, info.id, .Left, flags)
+            }
+            return void
         }
-        else if (info.status_flags & imgui.ImGuiItemStatusFlags_Opened) != 0 && !last {
-            // An open menu is entered by hovering; clicking it again would close it
-            mouse_move_id(ctx, info.id)
+        /*
+         * An open menu is entered by hovering; clicking it again would close it. A sub-menu in a menu opens on hover
+         * too, as it does for a user holding the mouse button down from the menu bar; clicked if it didn't.
+         */
+        if opened || popup != null {
+            mouse_move_id(ctx, info.id, flags)
         }
-        else {
-            item_click_id(ctx, info.id)
+        if !opened && !imgui.is_popup_open_id(g, info.id, imgui.ImGuiPopupFlags_AnyPopupLevel) && !g.io.mouse_down[0] {
+            item_click_id(ctx, info.id, .Left, flags)
         }
-        first = false
+        popup = menu_popup_window(ctx, info.id)
+        if popup == null {
+            report(ctx, "MenuAction: the menu didn't open", ImGuiTestOpFlags_None)
+            return void
+        }
     }
     while start <= path.count
+}
+
+/**
+ * The ID of a menu path's first item, a segment from where the path starts (base_id): the item it names there, or if
+ * that's a window with a menu bar, the item it names in the bar (under the "##MenuBar" ID BeginMenuBar pushes),
+ * whichever of the two is submitted first, waiting up to ITEM_WAIT_FRAMES frames; the one in the bar if neither is.
+ */
+menu_first_item_id :: fn(ctx : ptr[mut ImGuiTestContext], base_id : imgui.ImGuiID, segment : string) -> imgui.ImGuiID {
+    direct :: hash_path(segment, base_id)
+    window :: imgui.find_window_by_id(ctx.ui_context, base_id) or_return direct
+    if (window.flags & imgui.ImGuiWindowFlags_MenuBar) == 0 {
+        return direct
+    }
+    in_bar :: hash_path(segment, imgui.im_hash_str("##MenuBar", window.id))
+    for attempt in 0..=ITEM_WAIT_FRAMES {
+        if item_exists_id(ctx, direct) {
+            return direct
+        }
+        if item_exists_id(ctx, in_bar) {
+            return in_bar
+        }
+        if attempt < ITEM_WAIT_FRAMES {
+            yield(ctx)
+        }
+    }
+    return in_bar
+}
+
+/**
+ * The popup window a menu (or another popup, by its popup ID) opened: its entry in the open popup stack, once its
+ * Begin has run; waits up to ITEM_WAIT_FRAMES frames for it. Null if it isn't open.
+ */
+menu_popup_window :: fn(ctx : ptr[mut ImGuiTestContext], menu_id : imgui.ImGuiID) -> ptr[mut imgui.ImGuiWindow]? {
+    g :: ctx.ui_context
+    for attempt in 0..=ITEM_WAIT_FRAMES {
+        for data in g.open_popup_stack {
+            if data.popup_id == menu_id && data.window != null {
+                return data.window
+            }
+        }
+        if attempt < ITEM_WAIT_FRAMES {
+            yield(ctx)
+        }
+    }
+    return null
 }
 
 /** MenuCheckAll(): open a menu, and check each checkable item in it, reopening it after each. */
@@ -1078,19 +1222,41 @@ menu_set_all_checked :: fn(ctx : ptr[mut ImGuiTestContext], ref_parent : string,
     popup_close_all(ctx)
 }
 
-/** ComboClick(): open a combo, "Combo/Item", and click an item of its popup. */
+/**
+ * ComboClick(): open a combo, "Combo/Item", unless it's open already (clicking an open combo closes it), and click an
+ * item of its popup, looked up in the popup's window at any depth of its ID stack, as Combo() pushes each item's
+ * index.
+ */
 combo_click :: fn(ctx : ptr[mut ImGuiTestContext], ref : string) {
     at :: strings.find_last(ref, "/") or_else ref.count
     if at >= ref.count {
         report(ctx, "ComboClick: the reference names no item after the combo", ImGuiTestOpFlags_None)
         return void
     }
-    item_click(ctx, strings.slice(ref, 0, at))
-    storage : u8[256]
-    item := text_buffer.make(storage)
-    text_buffer.append(&item, "//$FOCUSED/")
-    text_buffer.append(&item, strings.slice(ref, at + 1, ref.count))
-    item_click(ctx, text_buffer.as_string(&item))
+    popup :: combo_open(ctx, item_ref_id(ctx, strings.slice(ref, 0, at))) or_return void
+    item_path :: strings.slice(ref, at + 1, ref.count)
+    id := hash_path(item_path, popup.id)
+    if !item_exists_id(ctx, id) {
+        id = get_id_wildcard(ctx, "", item_path, popup.id)
+    }
+    item_click_id(ctx, id)
+}
+
+/**
+ * Open a combo by clicking it, unless its popup is open already, and give the popup's window (BeginCombo's popup ID is
+ * "##ComboPopup" hashed from the combo's); null, with a failure recorded, if it didn't open.
+ */
+combo_open :: fn(ctx : ptr[mut ImGuiTestContext], combo_id : imgui.ImGuiID) -> ptr[mut imgui.ImGuiWindow]? {
+    g :: ctx.ui_context
+    popup_id :: imgui.im_hash_str("##ComboPopup", combo_id)
+    if !imgui.is_popup_open_id(g, popup_id, imgui.ImGuiPopupFlags_AnyPopupLevel) {
+        item_click_id(ctx, combo_id)
+    }
+    popup :: menu_popup_window(ctx, popup_id)
+    if popup == null {
+        report(ctx, "ComboClick: the combo's popup didn't open", ImGuiTestOpFlags_None)
+    }
+    return popup
 }
 
 /**
@@ -1099,9 +1265,8 @@ combo_click :: fn(ctx : ptr[mut ImGuiTestContext], ref : string) {
  */
 combo_click_all :: fn(ctx : ptr[mut ImGuiTestContext], ref : string) {
     g :: ctx.ui_context
-    combo_id :: get_id(ctx, ref)
-    item_click_id(ctx, combo_id)
-    popup :: g.nav_window or_return void
+    combo_id :: item_ref_id(ctx, ref)
+    popup :: combo_open(ctx, combo_id) or_return void
     items : ImGuiTestItemInfo[..]
     defer runtime.array_free(&items)
     gather_items_id(ctx, &items, popup.id, 1)
@@ -1156,9 +1321,11 @@ popup_close_all :: fn(ctx : ptr[mut ImGuiTestContext]) {
     yield(ctx)
 }
 
-/** TabClose(): close a tab with its close button. */
+/** TabClose(): close a tab with its close button, hovering the tab first, as an unselected tab shows it only then. */
 tab_close :: fn(ctx : ptr[mut ImGuiTestContext], ref : string) {
-    item_click_id(ctx, imgui.im_hash_str("#CLOSE", get_id(ctx, ref)))
+    tab_id :: item_ref_id(ctx, ref)
+    mouse_move_id(ctx, tab_id)
+    item_click_id(ctx, imgui.im_hash_str("#CLOSE", tab_id))
 }
 
 // [SECTION] Reading values
@@ -1291,6 +1458,17 @@ scroll_to_top :: fn(ctx : ptr[mut ImGuiTestContext], ref : string) {
 /** ScrollToBottom(): a window scrolled all the way down. */
 scroll_to_bottom :: fn(ctx : ptr[mut ImGuiTestContext], ref : string) {
     window :: window_info(ctx, ref).window or_return void
+    scroll_to_id(ctx, window.id, .Y, window.scroll_max.y)
+}
+
+/** ScrollToTop(ImGuiID): a window, given by its ID (or a child window's, as window_info_id takes it), scrolled up. */
+scroll_to_top_id :: fn(ctx : ptr[mut ImGuiTestContext], id : imgui.ImGuiID) {
+    scroll_to_id(ctx, id, .Y, 0)
+}
+
+/** ScrollToBottom(ImGuiID): a window, given by its ID, scrolled all the way down. */
+scroll_to_bottom_id :: fn(ctx : ptr[mut ImGuiTestContext], id : imgui.ImGuiID) {
+    window :: window_info_id(ctx, id).window or_return void
     scroll_to_id(ctx, window.id, .Y, window.scroll_max.y)
 }
 

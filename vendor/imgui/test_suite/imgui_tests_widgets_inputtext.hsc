@@ -188,13 +188,8 @@ widgets_inputtext_basic_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.O
         runtime.array_free(&state.text_a)
         state.text_len = 0
         item_click(ctx, "InputText")
-        /*
-         * Upstream checks here that TextA is still cleared (IM_CHECK(state.TextA.Data == NULL)): it leaves TextA alone
-         * while a field is read-only. The port copies a read-only field's text into text_a every frame it's active
-         * (input_text_state_load_read_only_text, as its text_src can't view the caller's buffer), so the click has
-         * filled it again, and the check doesn't hold by design. The rest checks that turning read-only off keeps
-         * the text.
-         */
+        // was cleared before
+        im_check(ctx, state.text_a.count == 0)?
         vars.bool_1 = false
         yield(ctx, 2)
         im_check_str_eq(ctx, c_string(vars.str_1), "Some read-only text.")?
@@ -2764,13 +2759,6 @@ widgets_inputtext_multiline_enter_test :: fn(ctx : ptr[mut ImGuiTestContext]) ->
     key_press(ctx, key(.Tab))
     key_press(ctx, key(.Tab) | imgui.ImGuiMod_Shift)
     im_check_eq(ctx, g.active_id, input_id)?
-    /*
-     * The Shift+Tab activates the field on the frame the key is let go of, the last one key_press runs. InputText
-     * skips its keys on the frame it's activated (ActiveIdIsJustActivated) and its Ctrl+A route takes a frame more
-     * to apply, so Ctrl+A on the next frame would be lost. Upstream's test passes, so its engine must run more frames
-     * around a key press than the driver's key_press does: this one stands in for them.
-     */
-    yield(ctx)
     key_press(ctx, imgui.ImGuiMod_Ctrl | key(.A))
     key_press(ctx, key(.Delete))
     im_check_str_eq(ctx, c_string(vars.str_1), "")?

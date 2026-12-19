@@ -70,7 +70,7 @@ mouse_move_item :: fn(
         yield(ctx)
         info = mouse_target_refresh(ctx, info, is_window)
     }
-    if !is_window && (all_flags & ImGuiTestOpFlags_NoScroll) == 0 && info.nav_layer == .Main {
+    if !is_window && (all_flags & ImGuiTestOpFlags_NoScroll) == 0 {
         info = mouse_target_into_view(ctx, info)
     }
     pos := mouse_target_pos(info, all_flags)
@@ -81,7 +81,32 @@ mouse_move_item :: fn(
         info = mouse_target_refresh(ctx, info, is_window)
         pos = mouse_target_pos(info, all_flags)
         mouse_move_to_pos(ctx, pos)
+        /*
+         * Still covered, as a window focusing doesn't bring to the front (NoBringToFrontOnFocus) is: move each window
+         * over the point out of the way, its corner past the point
+         */
+        for attempt in 0..<COVERING_WINDOWS_MAX {
+            if is_hovering_window(g, root_window_of(window)) || g.hovered_window == null {
+                break
+            }
+            match g.hovered_window {
+                case Some(covering) => {
+                    imgui.set_window_pos_window(g, root_window_of(covering), pos + COVERING_WINDOW_SHIFT, .None)
+                }
+                case None => {}
+            }
+            yield(ctx)
+            info = mouse_target_refresh(ctx, info, is_window)
+            pos = mouse_target_pos(info, all_flags)
+            mouse_move_to_pos(ctx, pos)
+        }
     }
+    /*
+     * A frame more: the item was hovered in the frame the mouse arrived in, and what hovering it does (a menu opened
+     * while another of its menu set is open, which BeginMenu only opens a frame after closing the other) shows in the
+     * next; hovered_id_previous_frame is the item then, too
+     */
+    yield(ctx)
     if (all_flags & ImGuiTestOpFlags_NoCheckHoveredId) == 0 && (g.active_id == 0 || g.active_id == info.id) {
         if is_window {
             if !is_hovering_window(g, window) {
@@ -94,6 +119,12 @@ mouse_move_item :: fn(
     }
     return true
 }
+
+/** How many windows covering an item mouse_move moves out of the way, at most. */
+COVERING_WINDOWS_MAX :: 4
+
+/** Where mouse_move puts a covering window it moves out of the way: its corner this far past the mouse, in pixels. */
+COVERING_WINDOW_SHIFT :: f32.[20, 20]
 
 /** Whether the focused window is a popup in another window tree than a window's, which keeps it from being hovered. */
 is_blocked_by_popup :: fn(g : ptr[mut imgui.ImGuiContext], window : ptr[mut imgui.ImGuiWindow]) -> bool {
@@ -124,26 +155,29 @@ mouse_target_refresh :: fn(
 /**
  * Bring an item into its window's view, as upstream's item actions do before acting: scroll it in (its window, and
  * the windows it's in), and if it's still all clipped, as in a window too small to scroll its main layer, make the
- * window big enough (window_resize) when it can be resized.
+ * window big enough (window_resize) when it can be resized. An item of the menu layer (a menu bar's) doesn't scroll:
+ * if nothing of it shows, as in a window narrower than its menu bar, the window is made big enough.
  *
  * @return The item as it is after.
  */
 mouse_target_into_view :: fn(ctx : ptr[mut ImGuiTestContext], info_in : ImGuiTestItemInfo) -> ImGuiTestItemInfo {
     g :: ctx.ui_context
-    info := info_in
+    info := mouse_target_tab_into_view(ctx, info_in)
     window :: info.window or_return info
-    clip :: window.inner_clip_rect
-    rect :: info.rect_full
-    inside :: rect.min.x >= clip.min.x
-        && rect.min.y >= clip.min.y
-        && rect.max.x <= clip.max.x
-        && rect.max.y <= clip.max.y
-    if inside {
-        return info
+    if info.nav_layer == .Main {
+        clip :: window.inner_clip_rect
+        rect :: info.rect_full
+        inside :: rect.min.x >= clip.min.x
+            && rect.min.y >= clip.min.y
+            && rect.max.x <= clip.max.x
+            && rect.max.y <= clip.max.y
+        if inside {
+            return info
+        }
+        _ = imgui.scroll_to_rect_ex(g, window, rect)
+        yield(ctx)
+        info = current_item(ctx, info.id) or_else info
     }
-    _ = imgui.scroll_to_rect_ex(g, window, rect)
-    yield(ctx)
-    info = current_item(ctx, info.id) or_else info
     if !rect_is_empty(info.rect_clipped) {
         return info
     }
@@ -187,6 +221,41 @@ mouse_target_into_view :: fn(ctx : ptr[mut ImGuiTestContext], info_in : ImGuiTes
     window_resize_window(ctx, window, window.size + grow)
     yield(ctx)
     return current_item(ctx, info.id) or_else info
+}
+
+/** How many frames mouse_target_tab_into_view waits for a tab bar's scrolling to reach the tab. */
+TAB_SCROLL_WAIT_FRAMES :: 120
+
+/**
+ * Bring a tab a tab bar scrolled out of view (ImGuiTabBarFlags_FittingPolicyScroll) back into it, as the tab bar does
+ * for a tab selected with the keyboard: next_scroll_to_tab_id asks its layout to scroll to it, and the frames its
+ * scrolling animation takes are run. An item that isn't a tab, or a tab that shows whole, is left as it is.
+ *
+ * @return The item as it is after.
+ */
+mouse_target_tab_into_view :: fn(ctx : ptr[mut ImGuiTestContext], info : ImGuiTestItemInfo) -> ImGuiTestItemInfo {
+    g :: ctx.ui_context
+    if info.rect_clipped.min.x <= info.rect_full.min.x && info.rect_clipped.max.x >= info.rect_full.max.x {
+        return info
+    }
+    for i in 0..<g.tab_bars.buf.count {
+        tab_bar :: &g.tab_bars.buf[i]
+        if tab_bar.id == 0 || imgui.tab_bar_find_tab_by_id(tab_bar, info.id) == null {
+            continue
+        }
+        tab_bar.next_scroll_to_tab_id = info.id
+        yield(ctx)
+        for frame in 0..<TAB_SCROLL_WAIT_FRAMES {
+            if tab_bar.scrolling_anim == tab_bar.scrolling_target {
+                break
+            }
+            yield(ctx)
+        }
+        // A frame for the tab to be submitted where the scroll put it
+        yield(ctx)
+        return current_item(ctx, info.id) or_else info
+    }
+    return info
 }
 
 /** Whether a rectangle has no area. */
@@ -424,14 +493,17 @@ key_down :: fn(ctx : ptr[mut ImGuiTestContext], key_chord : imgui.ImGuiKeyChord)
 }
 
 /**
- * KeyUp(): let go of a key or chord, its modifiers last, and run a frame; one more when a nav move was forwarded, or
- * when the key just activated an item, whose keys (an InputText's shortcuts) only apply from the frame after.
+ * KeyUp(): let go of a key or chord, its modifiers last, and run a frame; one more when a nav move was forwarded,
+ * when the key just activated an item, whose keys (an InputText's shortcuts) only apply from the frame after, or when
+ * navigation has an init result waiting (a menu Alt or a hover opened, a window the key focused), which the next
+ * frame's NavUpdate makes the nav ID.
  */
 key_up :: fn(ctx : ptr[mut ImGuiTestContext], key_chord : imgui.ImGuiKeyChord) {
     key_chord_events(ctx, key_chord, false)
     yield(ctx)
     nav_settle_forwarded_move(ctx)
-    if ctx.ui_context.active_id_is_just_activated {
+    g :: ctx.ui_context
+    if g.active_id_is_just_activated || g.nav_init_result.id != 0 {
         yield(ctx)
     }
 }
@@ -476,29 +548,61 @@ key :: fn(k : imgui.ImGuiKey) -> imgui.ImGuiKeyChord {
  */
 key_chord_events :: fn(ctx : ptr[mut ImGuiTestContext], key_chord : imgui.ImGuiKeyChord, down : bool) {
     io :: &ctx.ui_context.io
-    mods :: key_chord & imgui.ImGuiMod_Mask_
     k :: cast[imgui.ImGuiKey](cast[u32](key_chord & ~imgui.ImGuiMod_Mask_))
-    if !down && k != .None {
+    /*
+     * A modifier's own key goes with its modifier, as a backend sends both (LeftAlt is ImGuiMod_Alt too); a modifier
+     * given alone goes with its left key, below
+     */
+    mods :: (key_chord & imgui.ImGuiMod_Mask_) | modifier_of_key(k)
+    is_mod_key :: modifier_of_key(k) != 0
+    if !down && k != .None && !is_mod_key {
         imgui.io_add_key_event(io, k, false)
     }
     if (mods & imgui.ImGuiMod_Ctrl) != 0 {
         imgui.io_add_key_event(io, .ReservedForModCtrl, down)
-        imgui.io_add_key_event(io, .LeftCtrl, down)
+        imgui.io_add_key_event(
+            io,
+            if is_mod_key && modifier_of_key(k) == imgui.ImGuiMod_Ctrl { k } else { .LeftCtrl },
+            down
+        )
     }
     if (mods & imgui.ImGuiMod_Shift) != 0 {
         imgui.io_add_key_event(io, .ReservedForModShift, down)
-        imgui.io_add_key_event(io, .LeftShift, down)
+        imgui.io_add_key_event(
+            io,
+            if is_mod_key && modifier_of_key(k) == imgui.ImGuiMod_Shift { k } else { .LeftShift },
+            down
+        )
     }
     if (mods & imgui.ImGuiMod_Alt) != 0 {
         imgui.io_add_key_event(io, .ReservedForModAlt, down)
-        imgui.io_add_key_event(io, .LeftAlt, down)
+        imgui.io_add_key_event(
+            io,
+            if is_mod_key && modifier_of_key(k) == imgui.ImGuiMod_Alt { k } else { .LeftAlt },
+            down
+        )
     }
     if (mods & imgui.ImGuiMod_Super) != 0 {
         imgui.io_add_key_event(io, .ReservedForModSuper, down)
-        imgui.io_add_key_event(io, .LeftSuper, down)
+        imgui.io_add_key_event(
+            io,
+            if is_mod_key && modifier_of_key(k) == imgui.ImGuiMod_Super { k } else { .LeftSuper },
+            down
+        )
     }
-    if down && k != .None {
+    if down && k != .None && !is_mod_key {
         imgui.io_add_key_event(io, k, true)
+    }
+}
+
+/** The modifier a modifier key is (ImGuiMod_Alt for LeftAlt and RightAlt); 0 for any other key. */
+modifier_of_key :: fn(k : imgui.ImGuiKey) -> imgui.ImGuiKeyChord {
+    match k {
+        case .LeftCtrl, .RightCtrl => return imgui.ImGuiMod_Ctrl
+        case .LeftShift, .RightShift => return imgui.ImGuiMod_Shift
+        case .LeftAlt, .RightAlt => return imgui.ImGuiMod_Alt
+        case .LeftSuper, .RightSuper => return imgui.ImGuiMod_Super
+        case _ => return 0
     }
 }
 
@@ -576,8 +680,9 @@ item_input_id :: fn(
         return void
     }
     /*
-     * Hemera: a text field, a drag and a slider all report ImGuiItemStatusFlags_Inputable, so the flag can't pick a
-     * plain click for the text field: a plain click on a drag or a slider doesn't make it a text field.
+     * A text field, a drag and a slider all report ImGuiItemStatusFlags_Inputable (InputTextEx, DragScalar and
+     * SliderScalar do, upstream too), so the flag can't pick a plain click for the text field; a Ctrl+click is a
+     * click to a text field and turns a drag or a slider into one, where a plain click wouldn't.
      */
     key_down(ctx, imgui.ImGuiMod_Ctrl)
     item_click_id(ctx, id, .Left, flags)
@@ -616,29 +721,99 @@ nav_move_to :: fn(ctx : ptr[mut ImGuiTestContext], ref : string) {
     nav_move_to_id(ctx, get_id(ctx, ref))
 }
 
-/** NavMoveTo(ImGuiID). */
+/**
+ * NavMoveTo(ImGuiID): the item brought into view as the item actions bring it (mouse_target_into_view), its window
+ * focused, and the item made the navigation's current one in its layer, with its rectangle as the one the next move
+ * starts from (set_focus_id takes the rectangle only from the last item submitted, which outside a frame it isn't).
+ */
 nav_move_to_id :: fn(ctx : ptr[mut ImGuiTestContext], id : imgui.ImGuiID) {
-    info :: item_info_id(ctx, id)
+    g :: ctx.ui_context
+    info := item_info_id(ctx, id)
+    if info.window == null {
+        return void
+    }
+    info = mouse_target_into_view(ctx, info)
     window :: info.window or_return void
-    imgui.focus_window(ctx.ui_context, window)
-    imgui.set_focus_id(ctx.ui_context, id, window)
-    // As a keyboard move there would: the cursor shows, so Space and Enter act on the item (NavUpdate needs it)
-    imgui.set_nav_cursor_visible_after_move(ctx.ui_context)
+    imgui.focus_window(g, window)
+    imgui.set_focus_id(g, id, window)
+    layer :: cast[usize](info.nav_layer)
+    g.nav_layer = info.nav_layer
+    window.nav_last_ids[layer] = id
+    window.nav_rect_rel[layer] = imgui.window_rect_abs_to_rel(window, info.rect_full)
+    /*
+     * As a keyboard move there would: the cursor shows, and the item is highlighted as under it, so Space and Enter
+     * act on it (NavUpdate needs the cursor visible), as nav_highlight checks
+     */
+    imgui.set_nav_cursor_visible_after_move(g)
     yield(ctx)
-    if ctx.ui_context.nav_id != id {
+    if g.nav_id != id {
         report(ctx, "NavMoveTo: the item isn't the navigation's current one", ImGuiTestOpFlags_None)
     }
 }
 
-/** NavActivate(): move navigation to an item and activate it with the keyboard's Space. */
+/** Move navigation to an item and activate it, as nav_key_activate does. */
 nav_activate_id :: fn(ctx : ptr[mut ImGuiTestContext], id : imgui.ImGuiID) {
     nav_move_to_id(ctx, id)
-    key_press(ctx, key(.Space))
+    nav_key_activate(ctx)
 }
 
-/** ItemNavActivate(): move the navigation cursor to an item and activate it with Space. Needs navigation. */
+/** ItemNavActivate(): move the navigation cursor to an item and activate it, as nav_key_activate does. */
 item_nav_activate :: fn(ctx : ptr[mut ImGuiTestContext], ref : string) {
     nav_activate_id(ctx, get_id(ctx, ref))
+}
+
+/*
+ * Navigation's own actions, NavActivate() and NavInput() on the item navigation is on, go through the IO event queue
+ * as the other input methods do, with the keys Dear ImGui's navigation reads (NavUpdate): Space activates and Enter
+ * asks for text input from the keyboard; the gamepad's activate button does both, held past
+ * NAV_ACTIVATE_INPUT_WITH_GAMEPAD_DELAY for the second.
+ */
+
+/**
+ * How long the gamepad's activate button is held for NavInput(), in seconds: past Dear ImGui's
+ * NAV_ACTIVATE_INPUT_WITH_GAMEPAD_DELAY (0.20), by a frame.
+ */
+NAV_INPUT_GAMEPAD_HOLD : f32 : 0.20 + FRAME_DELTA_TIME
+
+/**
+ * NavActivate(): activate the item navigation is on, as pressing the activate key does: Space, or the gamepad's
+ * activate button (by io.config_nav_swap_gamepad_buttons) when the input mode is the gamepad. A frame for the press
+ * and one for the release.
+ */
+nav_key_activate :: fn(ctx : ptr[mut ImGuiTestContext]) {
+    if ctx.input_mode == .Gamepad {
+        key_press(ctx, key(imgui.imgui_key_nav_gamepad_activate(ctx.ui_context)))
+    }
+    else {
+        key_press(ctx, key(.Space))
+    }
+}
+
+/**
+ * NavInput(): ask the item navigation is on for text input, as navigation does (ImGuiActivateFlags_PreferInput): Enter
+ * from the keyboard, or with the gamepad, the activate button held past NAV_ACTIVATE_INPUT_WITH_GAMEPAD_DELAY. A text
+ * field turns active for editing; a button is pressed.
+ */
+nav_key_input :: fn(ctx : ptr[mut ImGuiTestContext]) {
+    if ctx.input_mode == .Gamepad {
+        key_hold(ctx, key(imgui.imgui_key_nav_gamepad_activate(ctx.ui_context)), NAV_INPUT_GAMEPAD_HOLD)
+    }
+    else {
+        key_press(ctx, key(.Enter))
+    }
+}
+
+/**
+ * Give a move request navigation forwarded to the next frame the frame it lands in: a move that found nothing in a
+ * window that wraps or loops (NavMoveRequestTryWrapping, menus) is scored again from the window's other side the frame
+ * after, and its result applied the frame after that, a frame later than an ordinary move. key_up calls it, so one
+ * key_press moves across a wrap as it does elsewhere. No frame runs when no forwarded request is in flight.
+ */
+nav_settle_forwarded_move :: fn(ctx : ptr[mut ImGuiTestContext]) {
+    g :: ctx.ui_context
+    if g.nav_move_submitted && (g.nav_move_flags & imgui.ImGuiNavMoveFlags_Forwarded) != 0 {
+        yield(ctx)
+    }
 }
 
 // [SECTION] Clipboard

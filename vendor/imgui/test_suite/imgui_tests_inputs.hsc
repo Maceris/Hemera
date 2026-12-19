@@ -37,6 +37,7 @@ inputs_io_capture_on_release_not_owned #test :: fn(t : ptr[mut testing.T]) -> te
     return run_test(
         t,
         ImGuiTest.{
+            flags = ImGuiTestFlags_ShowAppUi,
             category = "inputs",
             name = "inputs_io_capture_on_release_not_owned",
             test_func = inputs_io_capture_on_release_not_owned_test,
@@ -1395,7 +1396,6 @@ inputs_owner_single_mod #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
             && imgui.WIDGETS_TEXT_PORTED
             && imgui.WIDGETS_MENU_PORTED
             && DRIVER_NAV_PORTED
-            && DRIVER_MENUS_PORTED
     )?
     return run_test(
         t,
@@ -1797,10 +1797,6 @@ inputs_routing_1 #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
             && imgui.WIDGETS_INPUT_TEXT_PORTED
             && imgui.IMGUI_POPUPS_PORTED
     )?
-    // Until the driver's "**/ChildD" finds the button in the child, not the child's own item in WindowA
-    if true {
-        return testing.skip(t, "the driver's wildcard resolves **/ChildD to the child window, not its button")
-    }
     return run_test_with_vars(
         t,
         ImGuiTest.{

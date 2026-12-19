@@ -6,6 +6,7 @@ import strings from "std:strings"
 import testing from "std:testing"
 import text_buffer from "std:text_buffer"
 import unicode from "std:unicode"
+import imgui_demo from "vendor:imgui/demo"
 import imgui from ".."
 
 /*
@@ -2038,7 +2039,12 @@ window_popup_focus #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     needs(t, WINDOW_TESTS_PORTED && DRIVER_INPUT_PORTED && DEMO_PORTED)?
     return run_test(
         t,
-        ImGuiTest.{category = "window", name = "window_popup_focus", test_func = window_popup_focus_test}
+        ImGuiTest.{
+            flags = ImGuiTestFlags_ShowAppUi,
+            category = "window",
+            name = "window_popup_focus",
+            test_func = window_popup_focus_test,
+        }
     )
 }
 
@@ -2144,7 +2150,6 @@ window_popup_close_current #test :: fn(t : ptr[mut testing.T]) -> testing.Outcom
             && imgui.IMGUI_POPUPS_PORTED
             && imgui.WIDGETS_MAIN_PORTED
             && imgui.WIDGETS_MENU_PORTED
-            && DRIVER_MENUS_PORTED
     )?
     return run_test(
         t,
@@ -2612,11 +2617,7 @@ WindowPopupMenuTestVars :: struct {
 window_popup_menu #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     needs(
         t,
-        POPUP_TESTS_PORTED
-            && imgui.WIDGETS_MENU_PORTED
-            && imgui.WIDGETS_LAYOUT_PORTED
-            && imgui.WIDGETS_TEXT_PORTED
-            && DRIVER_MENUS_PORTED
+        POPUP_TESTS_PORTED && imgui.WIDGETS_MENU_PORTED && imgui.WIDGETS_LAYOUT_PORTED && imgui.WIDGETS_TEXT_PORTED
     )?
     return run_test_with_vars(
         t,
@@ -2877,7 +2878,6 @@ window_popup_nested_interruptions #test :: fn(t : ptr[mut testing.T]) -> testing
             && imgui.WIDGETS_MENU_PORTED
             && imgui.IMGUI_TOOLTIPS_PORTED
             && imgui.WIDGETS_COMBO_PORTED
-            && DRIVER_MENUS_PORTED
     )?
     return run_test_with_vars(
         t,
@@ -10350,7 +10350,15 @@ misc_mouse_clicks_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome
 
 demo_misc_001 #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     needs(t, DEMO_PORTED && DRIVER_INPUT_PORTED && imgui.IMGUI_POPUPS_PORTED)?
-    return run_test(t, ImGuiTest.{category = "demo", name = "demo_misc_001", test_func = demo_misc_001_test})
+    return run_test(
+        t,
+        ImGuiTest.{
+            flags = ImGuiTestFlags_ShowAppUi,
+            category = "demo",
+            name = "demo_misc_001",
+            test_func = demo_misc_001_test,
+        }
+    )
 }
 
 demo_misc_001_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
@@ -10398,7 +10406,15 @@ demo_cov_auto_open #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
             && imgui.IMGUI_DEBUG_LOG_PORTED
             && imgui.WIDGETS_MENU_PORTED
     )?
-    return run_test(t, ImGuiTest.{category = "demo", name = "demo_cov_auto_open", test_func = demo_cov_auto_open_test})
+    return run_test(
+        t,
+        ImGuiTest.{
+            flags = ImGuiTestFlags_ShowAppUi,
+            category = "demo",
+            name = "demo_cov_auto_open",
+            test_func = demo_cov_auto_open_test,
+        }
+    )
 }
 
 demo_cov_auto_open_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
@@ -10444,7 +10460,12 @@ demo_cov_auto_close #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     needs(t, DEMO_PORTED && DRIVER_INPUT_PORTED)?
     return run_test(
         t,
-        ImGuiTest.{category = "demo", name = "demo_cov_auto_close", test_func = demo_cov_auto_close_test}
+        ImGuiTest.{
+            flags = ImGuiTestFlags_ShowAppUi,
+            category = "demo",
+            name = "demo_cov_auto_close",
+            test_func = demo_cov_auto_close_test,
+        }
     )
 }
 
@@ -10457,8 +10478,17 @@ demo_cov_auto_close_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outco
 // [SECTION] demo_cov_001
 
 demo_cov_001 #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    needs(t, DEMO_PORTED && DRIVER_INPUT_PORTED)?
-    return run_test(t, ImGuiTest.{category = "demo", name = "demo_cov_001", test_func = demo_cov_001_test})
+    // "Tables & Columns" is the demo's DemoWindowTables
+    needs(t, DEMO_PORTED && DRIVER_INPUT_PORTED && imgui_demo.DEMO_WINDOW_TABLES_PORTED)?
+    return run_test(
+        t,
+        ImGuiTest.{
+            flags = ImGuiTestFlags_ShowAppUi,
+            category = "demo",
+            name = "demo_cov_001",
+            test_func = demo_cov_001_test,
+        }
+    )
 }
 
 demo_cov_001_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
@@ -10478,6 +10508,7 @@ demo_cov_001_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
 
 /** Open misc elements which are beneficial to coverage and not covered with ItemOpenAll. */
 demo_cov_002 #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    // The demo sections are those of the windows it opens from the demo's menus
     needs(
         t,
         DEMO_PORTED
@@ -10485,8 +10516,21 @@ demo_cov_002 #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
             && imgui.WIDGETS_MENU_PORTED
             && imgui.WIDGETS_INPUT_TEXT_PORTED
             && imgui.IMGUI_POPUPS_PORTED
+            && imgui_demo.DEMO_ABOUT_WINDOW_PORTED
+            && imgui_demo.DEMO_STYLE_EDITOR_PORTED
+            && imgui_demo.DEMO_EXAMPLE_APP_PROPERTY_EDITOR_PORTED
+            && imgui_demo.DEMO_EXAMPLE_APP_CUSTOM_RENDERING_PORTED
+            && imgui_demo.DEMO_EXAMPLE_APP_CONSOLE_PORTED
     )?
-    return run_test(t, ImGuiTest.{category = "demo", name = "demo_cov_002", test_func = demo_cov_002_test})
+    return run_test(
+        t,
+        ImGuiTest.{
+            flags = ImGuiTestFlags_ShowAppUi,
+            category = "demo",
+            name = "demo_cov_002",
+            test_func = demo_cov_002_test,
+        }
+    )
 }
 
 demo_cov_002_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
@@ -10641,8 +10685,24 @@ demo_cov_002_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
 // [SECTION] demo_cov_apps
 
 demo_cov_apps #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    needs(t, DEMO_PORTED && DRIVER_INPUT_PORTED && imgui.WIDGETS_MENU_PORTED && imgui.IMGUI_POPUPS_PORTED)?
-    return run_test(t, ImGuiTest.{category = "demo", name = "demo_cov_apps", test_func = demo_cov_apps_test})
+    // "Menu/Open Recent" is the demo's ShowExampleMenuFile, in Example: Main Menu Bar's section
+    needs(
+        t,
+        DEMO_PORTED
+            && DRIVER_INPUT_PORTED
+            && imgui.WIDGETS_MENU_PORTED
+            && imgui.IMGUI_POPUPS_PORTED
+            && imgui_demo.DEMO_EXAMPLE_APP_MAIN_MENU_BAR_PORTED
+    )?
+    return run_test(
+        t,
+        ImGuiTest.{
+            flags = ImGuiTestFlags_ShowAppUi,
+            category = "demo",
+            name = "demo_cov_apps",
+            test_func = demo_cov_apps_test,
+        }
+    )
 }
 
 demo_cov_apps_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
@@ -10666,8 +10726,17 @@ demo_cov_examples #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
             && imgui.WIDGETS_MENU_PORTED
             && imgui.IMGUI_POPUPS_PORTED
             && imgui.WIDGETS_TAB_BAR_PORTED
+            && imgui_demo.DEMO_EXAMPLE_APP_DOCUMENTS_PORTED
     )?
-    return run_test(t, ImGuiTest.{category = "demo", name = "demo_cov_examples", test_func = demo_cov_examples_test})
+    return run_test(
+        t,
+        ImGuiTest.{
+            flags = ImGuiTestFlags_ShowAppUi,
+            category = "demo",
+            name = "demo_cov_examples",
+            test_func = demo_cov_examples_test,
+        }
+    )
 }
 
 demo_cov_examples_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
@@ -10699,8 +10768,17 @@ demo_cov_styles #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
             && imgui.WIDGETS_MENU_PORTED
             && imgui.WIDGETS_COMBO_PORTED
             && imgui.IMGUI_POPUPS_PORTED
+            && imgui_demo.DEMO_STYLE_EDITOR_PORTED
     )?
-    return run_test(t, ImGuiTest.{category = "demo", name = "demo_cov_styles", test_func = demo_cov_styles_test})
+    return run_test(
+        t,
+        ImGuiTest.{
+            flags = ImGuiTestFlags_ShowAppUi,
+            category = "demo",
+            name = "demo_cov_styles",
+            test_func = demo_cov_styles_test,
+        }
+    )
 }
 
 demo_cov_styles_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
@@ -10723,7 +10801,12 @@ demo_cov_color_picker #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     needs(t, DEMO_PORTED && DRIVER_INPUT_PORTED && imgui.WIDGETS_COLOR_PORTED && imgui.IMGUI_POPUPS_PORTED)?
     return run_test(
         t,
-        ImGuiTest.{category = "demo", name = "demo_cov_color_picker", test_func = demo_cov_color_picker_test}
+        ImGuiTest.{
+            flags = ImGuiTestFlags_ShowAppUi,
+            category = "demo",
+            name = "demo_cov_color_picker",
+            test_func = demo_cov_color_picker_test,
+        }
     )
 }
 
@@ -10820,7 +10903,15 @@ demo_cov_metrics #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
             && imgui.WIDGETS_INPUT_TEXT_PORTED
             && imgui.TABLES_MAIN_PORTED
     )?
-    return run_test(t, ImGuiTest.{category = "demo", name = "demo_cov_metrics", test_func = demo_cov_metrics_test})
+    return run_test(
+        t,
+        ImGuiTest.{
+            flags = ImGuiTestFlags_ShowAppUi,
+            category = "demo",
+            name = "demo_cov_metrics",
+            test_func = demo_cov_metrics_test,
+        }
+    )
 }
 
 demo_cov_metrics_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
@@ -11080,6 +11171,7 @@ testengine_childtests_1a #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome 
     return run_test_with_vars(
         t,
         ImGuiTest.{
+            flags = ImGuiTestFlags_ShowAppUi,
             category = "testengine",
             name = "testengine_childtests_1a",
             test_func = testengine_childtests_1a_test,
@@ -11105,6 +11197,7 @@ testengine_childtests_1b #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome 
     return run_test_with_vars(
         t,
         ImGuiTest.{
+            flags = ImGuiTestFlags_ShowAppUi,
             category = "testengine",
             name = "testengine_childtests_1b",
             test_func = testengine_childtests_1b_test,
@@ -11749,6 +11842,7 @@ testengine_teardown_func #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome 
     return run_test(
         t,
         ImGuiTest.{
+            flags = ImGuiTestFlags_ShowAppUi,
             category = "testengine",
             name = "testengine_teardown_func",
             test_func = testengine_teardown_func_test,
@@ -11774,14 +11868,7 @@ testengine_teardown_func_teardown :: fn(ctx : ptr[mut ImGuiTestContext]) {
  * Test aiming at covered item in a window with NoBringToFrontOnFocus (which requires moving windows out of the way).
  */
 testengine_hover_covered_window_no_bring_to_front #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    needs(
-        t,
-        WINDOW_TESTS_PORTED
-            && imgui.WIDGETS_MAIN_PORTED
-            && imgui.WIDGETS_MENU_PORTED
-            && DRIVER_INPUT_PORTED
-            && DRIVER_MENUS_PORTED
-    )?
+    needs(t, WINDOW_TESTS_PORTED && imgui.WIDGETS_MAIN_PORTED && imgui.WIDGETS_MENU_PORTED && DRIVER_INPUT_PORTED)?
     return run_test(
         t,
         ImGuiTest.{
@@ -11839,7 +11926,6 @@ testengine_hover_hidden_menu #test :: fn(t : ptr[mut testing.T]) -> testing.Outc
             && imgui.WIDGETS_MENU_PORTED
             && imgui.IMGUI_POPUPS_PORTED
             && DRIVER_INPUT_PORTED
-            && DRIVER_MENUS_PORTED
     )?
     return run_test(
         t,
@@ -12100,11 +12186,20 @@ testengine_hash_001_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outco
 
 /*
  * Test GetID() + SetRef() behaviors. Test "//$FOCUSED" function. It aims at the suite app's own "Hello, world!" window
- * (with its "float" slider), which the driver doesn't show.
+ * (with its "float" slider), ImGuiTestFlags_ShowAppUi.
  */
 testengine_hash_002_paths #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     needs(t, WINDOW_TESTS_PORTED && imgui.WIDGETS_MAIN_PORTED && DRIVER_INPUT_PORTED && DEMO_PORTED)?
-    return testing.skip(t, "aims at the suite app's \"Hello, world!\" window, which the driver doesn't show")
+    return run_test(
+        t,
+        ImGuiTest.{
+            category = "testengine",
+            name = "testengine_hash_002_paths",
+            flags = ImGuiTestFlags_ShowAppUi,
+            gui_func = testengine_hash_002_paths_gui,
+            test_func = testengine_hash_002_paths_test,
+        }
+    )
 }
 
 testengine_hash_002_paths_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {

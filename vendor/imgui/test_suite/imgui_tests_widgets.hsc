@@ -3,6 +3,7 @@ package imgui_test_suite
 import runtime from "base:runtime"
 import strings from "std:strings"
 import testing from "std:testing"
+import imgui_demo from "vendor:imgui/demo"
 import imgui from ".."
 
 /*
@@ -1353,13 +1354,6 @@ widgets_status_common #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
             && imgui.IMGUI_POPUPS_PORTED
             && imgui.IMGUI_TOOLTIPS_PORTED
     )?
-    // Until the driver's menu and combo lookups go through the popup's window (wave 4 review)
-    if true {
-        return testing.skip(
-            t,
-            "the driver's combo_click finds no item for Combo/One through //$FOCUSED (wave 4 review)"
-        )
-    }
     return run_test(
         t,
         ImGuiTest.{
@@ -3483,7 +3477,7 @@ widgets_tabbar_select_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Out
 
 /** Test order of tabs in a tab bar. */
 widgets_tabbar_order #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    needs(t, TAB_BAR_TESTS_PORTED && DRIVER_MENUS_PORTED)?
+    needs(t, TAB_BAR_TESTS_PORTED)?
     return run_test(
         t,
         ImGuiTest.{
@@ -4194,7 +4188,6 @@ widgets_tabbar_popup_scrolling_button #test :: fn(t : ptr[mut testing.T]) -> tes
             && imgui.IMGUI_POPUPS_PORTED
             && imgui.WIDGETS_COMBO_PORTED
             && imgui.WIDGETS_SELECTABLE_PORTED
-            && DRIVER_MENUS_PORTED
     )?
     return run_test_with_vars(
         t,
@@ -5192,6 +5185,7 @@ widgets_dragdrop_hold_to_open #test :: fn(t : ptr[mut testing.T]) -> testing.Out
     return run_test(
         t,
         ImGuiTest.{
+            flags = ImGuiTestFlags_ShowAppUi,
             category = "widgets",
             name = "widgets_dragdrop_hold_to_open",
             gui_func = widgets_dragdrop_hold_to_open_gui,
@@ -5510,11 +5504,19 @@ widgets_dragdrop_no_preview_tooltip_test :: fn(ctx : ptr[mut ImGuiTestContext]) 
 
 /** Test using mouse wheel while using drag and drop, or dragging from active item. */
 widgets_dragdrop_scroll #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    // No GUI function: it runs over the demo's windows
-    needs(t, WIDGET_TESTS_PORTED && DEMO_PORTED && DRAG_DROP_TESTS_PORTED)?
+    /*
+     * No GUI function: it runs over the demo's windows. The demo window must scroll with only "Help" open, which takes
+     * the user guide (ShowUserGuide) under it
+     */
+    needs(t, WIDGET_TESTS_PORTED && DEMO_PORTED && DRAG_DROP_TESTS_PORTED && imgui_demo.DEMO_USER_GUIDE_PORTED)?
     return run_test(
         t,
-        ImGuiTest.{category = "widgets", name = "widgets_dragdrop_scroll", test_func = widgets_dragdrop_scroll_test}
+        ImGuiTest.{
+            flags = ImGuiTestFlags_ShowAppUi,
+            category = "widgets",
+            name = "widgets_dragdrop_scroll",
+            test_func = widgets_dragdrop_scroll_test,
+        }
     )
 }
 
@@ -5915,9 +5917,17 @@ strings_prefix :: fn(text : string, count : usize) -> string {
 
 /** Test long text rendering in TextUnformatted(). */
 widgets_text_long #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    // No GUI function: it runs over the demo's windows
-    needs(t, WIDGET_TESTS_PORTED && DEMO_PORTED)?
-    return run_test(t, ImGuiTest.{category = "widgets", name = "widgets_text_long", test_func = widgets_text_long_test})
+    // No GUI function: it runs over the demo's Example: Long text display
+    needs(t, WIDGET_TESTS_PORTED && DEMO_PORTED && imgui_demo.DEMO_EXAMPLE_APP_LONG_TEXT_PORTED)?
+    return run_test(
+        t,
+        ImGuiTest.{
+            flags = ImGuiTestFlags_ShowAppUi,
+            category = "widgets",
+            name = "widgets_text_long",
+            test_func = widgets_text_long_test,
+        }
+    )
 }
 
 widgets_text_long_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
@@ -6146,11 +6156,7 @@ widgets_label_text_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome
 widgets_menu_hover #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     needs(
         t,
-        WIDGET_TESTS_PORTED
-            && imgui.WIDGETS_MAIN_PORTED
-            && imgui.IMGUI_POPUPS_PORTED
-            && imgui.WIDGETS_MENU_PORTED
-            && DRIVER_MENUS_PORTED
+        WIDGET_TESTS_PORTED && imgui.WIDGETS_MAIN_PORTED && imgui.IMGUI_POPUPS_PORTED && imgui.WIDGETS_MENU_PORTED
     )?
     return run_test(
         t,
@@ -6403,7 +6409,7 @@ widgets_menu_reopen_2_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Out
 
 /** Test menus inside a popup (not a menubar), notably for #43. */
 widgets_menu_in_popup #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    needs(t, WIDGET_TESTS_PORTED && imgui.IMGUI_POPUPS_PORTED && imgui.WIDGETS_MENU_PORTED && DRIVER_MENUS_PORTED)?
+    needs(t, WIDGET_TESTS_PORTED && imgui.IMGUI_POPUPS_PORTED && imgui.WIDGETS_MENU_PORTED)?
     return run_test(
         t,
         ImGuiTest.{
@@ -6447,11 +6453,7 @@ PopupMenuHoldVars :: struct {
 widgets_menu_mouse_hold #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     needs(
         t,
-        WIDGET_TESTS_PORTED
-            && imgui.WIDGETS_MAIN_PORTED
-            && imgui.IMGUI_POPUPS_PORTED
-            && imgui.WIDGETS_MENU_PORTED
-            && DRIVER_MENUS_PORTED
+        WIDGET_TESTS_PORTED && imgui.WIDGETS_MAIN_PORTED && imgui.IMGUI_POPUPS_PORTED && imgui.WIDGETS_MENU_PORTED
     )?
     return run_test_with_vars(
         t,
@@ -6597,6 +6599,10 @@ widgets_menu_mouse_hold_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.O
 
 /** Test menuset separation. */
 widgets_menu_menusets #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    /*
+     * "Menu inside a regular window" and "Menu" show the demo's ShowExampleMenuFile, in Example: Main Menu Bar's
+     * section
+     */
     needs(
         t,
         WIDGET_TESTS_PORTED
@@ -6605,10 +6611,16 @@ widgets_menu_menusets #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
             && imgui.WIDGETS_MENU_PORTED
             && imgui.WIDGETS_TREE_NODE_PORTED
             && imgui.WIDGETS_DRAG_PORTED
+            && imgui_demo.DEMO_EXAMPLE_APP_MAIN_MENU_BAR_PORTED
     )?
     return run_test(
         t,
-        ImGuiTest.{category = "widgets", name = "widgets_menu_menusets", test_func = widgets_menu_menusets_test}
+        ImGuiTest.{
+            flags = ImGuiTestFlags_ShowAppUi,
+            category = "widgets",
+            name = "widgets_menu_menusets",
+            test_func = widgets_menu_menusets_test,
+        }
     )
 }
 
@@ -6690,7 +6702,6 @@ widgets_menu_append #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
             && imgui.IMGUI_POPUPS_PORTED
             && imgui.WIDGETS_MENU_PORTED
             && DRIVER_NAV_PORTED
-            && DRIVER_MENUS_PORTED
     )?
     return run_test(
         t,
@@ -6774,7 +6785,7 @@ widgets_menu_append_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outco
 
 /** Test use of ### operator in menu path. */
 widgets_menu_path #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    needs(t, WIDGET_TESTS_PORTED && imgui.IMGUI_POPUPS_PORTED && imgui.WIDGETS_MENU_PORTED && DRIVER_MENUS_PORTED)?
+    needs(t, WIDGET_TESTS_PORTED && imgui.IMGUI_POPUPS_PORTED && imgui.WIDGETS_MENU_PORTED)?
     return run_test(
         t,
         ImGuiTest.{
@@ -6931,14 +6942,7 @@ widgets_menu_mainmenubar_append_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> t
 
 /** Test main menubar navigation. */
 widgets_menu_mainmenubar_navigation #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    needs(
-        t,
-        WIDGET_TESTS_PORTED
-            && imgui.IMGUI_POPUPS_PORTED
-            && imgui.WIDGETS_MENU_PORTED
-            && DRIVER_NAV_PORTED
-            && DRIVER_MENUS_PORTED
-    )?
+    needs(t, WIDGET_TESTS_PORTED && imgui.IMGUI_POPUPS_PORTED && imgui.WIDGETS_MENU_PORTED && DRIVER_NAV_PORTED)?
     return run_test(
         t,
         ImGuiTest.{
@@ -7718,6 +7722,7 @@ widgets_multiselect_unfocused #test :: fn(t : ptr[mut testing.T]) -> testing.Out
     return run_test_with_vars(
         t,
         ImGuiTest.{
+            flags = ImGuiTestFlags_ShowAppUi,
             category = "widgets",
             name = "widgets_multiselect_unfocused",
             gui_func = widgets_multiselect_basic_loop_gui,
@@ -8269,6 +8274,7 @@ widgets_multiselect_boxselect_1 #test :: fn(t : ptr[mut testing.T]) -> testing.O
     return run_test(
         t,
         ImGuiTest.{
+            flags = ImGuiTestFlags_ShowAppUi,
             category = "widgets",
             name = "widgets_multiselect_boxselect_1",
             test_func = widgets_multiselect_boxselect_1_test,
@@ -9805,6 +9811,7 @@ widgets_disabled #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     return run_test_with_vars(
         t,
         ImGuiTest.{
+            flags = ImGuiTestFlags_ShowAppUi,
             category = "widgets",
             name = "widgets_disabled",
             gui_func = widgets_disabled_gui,
