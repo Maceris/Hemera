@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <set>
@@ -14,6 +15,26 @@ namespace hemera {
 	 * Shared by the name walker (names.cpp) and the type evaluator (declarations.cpp), which works
 	 * out a declaration's types once its names are resolved.
 	 */
+
+	/// <summary>
+	/// Which of a function's locals a name sees: every one in scopes before scope, and the first index in scope.
+	/// The default sees every local.
+	/// </summary>
+	struct LocalLimit {
+		size_t scope = SIZE_MAX;
+		size_t index = SIZE_MAX;
+	};
+
+	/// <summary>
+	/// A local a name refers to, for #assert: is_local when it's one of the function's, and then value is its
+	/// constant's value expression, or null for a variable, a function or anything else not known while compiling;
+	/// where is what that value's own names see.
+	/// </summary>
+	struct LocalConstant {
+		bool is_local = false;
+		ast::Node* value = nullptr;
+		LocalLimit where{};
+	};
 
 	/*
 	 * Where a walk is: its package and file, the declaration it resolves or the #if chain it decides
@@ -51,6 +72,17 @@ namespace hemera {
 		/// package's (docs/types.md, Types Declared in Functions).
 		/// </summary>
 		std::vector<std::pair<InternedString, Declaration*>> local_types{};
+		/// <summary>
+		/// For #assert in a function body: a name used at a node, looked up among the function's locals that a name
+		/// at the limit sees (all of them, at the start), and what it found (docs/directives.md, #assert). Empty
+		/// everywhere else, where only the package's names are seen.
+		/// </summary>
+		std::function<LocalConstant(const ast::Node* use, const LocalLimit& limit)> local_constant{};
+		/// <summary>
+		/// Which of the function's locals a name evaluated now sees: those visible where the constant being evaluated
+		/// was defined, so what it names is what it named there.
+		/// </summary>
+		LocalLimit local_limit{};
 	};
 
 	/// <summary>

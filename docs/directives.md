@@ -21,6 +21,19 @@ which are run at compile time.
 #assert NAMES.count == 2 // NAMES :: string.["read", "write"]
 ```
 
+In a function body, `#assert` also sees the function's own constants, which hide the package's names as they do
+anywhere in the body: a constant of one name, like `n :: 2`, by its value, worked out with the names it saw where
+it's defined, and an array literal's `count`. A variable, or a constant whose value comes from one, isn't known
+while compiling, and is an error.
+
+```
+name_of :: fn(source : Source) -> string {
+    names :: string.["None", "Mouse", "Keyboard"]
+    #assert names.count == SOURCE_COUNT
+    return names[cast[usize](source)]
+}
+```
+
 We also have a runtime assert, where the handler can be specified, and the compiler
 will behave similarly if you do a `#run assert(/*...*/, "Custom error here")`, but that version
 allows for a specific error message instead of the `#assert /* expression */` reporting style.

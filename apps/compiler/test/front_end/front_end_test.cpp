@@ -933,6 +933,8 @@ TEST(FrontEnd, ReportsBodyErrors)
 		{ "stack_unrestricted", hemera::ErrorCode::E4030 },
 		{ "stack_scoped_store", hemera::ErrorCode::E4030 },
 		{ "stack_scoped_loaded", hemera::ErrorCode::E4030 },
+		// docs/directives.md, #assert: a function's variable isn't a constant
+		{ "assert_local_variable", hemera::ErrorCode::E4010 },
 		{ "stack_scoped_and_unrestricted", hemera::ErrorCode::E4014 },
 		{ "stack_scoped_field", hemera::ErrorCode::E4014 },
 		{ "field_default_mismatch", hemera::ErrorCode::E4014 },

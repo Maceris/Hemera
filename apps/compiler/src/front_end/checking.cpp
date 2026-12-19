@@ -36,6 +36,8 @@ namespace hemera {
 		Value value;
 		// Its name's hygiene mark: a macro's local is seen only by code the same expansion wrote (docs/compilation.md, Macros)
 		uint32_t mark = 0;
+		// For a constant of one name, like n :: 2, its value's expression, which #assert evaluates; null otherwise
+		ast::Node* constant = nullptr;
 	};
 
 	struct Scope {
@@ -6151,9 +6153,15 @@ namespace hemera {
 					return progress;
 				}
 			}
+			const bool declared = parts.names[i]->value.value != nullptr && !is_text(parts.names[i]->value.value, "_");
 			declare_local(checker, parts.names[i], parts.names[i]->value.value, value);
 			if (nested_function && !checker.scopes.back().locals.empty()) {
 				checker.scopes.back().locals.back().value.local = nullptr;
+			}
+			// A constant's value, for #assert, unless it's a function or a type, which aren't values it compares
+			if (declared && parts.is_constant && parts.names.size() == 1 && !nested_function && parts.value != nullptr
+				&& ValueKind::TYPE != value.kind && ValueKind::POISONED != value.kind) {
+				checker.scopes.back().locals.back().constant = parts.value;
 			}
 		}
 		return Progress::DONE;
@@ -7102,6 +7110,34 @@ namespace hemera {
 		return progress;
 	}
 
+	/*
+	 * The local a name used at a node refers to, among those a name at limit sees, as find_local finds it: for #assert,
+	 * which evaluates a function's constants. Not is_local when the name isn't one of the function's.
+	 */
+	static LocalConstant local_constant(const Checker& checker, const ast::Node* use, const LocalLimit& limit) {
+		LocalConstant result;
+		const InternedString name = use->value.value;
+		if (name == nullptr || checker.scopes.empty()) {
+			return result;
+		}
+		const uint32_t mark = checker.walk.executor.program_info->made_nodes.mark_of(use);
+		const size_t last_scope = std::min(limit.scope, checker.scopes.size() - 1);
+		for (size_t s = last_scope + 1; s-- > 0;) {
+			const std::vector<Local>& locals = checker.scopes[s].locals;
+			const size_t end = s == limit.scope ? std::min(limit.index, locals.size()) : locals.size();
+			for (size_t i = end; i-- > 0;) {
+				const Local& local = locals[i];
+				if (local.mark == mark && *local.name == *name) {
+					result.is_local = true;
+					result.value = local.constant;
+					result.where = LocalLimit{ s, i };
+					return result;
+				}
+			}
+		}
+		return result;
+	}
+
 	// #assert condition: a compile-time constant that must be true (docs/directives.md).
 	static Progress check_assert(Checker& checker, ast::Node* node) {
 		if (node->children.empty()) {
@@ -7113,7 +7149,18 @@ namespace hemera {
 			return progress;
 		}
 		ConstantValue value;
+		// In a function body, the function's own constants too, each as it was where it's defined
+		auto saved_lookup = checker.walk.local_constant;
+		const LocalLimit saved_limit = checker.walk.local_limit;
+		if (!checker.scopes.empty()) {
+			checker.walk.local_constant = [&checker](const ast::Node* use, const LocalLimit& limit) {
+				return local_constant(checker, use, limit);
+			};
+			checker.walk.local_limit = LocalLimit{};
+		}
 		progress = evaluate_in(checker.walk, node->children[0], value);
+		checker.walk.local_constant = std::move(saved_lookup);
+		checker.walk.local_limit = saved_limit;
 		if (progress == Progress::DONE && ConstantValue::Kind::BOOLEAN == value.kind && !value.boolean) {
 			error_at(checker, ErrorCode::E4010, node, "#assert's condition is false");
 		}

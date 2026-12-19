@@ -2725,6 +2725,41 @@ namespace hemera {
 		return Progress::FAILED;
 	}
 
+	/*
+	 * A function's constant named at node, for #assert: its value, worked out with the names it saw where it's defined,
+	 * or for an array's, like names.count, its literal's count. A variable, or a constant whose value isn't known while
+	 * compiling, is an error.
+	 */
+	static Progress evaluate_local(Walk& walk, ast::Node* node, const LocalConstant& local, ConstantValue& result) {
+		const std::string_view name(*node->value.value);
+		if (local.value == nullptr) {
+			report_not_constant(walk.file_path, node, std::format("{} is a variable, or a constant not known while compiling",
+				name));
+			return Progress::FAILED;
+		}
+		if (node->children.empty()) {
+			const LocalLimit saved = walk.local_limit;
+			walk.local_limit = local.where;
+			Progress progress = evaluate(walk, local.value, result);
+			walk.local_limit = saved;
+			return progress;
+		}
+		const bool count = node->children.size() == 2 && ast::NodeType::DOT_ACCESS == node->children[0]->node_type
+			&& is_text(node->children[1]->value.value, "count");
+		if (count && ast::NodeType::ARRAY_LITERAL == local.value->node_type) {
+			for (ast::Node* part : local.value->children) {
+				if (ast::NodeType::LIST == part->node_type) {
+					result.kind = ConstantValue::Kind::INTEGER;
+					result.integer = static_cast<int64_t>(part->children.size());
+					return Progress::DONE;
+				}
+			}
+		}
+		report_not_constant(walk.file_path, node, std::format(
+			"of {}, a constant of this function's, only its value, or an array literal's count, is known here", name));
+		return Progress::FAILED;
+	}
+
 	static Progress evaluate_name(Walk& walk, ast::Node* node, ConstantValue& result) {
 		InternedString name = node->value.value;
 		// A compile-time parameter, in an instance
@@ -2736,6 +2771,13 @@ namespace hemera {
 		// size_of(T), align_of(T) and offset_of(T, member), which #assert uses
 		if (!node->children.empty() && ast::NodeType::PAREN_GROUP == node->children[0]->node_type) {
 			return evaluate_builtin_call(walk, node, result);
+		}
+		// For #assert in a function body, one of the function's constants, n or names.count, which hides the package's
+		if (walk.local_constant) {
+			LocalConstant local = walk.local_constant(node, walk.local_limit);
+			if (local.is_local) {
+				return evaluate_local(walk, node, local, result);
+			}
 		}
 
 		// Qualified, like compiler.Architecture.x86_64 or Mode.Fast: an enum member, by its name
@@ -2841,6 +2883,10 @@ namespace hemera {
 				result.type = builtin;
 				return Progress::DONE;
 			}
+		}
+		// For #assert in a function body, the function's constants hide the package's names
+		if (walk.local_constant && ast::NodeType::IDENTIFIER == node->node_type && walk.local_constant(node, walk.local_limit).is_local) {
+			return evaluate(walk, node, result);
 		}
 		Declaration* declaration = nullptr;
 		if (ast::NodeType::IDENTIFIER == node->node_type) {

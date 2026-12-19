@@ -112,3 +112,27 @@ works_out_joined_and_boolean_constants #test :: fn(t: ptr[mut testing.T]) -> tes
     testing.expect_eq(t, entries[1], "Version 1.0!", "and one joining another constant")
     return .Ok
 }
+
+// In a function body, #assert sees the function's constants, each as it was where it's defined
+LIMIT :: 100
+
+pick :: fn(i : usize) -> string {
+    names :: string.["a", "b"]
+    #assert names.count == 2
+    n :: 2
+    doubled :: n * 2 + 1
+    #assert doubled == 5
+    LIMIT :: 5
+    #assert LIMIT == 5
+    if i > 0 {
+        n :: 10
+        #assert n == 10 && doubled == 5
+    }
+    return names[i % names.count]
+}
+
+asserts_on_a_functions_constants #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
+    testing.expect_eq(t, pick(3), "b", "the function's constants are its own")
+    testing.expect_eq(t, LIMIT, 100, "and the package's are still its")
+    return .Ok
+}
