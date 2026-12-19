@@ -341,7 +341,9 @@ error_check_end_frame_sanity_checks :: fn(g : ptr[mut ImGuiContext]) {
 
 // Save current stack sizes. Called e.g. by NewFrame() and by Begin() but may be called for manual recovery.
 error_recovery_store_state :: fn(g : ptr[mut ImGuiContext], state_out : ptr[mut ImGuiErrorRecoveryState]) {
-    current_window :: get_current_window(g)
+    // Upstream reads g.CurrentWindow as it is: get_current_window would mark it written to, drawing the implicit window
+    current_window :: window_must(g.current_window)
+
     state_out.size_of_window_stack = cast[i16](g.current_window_stack.count)
     state_out.size_of_id_stack = cast[i16](current_window.id_stack.count)
     // NOT g.tree_node_stack.count which is a partial stack!
@@ -374,7 +376,7 @@ error_recovery_try_to_recover_state :: fn(g : ptr[mut ImGuiContext], state_in : 
          * - Begin/End and BeginChild/EndChild logic is KNOWN TO BE INCONSISTENT WITH ALL OTHER BEGIN/END FUNCTIONS.
          * - We will fix that in a future major update.
          */
-        window :: get_current_window(g)
+        window :: window_must(g.current_window)
         if (window.flags & ImGuiWindowFlags_ChildWindow) != 0 {
             if is_current_table_in(g, window) {
                 _ = im_assert_user_error(g, false, "Missing EndTable()")
@@ -412,14 +414,14 @@ is_current_table_in :: fn(g : ptr[mut ImGuiContext], window : ptr[mut ImGuiWindo
  */
 error_recovery_try_to_recover_window_state :: fn(g : ptr[mut ImGuiContext], state_in : ptr[ImGuiErrorRecoveryState]) {
     loop {
-        if !is_current_table_in(g, get_current_window(g)) {
+        if !is_current_table_in(g, window_must(g.current_window)) {
             break
         }
         _ = im_assert_user_error(g, false, "Missing EndTable()")
         end_table(g)
     }
 
-    window :: get_current_window(g)
+    window :: window_must(g.current_window)
 
     // FIXME: Can't recover from inside BeginTabItem/EndTabItem yet.
     loop {

@@ -17,7 +17,7 @@ run_window_frame :: fn(g : ptr[mut ImGuiContext], mouse : ImVec2, down : bool) -
     text_unformatted(g, "Hello, Hemera")
     window :: get_current_window(g)
     end(g)
-    _ = render(g)
+    render(g)
     return window
 }
 
@@ -33,7 +33,7 @@ finds_windows_by_name_and_id #test :: fn(t : ptr[mut testing.T]) -> testing.Outc
     testing.expect(t, find_window_by_id(g, im_hash_str("W", 0)) == window, "by its name's hash")
     testing.expect(t, find_window_by_name(g, "X") == null, "not a window never begun")
     testing.expect_eq(t, window.id, im_hash_str("W", 0), "its ID is its name's hash")
-    testing.expect_eq(t, g.windows.count, 1, "one window")
+    testing.expect_eq(t, g.windows.count, 2, "one window, and the implicit \"Debug##Default\" new_frame begins")
     testing.expect_eq(t, g.current_window_stack.count, 0, "none begun after the frame")
     testing.expect(t, g.current_window == null, "so none current")
     return .Ok
@@ -45,7 +45,11 @@ a_new_window_is_hidden_for_its_first_frame_and_then_fits #test :: fn(t : ptr[mut
     g :: ui.g
     first :: run_window_frame(g, NOWHERE, false)
     testing.expect(t, first.hidden, "hidden while it measures")
-    testing.expect_eq(t, g.draw_data.cmd_lists.count, 0, "so not drawn")
+    draw_data :: get_draw_data(g) or_else compute[ptr[mut ImDrawData]] {
+            return testing.require(t, false, "render left draw data")
+        }
+    testing.expect_eq(t, draw_data.cmd_lists.count, 0, "so not drawn")
+
     second :: run_window_frame(g, NOWHERE, false)
     testing.expect(t, !second.hidden && second.active, "then shown")
     text_width :: calc_text_size(g, "Hello, Hemera").x
@@ -89,7 +93,7 @@ window_setters_move_and_size #test :: fn(t : ptr[mut testing.T]) -> testing.Outc
     testing.expect(t, get_window_pos(g).x == 10, "get_window_pos is where it is")
     testing.expect(t, !is_window_collapsed(g) && !is_window_appearing(g), "neither collapsed nor appearing")
     end(g)
-    _ = render(g)
+    render(g)
     return .Ok
 }
 
@@ -116,7 +120,7 @@ child_windows_sit_at_the_cursor_and_take_its_room #test :: fn(t : ptr[mut testin
         end_child(g)
         cursor_after = get_current_window(g).dc.cursor_pos
         end(g)
-        _ = render(g)
+        render(g)
     }
     c :: child or_else compute[ptr[mut ImGuiWindow]] {
             return testing.require(t, false, "the child was begun")

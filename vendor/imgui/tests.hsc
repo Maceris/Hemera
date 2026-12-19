@@ -466,7 +466,7 @@ run_frame :: fn(g : ptr[mut ImGuiContext], mouse : ImVec2, down : bool) -> Frame
         text_unformatted(g, "after")
     }
     end(g)
-    _ = render(g)
+    render(g)
     return result
 }
 
@@ -498,10 +498,18 @@ lays_out_and_clicks_a_button #test :: fn(t : ptr[mut testing.T]) -> testing.Outc
 
     // The first frame measures, hidden; the second's drawn, fitted to what it holds
     _ = run_frame(g, away, false)
-    testing.expect_eq(t, g.draw_data.cmd_lists.count, 0, "a new window's first frame isn't drawn")
+    first_draw_data :: get_draw_data(g) or_else compute[ptr[mut ImDrawData]] {
+            return testing.require(t, false, "render left draw data")
+        }
+    testing.expect_eq(t, first_draw_data.cmd_lists.count, 0, "a new window's first frame isn't drawn")
     second :: run_frame(g, away, false)
-    testing.expect_eq(t, g.draw_data.cmd_lists.count, 1, "then it is")
-    testing.expect(t, g.draw_data.total_vtx_count > 0 && g.draw_data.total_idx_count % 3 == 0, "as whole triangles")
+    draw_data :: get_draw_data(g) or_else compute[ptr[mut ImDrawData]] {
+            return testing.require(t, false, "render left draw data")
+        }
+    testing.expect_eq(t, draw_data.cmd_lists.count, 1, "then it is")
+
+    testing.expect(t, draw_data.total_vtx_count > 0 && draw_data.total_idx_count % 3 == 0, "as whole triangles")
+
     window :: find_window_by_id(g, im_hash_str("Spike", 0)) or_else compute[ptr[mut ImGuiWindow]] {
             return testing.require(t, false, "the window exists")
         }

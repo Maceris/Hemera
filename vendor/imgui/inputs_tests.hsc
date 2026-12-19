@@ -15,7 +15,7 @@ begin_input_frame :: fn(g : ptr[mut ImGuiContext]) {
 
 /** The frame begin_input_frame began, rendered. */
 end_input_frame :: fn(g : ptr[mut ImGuiContext]) {
-    _ = render(g)
+    render(g)
 }
 
 /** A whole frame with no windows. */
@@ -338,7 +338,7 @@ two_windows_frame :: fn(g : ptr[mut ImGuiContext]) {
     _ = begin(g, "Two")
     text_unformatted(g, "two")
     end(g)
-    _ = render(g)
+    render(g)
 }
 
 focuses_windows_in_order #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
@@ -355,23 +355,24 @@ focuses_windows_in_order #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome 
     two :: find_window_by_name(g, "Two") or_else compute[ptr[mut ImGuiWindow]] {
             return testing.require(t, false, "Two exists")
         }
-    testing.require_eq(t, g.windows_focus_order.count, 2, "both in the focus order")?
+    // The implicit "Debug##Default" window new_frame Begins is first in the focus order, as the first window made
+    testing.require_eq(t, g.windows_focus_order.count, 3, "both in the focus order, after the implicit window")?
     testing.expect(
         t,
-        is_window(window_at(g.windows_focus_order, 0), one) && is_window(window_at(g.windows_focus_order, 1), two),
+        is_window(window_at(g.windows_focus_order, 1), one) && is_window(window_at(g.windows_focus_order, 2), two),
         "in the order they were made"
     )
-    testing.expect(t, one.focus_order == 0 && two.focus_order == 1, "as each knows")
+    testing.expect(t, one.focus_order == 1 && two.focus_order == 2, "as each knows")
 
     focus_window(g, one)
     testing.expect(t, is_window(g.nav_window, one), "One has focus")
     testing.expect(
         t,
-        is_window(window_at(g.windows_focus_order, 1), one) && one.focus_order == 1,
+        is_window(window_at(g.windows_focus_order, 2), one) && one.focus_order == 2,
         "at the front of the focus order"
     )
     testing.expect(t, is_window(window_at(g.windows, g.windows.count - 1), one), "and of the display order")
-    testing.expect_eq(t, find_window_display_index(g, two), 0, "Two behind it")
+    testing.expect_eq(t, find_window_display_index(g, two), 1, "Two behind it")
 
     // Focus goes to the top-most window under one that's going away
     two_windows_frame(g)
@@ -380,7 +381,7 @@ focuses_windows_in_order #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome 
 
     focus_window(g, null)
     testing.expect(t, g.nav_window == null, "no window has focus")
-    testing.expect(t, is_window(window_at(g.windows_focus_order, 1), two), "the order as it was")
+    testing.expect(t, is_window(window_at(g.windows_focus_order, 2), two), "the order as it was")
 
     // A click on a window focuses it, and brings it to the front
     io_add_mouse_pos_event(&g.io, 30, 25)

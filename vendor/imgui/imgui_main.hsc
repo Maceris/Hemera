@@ -4,6 +4,7 @@ import intrinsics from "base:intrinsics"
 import runtime from "base:runtime"
 import fonts from "std:fonts"
 import linear_algebra as linalg from "std:linear_algebra"
+import slices from "std:slices"
 import strings from "std:strings"
 
 /*
@@ -98,7 +99,11 @@ set_current_window :: fn(g : ptr[mut ImGuiContext], window #escaping : ptr[mut I
             }
             backup_skip_items :: it.skip_items
             it.skip_items = false
-            update_current_font_size(g, 0)
+            // Until FONTS/TEXTURES is ported
+            if IMGUI_FONTS_TEXTURES_PORTED {
+                update_current_font_size(g, 0)
+            }
+
             it.skip_items = backup_skip_items
             // Until KEYBOARD/GAMEPAD NAVIGATION is ported
             if IMGUI_NAVIGATION_PORTED {
@@ -109,8 +114,23 @@ set_current_window :: fn(g : ptr[mut ImGuiContext], window #escaping : ptr[mut I
     }
 }
 
+/** GcCompactTransientMiscBuffers: the context's scratch arrays given back, when io asks to compact everything. */
 gc_compact_transient_misc_buffers :: fn(g : ptr[mut ImGuiContext]) {
-    not_ported("GcCompactTransientMiscBuffers isn't ported")
+    runtime.array_free(&g.item_flags_stack)
+    runtime.array_free(&g.group_stack)
+    text_index_clear(g, &g.io.ctx.input_text_line_index)
+    g.multi_select_temp_data_stacked = 0
+    runtime.array_free(&g.multi_select_temp_data)
+    // Until TABLES' garbage collection is ported
+    if TABLES_GARBAGE_COLLECTION_PORTED {
+        table_gc_compact_settings(g)
+    }
+    // Until ImFontAtlas is ported
+    if DRAW_FONT_ATLAS_PORTED {
+        for atlas in g.font_atlases {
+            font_atlas_compact_cache(g, atlas)
+        }
+    }
 }
 
 /*
@@ -152,17 +172,102 @@ gc_awake_transient_window_buffers :: fn(window : ptr[mut ImGuiWindow]) {
     window.memory_draw_list_vtx_capacity = 0
 }
 
-/** SetActiveID. */
+/**
+ * SetActiveID: the item that has the mouse or keyboard, the one before it let go.
+ *
+ * @param id The item's ID; 0 for none.
+ * @param window The window it's in; null with no item.
+ */
 set_active_id :: fn(g : ptr[mut ImGuiContext], id : ImGuiID, window #escaping : ptr[mut ImGuiWindow]?) {
+    // Clear previous active id
+    if g.active_id != 0 {
+        // Store deactivate data
+        deactivated_data :: &g.io.ctx.deactivated_item_data
+        deactivated_data.id = g.active_id
+        // FIXME: OK to use LastItemData?
+        deactivated_data.elapse_frame = if g.last_item_data.id == g.active_id {
+            g.frame_count
+        }
+        else {
+            g.frame_count + 1
+        }
+        deactivated_data.has_been_edited_before = g.active_id_has_been_edited_before
+        deactivated_data.is_alive = g.active_id_is_alive == g.active_id
+
+        /*
+         * This could be written in a more general way (e.g associate a hook to ActiveId),
+         * but since this is currently quite an exception we'll leave it as is.
+         * One common scenario leading to this is: pressing Key ->NavMoveRequestApplyResult() -> ClearActiveID()
+         */
+        if g.input_text_state.id == g.active_id {
+            // Until WIDGETS' InputText is ported
+            if WIDGETS_INPUT_TEXT_PORTED {
+                input_text_deactivate_hook(g, g.active_id)
+            }
+        }
+
+        /*
+         * While most behaved code would make an effort to not steal active id during window move/drag operations,
+         * we at least need to be resilient to it. Canceling the move is rather aggressive and users of 'master' branch
+         * may prefer the weird ill-defined half working situation ('docking' did assert), so may need to rework that.
+         */
+        match g.moving_window {
+            case Some(moving_window) => {
+                if g.active_id == moving_window.move_id {
+                    // IMGUI_DEBUG_LOG_ACTIVEID("SetActiveID() cancel MovingWindow\n");
+                    stop_mouse_moving_window(g)
+                }
+            }
+            case None => {}
+        }
+    }
+
+    // Set active id
+    g.active_id_is_just_activated = g.active_id != id
+    if g.active_id_is_just_activated {
+        /*
+         * IMGUI_DEBUG_LOG_ACTIVEID("SetActiveID() 0x%08X in \"%s\"%*s(previously 0x%08X in \"%s\")\n", id, window ?
+         * window->Name : "", ImMax(0, 20 - (int)(window ? strlen(window->Name) : 0)), "", g.ActiveId, g.ActiveIdWindow
+         * ? g.ActiveIdWindow->Name : "");
+         */
+        g.active_id_timer = 0
+        g.active_id_has_been_pressed_before = false
+        g.active_id_has_been_edited_before = false
+        g.active_id_mouse_button = -1
+        if id != 0 {
+            g.last_active_id = id
+            g.last_active_id_timer = 0
+        }
+    }
     g.active_id = id
+    g.active_id_allow_overlap = false
+    g.active_id_no_clear_on_focus_loss = false
     g.active_id_window = window
+    g.active_id_has_been_edited_this_frame = false
+    g.active_id_from_shortcut = false
+    g.active_id_disabled_id = 0
     if id != 0 {
         g.active_id_is_alive = id
+        g.active_id_source = if g.nav_activate_id == id || g.nav_just_moved_to_id == id {
+            g.nav_input_source
+        }
+        else {
+            ImGuiInputSource.Mouse
+        }
+        assert(g.active_id_source != .None, "ImGui: an active ID with no input source")
     }
+
+    /*
+     * Clear declaration of inputs claimed by the widget
+     * (Please note that this is WIP and not all keys/inputs are thoroughly declared by all widgets yet)
+     */
+    g.active_id_using_nav_dir_mask = 0x00
+    g.active_id_using_all_keyboard_keys = false
 }
 
-/** ClearActiveID. */
+/** ClearActiveID: no item has the mouse or keyboard. */
 clear_active_id :: fn(g : ptr[mut ImGuiContext]) {
+    // g.ActiveId = 0;
     set_active_id(g, 0, null)
 }
 
@@ -699,83 +804,187 @@ calc_wrap_width_for_pos :: fn(g : ptr[mut ImGuiContext], pos : ImVec2, wrap_pos_
     return max(wrap_pos_x - pos.x, cast[f32](1))
 }
 
-// IM_ALLOC() == ImGui::MemAlloc()
+/*
+ * IM_ALLOC() == ImGui::MemAlloc()
+ * Upstream: MemAlloc and MemFree go through SetAllocatorFunctions' allocator, counted for the metrics window. The
+ * port allocates with new and free, from Hemera's context allocator, so they aren't ported.
+ */
 mem_alloc :: fn(g : ptr[mut ImGuiContext], size : usize) -> rawptr {
-    not_ported("MemAlloc isn't ported")
+    not_ported("MemAlloc isn't ported: allocations come from Hemera's context allocator")
 }
 
 // IM_FREE() == ImGui::MemFree()
 mem_free :: fn(g : ptr[mut ImGuiContext], ptr : rawptr) {
-    not_ported("MemFree isn't ported")
+    not_ported("MemFree isn't ported: allocations come from Hemera's context allocator")
 }
 
+/** DemoMarker: the demo's section a piece of its code is in, told to g.demo_marker_callback when there's one. */
 demo_marker :: fn(g : ptr[mut ImGuiContext], file : string, line : i32, section : string) {
-    not_ported("DemoMarker isn't ported")
+    match g.demo_marker_callback {
+        case Some(demo_marker_callback) => {
+            demo_marker_callback(file, line, section)
+        }
+        case None => {}
+    }
 }
 
 /*
  * We record the number of allocation in recent frames, as a way to audit/sanitize our guiding principles of "no
  * allocations on idle/repeating frames"
  */
+/**
+ * DebugAllocHook: an allocation or a free counted, for the frame it's in.
+ *
+ * @param ptr Unused, as upstream's.
+ * @param size The bytes allocated; ~0 (all bits set, upstream's (size_t)-1) for a free.
+ */
 debug_alloc_hook :: fn(info : ptr[mut ImGuiDebugAllocInfo], frame_count : i32, ptr : rawptr, size : usize) {
-    not_ported("DebugAllocHook isn't ported")
+    idx := cast[usize](info.last_entries_idx)
+    // Bounds: last_entries_idx only ever holds an index into last_entries_buf, which the checks can't see
+    if idx >= info.last_entries_buf.count {
+        idx = 0
+    }
+    if info.last_entries_buf[idx].frame_count != frame_count {
+        // (LastEntriesIdx + 1) % IM_COUNTOF(LastEntriesBuf)
+        idx += 1
+        if idx >= info.last_entries_buf.count {
+            idx = 0
+        }
+        info.last_entries_idx = cast[i16](idx)
+        info.last_entries_buf[idx].frame_count = frame_count
+        info.last_entries_buf[idx].alloc_count = 0
+        info.last_entries_buf[idx].free_count = 0
+    }
+    entry :: &info.last_entries_buf[idx]
+
+    if size != ~cast[usize](0) {
+        // printf("[%05d] MemAlloc(%d) -> 0x%p\n", frame_count, (int)size, ptr);
+        entry.alloc_count += 1
+        info.total_alloc_count += 1
+    }
+    else {
+        // printf("[%05d] MemFree(0x%p)\n", frame_count, ptr);
+        entry.free_count += 1
+        info.total_free_count += 1
+    }
 }
 
 // A conformant backend should return NULL on failure (e.g. clipboard data is not text).
+/** GetClipboardText: the platform's clipboard's text; "" when it has none or there's no platform handler. */
 get_clipboard_text :: fn(g : ptr[mut ImGuiContext]) -> string {
-    not_ported("GetClipboardText isn't ported")
+    match g.platform_io.platform_get_clipboard_text_fn {
+        case Some(get_clipboard_text_fn) => {
+            return get_clipboard_text_fn(g)
+        }
+        case None => {
+            return ""
+        }
+    }
 }
 
+/** SetClipboardText: text given to the platform's clipboard, when there's a platform handler. */
 set_clipboard_text :: fn(g : ptr[mut ImGuiContext], text : string) {
-    not_ported("SetClipboardText isn't ported")
+    match g.platform_io.platform_set_clipboard_text_fn {
+        case Some(set_clipboard_text_fn) => {
+            set_clipboard_text_fn(g, text)
+        }
+        case None => {}
+    }
 }
 
+/** GetVersion: upstream's version this is a port of, as "1.93.2 WIP". */
 get_version :: fn() -> string {
-    not_ported("GetVersion isn't ported")
+    return DEAR_IMGUI_VERSION
 }
 
 // This variant exists to facilitate backends experimenting with multi-threaded parallel context. (#8069, #6293, #5856)
+/** GetIO: the context's io, there for as long as the context is. */
 get_io :: fn(g : ptr[mut ImGuiContext]) -> ptr[mut ImGuiIO] {
-    not_ported("GetIO isn't ported")
+    return &g.io.ctx.io
 }
 
 // This variant exists to facilitate backends experimenting with multi-threaded parallel context. (#8069, #6293, #5856)
+/** GetPlatformIO: the context's platform io, there for as long as the context is. */
 get_platform_io :: fn(g : ptr[mut ImGuiContext]) -> ptr[mut ImGuiPlatformIO] {
-    not_ported("GetPlatformIO isn't ported")
+    return &g.io.ctx.platform_io
 }
 
 // Pass this to your backend rendering function! Valid after Render() and until the next call to NewFrame()
+/** GetDrawData: the main viewport's draw data, from render until the next new_frame; null outside that. */
 get_draw_data :: fn(g : ptr[mut ImGuiContext]) -> ptr[mut ImDrawData]? {
-    not_ported("GetDrawData isn't ported")
+    viewport :: main_viewport_p(g)
+    return if viewport.draw_data_p.valid { &viewport.draw_data_p } else { null }
 }
 
+/** GetTime: seconds since the context's first frame, the sum of io.delta_time. */
 get_time :: fn(g : ptr[mut ImGuiContext]) -> f64 {
-    not_ported("GetTime isn't ported")
+    return g.time
 }
 
+/** GetFrameCount: frames since the context was made, counted by new_frame. */
 get_frame_count :: fn(g : ptr[mut ImGuiContext]) -> i32 {
-    not_ported("GetFrameCount isn't ported")
+    return g.frame_count
 }
 
+/**
+ * GetViewportBgFgDrawList: a viewport's background or foreground draw list, made the first time it's asked for and
+ * reset the first time each frame.
+ *
+ * @param drawlist_no 0 for the background, 1 for the foreground.
+ * @return The draw list, the viewport's; never null.
+ */
 get_viewport_bg_fg_draw_list :: fn(
     g : ptr[mut ImGuiContext],
     viewport : ptr[mut ImGuiViewportP],
     drawlist_no : usize,
-    drawlist_name : string
+    drawlist_name #escaping : string
 ) -> ptr[mut ImDrawList]? {
-    not_ported("GetViewportBgFgDrawList isn't ported")
+    // Create the draw list on demand, because they are not frequently used for all viewports
+    assert(drawlist_no < viewport.bg_fg_draw_lists.count, "ImGui: no such background or foreground draw list")
+    draw_list :: viewport.bg_fg_draw_lists[drawlist_no] or_else compute[ptr[mut ImDrawList]] {
+            made :: new(ImDrawList)
+            made.data = g.draw_list_shared_data
+            made.owner_name = drawlist_name
+            viewport.bg_fg_draw_lists[drawlist_no] = made
+            give made
+        }
+
+    // Our ImDrawList system requires that there is always a command
+    if viewport.bg_fg_draw_lists_last_frame_active[drawlist_no] != g.frame_count {
+        draw_list_reset_for_new_frame(draw_list)
+        draw_list_set_pixel_density(draw_list, viewport.framebuffer_scale.x)
+        // Upstream: g.IO.Fonts->TexRef; the spike's atlas texture, until FONTS/TEXTURES is ported
+        draw_list_push_texture(draw_list, ImTextureRef.{tex_id = g.atlas.texture})
+        draw_list_push_clip_rect(draw_list, viewport.pos, viewport.pos + viewport.size, false)
+        viewport.bg_fg_draw_lists_last_frame_active[drawlist_no] = g.frame_count
+        viewport.bg_fg_draw_lists_last_time_active[drawlist_no] = cast[f32](g.time)
+    }
+    return draw_list
 }
 
-get_background_draw_list :: fn(g : ptr[mut ImGuiContext], viewport : ptr[mut ImGuiViewport]) -> ptr[mut ImDrawList]? {
-    not_ported("GetBackgroundDrawList isn't ported")
+/**
+ * GetBackgroundDrawList: a viewport's background draw list, drawn behind every window.
+ *
+ * @param viewport The viewport; null for the current window's.
+ */
+get_background_draw_list :: fn(g : ptr[mut ImGuiContext], viewport : ptr[mut ImGuiViewport]?) -> ptr[mut ImDrawList]? {
+    chosen :: viewport or_else cast[ptr[mut ImGuiViewport]](window_must_viewport(window_must(g.current_window)))
+    return get_viewport_bg_fg_draw_list(g, cast[ptr[mut ImGuiViewportP]](chosen), 0, "##Background")
 }
 
-get_foreground_draw_list :: fn(g : ptr[mut ImGuiContext], viewport : ptr[mut ImGuiViewport]) -> ptr[mut ImDrawList]? {
-    not_ported("GetForegroundDrawList isn't ported")
+/**
+ * GetForegroundDrawList: a viewport's foreground draw list, drawn in front of every window.
+ *
+ * @param viewport The viewport; null for the current window's.
+ */
+get_foreground_draw_list :: fn(g : ptr[mut ImGuiContext], viewport : ptr[mut ImGuiViewport]?) -> ptr[mut ImDrawList]? {
+    chosen :: viewport or_else cast[ptr[mut ImGuiViewport]](window_must_viewport(window_must(g.current_window)))
+    return get_viewport_bg_fg_draw_list(g, cast[ptr[mut ImGuiViewportP]](chosen), 1, "##Foreground")
 }
 
+/** GetDrawListSharedData: what the context's draw lists share, there for as long as the context is. */
 get_draw_list_shared_data :: fn(g : ptr[mut ImGuiContext]) -> ptr[mut ImDrawListSharedData]? {
-    not_ported("GetDrawListSharedData isn't ported")
+    return g.draw_list_shared_data
 }
 
 /**
@@ -902,7 +1111,8 @@ stop_mouse_moving_window :: fn(g : ptr[mut ImGuiContext]) {
                      * Restore the mouse viewport so that we don't hover the viewport _under_ the moved window during
                      * the frame we released the mouse button.
                      */
-                    if !is_drag_drop_payload_being_accepted(g) {
+                    // Until DRAG AND DROP is ported, when no payload is ever accepted
+                    if !IMGUI_DRAG_AND_DROP_PORTED || !is_drag_drop_payload_being_accepted(g) {
                         g.mouse_viewport = viewport
                     }
 
@@ -934,20 +1144,58 @@ stop_mouse_moving_window :: fn(g : ptr[mut ImGuiContext]) {
 update_mouse_moving_window_new_frame :: fn(g : ptr[mut ImGuiContext]) {
     match g.moving_window {
         case Some(window) => {
-            keep_alive_id(g, window.move_id)
-            if g.io.mouse_down[0] {
-                window.pos = f32.[
-                    im_trunc(g.io.mouse_pos.x - g.active_id_click_offset.x),
-                    im_trunc(g.io.mouse_pos.y - g.active_id_click_offset.y)
-                ]
+            /*
+             * We actually want to move the root window. g.MovingWindow == window we clicked on (could be a child
+             * window). We track it to preserve Focus and so that generally ActiveIdWindow == MovingWindow and ActiveId
+             * == MovingWindow->MoveId for consistency.
+             */
+            keep_alive_id(g, g.active_id)
+            moving_window :: window_must(window.root_window_dock_tree)
+
+            // When a window stops being submitted while being dragged, it may will its viewport until next Begin()
+            window_disappeared :: !moving_window.was_active && !moving_window.active
+            if g.io.mouse_down[0] && is_mouse_pos_valid(g, &g.io.ctx.io.mouse_pos) && !window_disappeared {
+                pos :: g.io.mouse_pos - g.active_id_click_offset
+                if moving_window.pos.x != pos.x || moving_window.pos.y != pos.y {
+                    set_window_pos_window(g, moving_window, pos, .Always)
+                    /*
+                     * Synchronize viewport immediately because some overlays may rely on clipping rectangle before we
+                     * Begin() into the window.
+                     */
+                    if moving_window.viewport_owned {
+                        match moving_window.viewport {
+                            case Some(viewport) => {
+                                viewport.pos = pos
+                                viewport_p_update_work_rect(viewport)
+                            }
+                            case None => {}
+                        }
+                    }
+                }
                 focus_window(g, window)
             }
             else {
-                g.moving_window = null
+                stop_mouse_moving_window(g)
                 clear_active_id(g)
             }
         }
-        case None => {}
+        case None => {
+            /*
+             * When clicking/dragging from a window that has the _NoMove flag, we still set the ActiveId in order to
+             * prevent hovering others.
+             */
+            match g.active_id_window {
+                case Some(active_id_window) => {
+                    if active_id_window.move_id == g.active_id {
+                        keep_alive_id(g, g.active_id)
+                        if !g.io.mouse_down[0] {
+                            clear_active_id(g)
+                        }
+                    }
+                }
+                case None => {}
+            }
+        }
     }
 }
 
@@ -956,22 +1204,109 @@ update_mouse_moving_window_new_frame :: fn(g : ptr[mut ImGuiContext]) {
  * Initiate focusing window when clicking on a disabled item.
  * Handle left-click and right-click focus.
  */
-/** UpdateMouseMovingWindowEndFrame: a click on a window where no item took it starts dragging the window. */
+/** UpdateMouseMovingWindowEndFrame: a click on a window where no item took it focuses it and starts dragging it. */
 update_mouse_moving_window_end_frame :: fn(g : ptr[mut ImGuiContext]) {
-    if g.active_id != 0 || g.hovered_id != 0 || !g.io.mouse_clicked[0] {
+    if g.active_id != 0 || (g.hovered_id != 0 && !g.hovered_id_is_disabled) {
         return void
     }
-    match g.hovered_window {
-        case Some(window) => {
-            focus_window(g, window)
-            if (window.flags & ImGuiWindowFlags_NoMove) == 0 {
-                set_active_id(g, window.move_id, window)
-                g.active_id_click_offset = g.io.mouse_pos - window.pos
-                g.moving_window = window
+
+    // Unless we just made a window/popup appear
+    match g.nav_window {
+        case Some(nav_window) => {
+            if nav_window.appearing {
+                return void
             }
         }
-        case None => {
-            g.nav_window = null
+        case None => {}
+    }
+
+    hovered_window :: g.hovered_window
+
+    /*
+     * Click on empty space to focus window and start moving
+     * (after we're done with all our widgets, so e.g. clicking on a docking tab-bar will have set HoveredId already
+     * and will not get us here!)
+     */
+    if is_mouse_clicked_input_flags(g, .Left, ImGuiInputFlags_None, ImGuiKeyOwner_NoOwner) {
+        match hovered_window {
+            case Some(hovered) => {
+                /*
+                 * Handle the edge case of a popup being closed while clicking in its empty space.
+                 * If we try to focus it, FocusWindow() > ClosePopupsOverWindow() will accidentally close any parent
+                 * popups because they are not linked together any more.
+                 */
+                hovered_root :: window_must(hovered.root_window)
+                // Until POPUPS is ported, when no popup is ever open
+                is_closed_popup :: IMGUI_POPUPS_PORTED
+                    && (hovered_root.flags & ImGuiWindowFlags_Popup) != 0
+                    && !is_popup_open_id(g, hovered_root.popup_id, ImGuiPopupFlags_AnyPopupLevel)
+                is_queued_focus_request :: g.nav_move_submitted && (g.nav_move_flags & ImGuiNavMoveFlags_FocusApi) != 0
+
+                if !is_closed_popup && !is_queued_focus_request {
+                    // -V595
+                    start_mouse_moving_window(g, hovered)
+
+                    /*
+                     * FIXME: In principle we might be able to call StopMouseMovingWindow() below.
+                     * Please note how StartMouseMovingWindow() and StopMouseMovingWindow() and not entirely
+                     * symmetrical, at the later doesn't clear ActiveId.
+                     */
+
+                    /*
+                     * Cancel moving if clicked outside of title bar
+                     * set by io.ConfigWindowsMoveFromTitleBarOnly
+                     */
+                    if (hovered.bg_click_flags & ImGuiWindowBgClickFlags_Move) == 0 {
+                        if (hovered_root.flags & ImGuiWindowFlags_NoTitleBar) == 0 || hovered_root.dock_is_active {
+                            if !rect_contains(window_title_bar_rect(hovered_root), g.io.mouse_clicked_pos[0]) {
+                                g.moving_window = null
+                            }
+                        }
+                    }
+
+                    /*
+                     * Cancel moving if clicked over an item which was disabled or inhibited by popups
+                     * (when g.HoveredIdIsDisabled == true && g.HoveredId == 0 we are inhibited by popups, when
+                     * g.HoveredIdIsDisabled == true && g.HoveredId != 0 we are over a disabled item)
+                     */
+                    if g.hovered_id_is_disabled {
+                        g.moving_window = null
+                        g.active_id_disabled_id = g.hovered_id
+                    }
+                }
+            }
+            case None => {
+                if g.nav_window != null {
+                    // Clicking on void disable focus
+                    focus_window(g, null, ImGuiFocusRequestFlags_UnlessBelowModal)
+                }
+            }
+        }
+    }
+
+    /*
+     * With right mouse button we close popups without changing focus based on where the mouse is aimed
+     * Instead, focus will be restored to the window under the bottom-most closed popup.
+     * (The left mouse button path calls FocusWindow on the hovered window, which will lead
+     * NewFrame->ClosePopupsOverWindow to trigger)
+     */
+    // Until POPUPS is ported, when no popup is ever open
+    if IMGUI_POPUPS_PORTED {
+        if g.hovered_id == 0 && is_mouse_clicked_input_flags(g, .Right, ImGuiInputFlags_None, ImGuiKeyOwner_NoOwner) {
+            /*
+             * Find the top-most window between HoveredWindow and the top-most Modal Window.
+             * This is where we can trim the popup stack.
+             */
+            modal :: get_top_most_popup_modal(g)
+            hovered_window_above_modal :: match hovered_window {
+                case Some(hovered) => match modal {
+                    case Some(it) => is_window_above(g, hovered, it)
+                    case None => true
+                }
+                case None => false
+            }
+            ref_window :: if hovered_window_above_modal { hovered_window } else { modal }
+            close_popups_over_window(g, ref_window or_else intrinsics.trap(), true)
         }
     }
 }
@@ -1009,104 +1344,814 @@ is_window_active_and_visible :: fn(window : ptr[mut ImGuiWindow]) -> bool {
  * The reason this is exposed in imgui_internal.h is: on touch-based system that don't have hovering, we want to
  * dispatch inputs to the right target (imgui vs imgui+app)
  */
+/**
+ * UpdateHoveredWindowAndCaptureFlags: the window the mouse is over, and whether the application should leave the mouse
+ * and the keyboard to the UI (io.want_capture_mouse, io.want_capture_keyboard, io.want_text_input).
+ *
+ * @param mouse_pos Where the mouse is; io.mouse_pos, but for a touch screen.
+ */
 update_hovered_window_and_capture_flags :: fn(g : ptr[mut ImGuiContext], mouse_pos : ImVec2) {
-    not_ported("UpdateHoveredWindowAndCaptureFlags isn't ported")
+    io :: &g.io.ctx.io
+
+    /*
+     * FIXME-DPI: This storage was added on 2021/03/31 for test engine, but if we want to multiply
+     * WINDOWS_HOVER_PADDING by DpiScale, we need to make this window-agnostic anyhow, maybe need storing inside
+     * ImGuiWindow.
+     */
+    g.windows_border_hover_padding = max(
+        max(g.style.touch_extra_padding.x, g.style.touch_extra_padding.y),
+        g.style.window_border_hover_padding
+    )
+
+    /*
+     * Find the window hovered by mouse:
+     * - Child windows can extend beyond the limit of their parent so we need to derive HoveredRootWindow from
+     *   HoveredWindow.
+     * - When moving a window we can skip the search, which also conveniently bypasses the fact that
+     *   window->WindowRectClipped is lagging as this point of the frame.
+     * - We also support the moved window toggling the NoInputs flag after moving has started in order to be able to
+     *   detect windows below it, which is useful for e.g. docking mechanisms.
+     */
+    clear_hovered_windows := false
+    find_hovered_window_ex(g, mouse_pos, false, &g.io.ctx.hovered_window, &g.io.ctx.hovered_window_under_moving_window)
+    match g.hovered_window {
+        case Some(hovered_window) => {
+            assert(
+                g.hovered_window == g.moving_window || hovered_window.viewport == g.mouse_viewport,
+                "ImGui: the hovered window isn't in the mouse's viewport"
+            )
+        }
+        case None => {}
+    }
+    g.hovered_window_before_clear = g.hovered_window
+
+    /*
+     * Modal windows prevents mouse from hovering behind them.
+     * Until POPUPS is ported, when no popup is ever open
+     */
+    modal_window :: if IMGUI_POPUPS_PORTED { get_top_most_popup_modal(g) } else { null }
+    match modal_window {
+        case Some(modal) => {
+            match g.hovered_window {
+                case Some(hovered_window) => {
+                    // FIXME-MERGE: RootWindowDockTree ?
+                    if !is_window_within_begin_stack_of(window_must(hovered_window.root_window), modal) {
+                        clear_hovered_windows = true
+                    }
+                }
+                case None => {}
+            }
+        }
+        case None => {}
+    }
+
+    // Disabled mouse hovering (we don't currently clear MousePos, we could)
+    if (io.config_flags & ImGuiConfigFlags_NoMouse) != 0 {
+        clear_hovered_windows = true
+    }
+
+    /*
+     * We track click ownership. When clicked outside of a window the click is owned by the application and
+     * won't report hovering nor request capture even while dragging over our windows afterward.
+     */
+    has_open_popup :: g.open_popup_stack.count > 0
+    has_open_modal :: modal_window != null
+    mouse_earliest_down : usize? = null
+    mouse_any_down := false
+    for i in 0..<cast[usize](ImGuiMouseButton_COUNT) {
+        if io.mouse_clicked[i] {
+            io.mouse_down_owned[i] = g.hovered_window != null || has_open_popup
+            io.mouse_down_owned_unless_popup_close[i] = g.hovered_window != null || has_open_modal
+        }
+        mouse_any_down |= io.mouse_down[i]
+        // Increase release frame for our evaluation of earliest button (#1392)
+        if io.mouse_down[i] || io.mouse_released[i] {
+            earlier :: match mouse_earliest_down {
+                // Bounds: earliest is one of this loop's i, which the checks can't see
+                case Some(
+                    earliest
+                ) => earliest >= ImGuiMouseButton_COUNT || io.mouse_clicked_time[i] < io.mouse_clicked_time[earliest]
+                case None => true
+            }
+            if earlier {
+                mouse_earliest_down = i
+            }
+        }
+    }
+    mouse_avail :: match mouse_earliest_down {
+        // Bounds: earliest is an index of the mouse buttons, which the checks can't see
+        case Some(earliest) => earliest >= ImGuiMouseButton_COUNT || io.mouse_down_owned[earliest]
+        case None => true
+    }
+    mouse_avail_unless_popup_close :: match mouse_earliest_down {
+        case Some(earliest) => earliest >= ImGuiMouseButton_COUNT || io.mouse_down_owned_unless_popup_close[earliest]
+        case None => true
+    }
+
+    /*
+     * If mouse was first clicked outside of ImGui bounds we also cancel out hovering.
+     * FIXME: For patterns of drag and drop across OS windows, we may need to rework/remove this test (first committed
+     * 311c0ca9 on 2015/02)
+     */
+    mouse_dragging_extern_payload :: g.drag_drop_active
+        && (g.drag_drop_source_flags & ImGuiDragDropFlags_SourceExtern) != 0
+    if !mouse_avail && !mouse_dragging_extern_payload {
+        clear_hovered_windows = true
+    }
+
+    if clear_hovered_windows {
+        g.hovered_window = null
+        g.hovered_window_under_moving_window = null
+    }
+
+    /*
+     * Update io.WantCaptureMouse for the user application (true = dispatch mouse info to Dear ImGui only, false =
+     * dispatch mouse to Dear ImGui + underlying app) Update io.WantCaptureMouseAllowPopupClose (experimental) to give a
+     * chance for app to react to popup closure with a drag
+     */
+    if g.want_capture_mouse_next_frame != -1 {
+        io.want_capture_mouse = g.want_capture_mouse_next_frame != 0
+        io.want_capture_mouse_unless_popup_close = io.want_capture_mouse
+    }
+    else {
+        io.want_capture_mouse = (mouse_avail && (g.hovered_window != null || mouse_any_down)) || has_open_popup
+        io.want_capture_mouse_unless_popup_close = (mouse_avail_unless_popup_close
+            && (g.hovered_window != null || mouse_any_down))
+            || has_open_modal
+    }
+
+    /*
+     * Update io.WantCaptureKeyboard for the user application (true = dispatch keyboard info to Dear ImGui only, false =
+     * dispatch keyboard info to Dear ImGui + underlying app)
+     */
+    io.want_capture_keyboard = false
+    if (io.config_flags & ImGuiConfigFlags_NoKeyboard) == 0 {
+        if g.active_id != 0 || modal_window != null {
+            io.want_capture_keyboard = true
+        }
+        else if io.nav_active
+            && (io.config_flags & ImGuiConfigFlags_NavEnableKeyboard) != 0
+            && io.config_nav_capture_keyboard {
+            io.want_capture_keyboard = true
+        }
+    }
+    // Manual override
+    if g.want_capture_keyboard_next_frame != -1 {
+        io.want_capture_keyboard = g.want_capture_keyboard_next_frame != 0
+    }
+
+    /*
+     * Update io.WantTextInput flag, this is to allow systems without a keyboard (e.g. mobile, hand-held) to show a
+     * software keyboard if possible
+     */
+    io.want_text_input = if g.want_text_input_next_frame != -1 { g.want_text_input_next_frame != 0 } else { false }
 }
 
 /*
  * Called once a frame. Followed by SetCurrentFont() which sets up the remaining data.
  * FIXME-VIEWPORT: the concept of a single ClipRectFullscreen is not ideal!
  */
+/** SetupDrawListSharedData: what the draw lists share set for the frame: the full screen, tessellation, flags. */
 setup_draw_list_shared_data :: fn(g : ptr[mut ImGuiContext]) {
-    not_ported("SetupDrawListSharedData isn't ported")
-}
-
-/** NewFrame: input worked out, last frame's IDs aged, the shared draw data set from the atlas and style. */
-new_frame :: fn(g : ptr[mut ImGuiContext]) {
-    assert(g.io.delta_time > 0, "ImGui: delta_time has to be more than 0")
-    assert(!g.within_frame_scope, "ImGui: new_frame without render after the last")
-    g.within_frame_scope = true
-    g.time += cast[f64](g.io.delta_time)
-    g.frame_count += 1
-
-    // Process input queue (trickle as many events as possible), turn events into writes to IO structure
-    array_reset(&g.input_events_trail)
-    update_input_events(g, g.io.config_input_trickle_event_queue)
-
     data :: g.draw_list_shared_data
-    data.tex_uv_white_pixel = g.atlas.tex_uv_white_pixel
-    data.tex_uv_lines = &g.atlas.tex_uv_lines
-    data.clip_rect_fullscreen = f32.[0, 0, g.io.display_size.x, g.io.display_size.y]
+    virtual_space := ImRect.{f32.[FLT_MAX, FLT_MAX], f32.[-FLT_MAX, -FLT_MAX]}
+    for viewport in g.viewports {
+        main_rect :: viewport_p_get_main_rect(viewport)
+        rect_add(&virtual_space, main_rect.min)
+        rect_add(&virtual_space, main_rect.max)
+    }
+    data.clip_rect_fullscreen = rect_to_vec4(&virtual_space)
+    data.curve_tessellation_max_error = g.style.curve_tessellation_max_error
     draw_list_shared_data_set_circle_tessellation_max_error(data, g.style.circle_tessellation_max_error)
-    flags := ImDrawFlags_None
-    if g.style.anti_aliased_lines {
-        flags |= ImDrawFlags_AALines | ImDrawFlags_AALineEnds
+    data.initial_draw_flags = ImDrawFlags_None
+    atlas_flags :: match g.io.fonts {
+        case Some(fonts) => fonts.flags
+        case None => ImFontAtlasFlags_None
+    }
+    if (atlas_flags & ImFontAtlasFlags_NoBakedLines) != 0 {
+        g.style.anti_aliased_lines = false
+        g.style.anti_aliased_line_ends = false
     }
     if g.style.anti_aliased_fill {
-        flags |= ImDrawFlags_AAFill
+        data.initial_draw_flags |= ImDrawFlags_AAFill
     }
-    data.initial_draw_flags = flags
+    if g.style.anti_aliased_lines {
+        data.initial_draw_flags |= ImDrawFlags_AALines
+    }
+    if g.style.anti_aliased_line_ends {
+        data.initial_draw_flags |= ImDrawFlags_AALineEnds
+    }
+    if g.io.config_debug_draw_list_defaults_to_stroke_legacy {
+        data.initial_draw_flags |= ImDrawFlags_StrokeLegacy
+    }
+    // Until ImFontAtlas is ported: the spike's atlas bakes no round corners
+    if (atlas_flags & ImFontAtlasFlags_NoBakedRoundCorners) == 0 && DRAW_FONT_ATLAS_PORTED {
+        data.initial_draw_flags |= ImDrawFlags_UseTexForRoundCorners | ImDrawFlags_AllowTexForRoundCorners_
+    }
+    if (g.io.backend_flags & ImGuiBackendFlags_RendererHasVtxOffset) != 0 {
+        data.initial_draw_flags |= ImDrawFlags_UseVtxOffset
+    }
+}
 
-    // Last frame's hovered and active IDs: an active one no item kept alive is let go
+/**
+ * NewFrame: a frame started: the queued input applied, last frame's IDs and windows aged, the implicit "Debug" window
+ * Begun. Items can be submitted until render.
+ */
+new_frame :: fn(g : ptr[mut ImGuiContext]) {
+    /*
+     * Remove pending delete hooks before frame start.
+     * This deferred removal avoid issues of removal while iterating the hook vector
+     */
+    for n in 0..<g.hooks.count #reverse {
+        // Bounds: removing a later hook leaves n in bounds, which the checks can't see
+        if n >= g.hooks.count {
+            continue
+        }
+        if g.hooks[n].type_ == .PendingRemoval_ {
+            runtime.array_remove(&g.hooks, n)
+        }
+    }
+
+    call_context_hooks(g, .NewFramePre)
+
+    // Check and assert for various common IO and Configuration mistakes
+    g.config_flags_last_frame = g.config_flags_curr_frame
+    error_check_new_frame_sanity_checks(g)
+    g.config_flags_curr_frame = g.io.config_flags
+
+    /*
+     * Load settings on first frame, save settings when modified (after a delay)
+     * Until SETTINGS is ported
+     */
+    if IMGUI_SETTINGS_PORTED {
+        update_settings(g)
+    }
+
+    g.time += cast[f64](g.io.delta_time)
+    g.frame_count += 1
+    g.session_date = make_packed_date(g.platform_io.platform_session_date)
+    g.tooltip_override_count = 0
+    g.windows_active_count = 0
+    runtime.array_reset(&g.menus_id_submitted_this_frame)
+
+    /*
+     * Calculate frame-rate for the user, as a purely luxurious feature
+     * Bounds: the index only ever wraps within the array, which the checks can't see
+     */
+    if cast[usize](g.framerate_sec_per_frame_idx) >= g.framerate_sec_per_frame.count {
+        g.framerate_sec_per_frame_idx = 0
+    }
+    frame_idx :: cast[usize](g.framerate_sec_per_frame_idx)
+    g.framerate_sec_per_frame_accum += g.io.delta_time - g.framerate_sec_per_frame[frame_idx]
+    g.framerate_sec_per_frame[frame_idx] = g.io.delta_time
+    g.framerate_sec_per_frame_idx = (g.framerate_sec_per_frame_idx + 1) % cast[i32](g.framerate_sec_per_frame.count)
+    g.framerate_sec_per_frame_count = min(
+        g.framerate_sec_per_frame_count + 1,
+        cast[i32](g.framerate_sec_per_frame.count)
+    )
+    g.io.framerate = if g.framerate_sec_per_frame_accum > 0 {
+        1.0 / (g.framerate_sec_per_frame_accum / cast[f32](g.framerate_sec_per_frame_count))
+    }
+    else {
+        FLT_MAX
+    }
+
+    // Process input queue (trickle as many events as possible), turn events into writes to IO structure
+    runtime.array_reset(&g.input_events_trail)
+    update_input_events(g, g.io.config_input_trickle_event_queue)
+
+    // Update viewports (after processing input queue, so io.MouseHoveredViewport is set)
+    update_viewports_new_frame(g)
+
+    /*
+     * Update texture list (collect destroyed textures, etc.)
+     * Until FONTS/TEXTURES is ported
+     */
+    if IMGUI_FONTS_TEXTURES_PORTED {
+        update_textures_new_frame(g)
+    }
+
+    // Setup current font and draw list shared data
+    setup_draw_list_shared_data(g)
+    // Until FONTS/TEXTURES is ported
+    if IMGUI_FONTS_TEXTURES_PORTED {
+        update_fonts_new_frame(g)
+    }
+    else {
+        // The spike's: the atlas's white pixel and lines, as SetCurrentFont gives them
+        data :: g.draw_list_shared_data
+        data.tex_uv_white_pixel = g.atlas.tex_uv_white_pixel
+        data.tex_uv_lines = &g.atlas.tex_uv_lines
+    }
+
+    g.within_frame_scope = true
+
+    // Mark rendering data as invalid to prevent user who may have a handle on it to use it.
+    for viewport in g.viewports {
+        viewport.draw_data = null
+        viewport.draw_data_p.valid = false
+    }
+
+    // Drag and drop keep the source ID alive so even if the source disappear our state is consistent
+    if g.drag_drop_active && g.drag_drop_payload.source_id == g.active_id {
+        keep_alive_id(g, g.drag_drop_payload.source_id)
+    }
+
+    /*
+     * [DEBUG]
+     * Count is locked while holding Ctrl
+     */
+    if !g.io.config_debug_highlight_id_conflicts || !g.io.key_ctrl {
+        g.debug_draw_id_conflicts_id = 0
+    }
+    if g.io.config_debug_highlight_id_conflicts && g.hovered_id_previous_frame_item_count > 1 {
+        g.debug_draw_id_conflicts_id = g.hovered_id_previous_frame
+    }
+
+    // Update HoveredId data
+    if g.hovered_id_previous_frame == 0 {
+        g.hovered_id_timer = 0
+    }
+    if g.hovered_id_previous_frame == 0 || (g.hovered_id != 0 && g.active_id == g.hovered_id) {
+        g.hovered_id_not_active_timer = 0
+    }
+    if g.hovered_id != 0 {
+        g.hovered_id_timer += g.io.delta_time
+    }
+    if g.hovered_id != 0 && g.active_id != g.hovered_id {
+        g.hovered_id_not_active_timer += g.io.delta_time
+    }
     g.hovered_id_previous_frame = g.hovered_id
+    g.hovered_id_previous_frame_item_count = 0
     g.hovered_id = 0
+    g.hovered_id_allow_overlap = false
+    g.hovered_id_is_disabled = false
+
+    /*
+     * Clear ActiveID if the item is not alive anymore.
+     * In 1.87, the common most call to KeepAliveID() was moved from GetID() to ItemAdd().
+     * As a result, custom widget using ButtonBehavior() _without_ ItemAdd() need to call KeepAliveID() themselves.
+     */
     if g.active_id != 0 && g.active_id_is_alive != g.active_id && g.active_id_previous_frame == g.active_id {
+        /*
+         * IMGUI_DEBUG_LOG_ACTIVEID("NewFrame(): ClearActiveID() 0x%08X because it isn't marked alive anymore!\n",
+         * g.ActiveId);
+         */
         clear_active_id(g)
     }
+
+    // Update ActiveId data (clear reference to active widget if the widget isn't alive anymore)
+    if g.active_id != 0 {
+        g.active_id_timer += g.io.delta_time
+    }
+    if g.active_id != 0 && g.active_id == g.last_active_id {
+        g.last_active_id_was_selected = g.active_id_was_selected
+        g.last_active_id_was_sole_selected = g.active_id_was_sole_selected
+    }
+    g.last_active_id_timer += g.io.delta_time
     g.active_id_previous_frame = g.active_id
     g.active_id_is_alive = 0
+    g.any_id_has_been_edited_this_frame = false
+    g.active_id_has_been_edited_this_frame = false
+    g.active_id_is_just_activated = false
+    if g.temp_input_id != 0 && g.active_id != g.temp_input_id {
+        g.temp_input_id = 0
+    }
+    if g.input_text_reactivate_id != 0 && g.input_text_reactivate_id != g.deactivated_item_data.id {
+        g.input_text_reactivate_id = 0
+    }
+    if g.active_id == 0 {
+        g.active_id_using_nav_dir_mask = 0x00
+        g.active_id_using_all_keyboard_keys = false
+    }
+    if g.deactivated_item_data.elapse_frame < g.frame_count {
+        g.deactivated_item_data.id = 0
+    }
+    g.deactivated_item_data.is_alive = false
+    if g.input_text_deactivated_state.elapse_frame < g.frame_count {
+        g.input_text_deactivated_state.id = 0
+    }
+
+    /*
+     * Record when we have been stationary as this state is preserved while over same item.
+     * FIXME: The way this is expressed means user cannot alter HoverStationaryDelay during the frame to use varying
+     * values. To allow this we should store HoverItemMaxStationaryTime+ID and perform the >= check in IsItemHovered()
+     * function.
+     */
+    if g.hover_item_delay_id != 0 && g.mouse_stationary_timer >= g.style.hover_stationary_delay {
+        g.hover_item_unlocked_stationary_id = g.hover_item_delay_id
+    }
+    else if g.hover_item_delay_id == 0 {
+        g.hover_item_unlocked_stationary_id = 0
+    }
+    match g.hovered_window {
+        case Some(hovered_window) => {
+            if g.mouse_stationary_timer >= g.style.hover_stationary_delay {
+                g.hover_window_unlocked_stationary_id = hovered_window.id
+            }
+        }
+        case None => {
+            g.hover_window_unlocked_stationary_id = 0
+        }
+    }
+
+    // Update hover delay for IsItemHovered() with delays and tooltips
+    g.hover_item_delay_id_previous_frame = g.hover_item_delay_id
+    if g.hover_item_delay_id != 0 {
+        g.hover_item_delay_timer += g.io.delta_time
+        g.hover_item_delay_clear_timer = 0
+        g.hover_item_delay_id = 0
+    }
+    else if g.hover_item_delay_timer > 0 {
+        /*
+         * This gives a little bit of leeway before clearing the hover timer, allowing mouse to cross gaps
+         * We could expose 0.25f as style.HoverClearDelay but I am not sure of the logic yet, this is particularly
+         * subtle.
+         */
+        g.hover_item_delay_clear_timer += g.io.delta_time
+        // ~7 frames at 30 Hz + allow for low framerate
+        if g.hover_item_delay_clear_timer >= max(cast[f32](0.25), g.io.delta_time * 2) {
+            /*
+             * May want a decaying timer, in which case need to clamp at max first, based on max of caller last
+             * requested timer.
+             */
+            g.hover_item_delay_timer = 0
+            g.hover_item_delay_clear_timer = 0
+        }
+    }
+
+    /*
+     * Close popups on focus lost (currently wip/opt-in)
+     * if (g.IO.AppFocusLost)
+     *    ClosePopupsExceptModals();
+     */
 
     // Update keyboard input state
     update_keyboard_inputs(g)
 
+    /*
+     * IM_ASSERT(g.IO.KeyCtrl == IsKeyDown(ImGuiKey_LeftCtrl) || IsKeyDown(ImGuiKey_RightCtrl));
+     * IM_ASSERT(g.IO.KeyShift == IsKeyDown(ImGuiKey_LeftShift) || IsKeyDown(ImGuiKey_RightShift));
+     * IM_ASSERT(g.IO.KeyAlt == IsKeyDown(ImGuiKey_LeftAlt) || IsKeyDown(ImGuiKey_RightAlt));
+     * IM_ASSERT(g.IO.KeySuper == IsKeyDown(ImGuiKey_LeftSuper) || IsKeyDown(ImGuiKey_RightSuper));
+     */
+
+    // Drag and drop
+    g.drag_drop_accept_id_prev = g.drag_drop_accept_id_curr
+    g.drag_drop_accept_id_curr = 0
+    g.drag_drop_accept_flags_prev = g.drag_drop_accept_flags_curr
+    g.drag_drop_accept_flags_curr = ImGuiDragDropFlags_None
+    g.drag_drop_accept_id_curr_rect_surface = FLT_MAX
+    g.drag_drop_within_source = false
+    g.drag_drop_within_target = false
+    g.drag_drop_hold_just_pressed_id = 0
+    if g.drag_drop_active {
+        /*
+         * Also works when g.ActiveId==0 (aka leftover payload in progress, no active id)
+         * You may disable this externally by hijacking the input route:
+         *  'if (GetDragDropPayload() != NULL) { Shortcut(ImGuiKey_Escape, ImGuiInputFlags_RouteGlobal |
+         *  ImGuiInputFlags_RouteOverActive); }
+         * but you will not get a return value from Shortcut() due to ActiveIdUsingAllKeyboardKeys logic. You can
+         * however poll IsKeyPressed(ImGuiKey_Escape) afterwards.
+         */
+        owner_id :: if g.active_id != 0 { g.active_id } else { im_hash_str("##DragDropCancelHandler", 0) }
+        if shortcut_id(g, cast[ImGuiKeyChord](ImGuiKey.Escape), ImGuiInputFlags_RouteGlobal, owner_id) {
+            clear_active_id(g)
+            clear_drag_drop(g)
+        }
+    }
+    g.tooltip_previous_window = null
+
+    /*
+     * Update keyboard/gamepad navigation
+     * Until KEYBOARD/GAMEPAD NAVIGATION is ported
+     */
+    if IMGUI_NAVIGATION_PORTED {
+        nav_update(g)
+    }
+
     // Update mouse input state
     update_mouse_inputs(g)
-    update_mouse_moving_window_new_frame(g)
-    g.hovered_window = find_hovered_window(g)
-    g.io.want_capture_mouse = g.hovered_window != null || g.active_id != 0
 
-    // Mouse wheel scrolling, scale
-    update_mouse_wheel(g)
+    /*
+     * Undocking
+     * (needs to be before UpdateMouseMovingWindowNewFrame so the window is already offset and following the mouse on
+     * the detaching frame)
+     */
+    // Until DOCKING is ported
+    if IMGUI_DOCKING_PORTED {
+        dock_context_new_frame_update_undocking(g)
+    }
 
+    // Mark all windows as not visible and compact unused memory.
+    assert(g.windows_focus_order.count <= g.windows.count, "ImGui: more windows in the focus order than there are")
+    gc_all :: g.gc_compact_all || g.io.config_memory_compact_timer < 0
+    memory_compact_start_time :: if gc_all { FLT_MAX } else { cast[f32](g.time) - g.io.config_memory_compact_timer }
     for window in g.windows {
         window.was_active = window.active
         window.active = false
         window.write_accessed = false
         window.begin_count_previous_frame = window.begin_count
         window.begin_count = 0
+
+        // Garbage collect transient buffers of recently unused windows
+        if (!window.was_active || gc_all)
+            && !window.memory_compacted
+            && window.last_time_active < memory_compact_start_time {
+            gc_compact_transient_window_buffers(window)
+        }
     }
-    array_reset(&g.current_window_stack)
-    g.current_window = null
+
+    /*
+     * Find hovered window
+     * (needs to be before UpdateMouseMovingWindowNewFrame so we fill g.HoveredWindowUnderMovingWindow on the mouse
+     * release frame) (currently needs to be done after the WasActive=Active loop and FindHoveredWindowEx uses ->Active)
+     */
+    update_hovered_window_and_capture_flags(g, g.io.mouse_pos)
+
+    // Handle user moving window with mouse (at the beginning of the frame to avoid input lag or sheering)
+    update_mouse_moving_window_new_frame(g)
+
+    /*
+     * Background darkening/whitening
+     * Until POPUPS is ported, when no popup is ever open
+     */
+    has_modal :: IMGUI_POPUPS_PORTED && get_top_most_popup_modal(g) != null
+    if has_modal || (g.nav_windowing_target != null && g.nav_windowing_highlight_alpha > 0) {
+        g.dim_bg_ratio = min(g.dim_bg_ratio + g.io.delta_time * 6, cast[f32](1))
+    }
+    else {
+        g.dim_bg_ratio = max(g.dim_bg_ratio - g.io.delta_time * 10, cast[f32](0))
+    }
+
+    g.mouse_cursor = .Arrow
+    g.want_capture_mouse_next_frame = -1
+    g.want_capture_keyboard_next_frame = -1
+    g.want_text_input_next_frame = -1
+
+    // Platform IME data: reset for the frame
+    g.platform_ime_data_prev = g.platform_ime_data
+    g.platform_ime_data.want_visible = false
+    g.platform_ime_data.want_text_input = false
+
+    // Mouse wheel scrolling, scale
+    update_mouse_wheel(g)
+
+    /*
+     * Garbage collect transient buffers of recently unused tables
+     * Until TABLES' garbage collection is ported
+     */
+    if TABLES_GARBAGE_COLLECTION_PORTED {
+        for i in 0..<g.tables_last_time_active.count {
+            if g.tables_last_time_active[i] >= 0 && g.tables_last_time_active[i] < memory_compact_start_time {
+                table_gc_compact_transient_buffers(g, pool_get_by_index(&g.tables, cast[i32](i)))
+            }
+        }
+        for &table_temp_data in g.tables_temp_data {
+            // Unusual: clear every frame because this is rarely used.
+            runtime.array_reset(&table_temp_data.reconcile_columns_requests)
+            if table_temp_data.last_time_active >= 0 && table_temp_data.last_time_active < memory_compact_start_time {
+                table_gc_compact_transient_buffers_table_temp_data(table_temp_data)
+            }
+        }
+    }
+    if g.gc_compact_all {
+        gc_compact_transient_misc_buffers(g)
+    }
+    g.gc_compact_all = false
+
+    // Closing the focused window restore focus to the first active root window in descending z-order
+    match g.nav_window {
+        case Some(nav_window) => {
+            if !nav_window.was_active {
+                focus_top_most_window_under_one(g, null, null, null, ImGuiFocusRequestFlags_RestoreFocusedChild)
+            }
+        }
+        case None => {}
+    }
+
+    /*
+     * No window should be open at the beginning of the frame.
+     * But in order to allow the user to call NewFrame() multiple times without calling Render(), we are doing an
+     * explicit clear.
+     */
+    runtime.array_reset(&g.current_window_stack)
+    runtime.array_reset(&g.begin_popup_stack)
+    runtime.array_reset(&g.item_flags_stack)
+    // Default flags
+    array_add(&g.item_flags_stack, ImGuiItemFlags_Default_)
+    g.current_item_flags = ImGuiItemFlags_Default_
+    runtime.array_reset(&g.group_stack)
+
+    /*
+     * Docking
+     * Until DOCKING is ported
+     */
+    if IMGUI_DOCKING_PORTED {
+        dock_context_new_frame_update_docking(g)
+    }
+
+    /*
+     * [DEBUG] Update debug features
+     * Until DEBUG TOOLS is ported
+     */
+    if IMGUI_DEBUG_TOOLS_PORTED {
+        update_debug_tool_item_picker(g)
+        update_debug_tool_item_path_query(g)
+        update_debug_tool_flash_style_color(g)
+    }
+    if g.debug_locate_frames > 0 {
+        g.debug_locate_frames -= 1
+        if g.debug_locate_frames == 0 {
+            g.debug_locate_id = 0
+            g.debug_break_in_locate_id = false
+        }
+    }
+    if g.debug_log_auto_disable_frames > 0 {
+        g.debug_log_auto_disable_frames -= 1
+        if g.debug_log_auto_disable_frames == 0 {
+            // Until DEBUG LOG is ported
+            if IMGUI_DEBUG_LOG_PORTED {
+                debug_log(g, "(Debug Log: Auto-disabled some ImGuiDebugLogFlags after 2 frames)\n")
+            }
+            g.debug_log_flags &= ~g.debug_log_auto_disable_flags
+            g.debug_log_auto_disable_flags = ImGuiDebugLogFlags_None
+        }
+    }
+
+    /*
+     * Create implicit/fallback window - which we will only render it if the user has added something to it.
+     * We don't use "Debug" to avoid colliding with user trying to create a "Debug" window with custom flags.
+     * This fallback is particularly important as it prevents ImGui:: calls from crashing.
+     */
+    g.within_frame_scope_with_implicit_window = true
+    set_next_window_size(g, f32.[400, 400], .FirstUseEver)
+    _ = begin(g, "Debug##Default")
+    assert(window_must(g.current_window).is_fallback_window, "ImGui: the implicit window isn't the fallback one")
+
+    // Store stack sizes
+    g.error_count_current_frame = 0
+    error_recovery_store_state(g, &g.io.ctx.stack_sizes_in_new_frame)
+
+    /*
+     * [DEBUG] When io.ConfigDebugBeginReturnValue is set, we make Begin()/BeginChild() return false at different level
+     * of the window-stack, allowing to validate correct Begin/End behavior in user code.
+     */
+    if g.io.config_debug_begin_return_value_loop {
+        g.debug_begin_return_value_cull_depth = if g.debug_begin_return_value_cull_depth == -1 {
+            0
+        }
+        else {
+            cast[i8]((cast[i32](g.debug_begin_return_value_cull_depth) + (if (g.frame_count % 4) == 0 { 1 } else { 0 }))
+                % 10)
+        }
+    }
+    else {
+        g.debug_begin_return_value_cull_depth = -1
+    }
+
+    call_context_hooks(g, .NewFramePost)
 }
 
-// FIXME: Add a more explicit sort order in the window structure.
-child_window_comparer :: fn(lhs : rawptr, rhs : rawptr) -> i32 {
-    not_ported("ChildWindowComparer isn't ported")
+/*
+ * FIXME: Add a more explicit sort order in the window structure.
+ * Upstream: ImQsort's comparer, of the windows' pointers; given the windows, for slices.sort_by, as whether the first
+ * goes before the second.
+ */
+/**
+ * ChildWindowComparer: whether a child window is drawn before another: popups after, then tooltips, then Begin order.
+ */
+child_window_comparer :: fn(a : ptr[mut ImGuiWindow], b : ptr[mut ImGuiWindow]) -> bool {
+    d_popup :: cast[i64](a.flags & ImGuiWindowFlags_Popup) - cast[i64](b.flags & ImGuiWindowFlags_Popup)
+    if d_popup != 0 {
+        return d_popup < 0
+    }
+    d_tooltip :: cast[i64](a.flags & ImGuiWindowFlags_Tooltip) - cast[i64](b.flags & ImGuiWindowFlags_Tooltip)
+    if d_tooltip != 0 {
+        return d_tooltip < 0
+    }
+    return a.begin_order_within_parent < b.begin_order_within_parent
 }
 
-add_window_to_sort_buffer :: fn(out_sorted_windows : ptr[mut ptr[mut ImGuiWindow][..]], window : ptr[mut ImGuiWindow]) {
-    not_ported("AddWindowToSortBuffer isn't ported")
+/** AddWindowToSortBuffer: a window, then its active children in order, each followed by its own. */
+add_window_to_sort_buffer :: fn(
+    out_sorted_windows : ptr[mut ptr[mut ImGuiWindow][..]],
+    window #escaping : ptr[mut ImGuiWindow]
+) {
+    array_add(out_sorted_windows, window)
+    if window.active {
+        // Upstream: ImQsort, which isn't stable; slices.sort_by is
+        slices.sort_by(window.dc.child_windows, child_window_comparer)
+        for child in window.dc.child_windows {
+            if child.active {
+                add_window_to_sort_buffer(out_sorted_windows, child)
+            }
+        }
+    }
 }
 
-add_window_to_draw_data :: fn(g : ptr[mut ImGuiContext], window : ptr[mut ImGuiWindow], layer : i32) {
-    not_ported("AddWindowToDrawData isn't ported")
+/** AddWindowToDrawData: a window's draw list, then its visible children's, added to a layer of its viewport's. */
+add_window_to_draw_data :: fn(g : ptr[mut ImGuiContext], window #escaping : ptr[mut ImGuiWindow], layer : i32) {
+    viewport :: window_must_viewport(window)
+    g.io.metrics_render_windows += 1
+    draw_list :: window.draw_list
+    if draw_list.splitter.count > 1 {
+        /*
+         * Merge if user forgot to merge back. Also required in Docking branch for ImGuiWindowFlags_DockNodeHost
+         * windows.
+         */
+        draw_list_channels_merge(draw_list)
+    }
+    add_draw_list_to_viewport_layer(g, viewport, cast[usize](layer), draw_list)
+    for child in window.dc.child_windows {
+        // Clipped children may have been marked not active
+        if is_window_active_and_visible(child) {
+            add_window_to_draw_data(g, child, layer)
+        }
+    }
 }
 
+/**
+ * AddDrawListToDrawDataEx(&viewport->DrawDataP, viewport->DrawDataBuilder.Layers[layer], draw_list), for a layer by
+ * its number.
+ */
+add_draw_list_to_viewport_layer :: fn(
+    g : ptr[mut ImGuiContext],
+    viewport : ptr[mut ImGuiViewportP],
+    layer : usize,
+    draw_list #escaping : ptr[mut ImDrawList]
+) {
+    out_list :: viewport.draw_data_builder.layers[min(layer, viewport.draw_data_builder.layers.count - 1)]
+        or_else compute[ptr[mut ptr[mut ImDrawList][..]]] {
+            assert(false, "ImGui: a draw data layer before init_viewport_draw_data")
+            intrinsics.trap()
+        }
+    add_draw_list_to_draw_data_ex(&viewport.draw_data_p, out_list, draw_list)
+}
+
+/** GetWindowDisplayLayer: the layer a root window's drawn in: 1 for tooltips, in front of the rest, else 0. */
 get_window_display_layer :: fn(window : ptr[mut ImGuiWindow]) -> i32 {
-    not_ported("GetWindowDisplayLayer isn't ported")
+    return if (window.flags & ImGuiWindowFlags_Tooltip) != 0 { 1 } else { 0 }
 }
 
 // Layer is locked for the root window, however child windows may use a different viewport (e.g. extruding menu)
-add_root_window_to_draw_data :: fn(g : ptr[mut ImGuiContext], window : ptr[mut ImGuiWindow]) {
-    not_ported("AddRootWindowToDrawData isn't ported")
+/** AddRootWindowToDrawData: a root window and its children added to its layer's draw data. */
+add_root_window_to_draw_data :: fn(g : ptr[mut ImGuiContext], window #escaping : ptr[mut ImGuiWindow]) {
+    add_window_to_draw_data(g, window, get_window_display_layer(window))
 }
 
+/** FlattenDrawDataIntoSingleLayer: the other layers' draw lists moved after the first's, in order. */
 flatten_draw_data_into_single_layer :: fn(builder : ptr[mut ImDrawDataBuilder]) {
-    not_ported("FlattenDrawDataIntoSingleLayer isn't ported")
+    first :: builder.layers[0] or_else compute[ptr[mut ptr[mut ImDrawList][..]]] {
+            assert(false, "ImGui: flattening draw data layers before init_viewport_draw_data")
+            intrinsics.trap()
+        }
+    // Upstream: resizes the first layer and copies the rest's pointers in; adding each in turn does the same
+    for layer_n in 1..<builder.layers.count {
+        match builder.layers[layer_n] {
+            case Some(layer) => {
+                if layer.count == 0 {
+                    continue
+                }
+                for draw_list in layer^ {
+                    array_add(first, draw_list)
+                }
+                runtime.array_reset(layer)
+            }
+            case None => {}
+        }
+    }
 }
 
-init_viewport_draw_data :: fn(g : ptr[mut ImGuiContext], viewport : ptr[mut ImGuiViewportP]) {
-    not_ported("InitViewportDrawData isn't ported")
+/** InitViewportDrawData: a viewport's draw data emptied and set from it, valid, for render to fill. */
+init_viewport_draw_data :: fn(g : ptr[mut ImGuiContext], viewport #escaping : ptr[mut ImGuiViewportP]) {
+    draw_data :: &viewport.draw_data_p
+
+    // Make publicly accessible
+    viewport.draw_data = draw_data
+    viewport.draw_data_builder.layers[0] = &draw_data.cmd_lists
+    viewport.draw_data_builder.layers[1] = &viewport.draw_data_builder.layer_data1
+    runtime.array_reset(&draw_data.cmd_lists)
+    runtime.array_reset(&viewport.draw_data_builder.layer_data1)
+
+    /*
+     * When minimized, we report draw_data->DisplaySize as zero to be consistent with non-viewport mode,
+     * and to allow applications/backends to easily skip rendering.
+     * FIXME: Note that we however do NOT attempt to report "zero drawlist / vertices" into the ImDrawData structure.
+     * This is because the work has been done already, and it's wasted! We should fix that and add optimizations for
+     * it earlier in the pipeline, rather than pretend to hide the data at the end of the pipeline.
+     */
+    is_minimized :: (viewport.flags & ImGuiViewportFlags_IsMinimized) != 0
+
+    draw_data.valid = true
+    draw_data.frame_count = g.frame_count
+    draw_data.total_vtx_count = 0
+    draw_data.total_idx_count = 0
+    draw_data.display_pos = viewport.pos
+    draw_data.display_size = if is_minimized { f32.[0, 0] } else { viewport.size }
+    draw_data.framebuffer_scale = viewport.framebuffer_scale
+    draw_data.owner_viewport = cast[ptr[mut ImGuiViewport]](viewport)
+    draw_data.textures = &g.io.ctx.platform_io.textures
 }
 
 /*
@@ -1143,15 +2188,69 @@ current_clip_rect :: fn(draw_list : ptr[ImDrawList]) -> ImRect {
     return ImRect.{clip.xy, clip.zw}
 }
 
+/** RenderDimmedBackgroundBehindWindow: a colour over the viewport, drawn behind a window and in front of the rest. */
 render_dimmed_background_behind_window :: fn(g : ptr[mut ImGuiContext], window : ptr[mut ImGuiWindow], col : u32) {
-    not_ported("RenderDimmedBackgroundBehindWindow isn't ported")
+    if (col & IM_COL32_A_MASK) == 0 {
+        return void
+    }
+
+    viewport :: window_must_viewport(window)
+    viewport_rect :: viewport_p_get_main_rect(viewport)
+
+    // Draw behind window by moving the draw command at the FRONT of the draw list
+    {
+        /*
+         * Draw lists have been trimmed already, hence the explicit recreation of a draw command if missing.
+         * FIXME: This is a little bit complicated, solely to avoid creating/injecting an extra drawlist in drawdata.
+         */
+        draw_list :: window_must(window.root_window_dock_tree).draw_list
+        draw_list_channels_merge(draw_list)
+        if draw_list.cmd_buffer.count == 0 {
+            draw_list_add_draw_cmd(draw_list)
+        }
+        // FIXME: Need to strictly ensure ImDrawCmd are not merged (ElemCount==6 checks below will verify that)
+        draw_list_push_clip_rect(draw_list, viewport_rect.min - f32.[1, 1], viewport_rect.max + f32.[1, 1], false)
+        assert(runtime.peek(draw_list.cmd_buffer).elem_count == 0, "ImGui: the dimming's command isn't empty")
+        draw_list_prim_reserve(draw_list, 6, 4)
+        draw_list_prim_rect(draw_list, viewport_rect.min, viewport_rect.max, col)
+        cmd :: runtime.pop(&draw_list.cmd_buffer)
+        runtime.array_insert(&draw_list.cmd_buffer, 0, cmd)
+        // We need to create a command as CmdBuffer.back().IdxOffset won't be correct if we append to same command.
+        draw_list_add_draw_cmd(draw_list)
+        draw_list_pop_clip_rect(draw_list)
+    }
+
+    // Draw over sibling docking nodes in the same docking tree
+    if window_must(window.root_window).dock_is_active {
+        // Until DOCKING is ported, when no window is ever docked
+        not_ported("RenderDimmedBackgroundBehindWindow over docked windows isn't ported")
+    }
 }
 
+/** FindBottomMostVisibleWindowWithinBeginStack: the window drawn furthest back of those Begun within a window. */
 find_bottom_most_visible_window_within_begin_stack :: fn(
     g : ptr[mut ImGuiContext],
     parent_window : ptr[mut ImGuiWindow]
 ) -> ptr[mut ImGuiWindow]? {
-    not_ported("FindBottomMostVisibleWindowWithinBeginStack isn't ported")
+    bottom_most_visible_window := parent_window
+    for i in 0..=cast[usize](max(find_window_display_index(g, parent_window), 0)) #reverse {
+        // Bounds: the display index is one of g.windows', which the checks can't see
+        if i >= g.windows.count {
+            continue
+        }
+        window :: g.windows[i]
+        if (window.flags & ImGuiWindowFlags_ChildWindow) != 0 {
+            continue
+        }
+        if !is_window_within_begin_stack_of(window, parent_window) {
+            break
+        }
+        if is_window_active_and_visible(window)
+            && get_window_display_layer(window) <= get_window_display_layer(parent_window) {
+            bottom_most_visible_window = window
+        }
+    }
+    return bottom_most_visible_window
 }
 
 /*
@@ -1159,16 +2258,287 @@ find_bottom_most_visible_window_within_begin_stack :: fn(
  * DrawList->ChannelsMerge() before usage. We call ChannelsMerge() lazily here as it is faster than doing a full
  * iteration of g.Windows[] prior to calling RenderDimmedBackgrounds().
  */
+/** RenderDimmedBackgrounds: the dimming behind a modal popup or the Ctrl+Tab window list, as it fades in and out. */
 render_dimmed_backgrounds :: fn(g : ptr[mut ImGuiContext]) {
-    not_ported("RenderDimmedBackgrounds isn't ported")
+    // Until POPUPS is ported, when no popup is ever open
+    modal_window :: if IMGUI_POPUPS_PORTED { get_top_most_and_visible_popup_modal(g) } else { null }
+    if g.dim_bg_ratio <= 0 && g.nav_windowing_highlight_alpha <= 0 {
+        return void
+    }
+    dim_bg_for_modal :: modal_window != null
+    dim_bg_for_window_list :: match g.nav_windowing_target_anim {
+        case Some(target_anim) => target_anim.active
+        case None => false
+    }
+    if !dim_bg_for_modal && !dim_bg_for_window_list {
+        return void
+    }
+
+    viewports_already_dimmed : Optional[ptr[mut ImGuiViewportP]][2]
+    match modal_window {
+        case Some(modal) => {
+            // Draw dimming behind modal or a begin stack child, whichever comes first in draw order.
+            dim_behind_window :: find_bottom_most_visible_window_within_begin_stack(g, modal) or_else modal
+            render_dimmed_background_behind_window(
+                g,
+                dim_behind_window,
+                get_color_u32_u32(g, modal.dc.modal_dim_bg_color, g.dim_bg_ratio)
+            )
+            viewports_already_dimmed[0] = modal.viewport
+        }
+        case None => {
+            /*
+             * dim_bg_for_window_list
+             * Draw dimming behind Ctrl+Tab target window and behind Ctrl+Tab UI window
+             */
+            window :: window_must(g.nav_windowing_target_anim)
+            render_dimmed_background_behind_window(g, window, get_color_u32(g, .NavWindowingDimBg, g.dim_bg_ratio))
+            viewports_already_dimmed[0] = window.viewport
+            match g.nav_windowing_list_window {
+                case Some(list_window) => {
+                    if list_window.active && list_window.viewport != null && list_window.viewport != window.viewport {
+                        render_dimmed_background_behind_window(
+                            g,
+                            list_window,
+                            get_color_u32(g, .NavWindowingDimBg, g.dim_bg_ratio)
+                        )
+                        viewports_already_dimmed[1] = list_window.viewport
+                    }
+                }
+                case None => {}
+            }
+
+            // Draw border around Ctrl+Tab target window
+            viewport :: window_must_viewport(window)
+            distance :: g.font_size
+            bb := window_rect(window)
+            rect_expand(&bb, distance)
+            if rect_get_width(&bb) >= viewport.size.x && rect_get_height(&bb) >= viewport.size.y {
+                // If a window fits the entire viewport, adjust its highlight inward
+                rect_expand(&bb, -distance - 1)
+            }
+            draw_list :: window.draw_list
+            draw_list_channels_merge(draw_list)
+            if draw_list.cmd_buffer.count == 0 {
+                draw_list_add_draw_cmd(draw_list)
+            }
+            draw_list_push_clip_rect(draw_list, viewport.pos, viewport.pos + viewport.size, false)
+            // FIXME-DPI
+            draw_list_add_rect(
+                draw_list,
+                bb.min,
+                bb.max,
+                get_color_u32(g, .NavWindowingHighlight, g.nav_windowing_highlight_alpha),
+                window.window_rounding,
+                3,
+                ImDrawFlags_None
+            )
+            draw_list_pop_clip_rect(draw_list)
+        }
+    }
+
+    // Draw dimming background on _other_ viewports than the ones our windows are in
+    for viewport in g.viewports {
+        if viewports_already_dimmed[0] == viewport || viewports_already_dimmed[1] == viewport {
+            continue
+        }
+        skip :: match modal_window {
+            case Some(modal) => match viewport.window {
+                case Some(viewport_window) => is_window_above(g, viewport_window, modal)
+                case None => false
+            }
+            case None => false
+        }
+        if skip {
+            continue
+        }
+        draw_list :: get_foreground_draw_list(g, cast[ptr[mut ImGuiViewport]](viewport)) or_else intrinsics.trap()
+        dim_bg_col :: get_color_u32(
+            g,
+            if dim_bg_for_modal { ImGuiCol.ModalWindowDimBg } else { ImGuiCol.NavWindowingDimBg },
+            g.dim_bg_ratio
+        )
+        draw_list_add_rect_filled(draw_list, viewport.pos, viewport.pos + viewport.size, dim_bg_col)
+    }
 }
 
 /*
  * This is normally called by Render(). You may want to call it directly if you want to avoid calling Render() but the
  * gain will be very minimal.
  */
+/** EndFrame: the frame's windows ended and sorted, a click on a window acted on, input cleared for the next frame. */
 end_frame :: fn(g : ptr[mut ImGuiContext]) {
-    not_ported("EndFrame isn't ported")
+    assert(g.initialized, "ImGui: end_frame before create_context")
+
+    // Don't process EndFrame() multiple times.
+    if g.frame_count_ended == g.frame_count {
+        return void
+    }
+    // IM_ASSERT_USER_ERROR_RET
+    if !g.within_frame_scope {
+        assert(false, "Forgot to call ImGui::NewFrame()?")
+        return void
+    }
+
+    call_context_hooks(g, .EndFramePre)
+
+    // [EXPERIMENTAL] Recover from errors
+    if g.io.config_error_recovery {
+        error_recovery_try_to_recover_state(g, &g.io.ctx.stack_sizes_in_new_frame)
+    }
+    error_check_end_frame_sanity_checks(g)
+    error_check_end_frame_finalize_error_tooltip(g)
+
+    // Notify Platform/OS when our Input Method Editor cursor has moved (e.g. CJK inputs using Microsoft IME)
+    ime_data :: &g.io.ctx.platform_ime_data
+    match g.platform_io.platform_set_ime_data_fn {
+        case Some(set_ime_data_fn) => {
+            if !platform_ime_data_equal(ime_data, &g.io.ctx.platform_ime_data_prev) {
+                viewport :: find_viewport_by_id(g, ime_data.viewport_id)
+                    or_else get_main_viewport(g) or_else intrinsics.trap()
+                /*
+                 * IMGUI_DEBUG_LOG_IO("[io] Calling Platform_SetImeDataFn(): WantVisible: %d, InputPos (%.2f,%.2f) for
+                 * Viewport 0x%08X\n", ime_data->WantVisible, ime_data->InputPos.x, ime_data->InputPos.y, viewport->ID);
+                 */
+                set_ime_data_fn(g, viewport, ime_data)
+            }
+        }
+        case None => {}
+    }
+    g.want_text_input_next_frame = if ime_data.want_text_input { 1 } else { 0 }
+
+    // Hide and unfocus implicit/fallback "Debug" window if it hasn't been used
+    g.within_frame_scope_with_implicit_window = false
+    match g.current_window {
+        case Some(current_window) => {
+            if current_window.is_fallback_window && !current_window.write_accessed {
+                current_window.active = false
+                match g.nav_window {
+                    case Some(nav_window) => {
+                        if is_window(nav_window.root_window, current_window) {
+                            focus_window(g, null)
+                        }
+                    }
+                    case None => {}
+                }
+            }
+        }
+        case None => {}
+    }
+    end(g)
+
+    /*
+     * Update navigation: Ctrl+Tab, wrap-around requests
+     * Until KEYBOARD/GAMEPAD NAVIGATION is ported
+     */
+    if IMGUI_NAVIGATION_PORTED {
+        nav_end_frame(g)
+    }
+
+    /*
+     * Update docking
+     * Until DOCKING is ported
+     */
+    if IMGUI_DOCKING_PORTED {
+        dock_context_end_frame(g)
+    }
+
+    set_current_viewport(g, null, null)
+
+    // Drag and Drop: Elapse payload (if delivered, or if source stops being submitted)
+    if g.drag_drop_active {
+        is_delivered :: g.drag_drop_payload.delivery
+        is_elapsed :: g.drag_drop_source_frame_count + 1 < g.frame_count
+            && ((g.drag_drop_source_flags & ImGuiDragDropFlags_PayloadAutoExpire) != 0
+                || g.drag_drop_mouse_button == -1
+                || !is_mouse_down(g, cast[ImGuiMouseButton](g.drag_drop_mouse_button)))
+
+        if is_delivered || is_elapsed {
+            clear_drag_drop(g)
+        }
+    }
+
+    /*
+     * Drag and Drop: Fallback for missing source tooltip. This is not ideal but better than nothing.
+     * If you want to handle source item disappearing: instead of submitting your description tooltip
+     * in the BeginDragDropSource() block of the dragged item, you can submit them from a safe single spot
+     * (e.g. end of your item loop, or before EndFrame) by reading payload data.
+     * In the typical case, the contents of drag tooltip should be possible to infer solely from payload data.
+     */
+    if g.drag_drop_active
+        && g.drag_drop_source_frame_count + 1 < g.frame_count
+        && (g.drag_drop_source_flags & ImGuiDragDropFlags_SourceNoPreviewTooltip) == 0 {
+        g.drag_drop_within_source = true
+        set_tooltip(g, "...")
+        g.drag_drop_within_source = false
+    }
+
+    // End frame
+    g.within_frame_scope = false
+    g.frame_count_ended = g.frame_count
+    // Until FONTS/TEXTURES is ported
+    if IMGUI_FONTS_TEXTURES_PORTED {
+        update_fonts_end_frame(g)
+    }
+
+    // Initiate moving window + handle left-click and right-click focus
+    update_mouse_moving_window_end_frame(g)
+
+    // Update user-facing viewport list (g.Viewports -> g.PlatformIO.Viewports after filtering out some)
+    update_viewports_end_frame(g)
+
+    /*
+     * Sort the window list so that all child windows are after their parent
+     * We cannot do that on FocusWindow() because children may not exist yet
+     */
+    runtime.array_reset(&g.windows_temp_sort_buffer)
+    runtime.array_reserve(&g.windows_temp_sort_buffer, g.windows.count)
+    for window in g.windows {
+        // if a child is active its parent will add it
+        if window.active && (window.flags & ImGuiWindowFlags_ChildWindow) != 0 {
+            continue
+        }
+        add_window_to_sort_buffer(&g.windows_temp_sort_buffer, window)
+    }
+
+    /*
+     * This usually assert if there is a mismatch between the ImGuiWindowFlags_ChildWindow / ParentWindow values and
+     * DC.ChildWindows[] in parents, aka we've done something wrong.
+     */
+    assert(g.windows.count == g.windows_temp_sort_buffer.count, "ImGui: the sorted windows aren't all the windows")
+    swapped :: g.windows
+    g.windows = g.windows_temp_sort_buffer
+    g.windows_temp_sort_buffer = swapped
+    g.io.metrics_active_windows = g.windows_active_count
+
+    // Until FONTS/TEXTURES is ported
+    if IMGUI_FONTS_TEXTURES_PORTED {
+        update_textures_end_frame(g)
+    }
+
+    // Unlock font atlas
+    for atlas in g.font_atlases {
+        atlas.locked = false
+    }
+
+    // Clear Input data for next frame
+    g.io.mouse_pos_prev = g.io.mouse_pos
+    g.io.app_focus_lost = false
+    g.io.mouse_wheel = 0
+    g.io.mouse_wheel_h = 0
+    runtime.array_reset(cast[ptr[mut ImGuiID[..]]](&g.io.ctx.io.input_queue_characters))
+
+    call_context_hooks(g, .EndFramePost)
+}
+
+/** Whether two ImGuiPlatformImeData are the same, as upstream's memcmp compares them. */
+platform_ime_data_equal :: fn(a : ptr[ImGuiPlatformImeData], b : ptr[ImGuiPlatformImeData]) -> bool {
+    return a.want_visible == b.want_visible
+        && a.want_text_input == b.want_text_input
+        && a.input_pos.x == b.input_pos.x
+        && a.input_pos.y == b.input_pos.y
+        && a.input_line_height == b.input_line_height
+        && a.viewport_id == b.viewport_id
 }
 
 /*
@@ -1176,45 +2546,111 @@ end_frame :: fn(g : ptr[mut ImGuiContext]) {
  * (As with anything within the ImGui:: namespace this doesn't touch your GPU or graphics API at all:
  * it is the role of the ImGui_ImplXXXX_RenderDrawData() function provided by the renderer backend)
  */
-/**
- * Render: the frame's done; its windows' lists, back to front, gathered into draw data.
- *
- * @return The draw data, the context's, valid until the next new_frame.
- */
-render :: fn(g : ptr[mut ImGuiContext]) -> ptr[ImDrawData] {
-    assert(g.within_frame_scope, "ImGui: render without new_frame")
-    assert(g.current_window_stack.count == 0, "ImGui: a Begin without its End")
-    update_mouse_moving_window_end_frame(g)
-    g.within_frame_scope = false
+/** Render: the frame ended, and each viewport's draw lists, back to front, gathered into its draw data. */
+render :: fn(g : ptr[mut ImGuiContext]) {
+    assert(g.initialized, "ImGui: render before create_context")
 
-    // Upstream's end_frame: clear Input data for next frame
-    g.io.mouse_pos_prev = g.io.mouse_pos
-    g.io.app_focus_lost = false
-    g.io.mouse_wheel = 0.0
-    g.io.mouse_wheel_h = 0.0
-    array_reset(input_queue_characters_of(&g.io))
-    draw_data :: &g.draw_data
-    array_reset(&draw_data.cmd_lists)
-    draw_data.total_idx_count = 0
-    draw_data.total_vtx_count = 0
-    draw_data.display_pos = f32.[0, 0]
-    draw_data.framebuffer_scale = f32.[1, 1]
-    draw_data.display_size = g.io.display_size
-    for window in g.windows {
-        if !window.active || window.hidden {
-            continue
-        }
-        dl :: window.draw_list
-        draw_list_pop_unused_draw_cmd(dl)
-        if dl.cmd_buffer.count == 0 {
-            continue
-        }
-        array_add(&draw_data.cmd_lists, dl)
-        draw_data.total_idx_count += cast[i32](dl.idx_buffer.count)
-        draw_data.total_vtx_count += cast[i32](dl.vtx_buffer.count)
+    if g.frame_count_ended != g.frame_count {
+        end_frame(g)
     }
-    draw_data.valid = true
-    return draw_data
+    if g.frame_count_rendered == g.frame_count {
+        return void
+    }
+    g.frame_count_rendered = g.frame_count
+
+    g.io.metrics_render_windows = 0
+    call_context_hooks(g, .RenderPre)
+
+    // Add background ImDrawList (for each active viewport)
+    for viewport in g.viewports {
+        init_viewport_draw_data(g, viewport)
+        if viewport.bg_fg_draw_lists[0] != null && viewport.bg_fg_draw_lists_last_frame_active[0] == g.frame_count {
+            background :: get_background_draw_list(g, cast[ptr[mut ImGuiViewport]](viewport)) or_else intrinsics.trap()
+            add_draw_list_to_viewport_layer(g, viewport, 0, background)
+        }
+    }
+
+    // Draw modal/window whitening backgrounds
+    render_dimmed_backgrounds(g)
+
+    // Add ImDrawList to render
+    windows_to_render_top_most : Optional[ptr[mut ImGuiWindow]][2]
+    match g.nav_windowing_target {
+        case Some(target) => {
+            if (target.flags & ImGuiWindowFlags_NoBringToFrontOnFocus) == 0 {
+                windows_to_render_top_most[0] = target.root_window_dock_tree
+            }
+            windows_to_render_top_most[1] = g.nav_windowing_list_window
+        }
+        case None => {}
+    }
+    for window in g.windows {
+        if is_window_active_and_visible(window)
+            && (window.flags & ImGuiWindowFlags_ChildWindow) == 0
+            && !is_window(windows_to_render_top_most[0], window)
+            && !is_window(windows_to_render_top_most[1], window) {
+            add_root_window_to_draw_data(g, window)
+        }
+    }
+    for maybe_top_most in windows_to_render_top_most {
+        match maybe_top_most {
+            case Some(top_most) => {
+                // NavWindowingTarget is always temporarily displayed as the top-most window
+                if is_window_active_and_visible(top_most) {
+                    add_root_window_to_draw_data(g, top_most)
+                }
+            }
+            case None => {}
+        }
+    }
+
+    // Draw software mouse cursor if requested by io.MouseDrawCursor flag
+    if g.io.mouse_draw_cursor && g.mouse_cursor != .None {
+        render_mouse_cursor(
+            g,
+            g.io.mouse_pos,
+            g.style.mouse_cursor_scale,
+            g.mouse_cursor,
+            IM_COL32_WHITE,
+            IM_COL32_BLACK,
+            im_col32(0, 0, 0, 48)
+        )
+    }
+
+    // Setup ImDrawData structures for end-user
+    g.io.metrics_render_vertices = 0
+    g.io.metrics_render_indices = 0
+    for viewport in g.viewports {
+        flatten_draw_data_into_single_layer(&viewport.draw_data_builder)
+
+        // Add foreground ImDrawList (for each active viewport)
+        if viewport.bg_fg_draw_lists[1] != null && viewport.bg_fg_draw_lists_last_frame_active[1] == g.frame_count {
+            foreground :: get_foreground_draw_list(g, cast[ptr[mut ImGuiViewport]](viewport)) or_else intrinsics.trap()
+            add_draw_list_to_viewport_layer(g, viewport, 0, foreground)
+        }
+
+        /*
+         * We call _PopUnusedDrawCmd() last thing, as RenderDimmedBackgrounds() rely on a valid command being there
+         * (especially in docking branch).
+         */
+        draw_data :: &viewport.draw_data_p
+        for draw_list in draw_data.cmd_lists {
+            draw_list_pop_unused_draw_cmd(draw_list)
+        }
+        g.io.metrics_render_vertices += draw_data.total_vtx_count
+        g.io.metrics_render_indices += draw_data.total_idx_count
+    }
+
+    if (g.io.backend_flags & ImGuiBackendFlags_RendererHasTextures) != 0 {
+        // Until FONTS/TEXTURES is ported
+        if IMGUI_FONTS_TEXTURES_PORTED {
+            for atlas in g.font_atlases {
+                im_font_atlas_debug_log_texture_requests(g, atlas)
+            }
+        }
+    }
+
+    call_context_hooks(g, .RenderPost)
 }
 
 /*
@@ -1241,14 +2677,126 @@ calc_text_size :: fn(g : ptr[ImGuiContext], text : string, hide_text_after_doubl
  * FindHoveredWindow() is called, aka before the next Begin(). Moving window isn't affected.
  * - The 'find_first_and_in_any_viewport = true' mode is only used by TestEngine. It is simpler to maintain here.
  */
+/**
+ * FindHoveredWindowEx.
+ *
+ * @param pos Where to look, in screen coordinates.
+ * @param out_hovered_window Set to the frontmost window under pos, or null.
+ * @param out_hovered_window_under_moving_window Set to the frontmost window under pos that's not the one being dragged
+ *   or docked in it, or null; null not to ask.
+ */
 find_hovered_window_ex :: fn(
     g : ptr[mut ImGuiContext],
     pos : ImVec2,
     find_first_and_in_any_viewport : bool,
-    out_hovered_window : ptr[mut ptr[mut ImGuiWindow]],
-    out_hovered_window_under_moving_window : ptr[mut ptr[mut ImGuiWindow]]
+    out_hovered_window : ptr[mut ptr[mut ImGuiWindow]?],
+    out_hovered_window_under_moving_window : ptr[mut ptr[mut ImGuiWindow]?]?
 ) {
-    not_ported("FindHoveredWindowEx isn't ported")
+    hovered_window : ptr[mut ImGuiWindow]? = null
+    hovered_window_under_moving_window : ptr[mut ImGuiWindow]? = null
+
+    /*
+     * Special handling for the window being moved: Ignore the mouse viewport check (because it may reset/lose its
+     * viewport during the undocking frame)
+     */
+    backup_moving_window_viewport : ptr[mut ImGuiViewportP]? = null
+    if !find_first_and_in_any_viewport {
+        match g.moving_window {
+            case Some(moving_window) => {
+                backup_moving_window_viewport = moving_window.viewport
+                moving_window.viewport = g.mouse_viewport
+                if (moving_window.flags & ImGuiWindowFlags_NoMouseInputs) == 0 {
+                    hovered_window = moving_window
+                }
+            }
+            case None => {}
+        }
+    }
+
+    padding_regular :: g.style.touch_extra_padding
+    padding_for_resize :: f32.[
+        max(g.style.touch_extra_padding.x, g.style.window_border_hover_padding),
+        max(g.style.touch_extra_padding.y, g.style.window_border_hover_padding)
+    ]
+    for window in g.windows #reverse {
+        if !window.was_active || window.hidden {
+            continue
+        }
+        if (window.flags & ImGuiWindowFlags_NoMouseInputs) != 0 {
+            continue
+        }
+        assert(window.viewport != null, "ImGui: a window without a viewport")
+        if window.viewport != g.mouse_viewport {
+            continue
+        }
+
+        /*
+         * Using the clipped AABB, a child window will typically be clipped by its parent (not always)
+         * FIXME: Could use window's AllowResizeFlags to pad independently on each axis?
+         */
+        hit_padding :: if (window.flags & (ImGuiWindowFlags_NoResize | ImGuiWindowFlags_AlwaysAutoResize)) != 0 {
+            padding_regular
+        }
+        else {
+            padding_for_resize
+        }
+        if !rect_contains_with_pad(&window.outer_rect_clipped, pos, hit_padding) {
+            continue
+        }
+
+        /*
+         * Support for one rectangular hole in any given window
+         * FIXME: Consider generalizing hit-testing override (with more generic data, callback, etc.) (#1512)
+         */
+        if window.hit_test_hole_size.x != 0 {
+            hole_pos :: f32.[
+                window.pos.x + cast[f32](window.hit_test_hole_offset.x),
+                window.pos.y + cast[f32](window.hit_test_hole_offset.y)
+            ]
+            hole_size :: f32.[cast[f32](window.hit_test_hole_size.x), cast[f32](window.hit_test_hole_size.y)]
+            if rect_contains(ImRect.{hole_pos, hole_pos + hole_size}, pos) {
+                continue
+            }
+        }
+
+        if find_first_and_in_any_viewport {
+            hovered_window = window
+            break
+        }
+        else {
+            if hovered_window == null {
+                hovered_window = window
+            }
+            if hovered_window_under_moving_window == null {
+                under :: match g.moving_window {
+                    case Some(moving_window) => window.root_window_dock_tree != moving_window.root_window_dock_tree
+                    case None => true
+                }
+                if under {
+                    hovered_window_under_moving_window = window
+                }
+            }
+            if hovered_window != null && hovered_window_under_moving_window != null {
+                break
+            }
+        }
+    }
+
+    out_hovered_window^ = hovered_window
+    match out_hovered_window_under_moving_window {
+        case Some(out_under) => {
+            out_under^ = hovered_window_under_moving_window
+        }
+        case None => {}
+    }
+    if !find_first_and_in_any_viewport {
+        match g.moving_window {
+            case Some(moving_window) => {
+                moving_window.viewport = backup_moving_window_viewport
+            }
+            case None => {}
+        }
+    }
 }
 
 /** IsItemActive: whether the last item is the active one (held, or being edited). */
@@ -1793,7 +3341,7 @@ apply_window_settings :: fn(
 ) {
     match settings {
         case Some(it) => {
-            main_viewport :: window_main_viewport(g)
+            main_viewport :: main_viewport_p(g)
             window.viewport_pos = main_viewport.pos
             if it.viewport_id != 0 {
                 window.viewport_id = it.viewport_id
@@ -1845,7 +3393,7 @@ init_or_load_window_settings :: fn(
      * Initial window state with e.g. default/arbitrary window position
      * Use SetNextWindowPos() with the appropriate condition flag to change the initial position of a window.
      */
-    main_viewport :: window_main_viewport(g)
+    main_viewport :: main_viewport_p(g)
     window.pos = main_viewport.pos + f32.[60, 60]
     window.size = f32.[0, 0]
     window.size_full = f32.[0, 0]
@@ -1860,30 +3408,6 @@ init_or_load_window_settings :: fn(
         case Some(it) => it.last_used_date = g.session_date
         case None => {}
     }
-}
-
-/**
- * The main viewport, which Begin places windows in.
- *
- * @return g.viewports[0]; there's always one from create_context on.
- */
-window_main_viewport :: fn(g : ptr[mut ImGuiContext]) -> ptr[mut ImGuiViewportP] {
-    assert(g.viewports.count > 0, "ImGui: no main viewport")
-    return g.viewports[0]
-}
-
-/**
- * The main viewport's rectangles the display's, and the mouse in it, as UpdateViewportsNewFrame keeps them when
- * there's one viewport, until VIEWPORTS is ported: at (0, 0), io.display_size, its work rectangle all of it.
- */
-main_viewport_fit_display :: fn(g : ptr[mut ImGuiContext], viewport #escaping : ptr[mut ImGuiViewportP]) {
-    viewport.pos = f32.[0, 0]
-    viewport.size = g.io.display_size
-    viewport.framebuffer_scale = g.io.display_framebuffer_scale
-    viewport.work_pos = viewport.pos
-    viewport.work_size = viewport.size
-    g.mouse_viewport = viewport
-    g.mouse_last_hovered_viewport = viewport
 }
 
 /** CreateNewWindow: a window the first time it's Begun, from its .ini settings when it has some. */
@@ -2120,7 +3644,7 @@ calc_window_auto_fit_size :: fn(
     size_max := f32.[FLT_MAX, FLT_MAX]
     if (window.flags & ImGuiWindowFlags_ChildWindow) == 0 || (window.flags & ImGuiWindowFlags_Popup) != 0 {
         if !window.viewport_owned {
-            size_max = window_main_viewport(g).work_size - style.display_safe_area_padding * 2
+            size_max = main_viewport_p(g).work_size - style.display_safe_area_padding * 2
         }
         monitor_idx :: window.viewport_allow_platform_monitor_extend
         if monitor_idx >= 0 && monitor_idx < cast[i32](g.platform_io.monitors.count) {
@@ -2625,7 +4149,7 @@ update_window_manual_resize :: fn(
         || g.io.mouse_hovered_viewport != window.viewport_id
         || (viewport.flags & ImGuiViewportFlags_NoDecoration) == 0
     if clip_with_viewport_rect {
-        window.clip_rect = viewport_main_rect(viewport)
+        window.clip_rect = viewport_p_get_main_rect(viewport)
     }
 
     // Manual resize grips and borders. Process grips first to preserve priority at overlapping corners.
@@ -2971,24 +4495,6 @@ update_window_manual_resize :: fn(
     }
 
     return ret_auto_fit_mask
-}
-
-/** ImGuiViewportP::GetMainRect: the viewport's whole rectangle. */
-viewport_main_rect :: fn(viewport : ptr[ImGuiViewportP]) -> ImRect {
-    // Until VIEWPORTS is ported
-    if IMGUI_VIEWPORTS_PORTED {
-        return viewport_p_get_main_rect(viewport)
-    }
-    return ImRect.{viewport.pos, viewport.pos + viewport.size}
-}
-
-/** ImGuiViewportP::GetWorkRect: the viewport's rectangle less its menu bars and the like. */
-viewport_work_rect :: fn(viewport : ptr[ImGuiViewportP]) -> ImRect {
-    // Until VIEWPORTS is ported
-    if IMGUI_VIEWPORTS_PORTED {
-        return viewport_p_get_work_rect(viewport)
-    }
-    return ImRect.{viewport.work_pos, viewport.work_pos + viewport.work_size}
 }
 
 /** ClampWindowPos: the window kept where its title bar (or all of it, moved by its background) can be reached. */
@@ -4092,20 +5598,10 @@ begin :: fn(
          * SELECT VIEWPORT
          * We need to do this before using any style/font sizes, as viewport with a different DPI may affect font sizes.
          */
-
-        // Until VIEWPORTS is ported
-        if IMGUI_VIEWPORTS_PORTED {
-            window_select_viewport(g, window)
-            set_current_viewport(g, window, window_must_viewport(window))
-        }
-        else {
-            main_viewport :: window_main_viewport(g)
-            main_viewport_fit_display(g, main_viewport)
-            window.viewport = main_viewport
-            window.viewport_id = main_viewport.id
-            g.current_viewport = main_viewport
-        }
+        window_select_viewport(g, window)
+        set_current_viewport(g, window, window_must_viewport(window))
         set_current_window(g, window)
+
         flags = window.flags
 
         /*
@@ -4366,7 +5862,7 @@ begin :: fn(
             if window.viewport_allow_platform_monitor_extend >= 0
                 && !window.viewport_owned
                 && (window_must_viewport(window).flags & ImGuiViewportFlags_IsMinimized) == 0 {
-                main_rect :: viewport_main_rect(window_must_viewport(window))
+                main_rect :: viewport_p_get_main_rect(window_must_viewport(window))
                 if !rect_contains_rect(&main_rect, window_rect(window)) {
                     /*
                      * This is based on the assumption that the DPI will be known ahead (same as the DPI of the
@@ -4401,8 +5897,8 @@ begin :: fn(
          * Calculate the range of allowed position for that window (to be movable and visible past safe area padding)
          * When clamping to stay visible, we will enforce that window->Pos stays inside of visibility_rect.
          */
-        viewport_rect := viewport_main_rect(window_must_viewport(window))
-        viewport_work_rect :: viewport_work_rect(window_must_viewport(window))
+        viewport_rect := viewport_p_get_main_rect(window_must_viewport(window))
+        viewport_work_rect :: viewport_p_get_work_rect(window_must_viewport(window))
         visibility_padding :: linalg.maximum(style.display_window_padding, style.display_safe_area_padding)
         visibility_rect := ImRect.{
             viewport_work_rect.min + visibility_padding,
@@ -4534,7 +6030,7 @@ begin :: fn(
                 viewport.size = window.size
             }
             viewport_p_update_work_rect(viewport)
-            viewport_rect = viewport_main_rect(viewport)
+            viewport_rect = viewport_p_get_main_rect(viewport)
         }
 
         // Save last known viewport position within the window itself (so it can be saved in .ini file and restored)
@@ -5008,7 +6504,7 @@ begin :: fn(
         match p_open {
             case Some(open) => {
                 viewport :: window_must_viewport(window)
-                if viewport.platform_request_close && viewport != window_main_viewport(g) {
+                if viewport.platform_request_close && viewport != main_viewport_p(g) {
                     no_dock_space :: match window.dock_node {
                         case Some(node) => (node.merged_flags & ImGuiDockNodeFlags_DockSpace) == 0
                         case None => true
@@ -6275,15 +7771,4 @@ is_rect_visible :: fn(g : ptr[mut ImGuiContext], size : ImVec2) -> bool {
 is_rect_visible_vec2 :: fn(g : ptr[mut ImGuiContext], rect_min : ImVec2, rect_max : ImVec2) -> bool {
     window :: get_current_window(g)
     return rect_overlaps(window.clip_rect, ImRect.{rect_min, rect_max})
-}
-
-/** FindHoveredWindow: the frontmost window drawn last frame under the mouse. */
-find_hovered_window :: fn(g : ptr[mut ImGuiContext]) -> ptr[mut ImGuiWindow]? {
-    for i in 0..<g.windows.count #reverse {
-        window :: g.windows[i]
-        if window.was_active && !window.hidden && rect_contains(window_rect(window), g.io.mouse_pos) {
-            return window
-        }
-    }
-    return null
 }

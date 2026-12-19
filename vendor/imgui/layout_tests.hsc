@@ -22,7 +22,7 @@ begin_layout_frame :: fn(g : ptr[mut ImGuiContext]) -> ptr[mut ImGuiWindow] {
 /** The window begin_layout_frame began ended, and the frame rendered. */
 end_layout_frame :: fn(g : ptr[mut ImGuiContext]) {
     end(g)
-    _ = render(g)
+    render(g)
 }
 
 ids_hash_with_the_id_stack_top_as_seed #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
@@ -185,7 +185,7 @@ item_queries_read_the_last_item #test :: fn(t : ptr[mut testing.T]) -> testing.O
     text_unformatted(g, "after")
     testing.expect(t, !is_item_hovered(g), "the text after it isn't")
     end(g)
-    _ = render(g)
+    render(g)
     return .Ok
 }
 

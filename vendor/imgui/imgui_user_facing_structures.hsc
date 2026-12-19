@@ -10,7 +10,7 @@ import fonts from "std:fonts"
  */
 
 /** Whether all of this section is ported, so the suite's tests that need it run. */
-IMGUI_USER_FACING_STRUCTURES_PORTED :: false
+IMGUI_USER_FACING_STRUCTURES_PORTED :: true
 
 // [SECTION] USER FACING STRUCTURES (ImGuiStyle, ImGuiIO, ImGuiPlatformIO)
 
@@ -25,7 +25,69 @@ IMGUI_USER_FACING_STRUCTURES_PORTED :: false
  * if your initial scale factor if <1.0.
  */
 style_scale_all_sizes :: fn(style : ptr[mut ImGuiStyle], scale_factor : f32) {
-    not_ported("ImGuiStyle::ScaleAllSizes isn't ported")
+    style.main_scale *= scale_factor
+    style.window_padding = im_trunc_vec2(style.window_padding * scale_factor)
+    style.window_rounding = im_trunc(style.window_rounding * scale_factor)
+    style.window_border_size = im_trunc(style.window_border_size * scale_factor)
+    style.window_min_size = im_trunc_vec2(style.window_min_size * scale_factor)
+    style.window_border_hover_padding = im_trunc(style.window_border_hover_padding * scale_factor)
+    style.child_rounding = im_trunc(style.child_rounding * scale_factor)
+    style.child_border_size = im_trunc(style.child_border_size * scale_factor)
+    style.popup_rounding = im_trunc(style.popup_rounding * scale_factor)
+    style.popup_border_size = im_trunc(style.popup_border_size * scale_factor)
+    style.frame_padding = im_trunc_vec2(style.frame_padding * scale_factor)
+    style.frame_border_size = im_trunc(style.frame_border_size * scale_factor)
+    style.frame_rounding = im_trunc(style.frame_rounding * scale_factor)
+    style.item_spacing = im_trunc_vec2(style.item_spacing * scale_factor)
+    style.item_inner_spacing = im_trunc_vec2(style.item_inner_spacing * scale_factor)
+    style.cell_padding = im_trunc_vec2(style.cell_padding * scale_factor)
+    style.touch_extra_padding = im_trunc_vec2(style.touch_extra_padding * scale_factor)
+    style.indent_spacing = im_trunc(style.indent_spacing * scale_factor)
+    style.columns_min_spacing = im_trunc(style.columns_min_spacing * scale_factor)
+    style.scrollbar_size = im_trunc(style.scrollbar_size * scale_factor)
+    style.scrollbar_rounding = im_trunc(style.scrollbar_rounding * scale_factor)
+    style.scrollbar_padding = im_trunc(style.scrollbar_padding * scale_factor)
+    style.grab_min_size = im_trunc(style.grab_min_size * scale_factor)
+    style.grab_rounding = im_trunc(style.grab_rounding * scale_factor)
+    style.log_slider_deadzone = im_trunc(style.log_slider_deadzone * scale_factor)
+    style.image_rounding = im_trunc(style.image_rounding * scale_factor)
+    style.image_border_size = im_trunc(style.image_border_size * scale_factor)
+    style.tab_rounding = im_trunc(style.tab_rounding * scale_factor)
+    style.tab_border_size = im_trunc(style.tab_border_size * scale_factor)
+    style.tab_min_width_base = im_trunc(style.tab_min_width_base * scale_factor)
+    style.tab_min_width_shrink = im_trunc(style.tab_min_width_shrink * scale_factor)
+    style.tab_close_button_min_width_selected = if style.tab_close_button_min_width_selected > 0
+        && style.tab_close_button_min_width_selected != FLT_MAX {
+        im_trunc(style.tab_close_button_min_width_selected * scale_factor)
+    }
+    else {
+        style.tab_close_button_min_width_selected
+    }
+    style.tab_close_button_min_width_unselected = if style.tab_close_button_min_width_unselected > 0
+        && style.tab_close_button_min_width_unselected != FLT_MAX {
+        im_trunc(style.tab_close_button_min_width_unselected * scale_factor)
+    }
+    else {
+        style.tab_close_button_min_width_unselected
+    }
+    style.tab_bar_border_size = im_trunc(style.tab_bar_border_size * scale_factor)
+    style.tab_bar_overline_size = im_trunc(style.tab_bar_overline_size * scale_factor)
+    style.tree_lines_size = im_trunc(style.tree_lines_size * scale_factor)
+    style.tree_lines_rounding = im_trunc(style.tree_lines_rounding * scale_factor)
+    style.menu_item_rounding = im_trunc(style.menu_item_rounding * scale_factor)
+    style.selectable_rounding = im_trunc(style.selectable_rounding * scale_factor)
+    style.drag_drop_target_rounding = im_trunc(style.drag_drop_target_rounding * scale_factor)
+    style.drag_drop_target_border_size = im_trunc(style.drag_drop_target_border_size * scale_factor)
+    style.drag_drop_target_padding = im_trunc(style.drag_drop_target_padding * scale_factor)
+    style.color_marker_size = im_trunc(style.color_marker_size * scale_factor)
+    style.input_text_cursor_size = im_trunc(style.input_text_cursor_size * scale_factor)
+    style.separator_size = im_trunc(style.separator_size * scale_factor)
+    style.separator_text_border_size = im_trunc(style.separator_text_border_size * scale_factor)
+    style.separator_text_padding = im_trunc_vec2(style.separator_text_padding * scale_factor)
+    style.docking_separator_size = im_trunc(style.docking_separator_size * scale_factor)
+    style.display_window_padding = im_trunc_vec2(style.display_window_padding * scale_factor)
+    style.display_safe_area_padding = im_trunc_vec2(style.display_safe_area_padding * scale_factor)
+    style.mouse_cursor_scale = im_trunc(style.mouse_cursor_scale * scale_factor)
 }
 
 /*

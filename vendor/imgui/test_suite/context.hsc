@@ -487,7 +487,7 @@ run_test_with_vars :: fn[V](t : ptr[mut testing.T], test #escaping : ImGuiTest, 
         yield(ctx)
     }
     if ctx.frame_open {
-        _ = imgui.render(ctx.ui_context)
+        imgui.render(ctx.ui_context)
     }
     imgui.destroy_context(ctx.ui_context)
     imgui.free_font_atlas(&engine.atlas)
@@ -592,7 +592,7 @@ yield :: fn(ctx : ptr[mut ImGuiTestContext], count : i32 = 1) {
     g :: ctx.ui_context
     for repeat in 0..<count {
         if ctx.frame_open {
-            _ = imgui.render(g)
+            imgui.render(g)
             ctx.frame_open = false
         }
         g.io.delta_time = ctx.frame_delta_time

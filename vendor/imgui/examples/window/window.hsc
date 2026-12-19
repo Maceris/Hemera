@@ -44,7 +44,7 @@ frame :: fn(g : ptr[mut imgui.ImGuiContext], frames : u64, clicks : ptr[mut i32]
     }
     imgui.end(g)
 
-    _ = imgui.render(g)
+    imgui.render(g)
 }
 
 main :: fn() {
@@ -103,7 +103,11 @@ show :: fn(win #escaping : ptr[mut window.Window]) {
             cast[usize](size.height),
             imgui.im_col32(115, 140, 153, 255)
         )
-        imgui_impl_cpu.render_draw_data(target, atlas, &g.draw_data)
+        match imgui.get_draw_data(g) {
+            case Some(draw_data) => imgui_impl_cpu.render_draw_data(target, atlas, draw_data)
+            case None => {}
+        }
+
         _ = window.present(win, target.pixels, size.width, size.height, cast[usize](size.width) * 4)
         frames += 1
     }

@@ -49,7 +49,7 @@ frame :: fn(g : ptr[mut imgui.ImGuiContext], mouse : imgui.ImVec2, down : bool, 
     }
     imgui.end(g)
 
-    _ = imgui.render(g)
+    imgui.render(g)
     return button_rect
 }
 
@@ -117,7 +117,11 @@ main :: fn() {
     built :: time.monotonic()
     target :: new(imgui_impl_cpu.Target)
     imgui_impl_cpu.target_clear(target, WIDTH, HEIGHT, imgui.im_col32(115, 140, 153, 255))
-    imgui_impl_cpu.render_draw_data(target, atlas, &g.draw_data)
+    draw_data :: imgui.get_draw_data(g) or_else compute[ptr[mut imgui.ImDrawData]] {
+            println("render left no draw data")
+            return void
+        }
+    imgui_impl_cpu.render_draw_data(target, atlas, draw_data)
     rastered :: time.monotonic()
     println(
         strings.format(
@@ -136,9 +140,9 @@ main :: fn() {
         strings.format(
             "clicks: %, lists: %, vertices: %, indexes: %",
             clicks,
-            g.draw_data.cmd_lists.count,
-            g.draw_data.total_vtx_count,
-            g.draw_data.total_idx_count
+            draw_data.cmd_lists.count,
+            draw_data.total_vtx_count,
+            draw_data.total_idx_count
         )
             or_else ""
     )

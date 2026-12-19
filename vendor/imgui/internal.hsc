@@ -2008,7 +2008,9 @@ ImGuiInputTextDeactivatedState :: struct {
 input_text_deactivated_state_clear_free_memory :: fn(
     input_text_deactivated_state : ptr[mut ImGuiInputTextDeactivatedState]
 ) {
-    not_ported("ImGuiInputTextDeactivatedState::ClearFreeMemory isn't ported")
+    input_text_deactivated_state.id = 0
+    input_text_deactivated_state.elapse_frame = 0
+    runtime.array_free(&input_text_deactivated_state.text_a)
 }
 
 IMSTB_TEXTEDIT_GETWIDTH_NEWLINE :: (-1.0)
@@ -2087,7 +2089,8 @@ input_text_state_clear_text :: fn(input_text_state : ptr[mut ImGuiInputTextState
 }
 
 input_text_state_clear_free_memory :: fn(input_text_state : ptr[mut ImGuiInputTextState]) {
-    not_ported("ImGuiInputTextState::ClearFreeMemory isn't ported")
+    runtime.array_free(&input_text_state.text_a)
+    runtime.array_free(&input_text_state.text_to_revert_to)
 }
 
 input_text_state_get_text :: fn(input_text_state : ptr[mut ImGuiInputTextState]) -> string {
@@ -2501,7 +2504,9 @@ ImGuiKeyRoutingTable :: struct {
 }
 
 key_routing_table_clear :: fn(g : ptr[mut ImGuiContext], key_routing_table : ptr[mut ImGuiKeyRoutingTable]) {
-    not_ported("ImGuiKeyRoutingTable::Clear isn't ported")
+    key_routing_table.index = ImGuiKeyRoutingIndex_None
+    runtime.array_free(&key_routing_table.entries)
+    runtime.array_free(&key_routing_table.entries_next)
 }
 
 /*
@@ -3309,7 +3314,9 @@ ImGuiViewportP :: struct {
  */
 
 viewport_p_clear_request_flags :: fn(viewport_p : ptr[mut ImGuiViewportP]) {
-    not_ported("ImGuiViewportP::ClearRequestFlags isn't ported")
+    viewport_p.platform_request_close = false
+    viewport_p.platform_request_move = false
+    viewport_p.platform_request_resize = false
 }
 
 /*
@@ -3317,7 +3324,7 @@ viewport_p_clear_request_flags :: fn(viewport_p : ptr[mut ImGuiViewportP]) {
  * and 1 pair for currently building rect)
  */
 viewport_p_calc_work_rect_pos :: fn(viewport_p : ptr[ImGuiViewportP], inset_min : ImVec2) -> ImVec2 {
-    not_ported("ImGuiViewportP::CalcWorkRectPos isn't ported")
+    return f32.[viewport_p.pos.x + inset_min.x, viewport_p.pos.y + inset_min.y]
 }
 
 viewport_p_calc_work_rect_size :: fn(
@@ -3325,11 +3332,20 @@ viewport_p_calc_work_rect_size :: fn(
     inset_min : ImVec2,
     inset_max : ImVec2
 ) -> ImVec2 {
-    not_ported("ImGuiViewportP::CalcWorkRectSize isn't ported")
+    return f32.[
+        max(cast[f32](0), viewport_p.size.x - inset_min.x - inset_max.x),
+        max(cast[f32](0), viewport_p.size.y - inset_min.y - inset_max.y)
+    ]
 }
 
+// Update public fields
 viewport_p_update_work_rect :: fn(viewport_p : ptr[mut ImGuiViewportP]) {
-    not_ported("ImGuiViewportP::UpdateWorkRect isn't ported")
+    viewport_p.work_pos = viewport_p_calc_work_rect_pos(viewport_p, viewport_p.work_inset_min)
+    viewport_p.work_size = viewport_p_calc_work_rect_size(
+        viewport_p,
+        viewport_p.work_inset_min,
+        viewport_p.work_inset_max
+    )
 }
 
 /*
@@ -3341,11 +3357,13 @@ viewport_p_get_main_rect :: fn(viewport_p : ptr[ImGuiViewportP]) -> ImRect {
 }
 
 viewport_p_get_work_rect :: fn(viewport_p : ptr[ImGuiViewportP]) -> ImRect {
-    not_ported("ImGuiViewportP::GetWorkRect isn't ported")
+    return ImRect.{viewport_p.work_pos, viewport_p.work_pos + viewport_p.work_size}
 }
 
 viewport_p_get_build_work_rect :: fn(viewport_p : ptr[ImGuiViewportP]) -> ImRect {
-    not_ported("ImGuiViewportP::GetBuildWorkRect isn't ported")
+    pos :: viewport_p_calc_work_rect_pos(viewport_p, viewport_p.build_work_inset_min)
+    size :: viewport_p_calc_work_rect_size(viewport_p, viewport_p.build_work_inset_min, viewport_p.build_work_inset_max)
+    return ImRect.{pos, pos + size}
 }
 
 // [SECTION] Settings support
@@ -4346,7 +4364,6 @@ ImGuiContext :: struct {
      */
     /** The atlas text is drawn from, the caller's, kept for as long as the context is used. */
     atlas : ptr[ImFontAtlas],
-    draw_data : ImDrawData,
 }
 
 // [SECTION] ImGuiWindowTempData, ImGuiWindow
@@ -5474,10 +5491,12 @@ get_current_window_read :: fn(g : ptr[mut ImGuiContext]) -> ptr[mut ImGuiWindow]
  * says so here, and outside them is a fault in the caller.
  */
 get_current_window :: fn(g : ptr[mut ImGuiContext]) -> ptr[mut ImGuiWindow] {
-    return g.current_window or_else compute[ptr[mut ImGuiWindow]] {
+    window :: g.current_window or_else compute[ptr[mut ImGuiWindow]] {
             assert(false, "ImGui: an item outside Begin and End")
             intrinsics.trap()
         }
+    window.write_accessed = true
+    return window
 }
 
 set_window_parent_window_for_focus_route :: fn(window : ptr[mut ImGuiWindow], parent_window : ptr[mut ImGuiWindow]?) {
