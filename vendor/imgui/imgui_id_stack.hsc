@@ -151,10 +151,7 @@ get_id_with_seed_int :: fn(g : ptr[mut ImGuiContext], n : i32, seed : ImGuiID) -
 /** PopID: the current window's ID stack's top taken off; an error (ErrorLog) when only the window's own ID is left. */
 pop_id :: fn(g : ptr[mut ImGuiContext]) {
     window :: current_window_must(g)
-    if !(window.id_stack.count > 1) {
-        if error_log(g, "Calling PopID() too many times!") {
-            assert(false, "Calling PopID() too many times!")
-        }
+    if !im_assert_user_error(g, window.id_stack.count > 1, "Calling PopID() too many times!") {
         return void
     }
     _ = runtime.pop(&window.id_stack)

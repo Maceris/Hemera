@@ -273,9 +273,7 @@ push_multi_items_widths :: fn(g : ptr[mut ImGuiContext], components : i32, w_ful
 pop_item_width :: fn(g : ptr[mut ImGuiContext]) {
     window :: current_window_must(g)
     if window.dc.item_width_stack.count <= 0 {
-        if error_log(g, "Calling PopItemWidth() too many times!") {
-            assert(false, "Calling PopItemWidth() too many times!")
-        }
+        _ = im_assert_user_error(g, false, "Calling PopItemWidth() too many times!")
         return void
     }
     window.dc.item_width = runtime.pop(&window.dc.item_width_stack)

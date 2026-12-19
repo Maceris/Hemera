@@ -431,11 +431,11 @@ apply_hover_flags_for_tooltip :: fn(
 is_item_hovered :: fn(g : ptr[mut ImGuiContext], flags_in : ImGuiHoveredFlags = ImGuiHoveredFlags_None) -> bool {
     window :: current_window_must(g)
     flags := flags_in
-    if !((flags & ~ImGuiHoveredFlags_AllowedMaskForIsItemHovered) == 0) {
-        if error_log(g, "Invalid flags for IsItemHovered()!") {
-            assert(false, "Invalid flags for IsItemHovered()!")
-        }
-    }
+    _ = im_assert_user_error(
+        g,
+        (flags & ~ImGuiHoveredFlags_AllowedMaskForIsItemHovered) == 0,
+        "Invalid flags for IsItemHovered()!"
+    )
 
     if g.nav_highlight_item_under_nav && g.nav_cursor_visible && (flags & ImGuiHoveredFlags_NoNavOverride) == 0 {
         if !is_item_focused(g) {
@@ -6628,7 +6628,8 @@ begin :: fn(
             g.tooltip_previous_window = window
         }
 
-        if (g.io.config_flags & ImGuiConfigFlags_DockingEnable) != 0 {
+        // Until DOCKING is ported
+        if IMGUI_DOCKING_PORTED && (g.io.config_flags & ImGuiConfigFlags_DockingEnable) != 0 {
             /*
              * Docking: Dragging a dockable window (or any of its children) turns it into a drag and drop source.
              * We need to do this _before_ we overwrite window->DC.LastItemId below because
@@ -6857,9 +6858,7 @@ end :: fn(g : ptr[mut ImGuiContext]) {
 
     // Error checking: verify that user hasn't called End() too many times!
     if g.current_window_stack.count <= 1 && g.within_frame_scope_with_implicit_window {
-        if error_log(g, "Calling End() too many times!") {
-            assert(g.current_window_stack.count > 1, "Calling End() too many times!")
-        }
+        _ = im_assert_user_error(g, g.current_window_stack.count > 1, "Calling End() too many times!")
         return void
     }
     // Bounds: Begin pushed the current window, which the checks can't see
@@ -6870,16 +6869,12 @@ end :: fn(g : ptr[mut ImGuiContext]) {
 
     // Error checking: verify that user doesn't directly call End() on a child window.
     if (window.flags & ImGuiWindowFlags_Popup) != 0 {
-        if g.within_end_popup_id != window.id && error_log(g, "Must call EndPopup() and not End()!") {
-            assert(false, "Must call EndPopup() and not End()!")
-        }
+        _ = im_assert_user_error(g, g.within_end_popup_id == window.id, "Must call EndPopup() and not End()!")
     }
     if (window.flags & ImGuiWindowFlags_ChildWindow) != 0
         && (window.flags & ImGuiWindowFlags_DockNodeHost) == 0
         && !window.dock_is_active {
-        if g.within_end_child_id != window.id && error_log(g, "Must call EndChild() and not End()!") {
-            assert(false, "Must call EndChild() and not End()!")
-        }
+        _ = im_assert_user_error(g, g.within_end_child_id == window.id, "Must call EndChild() and not End()!")
     }
 
     // Close anything that is open
@@ -6983,10 +6978,7 @@ push_item_flag :: fn(g : ptr[mut ImGuiContext], option : ImGuiItemFlags, enabled
 
 /** PopItemFlag: the item flags before the last PushItemFlag back; an error (ErrorLog) when there was none. */
 pop_item_flag :: fn(g : ptr[mut ImGuiContext]) {
-    if !(g.item_flags_stack.count > 1) {
-        if error_log(g, "Calling PopItemFlag() too many times!") {
-            assert(false, "Calling PopItemFlag() too many times!")
-        }
+    if !im_assert_user_error(g, g.item_flags_stack.count > 1, "Calling PopItemFlag() too many times!") {
         return void
     }
     _ = runtime.pop(&g.item_flags_stack)
@@ -7026,10 +7018,7 @@ begin_disabled :: fn(g : ptr[mut ImGuiContext], disabled : bool = true) {
 
 /** EndDisabled: the BeginDisabled before it ended; an error (ErrorLog) when there was none. */
 end_disabled :: fn(g : ptr[mut ImGuiContext]) {
-    if !(g.disabled_stack_size > 0) {
-        if error_log(g, "Calling EndDisabled() too many times!") {
-            assert(false, "Calling EndDisabled() too many times!")
-        }
+    if !im_assert_user_error(g, g.disabled_stack_size > 0, "Calling EndDisabled() too many times!") {
         return void
     }
     g.disabled_stack_size -= 1
@@ -7082,10 +7071,7 @@ push_text_wrap_pos :: fn(g : ptr[mut ImGuiContext], wrap_local_pos_x : f32 = 0.0
 /** PopTextWrapPos: the text wrap position before the last PushTextWrapPos back; an error (ErrorLog) when none. */
 pop_text_wrap_pos :: fn(g : ptr[mut ImGuiContext]) {
     window :: current_window_must(g)
-    if !(window.dc.text_wrap_pos_stack.count > 0) {
-        if error_log(g, "Calling PopTextWrapPos() too many times!") {
-            assert(false, "Calling PopTextWrapPos() too many times!")
-        }
+    if !im_assert_user_error(g, window.dc.text_wrap_pos_stack.count > 0, "Calling PopTextWrapPos() too many times!") {
         return void
     }
     window.dc.text_wrap_pos = runtime.pop(&window.dc.text_wrap_pos_stack)
@@ -7201,10 +7187,11 @@ is_window_above :: fn(
  */
 is_window_hovered :: fn(g : ptr[mut ImGuiContext], flags : ImGuiHoveredFlags = 0) -> bool {
     flags := flags
-    if (flags & ~ImGuiHoveredFlags_AllowedMaskForIsWindowHovered) != 0
-        && error_log(g, "Invalid flags for IsWindowHovered()!") {
-        assert(false, "Invalid flags for IsWindowHovered()!")
-    }
+    _ = im_assert_user_error(
+        g,
+        (flags & ~ImGuiHoveredFlags_AllowedMaskForIsWindowHovered) == 0,
+        "Invalid flags for IsWindowHovered()!"
+    )
 
     ref_window :: g.hovered_window or_return false
 
@@ -7699,10 +7686,11 @@ push_focus_scope :: fn(g : ptr[mut ImGuiContext], id : ImGuiID) {
 /** PopFocusScope: back to the focus scope before the last push_focus_scope. */
 pop_focus_scope :: fn(g : ptr[mut ImGuiContext]) {
     in_begin :: g.stack_sizes_in_begin_for_current_window or_else intrinsics.trap()
-    if !(g.focus_scope_stack.count > cast[usize](in_begin.size_of_focus_scope_stack)) {
-        if error_log(g, "Calling PopFocusScope() too many times!") {
-            assert(false, "Calling PopFocusScope() too many times!")
-        }
+    if !im_assert_user_error(
+        g,
+        g.focus_scope_stack.count > cast[usize](in_begin.size_of_focus_scope_stack),
+        "Calling PopFocusScope() too many times!"
+    ) {
         return void
     }
     _ = runtime.pop(&g.focus_scope_stack)

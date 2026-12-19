@@ -91,9 +91,7 @@ push_style_color :: fn(g : ptr[mut ImGuiContext], idx : ImGuiCol, col : ImVec4) 
 pop_style_color :: fn(g : ptr[mut ImGuiContext], count : i32 = 1) {
     remaining := count
     if cast[i32](g.color_stack.count) < remaining {
-        if error_log(g, "Calling PopStyleColor() too many times!") {
-            assert(false, "Calling PopStyleColor() too many times!")
-        }
+        _ = im_assert_user_error(g, false, "Calling PopStyleColor() too many times!")
         remaining = cast[i32](g.color_stack.count)
     }
     loop {
@@ -178,10 +176,11 @@ get_style_var_info :: fn(idx : ImGuiStyleVar) -> ImGuiStyleVarInfo {
  */
 push_style_var_float :: fn(g : ptr[mut ImGuiContext], idx : ImGuiStyleVar, val : f32) {
     var_info :: get_style_var_info(idx)
-    if !(var_info.data_type == .Float && var_info.count == 1) {
-        if error_log(g, "Calling PushStyleVar() variant with wrong type!") {
-            assert(false, "Calling PushStyleVar() variant with wrong type!")
-        }
+    if !im_assert_user_error(
+        g,
+        var_info.data_type == .Float && var_info.count == 1,
+        "Calling PushStyleVar() variant with wrong type!"
+    ) {
         return void
     }
     pvar :: cast[ptr[mut f32]](style_var_info_get_var_ptr(&var_info, &g.style))
@@ -192,10 +191,11 @@ push_style_var_float :: fn(g : ptr[mut ImGuiContext], idx : ImGuiStyleVar, val :
 /** PushStyleVarX: an ImVec2 style variable's x replaced until PopStyleVar; an error (ErrorLog) for a float one. */
 push_style_var_x :: fn(g : ptr[mut ImGuiContext], idx : ImGuiStyleVar, val_x : f32) {
     var_info :: get_style_var_info(idx)
-    if !(var_info.data_type == .Float && var_info.count == 2) {
-        if error_log(g, "Calling PushStyleVar() variant with wrong type!") {
-            assert(false, "Calling PushStyleVar() variant with wrong type!")
-        }
+    if !im_assert_user_error(
+        g,
+        var_info.data_type == .Float && var_info.count == 2,
+        "Calling PushStyleVar() variant with wrong type!"
+    ) {
         return void
     }
     pvar :: cast[ptr[mut ImVec2]](style_var_info_get_var_ptr(&var_info, &g.style))
@@ -206,10 +206,11 @@ push_style_var_x :: fn(g : ptr[mut ImGuiContext], idx : ImGuiStyleVar, val_x : f
 /** PushStyleVarY: an ImVec2 style variable's y replaced until PopStyleVar; an error (ErrorLog) for a float one. */
 push_style_var_y :: fn(g : ptr[mut ImGuiContext], idx : ImGuiStyleVar, val_y : f32) {
     var_info :: get_style_var_info(idx)
-    if !(var_info.data_type == .Float && var_info.count == 2) {
-        if error_log(g, "Calling PushStyleVar() variant with wrong type!") {
-            assert(false, "Calling PushStyleVar() variant with wrong type!")
-        }
+    if !im_assert_user_error(
+        g,
+        var_info.data_type == .Float && var_info.count == 2,
+        "Calling PushStyleVar() variant with wrong type!"
+    ) {
         return void
     }
     pvar :: cast[ptr[mut ImVec2]](style_var_info_get_var_ptr(&var_info, &g.style))
@@ -222,10 +223,11 @@ push_style_var_y :: fn(g : ptr[mut ImGuiContext], idx : ImGuiStyleVar, val_y : f
  */
 push_style_var :: fn(g : ptr[mut ImGuiContext], idx : ImGuiStyleVar, val : ImVec2) {
     var_info :: get_style_var_info(idx)
-    if !(var_info.data_type == .Float && var_info.count == 2) {
-        if error_log(g, "Calling PushStyleVar() variant with wrong type!") {
-            assert(false, "Calling PushStyleVar() variant with wrong type!")
-        }
+    if !im_assert_user_error(
+        g,
+        var_info.data_type == .Float && var_info.count == 2,
+        "Calling PushStyleVar() variant with wrong type!"
+    ) {
         return void
     }
     pvar :: cast[ptr[mut ImVec2]](style_var_info_get_var_ptr(&var_info, &g.style))
@@ -241,9 +243,7 @@ push_style_var :: fn(g : ptr[mut ImGuiContext], idx : ImGuiStyleVar, val : ImVec
 pop_style_var :: fn(g : ptr[mut ImGuiContext], count : i32 = 1) {
     remaining := count
     if cast[i32](g.style_var_stack.count) < remaining {
-        if error_log(g, "Calling PopStyleVar() too many times!") {
-            assert(false, "Calling PopStyleVar() too many times!")
-        }
+        _ = im_assert_user_error(g, false, "Calling PopStyleVar() too many times!")
         remaining = cast[i32](g.style_var_stack.count)
     }
     loop {
