@@ -250,7 +250,9 @@ arena_take_from_newest :: fn(arena : ptr[mut Arena], size : usize, align : usize
         return null
     }
     chunk.used = offset + size
-    intrinsics.mem_zero(cast[mut rawptr](at), size)
+    // Through a byte pointer, so it writes bytes, not 8-byte values like counts (docs/types.md, What a Call Keeps)
+    bytes :: cast[ptr[mut u8]](cast[rawptr](at))
+    intrinsics.mem_zero(cast[mut rawptr](bytes), size)
     return cast[rawptr](at)
 }
 
@@ -285,7 +287,8 @@ arena_resize_newest :: fn(arena : ptr[mut Arena], block : rawptr, old_size : usi
         return false
     }
     if size > old_size {
-        intrinsics.mem_zero(cast[mut rawptr](cast[usize](block) + old_size), size - old_size)
+        grown :: cast[ptr[mut u8]](cast[rawptr](cast[usize](block) + old_size))
+        intrinsics.mem_zero(cast[mut rawptr](grown), size - old_size)
     }
     chunk.used = offset + size
     return true
@@ -335,7 +338,8 @@ arena_take :: fn(arena : ptr[mut Arena], size : usize, alignment : usize) -> raw
     start :: arena_chunk_start(chunk)
     at :: align_up(start, align)
     chunk.used = (at - start) + size
-    intrinsics.mem_zero(cast[mut rawptr](at), size)
+    bytes :: cast[ptr[mut u8]](cast[rawptr](at))
+    intrinsics.mem_zero(cast[mut rawptr](bytes), size)
     return cast[rawptr](at)
 }
 
@@ -384,7 +388,9 @@ arena_function : runtime.AllocatorFn : fn(
         return empty, runtime.AllocatorError.OutOfMemory
     }
     if old_memory != null {
-        intrinsics.mem_copy(cast[mut rawptr](block), old_memory, min(old_size, size))
+        // Through a byte pointer, so it writes bytes, not anything (docs/types.md, What a Call Keeps)
+        bytes :: cast[ptr[mut u8]](block)
+        intrinsics.mem_copy(cast[mut rawptr](bytes), old_memory, min(old_size, size))
     }
     arena.last = cast[usize](block)
     return view_of(cast[ptr[mut u8]](block), size), null

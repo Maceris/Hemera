@@ -584,7 +584,8 @@ This trusts types, as the rest of the language does:
 * A `#union`'s members are the same bytes: a store into one writes all of them.
 * A pointer cast from a `rawptr` to an unrelated type, and memory written as bytes, like `mem_copy` into a `u8` buffer
   that holds a struct, write what their own type says. An intrinsic given a `mut rawptr` writes what the argument's type
-  was before the cast, or for a view's, dynamic array's or string's `data`, its elements.
+  was before the cast, or for a view's, dynamic array's or string's `data`, its elements. One given `&` of a member,
+  like `interlocked_exchange_add_u64(&counter.calls, 1)`, writes what a store to that member would.
 
 A call through a function value writes what any function that may be that value writes: each function named as a value
 of its type anywhere in the program, rather than called where it's named, like `widen` in `handle(&pane, widen)` or
@@ -595,7 +596,9 @@ its type may come from outside what's checked:
 * a cast makes one, from a `rawptr` or another type;
 * a function without a checked body, a foreign one or one of the compiler's, gives one, or is given a pointer through
   which it may store one, like a struct of callbacks it fills in; an intrinsic only gives what its result holds in
-  place, like a `bit_cast`'s;
+  place, like a `bit_cast`'s. A generic's instance for a constrained generic's own type parameters, like
+  `free_array[K]` in a body checked before any instance (Checked Bodies), isn't one: it never runs, and the instances
+  that do have bodies of their own;
 * or no function is named as one, so the value can't be known.
 
 A call to a foreign function writes anything it may reach, and so forgets everything through pointers, unless it's

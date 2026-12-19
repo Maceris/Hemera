@@ -2071,6 +2071,21 @@ namespace hemera {
 						continue;
 					}
 					if (pointer->base_type != nullptr) {
+						/*
+						 * &place.field, like interlocked_exchange_add_u64(&failing.allocations, 1): what a store to that
+						 * place writes, a field of its struct; any value of the pointee's type otherwise
+						 */
+						ast::Node* argument = k < arguments.size() ? arguments[k] : nullptr;
+						if (argument != nullptr && ast::NodeType::BINARY_OPERATOR == argument->node_type && is_assign(argument)
+							&& argument->children.size() == 2) {
+							argument = argument->children[1];
+						}
+						if (argument != nullptr && ast::NodeType::UNARY_OPERATOR == argument->node_type
+							&& TokenType::SYM_AMPERSAND == argument->value.type && argument->children.size() == 1
+							&& !argument->children[0]->children.empty()) {
+							effects.merge(store_effects(checked, argument->children[0]));
+							continue;
+						}
 						store_object(effects, pointer->base_type);
 						continue;
 					}
@@ -5642,6 +5657,63 @@ namespace hemera {
 		 * intrinsic, what it's given, which it may fill in, may be anything. An intrinsic makes only what it gives in place,
 		 * like a bit_cast's value: what a pointer it gives points to, like carrier's block, was stored as its type says.
 		 */
+		// Whether a type holds a constrained generic's type parameter, through pointers, arrays, structs and functions.
+		bool mentions_archetype(TypeInfo const* type, std::unordered_set<TypeInfo const*>& seen) {
+			type = base(type);
+			if (type == nullptr || !seen.insert(type).second) {
+				return false;
+			}
+			const TypeInfoVariant variant = type->variant;
+			if (TypeInfoVariant::ARCHETYPE == variant) {
+				return true;
+			}
+			if (TypeInfoVariant::POINTER == variant) {
+				return mentions_archetype(static_cast<TypeInfoPointer const*>(type)->base_type, seen);
+			}
+			if (TypeInfoVariant::ARRAY == variant) {
+				return mentions_archetype(static_cast<TypeInfoArray const*>(type)->element_type, seen);
+			}
+			if (TypeInfoVariant::STRUCT == variant) {
+				for (const StructMember& member : static_cast<TypeInfoStruct const*>(type)->members) {
+					if (mentions_archetype(member.member_type, seen)) {
+						return true;
+					}
+				}
+			}
+			else if (TypeInfoVariant::FUNCTION == variant) {
+				auto function = static_cast<TypeInfoFunction const*>(type);
+				for (const FunctionInput& input : function->input) {
+					if (mentions_archetype(input.type, seen)) {
+						return true;
+					}
+				}
+				for (const FunctionOutput& output : function->output) {
+					if (mentions_archetype(output.type, seen)) {
+						return true;
+					}
+				}
+			}
+			return false;
+		}
+
+		/*
+		 * Whether a function is an instance of a generic for a constrained generic's own type parameters, like
+		 * free_array[K] called in map_free's body as it's checked before any instance (docs/types.md, Checked Bodies):
+		 * it never runs, only instances for real types do, each with a body of its own.
+		 */
+		bool instance_over_archetypes(const Declaration* declaration) {
+			if (declaration == nullptr || declaration->generic == nullptr) {
+				return false;
+			}
+			std::unordered_set<TypeInfo const*> seen;
+			for (TypeInfo const* argument : declaration->generic_arguments) {
+				if (mentions_archetype(argument, seen)) {
+					return true;
+				}
+			}
+			return false;
+		}
+
 		void collect_values_call(FunctionValues& values, const CheckedBody& checked, const ast::Node* node,
 			const std::unordered_map<const Declaration*, const StackCheck*>& bodies) {
 
@@ -5651,7 +5723,7 @@ namespace hemera {
 			auto iter = checked.nodes.find(node);
 			const CheckedNode* call = iter == checked.nodes.end() ? nullptr : &iter->second;
 			const Declaration* called = call != nullptr ? call->called_declaration : nullptr;
-			if (called == nullptr || call->called == nullptr || bodies.contains(called)) {
+			if (called == nullptr || call->called == nullptr || bodies.contains(called) || instance_over_archetypes(called)) {
 				return;
 			}
 			// One that writes nothing stores no function through what it's given; what it gives is still from outside

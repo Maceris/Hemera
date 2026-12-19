@@ -1170,6 +1170,22 @@ TEST(FrontEnd, ProvesIndexesInBounds)
 	EXPECT_TRUE(errors.empty()) << codes(errors);
 }
 
+/*
+ * docs/types.md, What a Call Keeps: a count a call leaves through array_reserve is still known with an unused
+ * constrained generic beside it, whose body calls a generic for its own type parameters, and an allocator of the
+ * program's own that counts in a field atomically; neither makes Allocator.function write anything
+ */
+TEST(FrontEnd, KeepsBoundsBesideGenericsAndCountingAllocators)
+{
+	hemera::disable_reporting_printing();
+	StringCacheGuard string_cache;
+	FrontEndFixture fixture;
+
+	std::vector<hemera::ErrorCode> errors = process_package(fixture, scenario("bounds_beside_generics_ok"));
+
+	EXPECT_TRUE(errors.empty()) << codes(errors);
+}
+
 // docs/memory.md, Pointers to the Stack: what's allowed
 TEST(FrontEnd, AllowsStackPointersThatDontEscape)
 {
