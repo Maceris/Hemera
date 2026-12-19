@@ -484,11 +484,8 @@ demo_window_inputs :: fn(g : ptr[mut imgui.ImGuiContext], state : ptr[mut DemoWi
             focus_3 :: imgui.button(g, "Focus on 3")
             has_focus := 0
 
-            /*
-             * Until Widgets: InputText and Keyboard/Gamepad Navigation are ported (SetKeyboardFocusHere submits a
-             * navigation move request)
-             */
-            if imgui.WIDGETS_INPUT_TEXT_PORTED && imgui.IMGUI_NAVIGATION_PORTED {
+            // Until Widgets: InputText is ported
+            if imgui.WIDGETS_INPUT_TEXT_PORTED {
                 if focus_1 {
                     imgui.set_keyboard_focus_here(g)
                 }
@@ -541,8 +538,7 @@ demo_window_inputs :: fn(g : ptr[mut imgui.ImGuiContext], state : ptr[mut DemoWi
             if imgui.button(g, "Focus on Z") {
                 focus_ahead = 2
             }
-            // Until Keyboard/Gamepad Navigation is ported (SetKeyboardFocusHere submits a navigation move request)
-            if focus_ahead != -1 && imgui.IMGUI_NAVIGATION_PORTED {
+            if focus_ahead != -1 {
                 imgui.set_keyboard_focus_here(g, focus_ahead)
             }
             _ = imgui.slider_float3(g, "Float3", &state.f3, 0.0, 1.0)

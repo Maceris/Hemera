@@ -127,8 +127,14 @@ multi_select_click_ctrl_click_and_shift_click #test :: fn(t : ptr[mut testing.T]
     defer runtime.array_free(&selection.storage.data)
     flags :: ImGuiMultiSelectFlags_None
     _ = run_multi_select_frame(g, NOWHERE, false, &selection, flags)
-    seen :: run_multi_select_frame(g, NOWHERE, false, &selection, flags)
     testing.expect(t, selection_is(&selection, 0), "nothing selected at first")
+    /*
+     * The window appearing asks navigation for its first item, which lands the next frame, and landing on an item
+     * selects it as navigating to it does (NavJustMovedToId, even for an init)
+     */
+    _ = run_multi_select_frame(g, NOWHERE, false, &selection, flags)
+    testing.expect(t, selection_is(&selection, 1), "navigation's init selects item 0")
+    seen :: run_multi_select_frame(g, NOWHERE, false, &selection, flags)
     testing.expect_eq(t, seen.begin_requests, cast[usize](0), "no requests without input")
     testing.expect_eq(t, seen.end_requests, cast[usize](0), "nor at the end")
 

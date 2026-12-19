@@ -312,22 +312,19 @@ color_edit4 :: fn(
             )
         }
         set_next_item_width(g, w_inputs)
-        // Until Widgets: InputText is ported
-        if WIDGETS_INPUT_TEXT_PORTED {
-            if input_text(g, "##Text", buf[..], ImGuiInputTextFlags_CharsUppercase, null, null) {
-                value_changed = true
-                p := cast[usize](0)
-                loop {
-                    p += 1
-                }
-                while p < buf.count && (buf[p] == '#' || im_char_is_blank_a(buf[p]))
-                i[0] = 0
-                i[1] = 0
-                i[2] = 0
-                i[3] = 0xFF // alpha default to 255 is not parsed by scanf (e.g. inputting #FFFFFF omitting alpha)
-                // Upstream's sscanf %X also takes a sign or a "0x" before the digits; color_edit_scan_hex doesn't
-                color_edit_scan_hex(buf[p..], &i, if alpha { 4 } else { 3 })
+        if input_text(g, "##Text", buf[..], ImGuiInputTextFlags_CharsUppercase, null, null) {
+            value_changed = true
+            p := cast[usize](0)
+            loop {
+                p += 1
             }
+            while p < buf.count && (buf[p] == '#' || im_char_is_blank_a(buf[p]))
+            i[0] = 0
+            i[1] = 0
+            i[2] = 0
+            i[3] = 0xFF // alpha default to 255 is not parsed by scanf (e.g. inputting #FFFFFF omitting alpha)
+            // Upstream's sscanf %X also takes a sign or a "0x" before the digits; color_edit_scan_hex doesn't
+            color_edit_scan_hex(buf[p..], &i, if alpha { 4 } else { 3 })
         }
         if (flags & ImGuiColorEditFlags_NoOptions) == 0 {
             _ = open_popup_on_item_click(g, "context", ImGuiPopupFlags_MouseButtonRight)

@@ -248,10 +248,7 @@ button_behavior :: fn(
                     set_active_id(g, id, window)
                     g.active_id_mouse_button = cast[i8](mouse_button_clicked)
                     if (flags & ImGuiButtonFlags_NoNavFocus) == 0 {
-                        // Until Keyboard/Gamepad Navigation is ported
-                        if IMGUI_NAVIGATION_PORTED {
-                            set_focus_id(g, id, window)
-                        }
+                        set_focus_id(g, id, window)
                         focus_window(g, window)
                     }
                     else if (flags & ImGuiButtonFlags_NoFocus) == 0 {
@@ -275,10 +272,7 @@ button_behavior :: fn(
                     }
                     g.active_id_mouse_button = cast[i8](mouse_button_clicked)
                     if (flags & ImGuiButtonFlags_NoNavFocus) == 0 {
-                        // Until Keyboard/Gamepad Navigation is ported
-                        if IMGUI_NAVIGATION_PORTED {
-                            set_focus_id(g, id, window)
-                        }
+                        set_focus_id(g, id, window)
                         focus_window(g, window)
                     }
                     else if (flags & ImGuiButtonFlags_NoFocus) == 0 {
@@ -312,13 +306,8 @@ button_behavior :: fn(
                         pressed = true
                     }
                     if (flags & ImGuiButtonFlags_NoNavFocus) == 0 {
-                        /*
-                         * FIXME: Lack of focus_window() call here is inconsistent with other paths. Research why.
-                         * Until Keyboard/Gamepad Navigation is ported
-                         */
-                        if IMGUI_NAVIGATION_PORTED {
-                            set_focus_id(g, id, window)
-                        }
+                        // FIXME: Lack of focus_window() call here is inconsistent with other paths. Research why.
+                        set_focus_id(g, id, window)
                     }
                     clear_active_id(g)
                 }
@@ -387,10 +376,7 @@ button_behavior :: fn(
                 g.active_id_source = g.nav_input_source
                 if (flags & ImGuiButtonFlags_NoNavFocus) == 0
                     && (g.nav_activate_flags & ImGuiActivateFlags_FromShortcut) == 0 {
-                    // Until Keyboard/Gamepad Navigation is ported
-                    if IMGUI_NAVIGATION_PORTED {
-                        set_focus_id(g, id, window)
-                    }
+                    set_focus_id(g, id, window)
                 }
                 if (g.nav_activate_flags & ImGuiActivateFlags_FromShortcut) != 0 {
                     g.active_id_from_shortcut = true

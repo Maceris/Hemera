@@ -147,6 +147,32 @@ mouse_target_into_view :: fn(ctx : ptr[mut ImGuiTestContext], info_in : ImGuiTes
     if !rect_is_empty(info.rect_clipped) {
         return info
     }
+    /*
+     * Scrolled as far as it goes, but past the main viewport's bottom or right, as in a window taller than the space
+     * under it: teleport its root window up or left so the item is in view, its title bar kept on screen
+     */
+    match imgui.get_main_viewport(g) {
+        case Some(viewport) => {
+            view_max :: viewport.pos + viewport.size
+            root :: root_window_of(window)
+            shift := f32.[0, 0]
+            if info.rect_full.max.x > view_max.x {
+                shift.x = max(view_max.x - info.rect_full.max.x, viewport.pos.x - root.pos.x)
+            }
+            if info.rect_full.max.y > view_max.y {
+                shift.y = max(view_max.y - info.rect_full.max.y, viewport.pos.y - root.pos.y)
+            }
+            if shift.x < 0 || shift.y < 0 {
+                imgui.set_window_pos_window(g, root, imgui.im_floor_vec2(root.pos + shift), .None)
+                yield(ctx)
+                info = current_item(ctx, info.id) or_else info
+                if !rect_is_empty(info.rect_clipped) {
+                    return info
+                }
+            }
+        }
+        case None => {}
+    }
     // Nothing of it shows, and scrolling can't help: grow the window, if it's resizable, to show it
     if (window.flags & (imgui.ImGuiWindowFlags_NoResize | imgui.ImGuiWindowFlags_ChildWindow)) != 0 {
         return info
@@ -397,10 +423,11 @@ key_down :: fn(ctx : ptr[mut ImGuiTestContext], key_chord : imgui.ImGuiKeyChord)
     yield(ctx)
 }
 
-/** KeyUp(): let go of a key or chord, its modifiers last, and run a frame. */
+/** KeyUp(): let go of a key or chord, its modifiers last, and run a frame (two when a nav move was forwarded). */
 key_up :: fn(ctx : ptr[mut ImGuiTestContext], key_chord : imgui.ImGuiKeyChord) {
     key_chord_events(ctx, key_chord, false)
     yield(ctx)
+    nav_settle_forwarded_move(ctx)
 }
 
 /** KeyPress(): press and let go of a key or chord, count times, a frame for each. */
@@ -590,6 +617,8 @@ nav_move_to_id :: fn(ctx : ptr[mut ImGuiTestContext], id : imgui.ImGuiID) {
     window :: info.window or_return void
     imgui.focus_window(ctx.ui_context, window)
     imgui.set_focus_id(ctx.ui_context, id, window)
+    // As a keyboard move there would: the cursor shows, so Space and Enter act on the item (NavUpdate needs it)
+    imgui.set_nav_cursor_visible_after_move(ctx.ui_context)
     yield(ctx)
     if ctx.ui_context.nav_id != id {
         report(ctx, "NavMoveTo: the item isn't the navigation's current one", ImGuiTestOpFlags_None)

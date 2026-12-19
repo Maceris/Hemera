@@ -2729,8 +2729,11 @@ ImGuiIO :: struct {
  *   'EventChar' to replace or discard, or return 1 in callback to discard.
  * - ImGuiInputTextFlags_CallbackResize:      Callback on buffer capacity changes request (beyond 'buf_size' parameter
  *   value), allowing the string to grow.
+ *
+ * #scoped, as upstream's lives on input_text's stack and buf may be the caller's buffer, which may be on its
+ * stack: a callback may store a heap buffer into buf, never keep the data itself.
  */
-ImGuiInputTextCallbackData :: struct {
+ImGuiInputTextCallbackData :: struct #scoped {
     /** Parent UI context */
     ctx : ptr[mut ImGuiContext]?,
     /** One ImGuiInputTextFlags_Callback*    // Read-only */
@@ -2756,7 +2759,7 @@ ImGuiInputTextCallbackData :: struct {
      * Text buffer                          // Read-write   // [Resize] Can replace pointer /
      * [Completion,History,Always] Only write to pointed data, don't replace the actual pointer!
      */
-    buf : u8[],
+    buf : mut u8[],
     /**
      * Text length (in bytes)               // Read-write   // [Resize,Completion,History,Always] Exclude
      * zero-terminator storage. In C land: == strlen(some_text), in C++ land: string.length()
@@ -2776,7 +2779,9 @@ ImGuiInputTextCallbackData :: struct {
 }
 
 input_text_callback_data_select_all :: fn(input_text_callback_data : ptr[mut ImGuiInputTextCallbackData]) {
-    not_ported("ImGuiInputTextCallbackData::SelectAll isn't ported")
+    input_text_callback_data.selection_start = 0
+    input_text_callback_data.cursor_pos = input_text_callback_data.buf_text_len
+    input_text_callback_data.selection_end = input_text_callback_data.buf_text_len
 }
 
 input_text_callback_data_set_selection :: fn(
@@ -2784,15 +2789,26 @@ input_text_callback_data_set_selection :: fn(
     s : i32,
     e : i32
 ) {
-    not_ported("ImGuiInputTextCallbackData::SetSelection isn't ported")
+    assert(
+        s >= 0 && s <= input_text_callback_data.buf_text_len,
+        "ImGuiInputTextCallbackData::SetSelection: s is outside the text"
+    )
+    assert(
+        e >= 0 && e <= input_text_callback_data.buf_text_len,
+        "ImGuiInputTextCallbackData::SetSelection: e is outside the text"
+    )
+    input_text_callback_data.selection_start = s
+    input_text_callback_data.cursor_pos = e
+    input_text_callback_data.selection_end = e
 }
 
 input_text_callback_data_clear_selection :: fn(input_text_callback_data : ptr[mut ImGuiInputTextCallbackData]) {
-    not_ported("ImGuiInputTextCallbackData::ClearSelection isn't ported")
+    input_text_callback_data.selection_start = input_text_callback_data.buf_text_len
+    input_text_callback_data.selection_end = input_text_callback_data.buf_text_len
 }
 
 input_text_callback_data_has_selection :: fn(input_text_callback_data : ptr[ImGuiInputTextCallbackData]) -> bool {
-    not_ported("ImGuiInputTextCallbackData::HasSelection isn't ported")
+    return input_text_callback_data.selection_start != input_text_callback_data.selection_end
 }
 
 /*

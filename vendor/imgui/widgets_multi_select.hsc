@@ -383,11 +383,8 @@ end_multi_select :: fn(g : ptr[mut ImGuiContext]) -> ptr[mut ImGuiMultiSelectIO]
                 focus_window(g, window, ImGuiFocusRequestFlags_UnlessBelowModal)
                 set_hovered_id(g, ms.box_select_id)
                 if (ms.flags & ImGuiMultiSelectFlags_ScopeRect) != 0 {
-                    // Until Keyboard/Gamepad Navigation is ported
-                    if IMGUI_NAVIGATION_PORTED {
-                        // Automatically switch FocusScope for initial click from void to box-select.
-                        set_nav_id(g, 0, .Main, ms.focus_scope_id, ImRect.{min = g.io.mouse_pos, max = g.io.mouse_pos})
-                    }
+                    // Automatically switch FocusScope for initial click from void to box-select.
+                    set_nav_id(g, 0, .Main, ms.focus_scope_id, ImRect.{min = g.io.mouse_pos, max = g.io.mouse_pos})
                 }
             }
         }
@@ -405,10 +402,7 @@ end_multi_select :: fn(g : ptr[mut ImGuiContext]) -> ptr[mut ImGuiMultiSelectIO]
     if (ms.flags & ImGuiMultiSelectFlags_NavWrapX) != 0 {
         // Only supported at window scope
         assert((ms.flags & ImGuiMultiSelectFlags_ScopeWindow) != 0, "ImGuiMultiSelectFlags_ScopeWindow")
-        // Until Keyboard/Gamepad Navigation is ported
-        if IMGUI_NAVIGATION_PORTED {
-            nav_move_request_try_wrapping(g, get_current_window(g), ImGuiNavMoveFlags_WrapX)
-        }
+        nav_move_request_try_wrapping(g, get_current_window(g), ImGuiNavMoveFlags_WrapX)
     }
 
     // Unwind
@@ -763,10 +757,7 @@ multi_select_item_footer :: fn(
         if g.active_id != 0 && g.active_id != id {
             clear_active_id(g)
         }
-        // Until Keyboard/Gamepad Navigation is ported
-        if IMGUI_NAVIGATION_PORTED {
-            set_focus_id(g, id, window)
-        }
+        set_focus_id(g, id, window)
         if !pressed && !selected {
             pressed = true
             is_ctrl = false

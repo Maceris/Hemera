@@ -665,12 +665,9 @@ end_popup :: fn(g : ptr[mut ImGuiContext]) {
     /*
      * Make all menus and popups wrap around for now, may need to expose that policy (e.g. focus scope could include
      * wrap/loop policy flags used by new move requests)
-     * Until KEYBOARD/GAMEPAD NAVIGATION is ported
      */
-    if IMGUI_NAVIGATION_PORTED {
-        if g.nav_window == window {
-            nav_move_request_try_wrapping(g, window, ImGuiNavMoveFlags_LoopY)
-        }
+    if g.nav_window == window {
+        nav_move_request_try_wrapping(g, window, ImGuiNavMoveFlags_LoopY)
     }
 
     // Child-popups don't need to be laid out

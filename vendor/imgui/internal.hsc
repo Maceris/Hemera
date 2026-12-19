@@ -135,6 +135,13 @@ imgui_debug_log_focus :: fn(g : ptr[mut ImGuiContext], format_string : string, a
     }
 }
 
+/** IMGUI_DEBUG_LOG_NAV: logged when g.debug_log_flags has EventNav. */
+imgui_debug_log_nav :: fn(g : ptr[mut ImGuiContext], format_string : string, args : any...) {
+    if (g.debug_log_flags & ImGuiDebugLogFlags_EventNav) != 0 {
+        imgui_debug_log(g, format_string, args)
+    }
+}
+
 /** IMGUI_DEBUG_LOG_POPUP: logged when g.debug_log_flags has EventPopup. */
 imgui_debug_log_popup :: fn(g : ptr[mut ImGuiContext], format_string : string, args : any...) {
     if (g.debug_log_flags & ImGuiDebugLogFlags_EventPopup) != 0 {
@@ -2103,7 +2110,12 @@ ImGuiInputTextState :: struct {
 }
 
 input_text_state_clear_text :: fn(input_text_state : ptr[mut ImGuiInputTextState]) {
-    not_ported("ImGuiInputTextState::ClearText isn't ported")
+    input_text_state.text_len = 0
+    // Bounds: upstream writes TextA[0] trusting the state was set up
+    if input_text_state.text_a.count > 0 {
+        input_text_state.text_a[0] = 0
+    }
+    input_text_state_cursor_clamp(input_text_state)
 }
 
 input_text_state_clear_free_memory :: fn(input_text_state : ptr[mut ImGuiInputTextState]) {
@@ -2111,8 +2123,10 @@ input_text_state_clear_free_memory :: fn(input_text_state : ptr[mut ImGuiInputTe
     runtime.array_free(&input_text_state.text_to_revert_to)
 }
 
+/** ImGuiInputTextState::GetText: the text edited, text_a's first text_len bytes; empty when there's none. */
 input_text_state_get_text :: fn(input_text_state : ptr[mut ImGuiInputTextState]) -> string {
-    not_ported("ImGuiInputTextState::GetText isn't ported")
+    text_a :: input_text_state.text_a
+    return string_of_bytes(text_a[0..<min(cast[usize](max(input_text_state.text_len, 0)), text_a.count)])
 }
 
 ImGuiWindowRefreshFlags_None : ImGuiWindowRefreshFlags : 0
@@ -2816,8 +2830,16 @@ ImGuiNavItemData :: struct {
     selection_user_data : ImGuiSelectionUserData = -1,
 }
 
-nav_item_data_clear :: fn(g : ptr[mut ImGuiContext], nav_item_data : ptr[mut ImGuiNavItemData]) {
-    not_ported("ImGuiNavItemData::Clear isn't ported")
+/** ImGuiNavItemData::Clear: no candidate; rect_rel is left as it was, as upstream leaves it. */
+nav_item_data_clear :: fn(nav_item_data : ptr[mut ImGuiNavItemData]) {
+    nav_item_data.window = null
+    nav_item_data.id = 0
+    nav_item_data.focus_scope_id = 0
+    nav_item_data.item_flags = ImGuiItemFlags_None
+    nav_item_data.selection_user_data = -1
+    nav_item_data.dist_box = FLT_MAX
+    nav_item_data.dist_center = FLT_MAX
+    nav_item_data.dist_axial = FLT_MAX
 }
 
 // Storage for PushFocusScope(), g.FocusScopeStack[], g.NavFocusRoute[]
@@ -5700,7 +5722,7 @@ mouse_button_to_key :: fn(button : ImGuiMouseButton) -> ImGuiKey {
 }
 
 is_active_id_using_nav_dir :: fn(g : ptr[mut ImGuiContext], dir : ImGuiDir) -> bool {
-    not_ported("ImGui::IsActiveIdUsingNavDir isn't ported")
+    return (g.active_id_using_nav_dir_mask & (cast[u32](1) << cast[u32](dir))) != 0
 }
 
 get_key_owner_data :: fn(g : ptr[mut ImGuiContext], key : ImGuiKey) -> ptr[mut ImGuiKeyOwnerData] {
@@ -5768,12 +5790,17 @@ temp_input_is_active :: fn(g : ptr[mut ImGuiContext], id : ImGuiID) -> bool {
     return (g.temp_input_id == id && g.active_id == id) || (g.input_text_deactivated_state.id == id)
 }
 
+/** GetInputTextState: the input text state, if id has it (is active, or was last). */
 get_input_text_state :: fn(g : ptr[mut ImGuiContext], id : ImGuiID) -> ptr[mut ImGuiInputTextState]? {
-    not_ported("ImGui::GetInputTextState isn't ported")
+    return if id != 0 && g.input_text_state.id == id { &g.input_text_state } else { null }
 }
 
+/*
+ * This may be useful to apply workaround that a based on distinguish whenever an item is active as a text input
+ * field.
+ */
 is_item_active_as_input_text :: fn(g : ptr[mut ImGuiContext]) -> bool {
-    not_ported("ImGui::IsItemActiveAsInputText isn't ported")
+    return g.active_id != 0 && g.active_id == g.last_item_data.id && g.input_text_state.id == g.last_item_data.id
 }
 
 /** SetNextItemColorMarker: the next item's color marker, which drags and sliders draw; col is ImU32 RGBA. */

@@ -91,8 +91,7 @@ item_add :: fn(
              * g.CurrentFocusScopeId)' test.
              */
             window.dc.nav_layers_active_mask_next |= cast[i16](1 << cast[u32](window.dc.nav_layer_current))
-            // Until KEYBOARD/GAMEPAD NAVIGATION is ported
-            if IMGUI_NAVIGATION_PORTED && (g.nav_id == id || g.nav_any_request) {
+            if g.nav_id == id || g.nav_any_request {
                 nav_window :: g.nav_window or_else compute[ptr[mut ImGuiWindow]] {
                         assert(false, "a navigation request has a window")
                         intrinsics.trap()

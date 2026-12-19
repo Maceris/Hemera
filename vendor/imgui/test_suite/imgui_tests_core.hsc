@@ -3514,7 +3514,10 @@ window_popup_reopen_with_mouse_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> te
 
 /** Test popups + child flag (#6915, #718). */
 window_popup_child_without_input_blocking #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    needs(t, POPUP_TESTS_PORTED && imgui.WIDGETS_INPUT_TEXT_PORTED && imgui.WIDGETS_SELECTABLE_PORTED)?
+    needs(
+        t,
+        POPUP_TESTS_PORTED && imgui.WIDGETS_INPUT_TEXT_PORTED && imgui.WIDGETS_SELECTABLE_PORTED && DRIVER_NAV_PORTED
+    )?
     return run_test(
         t,
         ImGuiTest.{
@@ -6542,6 +6545,7 @@ layout_group_status_query #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome
             && imgui.WIDGETS_SLIDER_PORTED
             && imgui.WIDGETS_SELECTABLE_PORTED
             && imgui.WIDGETS_INPUT_TEXT_PORTED
+            && imgui.WIDGETS_INPUT_SCALAR_PORTED
             && DRIVER_INPUT_PORTED
     )?
     return run_test(
@@ -11927,6 +11931,7 @@ testengine_read_values #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
             && imgui.WIDGETS_DRAG_PORTED
             && imgui.WIDGETS_DATA_TYPE_PORTED
             && imgui.WIDGETS_INPUT_TEXT_PORTED
+            && imgui.WIDGETS_INPUT_SCALAR_PORTED
             && DRIVER_INPUT_PORTED
     )?
     return run_test(

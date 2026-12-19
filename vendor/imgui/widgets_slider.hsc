@@ -908,17 +908,14 @@ slider_scalar :: fn(
 
         if make_active && !temp_input_is_active {
             set_active_id(g, id, window)
-            // Until KEYBOARD/GAMEPAD NAVIGATION is ported
-            if IMGUI_NAVIGATION_PORTED {
-                set_focus_id(g, id, window)
-            }
+            set_focus_id(g, id, window)
             focus_window(g, window)
             g.active_id_using_nav_dir_mask |= (1 << cast[u32](ImGuiDir.Left)) | (1 << cast[u32](ImGuiDir.Right))
         }
     }
 
-    // Until WIDGETS' InputText is ported
-    if temp_input_is_active && WIDGETS_INPUT_TEXT_PORTED {
+    // Until Widgets: InputScalar (temp_input_scalar) is ported
+    if temp_input_is_active && WIDGETS_INPUT_SCALAR_PORTED {
         /*
          * Only clamp Ctrl+Click input when ImGuiSliderFlags_ClampOnInput is set (generally via
          * ImGuiSliderFlags_AlwaysClamp) Don't use TempInputIsClampEnabled()
@@ -1261,10 +1258,7 @@ v_slider_scalar :: fn(
             set_key_owner(g, ImGuiKey.MouseLeft, id)
         }
         set_active_id(g, id, window)
-        // Until KEYBOARD/GAMEPAD NAVIGATION is ported
-        if IMGUI_NAVIGATION_PORTED {
-            set_focus_id(g, id, window)
-        }
+        set_focus_id(g, id, window)
         focus_window(g, window)
         g.active_id_using_nav_dir_mask |= (1 << cast[u32](ImGuiDir.Up)) | (1 << cast[u32](ImGuiDir.Down))
     }

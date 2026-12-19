@@ -2199,10 +2199,7 @@ item_handle_shortcut :: fn(g : ptr[mut ImGuiContext], id : ImGuiID) {
     // if (g.ActiveId == 0 || g.ActiveId == id)
     g.nav_activate_down_id = id
     g.nav_activate_pressed_id = id
-    // Until KEYBOARD/GAMEPAD NAVIGATION is ported
-    if IMGUI_NAVIGATION_PORTED {
-        nav_highlight_activated(g, id)
-    }
+    nav_highlight_activated(g, id)
 }
 
 /** Shortcut: whether a key chord was pressed this frame, routed to the current focus scope (by default). */

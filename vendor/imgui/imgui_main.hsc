@@ -107,10 +107,7 @@ set_current_window :: fn(g : ptr[mut ImGuiContext], window #escaping : ptr[mut I
             update_current_font_size(g, 0)
 
             it.skip_items = backup_skip_items
-            // Until KEYBOARD/GAMEPAD NAVIGATION is ported
-            if IMGUI_NAVIGATION_PORTED {
-                nav_update_current_window_is_scroll_pushable_x(g)
-            }
+            nav_update_current_window_is_scroll_pushable_x(g)
         }
         case None => {}
     }
@@ -199,10 +196,7 @@ set_active_id :: fn(g : ptr[mut ImGuiContext], id : ImGuiID, window #escaping : 
          * One common scenario leading to this is: pressing Key ->NavMoveRequestApplyResult() -> ClearActiveID()
          */
         if g.input_text_state.id == g.active_id {
-            // Until WIDGETS' InputText is ported
-            if WIDGETS_INPUT_TEXT_PORTED {
-                input_text_deactivate_hook(g, g.active_id)
-            }
+            input_text_deactivate_hook(g, g.active_id)
         }
 
         /*
@@ -1807,23 +1801,8 @@ new_frame :: fn(g : ptr[mut ImGuiContext]) {
     }
     g.tooltip_previous_window = null
 
-    /*
-     * Update keyboard/gamepad navigation
-     * Until KEYBOARD/GAMEPAD NAVIGATION is ported
-     */
-    if IMGUI_NAVIGATION_PORTED {
-        nav_update(g)
-    }
-    else {
-        /*
-         * NavUpdate's clearing of the activation request, which ItemHandleShortcut() makes: without it, one shortcut
-         * would leave its item activated for good.
-         */
-        g.nav_activate_id = 0
-        g.nav_activate_down_id = 0
-        g.nav_activate_pressed_id = 0
-        g.nav_activate_flags = ImGuiActivateFlags_None
-    }
+    // Update keyboard/gamepad navigation
+    nav_update(g)
 
     // Update mouse input state
     update_mouse_inputs(g)
@@ -2419,13 +2398,8 @@ end_frame :: fn(g : ptr[mut ImGuiContext]) {
     }
     end(g)
 
-    /*
-     * Update navigation: Ctrl+Tab, wrap-around requests
-     * Until KEYBOARD/GAMEPAD NAVIGATION is ported
-     */
-    if IMGUI_NAVIGATION_PORTED {
-        nav_end_frame(g)
-    }
+    // Update navigation: Ctrl+Tab, wrap-around requests
+    nav_end_frame(g)
 
     /*
      * Update docking
@@ -2956,10 +2930,7 @@ set_active_id_using_all_keyboard_keys :: fn(g : ptr[mut ImGuiContext]) {
         | (1 << cast[u32](ImGuiDir.Up))
         | (1 << cast[u32](ImGuiDir.Down))
     g.active_id_using_all_keyboard_keys = true
-    // Until NAVIGATION is ported
-    if IMGUI_NAVIGATION_PORTED {
-        nav_move_request_cancel(g)
-    }
+    nav_move_request_cancel(g)
 }
 
 /** GetItemID: the last item's ID, 0 for one without. */
@@ -3195,10 +3166,7 @@ begin_child_ex :: fn(
         && (child_flags & ImGuiChildFlags_NavFlattened) == 0
         && (child_window.dc.nav_layers_active_mask != 0 || child_window.dc.nav_window_has_scroll_y) {
         focus_window(g, child_window)
-        // Until KEYBOARD/GAMEPAD NAVIGATION is ported
-        if IMGUI_NAVIGATION_PORTED {
-            nav_init_window(g, child_window, false)
-        }
+        nav_init_window(g, child_window, false)
         // Steal ActiveId with another arbitrary id so that key-press won't activate child item
         set_active_id(g, temp_id_for_activation, child_window)
         g.active_id_source = g.nav_input_source
@@ -6532,13 +6500,8 @@ begin :: fn(
             focus_window(g, window, ImGuiFocusRequestFlags_UnlessBelowModal)
         }
         if want_focus && g.nav_window == window {
-            /*
-             * <-- this is in the way for us to be able to defer and sort reappearing FocusWindow() calls
-             * Until KEYBOARD/GAMEPAD NAVIGATION is ported
-             */
-            if IMGUI_NAVIGATION_PORTED {
-                nav_init_window(g, window, false)
-            }
+            // <-- this is in the way for us to be able to defer and sort reappearing FocusWindow() calls
+            nav_init_window(g, window, false)
         }
 
         /*

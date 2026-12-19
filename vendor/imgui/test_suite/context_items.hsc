@@ -235,8 +235,26 @@ window_resize_window :: fn(ctx : ptr[mut ImGuiTestContext], window : ptr[mut img
     }
 }
 
-/** Drag a resize handle by delta, in pixels: to it (its window focused first if needed), press, move, let go. */
+/**
+ * Drag a resize handle by delta, in pixels: to it (its window focused first if needed), press, move, let go. A handle
+ * whose middle is off the main viewport can't be hovered, and a click there would land on no window and take the
+ * focus away: its window is given the size at once instead, as a teleport, keeping its focus and position.
+ */
 window_resize_drag :: fn(ctx : ptr[mut ImGuiTestContext], handle_id : imgui.ImGuiID, delta : imgui.ImVec2) {
+    g :: ctx.ui_context
+    handle :: item_info_id(ctx, handle_id, ImGuiTestOpFlags_NoError)
+    match handle.window {
+        case Some(window) => {
+            viewport :: imgui.get_main_viewport(g) or_return void
+            middle :: (handle.rect_full.min + handle.rect_full.max) * 0.5
+            if middle.x >= viewport.pos.x + viewport.size.x || middle.y >= viewport.pos.y + viewport.size.y {
+                imgui.set_window_size_window(g, window, window.size + delta, .None)
+                yield(ctx)
+                return void
+            }
+        }
+        case None => {}
+    }
     if !mouse_move_item(ctx, handle_id) {
         return void
     }
@@ -991,6 +1009,21 @@ menu_action :: fn(ctx : ptr[mut ImGuiTestContext], action : ImGuiTestAction, ref
         last :: start > path.count
         item := text_buffer.make(storage)
         text_buffer.append(&item, if first { prefix } else { "//$FOCUSED/" })
+        /*
+         * A first menu with no prefix is the reference window's; when it isn't there and the window has a menu bar,
+         * it's in the bar, under the "##MenuBar" ID BeginMenuBar pushes, as "Menu/Item" is written for a window's
+         * menu bar.
+         */
+        if first && prefix.count == 0 && item_info(ctx, segment, ImGuiTestOpFlags_NoError).id == 0 {
+            match get_window_by_ref(ctx, "") {
+                case Some(window) => {
+                    if (window.flags & imgui.ImGuiWindowFlags_MenuBar) != 0 {
+                        text_buffer.append(&item, "##MenuBar/")
+                    }
+                }
+                case None => {}
+            }
+        }
         text_buffer.append(&item, segment)
         item_ref :: text_buffer.as_string(&item)
         info :: item_info(ctx, item_ref)

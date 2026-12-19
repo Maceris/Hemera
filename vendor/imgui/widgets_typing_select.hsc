@@ -253,10 +253,7 @@ typing_select_find_match :: fn(
         idx = typing_select_find_best_leading_match(r, items_count, get_item_name_func, user_data)
     }
     if idx != -1 {
-        // Until Keyboard/Gamepad Navigation is ported
-        if IMGUI_NAVIGATION_PORTED {
-            set_nav_cursor_visible_after_move(g)
-        }
+        set_nav_cursor_visible_after_move(g)
     }
     return idx
 }

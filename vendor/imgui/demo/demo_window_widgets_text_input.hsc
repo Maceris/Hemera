@@ -133,12 +133,7 @@ text_input_funcs_my_callback :: fn(data : ptr[mut imgui.ImGuiInputTextCallbackDa
         if data.buf.count > 0 {
             c :: data.buf[0]
             if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') {
-                /*
-                 * Upstream writes data->Buf[0] ^= 32; the library's ImGuiInputTextCallbackData.buf is a u8[], not a
-                 * mut u8[], so the write goes through its data pointer until that's fixed
-                 */
-                first :: cast[ptr[mut u8]](data.buf.data)
-                first^ ~= 32
+                data.buf[0] ~= 32
             }
         }
         data.buf_dirty = true

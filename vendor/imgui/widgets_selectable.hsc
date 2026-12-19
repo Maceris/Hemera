@@ -212,17 +212,8 @@ selectable :: fn(
      */
     if pressed || (hovered && (flags & ImGuiSelectableFlags_SetNavIdOnHover) != 0) {
         if !g.nav_highlight_item_under_nav && g.nav_window == window && g.nav_layer == window.dc.nav_layer_current {
-            // Until Keyboard/Gamepad Navigation is ported
-            if IMGUI_NAVIGATION_PORTED {
-                // (bb == NavRect)
-                set_nav_id(
-                    g,
-                    id,
-                    window.dc.nav_layer_current,
-                    g.current_focus_scope_id,
-                    window_rect_abs_to_rel(window, bb)
-                )
-            }
+            // (bb == NavRect)
+            set_nav_id(g, id, window.dc.nav_layer_current, g.current_focus_scope_id, window_rect_abs_to_rel(window, bb))
             if g.io.config_nav_cursor_visible_auto {
                 g.nav_cursor_visible = false
             }
