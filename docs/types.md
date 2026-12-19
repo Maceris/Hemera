@@ -1481,10 +1481,8 @@ Structs are user defined groups of data. Structs cannot have any "private" field
 Structs do not have any methods or member functions, though they can store functions as a member since they are first-class entities.
 
 All values are initialized to zero, except where default values are provided for a field. A default is a compile-time
-constant: a literal, a named constant, arithmetic on integers, or an enum member. A named constant can be of any type
-the field takes, a struct's literal included, and a function named is the field's function, so `op : fn(x: int) -> int =
-twice` calls `twice` until it's set to something else. A struct that holds another starts that one with its own
-defaults too.
+constant (see [Default Values](#default-values) for what it can be). A struct that holds another starts that one with
+its own defaults too.
 
 ```
 Rectangle :: struct {
@@ -1655,6 +1653,36 @@ Below is a breakdown of the locations that each variable would refer to in MoreC
 |------|-------|-------|-------|
 |              d               |
 |------|-------|-------|-------|
+```
+
+### Default Values
+
+A field's default, `= value`, is a compile-time constant of the field's type, worked out where the struct is declared,
+with the names that place sees. It can be:
+
+* A literal: an integer, a float, a character for a `char` or `u8` field, a string, or `true` or `false`.
+* An enum member, like `.Left`.
+* A named constant, of any type the field takes, a struct's literal included. A function named is the field's
+  function, so `op : fn(x: int) -> int = twice` calls `twice` until it's set to something else.
+* Arithmetic on constants, integers or floats, like `1.0 / 60.0` or `-FLT_MAX`, worked out in the field's type.
+* An array literal of constants for a fixed array field, or a field whose type is an alias of one, like `f32.[8, 8]`.
+* A struct's literal of constants for a struct field, like `Vec.{1, 2}`.
+
+It can't call a function or run code with `#run`, even one a constant could: give the field a constant that does,
+like `TABLE :: #run make_table()`, and name it. Each field whose default isn't one of these is reported (E4010), or
+E4014 where its type doesn't fit, as `x : int = 0.5` doesn't.
+
+```
+FLT_MAX : f32 : 3.40282346638528859812e38
+Vec2 :: alias f32[2]
+
+Style :: struct {
+    alpha        : f32 = 1,              // an integer literal, as an f32
+    delta_time   : f32 = 1.0 / 60.0,
+    padding      : Vec2 = f32.[8, 8],
+    smallest     : Vec2 = f32.[-FLT_MAX, -FLT_MAX],
+    hover_delay  : f32 = 0.30,
+}
 ```
 
 ## Types Declared in Functions

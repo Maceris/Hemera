@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <charconv>
 #include <format>
+#include <map>
 #include <memory>
 #include <tuple>
 
@@ -249,6 +250,69 @@ namespace hemera {
 		}
 		extra.default_kind = StructMember::Default::DECLARATION;
 		extra.default_declaration = named;
+		return Progress::DONE;
+	}
+
+	/*
+	 * Whether a field's default is checked as a constant of the field's type (StructMember::Default::EXPRESSION),
+	 * rather than worked out as an integer, a boolean or an enum member: anything but an integer literal, negated
+	 * or not, or a name, for a field that isn't an integer, a bool, an enum or a char, like 1.0 / 60.0 for an f32
+	 * or f32.[8, 8] for an f32[2].
+	 */
+	static bool checked_as_constant(const ast::Node* node, TypeInfo const* field_type) {
+		TypeInfo const* field = get_base_type(field_type);
+		if (field == nullptr || TypeInfoVariant::INTEGER == field->variant || TypeInfoVariant::BOOLEAN == field->variant
+			|| TypeInfoVariant::ENUM == field->variant || TypeInfoVariant::CHAR == field->variant) {
+			return false;
+		}
+		const ast::Node* literal = ast::NodeType::UNARY_OPERATOR == node->node_type && TokenType::OPERATOR_MINUS == node->value.type
+			&& node->children.size() == 1 ? node->children[0] : node;
+		if (ast::NodeType::LITERAL == literal->node_type && TokenType::LITERAL_INTEGER == literal->value.type) {
+			return false;
+		}
+		return ast::NodeType::IDENTIFIER != node->node_type;
+	}
+
+	// Whether an expression has compile-time code in it, #run, which a field's default can't.
+	static bool has_run(const ast::Node* node) {
+		if (ast::NodeType::DIRECTIVE == node->node_type && is_text(node->value.value, "#run")) {
+			return true;
+		}
+		return std::any_of(node->children.begin(), node->children.end(), [](const ast::Node* child) { return has_run(child); });
+	}
+
+	/*
+	 * An EXPRESSION default (checked_as_constant), checked as a constant of the field's type with the names where the
+	 * struct is declared, into checked. It can't call a function or run code, since a default is a constant that
+	 * needs no code to work out (docs/types.md, Default Values).
+	 */
+	static Progress expression_default(Walk& walk, ast::Node* node, TypeInfo* field_type, std::shared_ptr<CheckedBody>& checked) {
+		const auto not_constant = [&](std::string_view what) {
+			return type_error(walk, ErrorCode::E4010, node, std::format("Not a compile-time constant. A field's default "
+				"can't {}: give it a constant, like one declared with ::", what));
+		};
+		// Before it's checked, which would run it
+		if (has_run(node)) {
+			return not_constant("run code");
+		}
+		Progress progress = require_complete(walk, node, field_type);
+		if (progress != Progress::DONE) {
+			return progress;
+		}
+		auto body = std::make_shared<CheckedBody>();
+		const size_t errors_before = thread_error_count();
+		Value value;
+		progress = check_constant(walk, node, field_type, value, body.get());
+		if (progress != Progress::DONE) {
+			return progress;
+		}
+		if (thread_error_count() != errors_before) {
+			return Progress::FAILED;
+		}
+		if (std::any_of(body->nodes.begin(), body->nodes.end(), [](const auto& entry) { return entry.second.called != nullptr; })) {
+			return not_constant("call a function");
+		}
+		checked = std::move(body);
 		return Progress::DONE;
 	}
 
@@ -1715,6 +1779,8 @@ namespace hemera {
 		type->members.clear();
 		// Fields with #at_most, by their index in members, and the directive
 		std::vector<std::pair<size_t, ast::Node*>> bounded;
+		// A field's default was wrong, and reported: the struct fails once every field's been looked at
+		bool defaults_failed = false;
 		for (ast::Node* child : node->children) {
 			const ast::NodeType child_type = child->node_type;
 			if (ast::NodeType::DIRECTIVE == child_type) {
@@ -1811,36 +1877,44 @@ namespace hemera {
 				if (progress != Progress::DONE) {
 					return progress;
 				}
-				// A default, = value, is a compile-time constant (docs/types.md, Structs); --- is none
+				/*
+				 * A default, = value, is a compile-time constant (docs/types.md, Default Values); --- is none. One that's
+				 * wrong is reported, and the rest of the fields still worked out, so each wrong one is reported
+				 */
 				ast::Node* default_node = std::any_of(child->children.begin(), child->children.end(),
 					[](const ast::Node* part) { return is_assign(part); }) ? definition_value(child) : nullptr;
 				const bool has_value = default_node != nullptr && ast::NodeType::UNINITIALIZED != default_node->node_type;
 				ConstantValue default_value{ ConstantValue::Kind::INTEGER, false, 0, std::string(), nullptr };
 				// Beyond integers, booleans and enum members: a float or string literal, or a function or constant named
 				StructMember extra;
+				Progress worked_out = Progress::DONE;
 				if (has_value) {
-					progress = other_default(walk, default_node, field_type, extra);
-					if (progress != Progress::DONE) {
-						return progress;
-					}
+					worked_out = other_default(walk, default_node, field_type, extra);
 				}
 				// A character, a char's or a u8's: its byte (docs/types.md, Implicit Casting)
 				const bool character = has_value && ast::NodeType::LITERAL == default_node->node_type
 					&& TokenType::LITERAL_CHAR == default_node->value.type;
-				if (character) {
+				const bool rest = Progress::DONE == worked_out && has_value && StructMember::Default::INTEGER == extra.default_kind;
+				if (rest && character) {
 					TypeInfo const* field = get_base_type(field_type);
 					if (field == nullptr || (TypeInfoVariant::CHAR != field->variant && !is_byte(field))) {
-						return type_error(walk, ErrorCode::E4014, default_node, std::format("a character can't be the default of a {} field",
+						worked_out = type_error(walk, ErrorCode::E4014, default_node, std::format("a character can't be the default of a {} field",
 							to_string(field_type)));
 					}
 					default_value.integer = ast::character_value(default_node);
 				}
-				else if (has_value && StructMember::Default::INTEGER == extra.default_kind) {
-					progress = evaluate_in(walk, default_node, default_value);
-					if (progress != Progress::DONE) {
-						return progress;
-					}
+				else if (rest && checked_as_constant(default_node, field_type)) {
+					// Anything else a constant of the field's type can be, like 1.0 / 60.0 or f32.[8, 8], checked below
+					extra.default_kind = StructMember::Default::EXPRESSION;
+					extra.default_expression = default_node;
 				}
+				else if (rest) {
+					worked_out = evaluate_in(walk, default_node, default_value);
+				}
+				if (Progress::PARKED == worked_out) {
+					return worked_out;
+				}
+				defaults_failed = defaults_failed || Progress::FAILED == worked_out;
 				const int64_t default_integer = ConstantValue::Kind::BOOLEAN == default_value.kind ? (default_value.boolean ? 1 : 0)
 					: default_value.integer;
 				const std::string default_member = ConstantValue::Kind::ENUM_MEMBER == default_value.kind ? default_value.member : std::string();
@@ -1856,6 +1930,7 @@ namespace hemera {
 					member.default_float = extra.default_float;
 					member.default_text = extra.default_text;
 					member.default_declaration = extra.default_declaration;
+					member.default_expression = extra.default_expression;
 					return member;
 				};
 				ast::Node* names_node = child->children[0];
@@ -1921,6 +1996,25 @@ namespace hemera {
 				used.is_using = true;
 				type->members.push_back(used);
 			}
+		}
+		// Each EXPRESSION default, once, for all the fields it's given to, as a, b : f32 = 0.5 gives it to two
+		std::map<const ast::Node*, std::shared_ptr<CheckedBody>> expressions;
+		for (StructMember& member : type->members) {
+			if (StructMember::Default::EXPRESSION != member.default_kind) {
+				continue;
+			}
+			auto [found, first] = expressions.emplace(member.default_expression, nullptr);
+			if (first) {
+				Progress progress = expression_default(walk, member.default_expression, member.member_type, found->second);
+				if (Progress::PARKED == progress) {
+					return progress;
+				}
+				defaults_failed = defaults_failed || Progress::FAILED == progress;
+			}
+			member.default_checked = found->second;
+		}
+		if (defaults_failed) {
+			return Progress::FAILED;
 		}
 		for (const auto& [index, directive] : bounded) {
 			Progress progress = field_bound(walk, type, index, directive);

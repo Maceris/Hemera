@@ -1,10 +1,11 @@
 /*
- * A struct field's default is any constant (docs/types.md, Structs): beyond integers, booleans and enum members, a
+ * A struct field's default is any constant (docs/types.md, Default Values): beyond integers, booleans and enum members, a
  * float or string literal, or a function or a constant named, of any type, here or in another package. Run with
  * hemera --test.
  */
 package field_defaults
 
+import runtime from "base:runtime"
 import testing from "std:testing"
 
 twice :: fn(x: int) -> int {
@@ -67,3 +68,56 @@ defaults_a_variables_starting_value #test :: fn(t: ptr[mut testing.T]) -> testin
     return .Ok
 }
 
+
+// Beyond literals and names: arithmetic on constant floats, and array and struct literals of constants (docs/types.md, Default Values)
+FLT_MAX : f32 : 3.40282346638528859812e38
+PADDING :: 8.0
+Vec2 :: alias f32[2]
+
+Style :: struct {
+    fringe_scale : f32 = 1,
+    mouse_double_click_time : f32 = 0.30,
+    delta_time : f32 = 1.0 / 60.0,
+    negated : f64 = -(PADDING * 2),
+    window_padding : Vec2 = f32.[8.0, 8.0],
+    whole_padding : Vec2 = f32.[8, 6],
+    smallest : Vec2 = f32.[-FLT_MAX, -FLT_MAX],
+    counts : int[3] = int.[1, 2, 3],
+    at : Point = Point.{5, 6},
+}
+
+defaults_fields_to_constant_expressions #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
+    style := Style.{}
+    testing.expect_eq(t, style.fringe_scale, 1.0, "an f32 field defaults to its integer literal")
+    testing.expect_eq(t, style.mouse_double_click_time, 0.30, "an f32 field defaults to its float literal")
+    testing.expect_eq(t, style.delta_time, 1.0 / 60.0, "an f32 field defaults to a quotient of floats")
+    testing.expect_eq(t, style.negated, -16.0, "an f64 field defaults to arithmetic on a named float")
+    return .Ok
+}
+
+defaults_fields_to_array_and_struct_literals #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
+    style := Style.{}
+    testing.expect_eq(t, style.window_padding[0], 8.0, "an alias of f32[2] defaults to its array literal's first")
+    testing.expect_eq(t, style.window_padding[1], 8.0, "an alias of f32[2] defaults to its array literal's second")
+    testing.expect_eq(t, style.whole_padding[0], 8.0, "integer elements become f32s")
+    testing.expect_eq(t, style.whole_padding[1], 6.0, "each element in place")
+    testing.expect_eq(t, style.smallest[0], -FLT_MAX, "a negated named f32 constant in an array literal")
+    testing.expect_eq(t, style.smallest[1], -FLT_MAX, "and its second element")
+    testing.expect_eq(t, style.counts[2], 3, "an int[3] defaults to its array literal")
+    testing.expect_eq(t, style.at.x, 5, "a struct field defaults to a struct literal of constants")
+    testing.expect_eq(t, style.at.y, 6, "and all its members")
+    return .Ok
+}
+
+defaults_constant_expressions_everywhere #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
+    zeroed : Style
+    testing.expect_eq(t, zeroed.delta_time, 1.0 / 60.0, "a variable declared without a value starts with the quotient")
+    testing.expect_eq(t, zeroed.window_padding[1], 8.0, "and with the array literal")
+    made :: runtime.new(Style)
+    defer runtime.free(made)
+    testing.expect_eq(t, made.smallest[0], -FLT_MAX, "new's value starts with the array literal")
+    given :: Style.{delta_time = 0.5}
+    testing.expect_eq(t, given.delta_time, 0.5, "a float given keeps what it's given")
+    testing.expect_eq(t, given.window_padding[0], 8.0, "an array not given has its default in a constant's literal")
+    return .Ok
+}

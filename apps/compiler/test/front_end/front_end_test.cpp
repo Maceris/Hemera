@@ -1392,6 +1392,39 @@ TEST(FrontEnd, ChecksFunctionTypesDefaults)
 }
 
 /*
+ * A field's default can be a float literal, arithmetic on constant floats, or an array or struct literal of constants,
+ * for a fixed array field or one whose type is an alias of one (docs/types.md, Default Values).
+ */
+TEST(FrontEnd, ChecksConstantFieldDefaults)
+{
+	hemera::disable_reporting_printing();
+	StringCacheGuard string_cache;
+	FrontEndFixture fixture;
+
+	std::vector<hemera::ErrorCode> errors = process_package(fixture, scenario("constant_field_defaults"));
+	EXPECT_TRUE(errors.empty()) << codes(errors);
+}
+
+// Each field whose default isn't a constant of its type is reported, not only the first (docs/types.md, Default Values).
+TEST(FrontEnd, ReportsEveryUnsupportedFieldDefault)
+{
+	hemera::disable_reporting_printing();
+	StringCacheGuard string_cache;
+	FrontEndFixture fixture;
+
+	std::vector<hemera::ErrorCode> errors = process_package(fixture, scenario("constant_field_defaults_unsupported"));
+	ASSERT_EQ(errors.size(), 4) << codes(errors);
+	std::string all;
+	for (const std::string& message : *hemera::error_messages()) {
+		all += message + "\n";
+	}
+	EXPECT_EQ(std::count(errors.begin(), errors.end(), hemera::ErrorCode::E4010), 2) << all;
+	EXPECT_NE(all.find("can't call a function"), std::string::npos) << all;
+	EXPECT_NE(all.find("can't run code"), std::string::npos) << all;
+	EXPECT_NE(all.find("a float can't be the default of a int field"), std::string::npos) << all;
+}
+
+/*
  * Values that can't leave their thread given to what sends them to another (docs/multitasking.md, Values
  * That Stay on Their Thread): a type marked #thread_bound, one bound by its argument, one reached through
  * a pointer, and one given to a #crosses_threads parameter of the program's own. One not bound can go.
