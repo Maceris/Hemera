@@ -591,7 +591,10 @@ combo_fn :: fn(
                 current_item^ = i
             }
             if item_selected {
-                set_item_default_focus(g)
+                // Until Keyboard/Gamepad Navigation is ported (SetItemDefaultFocus applies a nav init result)
+                if IMGUI_NAVIGATION_PORTED {
+                    set_item_default_focus(g)
+                }
             }
             pop_id(g)
         }
