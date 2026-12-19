@@ -118,3 +118,17 @@ main :: fn(registry: ptr[mut Registry]) -> int {
     label := Shape.Label("text")
     return total + p^ + first^ + cast[int](length + count + view.count + trimmed.count + label_length(&label))
 }
+
+/*
+ * A function that gives back only what's loaded through a pointer to a #scoped struct, like rest's view: given &x, its
+ * result is what x holds, here what a parameter's bytes are, not x's own place, so it can be returned.
+ */
+rest :: fn(parser: ptr[Parser]) -> u8[] {
+    return parser.input
+}
+
+rest_of :: fn(input: u8[]) -> u8[] {
+    parser := Parser.{input = input, line = 0}
+    advance(&parser)
+    return rest(&parser)
+}

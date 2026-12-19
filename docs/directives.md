@@ -12,11 +12,13 @@ we stop the build and throw an error.
 The condition is worked out when compiling: literals and named constants, with arithmetic, comparisons, `&&` and `||`,
 the bitwise operators and shifts, `cast` from one integer type to another (which wraps, as at run time) or of an enum
 member to an integer type, builtins like
-`size_of` and `offset_of`, and calls, which are run at compile time.
+`size_of` and `offset_of`, a constant array's `count`, from its type or the elements of its literal, and calls,
+which are run at compile time.
 
 ```
 #assert cast[u32](READ | WRITE) == 3
 #assert cast[u8](300) == 44
+#assert NAMES.count == 2 // NAMES :: string.["read", "write"]
 ```
 
 We also have a runtime assert, where the handler can be specified, and the compiler

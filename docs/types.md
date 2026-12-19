@@ -1898,7 +1898,8 @@ considered the "same" type.
 Type values (of type `type`) can be compared at compile time, in `#assert` and `#if` too, and at run time. `==` and
 `!=` compare them as the table above does: an alias that isn't distinct is the type it names, so `ind == int` is true,
 and a distinct one is a type of its own, so `counter == int` is false. `types_are_aliases(a, b)` says the same, for code
-that wants to say it's following aliases; it takes type values worked out at run time too.
+that wants to say it's following aliases; it takes type values worked out at run time too, and at compile time,
+types written out, like `types_are_aliases(Index[4], int[4])`.
 
 ### Generic Aliases
 

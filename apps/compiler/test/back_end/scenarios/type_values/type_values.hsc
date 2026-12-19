@@ -16,6 +16,10 @@ Counter :: distinct alias int
 #assert types_are_aliases(Index, int) && types_are_aliases(Ind, int)
 #assert !types_are_aliases(Counter, int)
 #assert types_are_aliases(Counter, Counter)
+// Types written out, of arrays and pointers, at compile time too
+#assert types_are_aliases(Index[4], int[4]) && types_are_aliases(Index[..], int[..])
+#assert types_are_aliases(ptr[mut Ind[..]], ptr[mut int[..]])
+#assert !types_are_aliases(Counter[4], int[4])
 
 // Type values known only at run time
 loosely :: fn(a: type, b: type) -> bool {

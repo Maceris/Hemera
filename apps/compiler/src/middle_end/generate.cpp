@@ -9334,6 +9334,50 @@ namespace hemera {
 		return emit_as(generator, node, element);
 	}
 
+	/*
+	 * The text of a constant string joined with +, like "Version " + VERSION, as the checker allows only of constant
+	 * strings: string literals, constants named, in this body or another declaration's, and + of them. Whether it's one,
+	 * having added its text to text. body is what node was checked in.
+	 */
+	static bool constant_text(Generator& generator, const CheckedBody* body, const ast::Node* node, std::string& text,
+		int depth = 0) {
+
+		if (node == nullptr || body == nullptr || depth > 64) {
+			return false;
+		}
+		if (ast::NodeType::BINARY_OPERATOR == node->node_type) {
+			return TokenType::OPERATOR_PLUS == node->value.type && node->children.size() == 2
+				&& constant_text(generator, body, node->children[0], text, depth + 1)
+				&& constant_text(generator, body, node->children[1], text, depth + 1);
+		}
+		if (TokenType::LITERAL_STRING == node->value.type && node->children.empty()) {
+			text += ast::string_value(node);
+			return true;
+		}
+		if (ast::NodeType::IDENTIFIER != node->node_type || !node->children.empty()) {
+			return false;
+		}
+		auto found = body->heads.find(node);
+		if (found == body->heads.end()) {
+			found = body->nodes.find(node);
+			if (found == body->nodes.end()) {
+				return false;
+			}
+		}
+		const CheckedNode& name = found->second;
+		// A constant of the function's own, like s :: "x" + VERSION
+		if (name.local != nullptr) {
+			auto local = generator.state != nullptr ? generator.state->constants.find(name.local) : decltype(generator.state->constants)::iterator();
+			return generator.state != nullptr && local != generator.state->constants.end()
+				&& constant_text(generator, body, local->second, text, depth + 1);
+		}
+		Declaration* declaration = name.declaration;
+		if (declaration == nullptr || DeclarationKind::VALUE != declaration->kind || declaration->node == nullptr) {
+			return false;
+		}
+		return constant_text(generator, declaration->checked.get(), definition_value(declaration->node), text, depth + 1);
+	}
+
 	static Emitted emit_binary(Generator& generator, ast::Node* node, TypeInfo* expected) {
 		const TokenType op = node->value.type;
 		ast::Node* left_node = node->children[0];
@@ -9404,6 +9448,17 @@ namespace hemera {
 				return false;
 			});
 			return location(slot, held.type);
+		}
+		if ((TokenType::OPERATOR_AND == op || TokenType::OPERATOR_OR == op) && !in_function(generator)) {
+			/*
+			 * In a constant's value, outside any function, where there's nowhere to branch: both sides, since neither
+			 * can do anything (a constant whose value calls a function is run at compile time instead)
+			 */
+			mlir::Value left = emit_condition(generator, left_node);
+			mlir::Value right = emit_condition(generator, right_node);
+			return value(TokenType::OPERATOR_AND == op
+				? static_cast<mlir::Value>(LLVM::AndOp::create(generator.builder, generator.loc, left, right))
+				: static_cast<mlir::Value>(LLVM::OrOp::create(generator.builder, generator.loc, left, right)), BUILTIN_bool);
 		}
 		if (TokenType::OPERATOR_AND == op || TokenType::OPERATOR_OR == op) {
 			// The right only if it's needed
@@ -9564,6 +9619,10 @@ namespace hemera {
 				pointer, indices), result_type);
 		}
 		if (is_variant(result_type, TypeInfoVariant::STRING)) {
+			std::string text;
+			if (generator.state != nullptr && constant_text(generator, generator.state->checked, node, text)) {
+				return value(string_value(generator, text, result_type), result_type);
+			}
 			unsupported(generator, node, "joining strings can't be generated yet");
 			return value(zero_of(generator, llvm_type(generator, result_type)), result_type);
 		}

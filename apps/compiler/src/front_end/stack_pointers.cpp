@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <format>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -204,6 +205,11 @@ namespace hemera {
 			 * varargs parameter, and what's cast or taken from those.
 			 */
 			bool deep = false;
+			/*
+			 * Whether it's only what was loaded through a parameter, like a #scoped struct's view, rather than the
+			 * parameter itself: a caller given it back knows it as what its argument points to holds.
+			 */
+			bool loaded = false;
 
 			bool operator==(const Reach&) const = default;
 		};
@@ -222,6 +228,9 @@ namespace hemera {
 			}
 			Reach result = a.origin >= b.origin ? a : b;
 			result.deep = a.deep || b.deep;
+			if (a.origin == b.origin) {
+				result.loaded = a.loaded && b.loaded;
+			}
 			if (a.origin == b.origin && a.parameter != b.parameter) {
 				result.parameter = SEVERAL_PARAMETERS;
 			}
@@ -273,6 +282,8 @@ namespace hemera {
 			Place place;
 			Reach value;
 			std::vector<std::pair<Reach, TypeInfo*>> results;
+			// For &x, what x holds, for a call that gives back only what's loaded through what it's given
+			std::optional<Reach> pointee;
 		};
 
 		Evaluated value_of_type(Reach reach, TypeInfo* type) {
@@ -307,7 +318,7 @@ namespace hemera {
 			place.scoped = is_scoped(target);
 			place.address = pointer;
 			if (pointer.local && pointer.deep) {
-				place.content = Reach{ true, pointer.origin, pointer.parameter, false };
+				place.content = Reach{ true, pointer.origin, pointer.parameter, false, true };
 			}
 			return place;
 		}
@@ -319,16 +330,20 @@ namespace hemera {
 			Reach holds;
 		};
 
-		// Which parameters each function gives back pointers from, by its declaration.
-		using ReturnSources = std::unordered_map<const Declaration*, std::vector<bool>>;
+		/*
+		 * How a function gives back pointers from each of its parameters, by its declaration: not at all, only what's
+		 * loaded through it, or the parameter itself (or what it points to). Each only rises, in that order.
+		 */
+		enum class GivesBack : uint8_t { NOTHING, LOADED, ITSELF };
+		using ReturnSources = std::unordered_map<const Declaration*, std::vector<GivesBack>>;
 
 		struct Analysis {
 			const CheckedBody& checked;
 			TypeInfoFunction const* function;
 			const std::string& file_path;
 			const ReturnSources& sources;
-			// Which of its own parameters it gives back pointers from, found as it's walked
-			std::vector<bool> returns_from;
+			// How it gives back pointers from each of its own parameters, found as it's walked
+			std::vector<GivesBack> returns_from;
 			// The compute blocks being walked, innermost last: what's given each, and its type
 			std::vector<std::pair<Reach, TypeInfo*>> computes;
 			std::unordered_map<const void*, Variable> variables;
@@ -497,11 +512,15 @@ namespace hemera {
 			if (!value.local || PARAMETER != value.origin) {
 				return;
 			}
+			const GivesBack how = value.loaded ? GivesBack::LOADED : GivesBack::ITSELF;
 			if (value.parameter >= 0 && static_cast<size_t>(value.parameter) < analysis.returns_from.size()) {
-				analysis.returns_from[static_cast<size_t>(value.parameter)] = true;
+				GivesBack& known = analysis.returns_from[static_cast<size_t>(value.parameter)];
+				known = std::max(known, how);
 			}
 			else {
-				std::fill(analysis.returns_from.begin(), analysis.returns_from.end(), true);
+				for (GivesBack& known : analysis.returns_from) {
+					known = std::max(known, how);
+				}
 			}
 		}
 
@@ -719,7 +738,7 @@ namespace hemera {
 			 * What the call gives is local if something it was given to keep only for the call was, and the callee
 			 * gives back pointers from that parameter, as its body says; any, if what it is isn't known
 			 */
-			const std::vector<bool>* gives_back = nullptr;
+			const std::vector<GivesBack>* gives_back = nullptr;
 			if (found != nullptr && found->called_declaration != nullptr) {
 				auto known = analysis.sources.find(found->called_declaration);
 				if (known != analysis.sources.end()) {
@@ -728,13 +747,23 @@ namespace hemera {
 			}
 			Reach result;
 			size_t passing = 0;
-			auto pass = [&](const Reach& reach, const FunctionInput& input, const ast::Node* where) {
+			auto pass = [&](const Reach& reach, const FunctionInput& input, const ast::Node* where,
+				const std::optional<Reach>& pointee = std::nullopt) {
+
 				if (input.is_escaping && reach.local) {
 					report(analysis, where, std::format("passes a pointer into the stack to #escaping parameter `{}`: copy it to the heap first",
 						text_of(input.name)));
 					return;
 				}
-				if (gives_back == nullptr || (passing < gives_back->size() && (*gives_back)[passing])) {
+				const GivesBack how = gives_back == nullptr ? GivesBack::ITSELF
+					: passing < gives_back->size() ? (*gives_back)[passing] : GivesBack::NOTHING;
+				// Only what's loaded through &x: what x holds, as loaded through any pointer to it would be
+				if (GivesBack::LOADED == how && pointee.has_value()) {
+					Reach held = *pointee;
+					held.deep = false;
+					result = join(result, held);
+				}
+				else if (GivesBack::NOTHING != how) {
 					result = join(result, reach);
 				}
 			};
@@ -779,13 +808,15 @@ namespace hemera {
 				}
 				if (next < positional.size() && mine(next)) {
 					const Argument& each = positional[next++];
-					pass(convert(analysis, evaluate_argument(analysis, each, input.type), input.type, each.node != nullptr ? each.node : paren),
-						input, each.node != nullptr ? each.node : paren);
+					const ast::Node* where = each.node != nullptr ? each.node : paren;
+					Evaluated given = evaluate_argument(analysis, each, input.type);
+					pass(convert(analysis, given, input.type, where), input, where, given.pointee);
 					continue;
 				}
 				for (const auto& [name, node] : named) {
 					if (input.name != nullptr && *name == *input.name) {
-						pass(convert(analysis, evaluate(analysis, node, input.type), input.type, node), input, node);
+						Evaluated given = evaluate(analysis, node, input.type);
+						pass(convert(analysis, given, input.type, node), input, node, given.pointee);
 					}
 				}
 			}
@@ -916,7 +947,11 @@ namespace hemera {
 			if (TokenType::SYM_AMPERSAND == op) {
 				Evaluated operand = evaluate(analysis, operand_node, nullptr);
 				Reach pointer = address_of(analysis, operand.place, operand.type, node, false);
-				return value_of_type(pointer, result_type);
+				Evaluated result = value_of_type(pointer, result_type);
+				if (operand.place.exists && !operand.place.through) {
+					result.pointee = operand.place.content;
+				}
+				return result;
 			}
 			if (TokenType::OPERATOR_DEREFERENCE == op) {
 				Evaluated operand = evaluate(analysis, operand_node, nullptr);
@@ -1594,11 +1629,11 @@ namespace hemera {
 	 * A function's body walked, until what its variables hold settles, then once more, reporting if it's
 	 * asked to: which of its parameters it gives back pointers from, and whether it reported nothing.
 	 */
-	bool analyze(const StackCheck& function, const ReturnSources& sources, bool reporting, std::vector<bool>& returns_from) {
+	bool analyze(const StackCheck& function, const ReturnSources& sources, bool reporting, std::vector<GivesBack>& returns_from) {
 		const CheckedBody& checked = *function.checked;
 		TypeInfoFunction const* type = function.type;
 		ast::Node* body = function.body;
-		Analysis analysis{ checked, type, function.file_path, sources, std::vector<bool>(type->input.size(), false), {},
+		Analysis analysis{ checked, type, function.file_path, sources, std::vector<GivesBack>(type->input.size(), GivesBack::NOTHING), {},
 			{}, {}, {}, false, false, 0, {} };
 		/*
 		 * Parameters hold what the caller passed: local, from that parameter, unless it's #escaping. An
@@ -1636,9 +1671,9 @@ namespace hemera {
 		 */
 		ReturnSources sources;
 		for (const StackCheck& function : functions) {
-			sources[function.declaration] = std::vector<bool>(function.type->input.size(), false);
+			sources[function.declaration] = std::vector<GivesBack>(function.type->input.size(), GivesBack::NOTHING);
 		}
-		std::vector<bool> found;
+		std::vector<GivesBack> found;
 		for (size_t round = 0; round < 64; ++round) {
 			bool changed = false;
 			for (const StackCheck& function : functions) {
@@ -1647,10 +1682,10 @@ namespace hemera {
 					continue;
 				}
 				analyze(function, sources, false, found);
-				std::vector<bool>& known = sources[function.declaration];
+				std::vector<GivesBack>& known = sources[function.declaration];
 				for (size_t i = 0; i < found.size() && i < known.size(); ++i) {
-					if (found[i] && !known[i]) {
-						known[i] = true;
+					if (found[i] > known[i]) {
+						known[i] = found[i];
 						changed = true;
 					}
 				}

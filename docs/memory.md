@@ -228,6 +228,11 @@ on the stack gives back an unrestricted pointer when its body returns what it lo
 which the key has nothing to do with; and `make(name: u8[]) -> ptr[mut Box]`, which returns what `new` made, gives
 back an unrestricted pointer whatever `name` was.
 
+A function may give back only what it loaded through a deep pointer, rather than the pointer itself: `as_string(text:
+ptr[TextBuffer]) -> string` returns a view of the bytes the `#scoped` buffer holds, not of the buffer. Called with
+`&x`, its result's origin is then what `x` holds, rather than `x`'s own block. So `as_string(&text)` of a buffer over
+heap bytes can be returned, while one over a stack array can't. Given any other pointer, it's that pointer's origin.
+
 Where the body can't say, it's taken that it may give back pointers from every parameter: a call through a function
 value, a foreign function, and a body that makes a pointer from a parameter an integer, like `string_of`'s
 `cast[usize](data)`, since the integer may become a pointer again. Since a function's checks depend on what the bodies

@@ -1000,8 +1000,14 @@ namespace hemera {
 		if (a == nullptr || b == nullptr) {
 			return false;
 		}
+		TypeInfo const* written_a = a;
+		TypeInfo const* written_b = b;
 		a = get_base_type_or_alias(a);
 		b = get_base_type_or_alias(b);
+		// An alias not yet resolved names nothing yet: only the same type as written is known to be the same
+		if (a == nullptr || b == nullptr) {
+			return written_a == written_b;
+		}
 		if (a == b) {
 			return true;
 		}

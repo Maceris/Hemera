@@ -2525,6 +2525,84 @@ namespace hemera {
 
 	static Progress evaluate_maybe_type(Walk& walk, ast::Node* node, ConstantValue& result);
 
+	/*
+	 * The count of the package's own constant named name, when it's an array: its type's, for a fixed array, or its
+	 * literal's elements, like 2 for string.["a", "b"]. count stays empty for anything else, like an enum's member.
+	 */
+	static Progress constant_array_count(Walk& walk, ast::Node* where, InternedString name, std::optional<int64_t>& count) {
+		Declaration* declaration = nullptr;
+		{
+			NameRegistry& names = walk.executor.program_info->names;
+			std::scoped_lock<std::mutex> lock(names.mutex);
+			Found found = declared_in_locked(walk, names, where, walk.package_path, name, declaration);
+			if (Found::PARKED == found) {
+				return Progress::PARKED;
+			}
+			if (Found::DECLARATION != found || declaration == nullptr || DeclarationKind::VALUE != declaration->kind) {
+				return Progress::DONE;
+			}
+			Progress progress = check_locked(walk, names, where, declaration, Need::RESOLVED);
+			if (progress != Progress::DONE) {
+				return progress;
+			}
+		}
+		TypeInfo const* type = declaration->value_type != nullptr ? get_base_type(declaration->value_type) : nullptr;
+		if (type != nullptr && TypeInfoVariant::ARRAY == type->variant) {
+			auto array = static_cast<TypeInfoArray const*>(type);
+			if (ArrayType::STATIC == array->array_type) {
+				count = static_cast<int64_t>(array->count);
+			}
+			return Progress::DONE;
+		}
+		// Its value, after the separator: an array literal's elements are in its list
+		bool after_separator = false;
+		for (size_t i = 1; i < declaration->node->children.size(); ++i) {
+			ast::Node* child = declaration->node->children[i];
+			if (is_separator(child)) {
+				after_separator = true;
+				continue;
+			}
+			if (after_separator) {
+				if (ast::NodeType::ARRAY_LITERAL == child->node_type) {
+					for (ast::Node* part : child->children) {
+						if (ast::NodeType::LIST == part->node_type) {
+							count = static_cast<int64_t>(part->children.size());
+						}
+					}
+				}
+				break;
+			}
+		}
+		return Progress::DONE;
+	}
+
+	/*
+	 * require_aliases_resolved for type and, through its arrays' elements and pointers' bases, each type it's made
+	 * of, as same_type compares them: a type named only behind a pointer needn't be resolved before it is otherwise.
+	 */
+	static Progress require_nested_aliases_resolved(Walk& walk, ast::Node* where, TypeInfo* type) {
+		while (type != nullptr) {
+			Progress progress = require_aliases_resolved(walk, where, { type });
+			if (progress != Progress::DONE) {
+				return progress;
+			}
+			TypeInfo const* seen = get_base_type_or_alias(type);
+			if (seen == nullptr) {
+				return Progress::DONE;
+			}
+			if (TypeInfoVariant::ARRAY == seen->variant) {
+				type = static_cast<TypeInfoArray const*>(seen)->element_type;
+			}
+			else if (TypeInfoVariant::POINTER == seen->variant) {
+				type = static_cast<TypeInfoPointer const*>(seen)->base_type;
+			}
+			else {
+				return Progress::DONE;
+			}
+		}
+		return Progress::DONE;
+	}
+
 	// size_of(T), align_of(T) or offset_of(T, member): what the compiler knows of a type's layout.
 	static Progress evaluate_builtin_call(Walk& walk, ast::Node* node, ConstantValue& result) {
 		const std::string name(std::string_view(*node->value.value));
@@ -2543,6 +2621,13 @@ namespace hemera {
 			if (ConstantValue::Kind::TYPE != a.kind || ConstantValue::Kind::TYPE != b.kind) {
 				report_not_constant(walk.file_path, node, "types_are_aliases needs two types");
 				return Progress::FAILED;
+			}
+			// same_type looks through aliases in array elements and pointer bases too: each must know what it names
+			for (TypeInfo* side : { a.type, b.type }) {
+				progress = require_nested_aliases_resolved(walk, node, side);
+				if (progress != Progress::DONE) {
+					return progress;
+				}
 			}
 			result.kind = ConstantValue::Kind::BOOLEAN;
 			result.boolean = same_type(a.type, b.type);
@@ -2677,6 +2762,19 @@ namespace hemera {
 			if (package == nullptr && is_text(name, "base") && node->children.size() == 2) {
 				return evaluate_builtin(walk, last, result);
 			}
+			// A constant array's count, like NAMES.count for NAMES :: string.["a", "b"]
+			if (package == nullptr && node->children.size() == 2 && is_text(last->value.value, "count")) {
+				std::optional<int64_t> count;
+				Progress progress = constant_array_count(walk, node, name, count);
+				if (progress != Progress::DONE) {
+					return progress;
+				}
+				if (count.has_value()) {
+					result.kind = ConstantValue::Kind::INTEGER;
+					result.integer = *count;
+					return Progress::DONE;
+				}
+			}
 			// A constant in an imported package, like settings.KERNEL
 			if (package != nullptr && node->children.size() == 2 && !is_compiler_provided(package)) {
 				Progress progress = require_in(walk, last, package, last->value.value, Need::RESOLVED);
@@ -2754,6 +2852,25 @@ namespace hemera {
 		if (declaration != nullptr && DeclarationKind::TYPE == declaration->kind && declaration->type_value != nullptr) {
 			result.kind = ConstantValue::Kind::TYPE;
 			result.type = declaration->type_value;
+			return Progress::DONE;
+		}
+		/*
+		 * A type written out, like int[4], Index[4] or ptr[u8]: resolved as size_of's is. Where a value goes, it's a
+		 * name followed by brackets, read as indexing until it's known to be a type.
+		 */
+		const bool bracketed = ast::NodeType::IDENTIFIER == node->node_type && !node->children.empty()
+			&& ast::NodeType::ARRAY_DIMENSION == node->children[0]->node_type;
+		if ((ast::NodeType::TYPE == node->node_type && !plain_name) || bracketed) {
+			TypeInfo* type = nullptr;
+			Progress progress = walk_node(walk, node, Need::RESOLVED);
+			if (progress == Progress::DONE) {
+				progress = type_of(walk, node, Need::RESOLVED, type);
+			}
+			if (progress != Progress::DONE) {
+				return progress;
+			}
+			result.kind = ConstantValue::Kind::TYPE;
+			result.type = type;
 			return Progress::DONE;
 		}
 		return evaluate(walk, node, result);

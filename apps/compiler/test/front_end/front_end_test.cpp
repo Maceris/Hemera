@@ -932,6 +932,7 @@ TEST(FrontEnd, ReportsBodyErrors)
 		{ "stack_string_bytes_escaping", hemera::ErrorCode::E4030 },
 		{ "stack_unrestricted", hemera::ErrorCode::E4030 },
 		{ "stack_scoped_store", hemera::ErrorCode::E4030 },
+		{ "stack_scoped_loaded", hemera::ErrorCode::E4030 },
 		{ "stack_scoped_and_unrestricted", hemera::ErrorCode::E4014 },
 		{ "stack_scoped_field", hemera::ErrorCode::E4014 },
 		{ "field_default_mismatch", hemera::ErrorCode::E4014 },

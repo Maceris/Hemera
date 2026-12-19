@@ -1,6 +1,7 @@
 /*
  * Constants where types and values meet: #run as an array's count, a multi-dimensional array type in an expression,
- * a string literal's members, and #file_path (docs/compilation.md, docs/types.md, docs/directives.md).
+ * a string literal's members, #file_path, constant counts, constants of && and strings joined with + (docs/compilation.md,
+ * docs/types.md, docs/directives.md, docs/operators.md).
  */
 package constant_sizes
 
@@ -80,7 +81,34 @@ Laid :: struct {
 SECOND_AT :: cast[u32](offset_of(Laid, second))
 #assert SECOND_AT == 4
 
+// A constant array's count is a constant too, from its literal or its type
+NAMES :: string.["a", "b"]
+TYPED : u32[3] : u32.[1, 2, 3]
+#assert NAMES.count == 2
+#assert TYPED.count == 3
+
 takes_offsets_in_package_constants #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
     testing.expect_eq(t, SECOND_AT, 4, "the second u32 starts 4 bytes in")
+    return .Ok
+}
+
+// Constants of && and ||, given where a value goes, and strings joined with +, in a constant array too
+READY :: false && true
+SET :: !READY || false
+VERSION :: "1.0"
+TITLE :: "Version " + VERSION
+ENTRIES :: string.["v" + VERSION, TITLE + "!"]
+
+ready :: fn(given : bool) -> bool {
+    return given
+}
+
+works_out_joined_and_boolean_constants #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
+    testing.expect(t, !ready(READY) && ready(SET), "&& and || of constants")
+    joined :: "(" + TITLE + ")"
+    testing.expect_eq(t, joined, "(Version 1.0)", "a joined constant string")
+    entries :: ENTRIES
+    testing.expect_eq(t, entries[0], "v1.0", "a joined string in a constant array")
+    testing.expect_eq(t, entries[1], "Version 1.0!", "and one joining another constant")
     return .Ok
 }
