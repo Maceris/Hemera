@@ -84,9 +84,13 @@ window_info_id :: fn(
 /**
  * Wait for a window that has just appeared hidden, as an auto-fitting window or popup does on its first frame to be
  * measured, to be shown at its size: its place, size and viewport are only its own from then. Up to ITEM_WAIT_FRAMES
- * frames; a window that isn't appearing is left as it is.
+ * frames; a window that isn't appearing is left as it is. A GUI function doesn't wait (a frame from inside one would
+ * run it again): it sees the window as it is.
  */
 window_wait_appeared :: fn(ctx : ptr[mut ImGuiTestContext], window : ptr[mut imgui.ImGuiWindow]) {
+    if ctx.in_gui_func {
+        return void
+    }
     for attempt in 0..<ITEM_WAIT_FRAMES {
         if !window.appearing
             || (window.hidden_frames_cannot_skip_items <= 0 && window.hidden_frames_can_skip_items <= 0) {
@@ -1130,6 +1134,22 @@ menu_uncheck :: fn(ctx : ptr[mut ImGuiTestContext], ref : string) {
 }
 
 /**
+ * The next "/" in a path from start on that isn't escaped as "\/" (a menu's "Metrics\/Debugger" is one segment).
+ *
+ * @param start A byte index, at most path.count.
+ * @return The "/"'s byte index; null if there's none from start on.
+ */
+find_unescaped_slash :: fn(path : string, start : usize) -> usize? {
+    bytes :: string_bytes(path)
+    for i in start..<bytes.count {
+        if bytes[i] == 0x2F && (i == 0 || bytes[i - 1] != 0x5C) {
+            return i
+        }
+    }
+    return null
+}
+
+/**
  * MenuAction(): open each menu of a path in turn, "Menu/Submenu/Item", and do action to the last item: click, check
  * or uncheck it, hover it, or open it.
  *
@@ -1164,7 +1184,7 @@ menu_action :: fn(ctx : ptr[mut ImGuiTestContext], action : ImGuiTestAction, ref
     popup : ptr[mut imgui.ImGuiWindow]? = null
     start : usize = 0
     loop {
-        end :: strings.find(path, "/", start) or_else path.count
+        end :: find_unescaped_slash(path, start) or_else path.count
         segment :: strings.slice(path, start, end)
         start = end + 1
         last :: start > path.count

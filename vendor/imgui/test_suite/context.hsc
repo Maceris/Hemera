@@ -677,6 +677,15 @@ run_test_with_vars :: fn[V](
     if (test.flags & ImGuiTestFlags_ShowAppUi) != 0 {
         // new gives the defaults
         ctx.app = new(TestSuiteApp)
+        /*
+         * Upstream's suite app has shown its windows long before a test starts, so they're there for its GUI function's
+         * first frame, which runs before the app's own windows in each frame: a frame of the app alone, as before the
+         * test
+         */
+        gui_func :: ctx.test.gui_func
+        ctx.test.gui_func = null
+        yield(ctx)
+        ctx.test.gui_func = gui_func
     }
     match test.prior_gui_func {
         case Some(prior_gui_func) => run_prior_gui_func(ctx, prior_gui_func)
@@ -856,12 +865,13 @@ yield :: fn(ctx : ptr[mut ImGuiTestContext], count : i32 = 1) {
         imgui.new_frame(g)
         ctx.frame_open = true
         ctx.frame_count += 1
-        match ctx.app {
-            case Some(app) => show_app_ui(g, app)
-            case None => {}
-        }
+        // The test's GUI before the app's windows: a dockspace takes only windows begun after it
         match ctx.test.gui_func {
             case Some(gui_func) => run_gui_func(ctx, gui_func)
+            case None => {}
+        }
+        match ctx.app {
+            case Some(app) => show_app_ui(g, app)
             case None => {}
         }
         ctx.first_gui_frame = false
