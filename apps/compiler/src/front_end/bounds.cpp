@@ -2150,7 +2150,7 @@ namespace hemera {
 			if (is_intrinsic(declaration)) {
 				return intrinsic_effects(checked, declaration, found->called, arguments);
 			}
-			// A #foreign function trusted to write nothing the program holds values in
+			// A function trusted to write nothing the program holds values in
 			if (declaration->writes_nothing) {
 				return Effects{};
 			}
@@ -5564,7 +5564,7 @@ namespace hemera {
 				 * A call: of a function with a body, whose writes are worked out with this one's; or of an intrinsic, a
 				 * foreign function (call_effects); or through a value, by its type (FunctionValues)
 				 */
-				// A #foreign function trusted to write nothing the program holds values in, which writes nothing here
+				// A function trusted to write nothing the program holds values in, which writes nothing here
 				const bool trusted = found != nullptr && found->called_declaration != nullptr && found->called_declaration->writes_nothing;
 				if (found != nullptr && found->called != nullptr && !trusted) {
 					const Declaration* called = found->called_declaration;
@@ -5909,6 +5909,11 @@ namespace hemera {
 		KnownEffects effects;
 		for (const StackCheck& function : functions) {
 			if (function.failed || function.checked == nullptr || function.declaration == nullptr) {
+				continue;
+			}
+			// Trusted to write nothing the program holds values in, over what its body writes
+			if (function.declaration->writes_nothing) {
+				effects.functions[function.declaration] = CallWrites{};
 				continue;
 			}
 			Writes writes;

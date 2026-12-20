@@ -2524,10 +2524,12 @@ namespace hemera {
 		if (variadic != nullptr && !foreign) {
 			return type_error(walk, ErrorCode::E4014, variadic, "#variadic_after is only for #foreign functions");
 		}
-		// #writes_nothing on a #foreign function: what a function with a body writes is worked out from it
-		if (writes_nothing != nullptr && !foreign) {
-			return type_error(walk, ErrorCode::E4014, writes_nothing,
-				"#writes_nothing is only for #foreign functions; what one with a body writes is worked out from it");
+		/*
+		 * #writes_nothing on a function: a #foreign one, or one with a body, whose trust is taken over what the body is
+		 * worked out to write, like a system call's wrapper that maps pages
+		 */
+		if (writes_nothing != nullptr && !foreign && DeclarationKind::FUNCTION != declaration->kind) {
+			return type_error(walk, ErrorCode::E4014, writes_nothing, "#writes_nothing is only for functions");
 		}
 		declaration->writes_nothing = writes_nothing != nullptr;
 		if (link_name != nullptr && !exported && !foreign) {

@@ -186,11 +186,14 @@ import intrinsics from "base:intrinsics"
     /**
      * Map pages of memory of the process's own, zeroed, readable and writable.
      *
+     * #writes_nothing: mmap writes no memory the program holds values in, only the pages it hands out; the system call
+     * itself may write anything, so the bounds proof is told (docs/types.md, What a Call Keeps).
+     *
      * @param size How many bytes, rounded up by the kernel to whole pages; above 0.
      * @return The memory's first byte, page-aligned, which the caller owns until it gives it to unmap_pages; or null if
      *     the kernel couldn't map it.
      */
-    map_pages #no_context :: fn(size : usize) -> rawptr {
+    map_pages #no_context #writes_nothing :: fn(size : usize) -> rawptr {
         result :: linux_syscall(
             SYS_MMAP,
             0,
@@ -209,11 +212,13 @@ import intrinsics from "base:intrinsics"
     /**
      * Unmap pages map_pages gave, after which they mustn't be touched. A failure is ignored.
      *
+     * #writes_nothing: munmap only takes back pages, writing no memory the program holds values in.
+     *
      * @param address The first byte, as map_pages gave it.
      * @param size The size map_pages was asked for, or a part of it from address: what's unmapped is rounded up to
      *     whole pages.
      */
-    unmap_pages #no_context :: fn(address : rawptr, size : usize) {
+    unmap_pages #no_context #writes_nothing :: fn(address : rawptr, size : usize) {
         linux_syscall(SYS_MUNMAP, cast[u64](address), cast[u64](size))
     }
 

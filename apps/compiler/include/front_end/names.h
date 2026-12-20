@@ -253,9 +253,9 @@ namespace hemera {
 		/// </summary>
 		int32_t variadic_after = -1;
 		/// <summary>
-		/// For a #foreign function marked #writes_nothing (docs/directives.md): it's trusted to write no memory the
-		/// program holds values in, only what's its own, like a heap's bookkeeping, or memory it hands out or takes
-		/// back, so the bounds proof keeps what's known across a call to it.
+		/// For a function marked #writes_nothing (docs/directives.md), #foreign or with a body: it's trusted to write no
+		/// memory the program holds values in, only what's its own, like a heap's bookkeeping, or memory it hands out or
+		/// takes back, so the bounds proof keeps what's known across a call to it, whatever its body writes.
 		/// </summary>
 		bool writes_nothing = false;
 		/// <summary>

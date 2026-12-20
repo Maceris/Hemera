@@ -383,12 +383,13 @@ print_text #foreign(LIBC) #link_name("printf") #variadic_after(1) : fn(format : 
 
 ### `#writes_nothing`
 
-`#writes_nothing` after a `#foreign` function's name says it writes no memory the program holds values in: only memory
-of its own, like a heap's bookkeeping or the system's, or memory it hands out or takes back, like an allocation's bytes
-before the program stores anything in them. The bounds proof then keeps what's known across a call to it, as it does
-across a call to a function whose body writes nothing ([types.md](types.md#what-a-call-keeps)); without it, a call to a
-foreign function may write anything the program's pointers reach. It also says the function stores no function value
-through what it's given, so a call through a value of a type it's given doesn't become one that may be anything.
+`#writes_nothing` after a function's name, a `#foreign` one or one with a body, says it writes no memory the program
+holds values in: only memory of its own, like a heap's bookkeeping or the system's, or memory it hands out or takes
+back, like an allocation's bytes before the program stores anything in them. The bounds proof then keeps what's known
+across a call to it, as it does across a call to a function whose body writes nothing
+([types.md](types.md#what-a-call-keeps)); without it, a call to a foreign function may write anything the program's
+pointers reach. It also says the function stores no function value through what it's given, so a call through a value of
+a type it's given doesn't become one that may be anything.
 
 ```
 KERNEL32 :: #library("kernel32")
@@ -399,7 +400,10 @@ HeapAlloc #foreign(KERNEL32) #writes_nothing : fn(heap : rawptr, flags : u32, si
 * It's a promise the compiler can't check: a function marked with it that writes a value the program holds, like
   `ReadFile` into a buffer or one that fills in a struct, can make the proof keep a fact that's no longer true, and an
   index it proved go out of bounds. Mark only functions that write nothing the program reads back as values.
-* It's only for `#foreign` functions (E4014): what a function with a body writes is worked out from it.
+* On a function with a body, it's trusted over what the body is worked out to write. That's for a body whose writes
+  the proof can't see as narrowly as they are, like a wrapper of a system call that maps pages: the call is an intrinsic
+  given integers, which may write anything, as `read` would into the buffer it's given an address of.
+* It's only for functions (E4014).
 
 ### `#test`
 

@@ -621,20 +621,20 @@ its type may come from outside what's checked:
 
 A call to a foreign function writes anything it may reach, and so forgets everything through pointers, unless it's
 marked `#writes_nothing` ([directives.md](directives.md#writes_nothing)): it's then trusted to write no memory the
-program holds values in. A call to an intrinsic that switches fibers or orders memory between threads writes anything
-too.
+program holds values in. A function with a body marked so is trusted the same way, over what its body is worked out to
+write. A call to an intrinsic that switches fibers or orders memory between threads writes anything too.
 
 Base's allocators store their blocks' headers as structs of their own, like `runtime.AlignedBlockHeader`, rather than
 through a `ptr[mut usize]`, which may be any 8-byte value, a count among them. On Windows and macOS they call the
-system's heap or page functions, which are marked `#writes_nothing`, so a call through `Allocator.function`, as base's
-`array_add` and the like make, writes only the allocators' own headers and the bytes of the blocks they give, and a
-dynamic array's header and elements: what's known of an `int[8]` and its `usize` index in a struct is kept across
-`array_add(&shelf.panes, pane)`, while an array of 8-byte elements, like pointers, writes 8-byte values, which may be the
-index. Where the heap maps its pages with a system call, as on Linux, or calls the firmware through its table, as on
-UEFI, the allocator may write anything, and so may such a call. An allocator of a program's own that
-writes anything, by storing through a `ptr[mut usize]` or calling a foreign function that isn't marked, makes every call
-through `Allocator.function` write anything, once it's named as one. Base's array functions still say what they leave
-the count (What's Proven, above).
+system's heap or page functions, which are marked `#writes_nothing`; on Linux they map and unmap pages with system calls
+in functions of their own that are marked so. A call through `Allocator.function`, as base's `array_add` and the like
+make, writes only the allocators' own headers and the bytes of the blocks they give, and a dynamic array's header and
+elements: what's known of an `int[8]` and its `usize` index in a struct is kept across `array_add(&shelf.panes, pane)`,
+while an array of 8-byte elements, like pointers, writes 8-byte values, which may be the index. Where the heap calls the
+firmware through its table, as on UEFI, the allocator may write anything, and so may such a call. An allocator of a
+program's own that writes anything, by storing through a `ptr[mut usize]` or calling a foreign function that isn't
+marked, makes every call through `Allocator.function` write anything, once it's named as one. Base's array functions
+still say what they leave the count (What's Proven, above).
 
 #### Bounded Fields
 

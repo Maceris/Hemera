@@ -914,8 +914,8 @@ TEST(FrontEnd, ReportsBodyErrors)
 		{ "link_name_alone", hemera::ErrorCode::E4014 },
 		{ "link_name_empty", hemera::ErrorCode::E4014 },
 		{ "variadic_after_not_foreign", hemera::ErrorCode::E4014 },
-		// #writes_nothing is a trust given to a #foreign function, which has no body to work it out from
-		{ "writes_nothing_not_foreign", hemera::ErrorCode::E4014 },
+		// #writes_nothing is a trust given to a function, about what a call to it writes
+		{ "writes_nothing_not_function", hemera::ErrorCode::E4014 },
 		{ "variadic_after_past_parameters", hemera::ErrorCode::E4014 },
 		{ "variadic_after_narrow", hemera::ErrorCode::E4014 },
 		{ "variadic_after_as_value", hemera::ErrorCode::E4014 },
@@ -1174,6 +1174,26 @@ TEST(FrontEnd, ProvesIndexesInBounds)
 
 	std::vector<hemera::ErrorCode> errors = process_package(fixture, scenario("bounds_ok"));
 
+	EXPECT_TRUE(errors.empty()) << codes(errors);
+}
+
+/*
+ * docs/types.md, What a Call Keeps: checked for Linux, whose heap maps pages with a system call, growing one array
+ * through the allocator keeps what's known of another's count, as base's map_pages and unmap_pages are #writes_nothing
+ */
+TEST(FrontEnd, KeepsBoundsAcrossLinuxAllocations)
+{
+	hemera::disable_reporting_printing();
+	StringCacheGuard string_cache;
+	FrontEndFixture fixture;
+
+	hemera::reset_reporting_storage();
+	hemera::Options options;
+	options.input = std::filesystem::canonical(scenario("bounds_linux_allocator"));
+	options.os = hemera::OSType::Linux;
+	hemera::kick_off_processing(fixture.program_info, &options);
+
+	const std::vector<hemera::ErrorCode>& errors = *hemera::error_list();
 	EXPECT_TRUE(errors.empty()) << codes(errors);
 }
 
