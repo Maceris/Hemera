@@ -7,3 +7,6 @@ apps/compiler/test/back_end/scenarios/*/error.txt text eol=lf
 
 # Shell scripts run on Linux, where a CR ends every command badly
 *.sh text eol=lf
+
+# Lua chunks and their expected luac listings, compared byte for byte
+vendor/lua/testdata/** text eol=lf
