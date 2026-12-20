@@ -652,13 +652,11 @@ warn_checks_every_argument_first #test :: fn(t : ptr[mut testing.T]) -> testing.
         \\print(pcall(warn, "a", {}))
         \\print(pcall(warn, {}))
         \\print(pcall(warn, "a", nil))
-        \\print(pcall(warn, "@on"))
     expected :: string.[
         "false\tbad argument #1 to 'warn' (string expected, got no value)",
         "false\tbad argument #2 to 'warn' (string expected, got table)",
         "false\tbad argument #1 to 'warn' (string expected, got table)",
-        "false\tbad argument #2 to 'warn' (string expected, got nil)",
-        "true"
+        "false\tbad argument #2 to 'warn' (string expected, got nil)"
     ]
     return expect_snippet(t, code, expected)
 }

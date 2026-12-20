@@ -178,9 +178,12 @@ luaL_loadbuffer :: fn(
 }
 
 /* push the value used to represent failure/error */
-/** Pushes the value library functions give for a failure (luaL_pushfail): false. */
+/**
+ * Pushes the value library functions give for a failure (luaL_pushfail): nil, as upstream without LUA_FAILISFALSE
+ * (luaconf.h leaves it undefined).
+ */
 luaL_pushfail :: fn(L : ptr[mut lua_State]) {
-    lua_pushboolean(L, 0)
+    lua_pushnil(L)
 }
 
 /*
