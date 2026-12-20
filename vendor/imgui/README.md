@@ -38,6 +38,7 @@ Update these and this table together whenever a sync lands, so the next one know
 | `backends/vulkan` | `imgui_impl_vulkan`, imported from `vendor:imgui/backends/vulkan` | A renderer over `vendor:vulkan`, upstream's `backends/imgui_impl_vulkan.cpp` ported as the library is (The Vulkan Backend, below); `build/` is the build package that links its tests and example against the Vulkan loader |
 | `examples/spike` | `spike` | A program that draws two windows through the CPU backend into an image |
 | `examples/window` | `imgui_window` | The same, in a window, shown with std/window's `present`, its input through the window backend, with the demo window beside it |
+| `examples/vulkan` | `imgui_vulkan` | `examples/example_win32_vulkan/main.cpp`: the demo and upstream's example windows in a std/window window, drawn by the Vulkan backend through the `h_*` swap chain helpers, its input through the window backend; built by `backends/vulkan/build` (`--targets=example`), with the validation layer in a debug build |
 | `demo` | `imgui_demo`, imported from `vendor:imgui/demo` | `imgui_demo.cpp`, a file to each section (`demo_window_widgets_basic.hsc`): `show_demo_window(g, &state, &open)`, its statics in the caller's `DemoState` (Upstream's Statics); its package doc says what's ported |
 | `test_suite` | `imgui_test_suite` | The test engine's `imgui_test_suite`, a file to each of its files (`imgui_tests_core.hsc`), over a driver of the port's own (`context*.hsc`, `suite_helpers.hsc`), with the suite's `LICENSE.txt` |
 | `tools` | | Scripts for the skeleton and for syncs (below) |
@@ -470,6 +471,9 @@ viewports, ported from `shared/imgui_app.cpp` (MIT).
   caller's `Functions`, which `load_functions` fills and `init` is given.
 * **Left out**: descriptor heap mode (`VK_EXT_descriptor_heap` is newer than `vendor:vulkan`'s registry) and
   `IMGUI_IMPL_VULKAN_USE_LOADER` or Volk (`vendor:vulkan` links the loader). Dynamic rendering is always there.
+* **The `h_*` helpers report a failed call by asserting**: upstream's hand it to the current context's
+  `CheckVkResultFn`, but the helpers take no context (the example calls them before it makes one), so a negative
+  `VkResult` asserts, as upstream's examples' `CheckVkResultFn` aborts.
 * **Optional where upstream checks sType**: `vendor:vulkan`'s structs start with their `sType` set, so
   `PipelineRenderingCreateInfo` and the custom shaders' create infos are optionals, used when given.
 * **What a create info points at comes from an arena** (`std:memory`'s `new_value`): the create info can be a local,

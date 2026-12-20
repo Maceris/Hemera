@@ -1675,18 +1675,7 @@ create_main_pipeline :: fn(g : ptr[mut imgui.ImGuiContext], pipeline_info_in : p
 destroy_device_objects :: fn(g : ptr[mut imgui.ImGuiContext]) {
     bd :: backend_data_must(g)
     v :: &bd.VulkanInitInfo
-    // Until imgui_impl_vulkan_helpers.hsc is ported
-    if IMGUI_IMPL_VULKAN_HELPERS_PORTED {
-        h_destroy_all_viewports_render_buffers(g, v.Device, v.Allocator)
-    }
-    else {
-        // The main viewport's, the only one with render buffers without the viewports
-        main_viewport :: imgui.get_main_viewport(g)
-        if main_viewport.renderer_user_data != null {
-            vd :: cast[ptr[mut ViewportData]](main_viewport.renderer_user_data)
-            destroy_window_render_buffers(v.Device, &vd.RenderBuffers, v.Allocator)
-        }
-    }
+    h_destroy_all_viewports_render_buffers(g, v.Device, v.Allocator)
 
     // Destroy all textures
     for tex in imgui.get_platform_io(g).textures {
@@ -2044,10 +2033,7 @@ set_min_image_count :: fn(g : ptr[mut imgui.ImGuiContext], min_image_count : u32
     v :: &bd.VulkanInitInfo
     err :: vk.vkDeviceWaitIdle(v.Device)
     check_vk_result(g, err)
-    // Until imgui_impl_vulkan_helpers.hsc is ported
-    if IMGUI_IMPL_VULKAN_HELPERS_PORTED {
-        h_destroy_all_viewports_render_buffers(g, v.Device, v.Allocator)
-    }
+    h_destroy_all_viewports_render_buffers(g, v.Device, v.Allocator)
 
     bd.VulkanInitInfo.MinImageCount = min_image_count
 }
