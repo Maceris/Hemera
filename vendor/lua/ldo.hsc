@@ -337,7 +337,8 @@ luaD_growstack :: fn(L : ptr[mut lua_State], n : i32, raiseerror : i32) -> Resul
             return .Error(luaD_errerr(L)) // stack error inside message handler
         }
         return .Ok(0) // if not 'raiseerror', just signal it
-    } else if n < MAXSTACK {
+    }
+    else if n < MAXSTACK {
         // avoids arithmetic overflows
         newsize := size + (size >> 1) // tentative new size (size * 1.5)
         needed := cast[i32](L.top.p) + n
@@ -353,8 +354,10 @@ luaD_growstack :: fn(L : ptr[mut lua_State], n : i32, raiseerror : i32) -> Resul
             return luaD_reallocstack(L, newsize, raiseerror)
         }
     }
-    // else stack overflow
-    // add extra size to be able to handle the error message
+    /*
+     * else stack overflow
+     * add extra size to be able to handle the error message
+     */
     _ = luaD_reallocstack(L, ERRORSTACKSIZE, raiseerror)?
     if raiseerror != 0 {
         return .Error(luaG_runerror(L, "stack overflow"))

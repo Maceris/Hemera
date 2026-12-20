@@ -487,7 +487,7 @@ global_State :: struct {
     warnf      : lua_WarnFunction?, // warning function
     ud_warn    : rawptr, // auxiliary data to 'warnf'
     // Upstream: none; lua_writestring and its kin write through this, where upstream writes to stdout and stderr
-    writef   : lua_WriteFunction?,
+    writef : lua_WriteFunction?,
     ud_write : rawptr, // auxiliary data to 'writef'
     // Upstream: ltable.c's static dummynode_, the node array of every table with no hash part
     dummynode : Node[1],
