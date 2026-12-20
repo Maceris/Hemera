@@ -676,3 +676,15 @@ warn_gives_its_pieces_in_order #test :: fn(t : ptr[mut testing.T]) -> testing.Ou
     expected :: string.["[a|1][b|1][1|0]", "[@on|0]", "false\tbad argument #2 to 'warn' (string expected, got boolean)"]
     return expect_snippet(t, code, expected)
 }
+
+/*
+ * warn's pieces are C strings upstream (lua_tostring, then lua_warning's const char *): a piece ends at its first
+ * '\0', so lua.exe -W prints "Lua warning: ac" for warn("a\0b", "c\0d").
+ */
+warn_cuts_a_piece_at_its_nul #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    code : string :
+        \\warn("a\0b", "c\0d")
+        \\print()
+    expected :: string.["[a|1][c|0]"]
+    return expect_snippet(t, code, expected)
+}

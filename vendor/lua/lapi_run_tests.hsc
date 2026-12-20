@@ -229,3 +229,96 @@ compares_with_metamethods_and_errors #test :: fn(t : ptr[mut testing.T]) -> test
     testing.expect_eq(t, lua_tointeger(L, -1), 5, "#\"a12.5\"")
     return .Ok
 }
+
+/** A C closure with upvalue 1 a number: what the upvalue pseudo-indices give, and upvalue 1 converted in place. */
+rp_upvalues :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
+    lua_pushinteger(L, cast[lua_Integer](lua_type(L, lua_upvalueindex(2))))
+    lua_pushinteger(L, cast[lua_Integer](lua_type(L, lua_upvalueindex(256))))
+    s := lua_tolstring(L, lua_upvalueindex(1), null)?
+    lua_pushinteger(L, cast[lua_Integer](lua_type(L, lua_upvalueindex(1))))
+    lua_pushstring(L, s)?
+    return .Ok(4)
+}
+
+/** A light C function: the type at upvalue pseudo-index 1. */
+rp_light_upvalue :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
+    lua_pushinteger(L, cast[lua_Integer](lua_type(L, lua_upvalueindex(1))))
+    return .Ok(1)
+}
+
+upvalue_pseudo_indices_past_the_count #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    L := testing.require_some(t, state_for_tests(), "a state")?
+    defer lua_close(L)
+    lua_pushinteger(L, 7)
+    test_done(lua_pushcclosure(L, rp_upvalues, 1))
+    test_done(lua_call(L, 0, 4))
+    testing.expect_eq(t, lua_tointeger(L, 1), LUA_TNONE, "upvalue 2 of 1: none")
+    testing.expect_eq(t, lua_tointeger(L, 2), LUA_TNONE, "upvalue 256: none")
+    testing.expect_eq(t, lua_tointeger(L, 3), LUA_TSTRING, "lua_tolstring converted upvalue 1 in place")
+    testing.expect_eq(t, api_top_text(L), "7", "its text")
+    test_done(lua_settop(L, 0))
+    lua_pushcfunction(L, rp_light_upvalue)
+    test_done(lua_call(L, 0, 1))
+    testing.expect_eq(t, lua_tointeger(L, 1), LUA_TNONE, "a light C function has no upvalues")
+    return .Ok
+}
+
+/** __close raising "close err" with lua_error. */
+rp_raise_in_close :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
+    lua_pushstring(L, "close err")?
+    return lua_error(L)
+}
+
+/** Pushes a table whose __close raises. */
+rp_push_raising_closable :: fn(L : ptr[mut lua_State]) -> Result[void, Thrown] {
+    lua_newtable(L)?
+    lua_newtable(L)?
+    lua_pushcfunction(L, rp_raise_in_close)
+    lua_setfield(L, -2, "__close")?
+    lua_setmetatable(L, -2)?
+    return .Ok
+}
+
+/** Marks a raising closable and drops it with lua_settop. */
+rp_settop_raises :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
+    rp_push_raising_closable(L)?
+    lua_toclose(L, -1)?
+    lua_pushinteger(L, 1)
+    lua_settop(L, 0)?
+    lua_pushstring(L, "not reached")?
+    return .Ok(1)
+}
+
+/** Marks a raising closable and closes it with lua_closeslot. */
+rp_closeslot_raises :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
+    rp_push_raising_closable(L)?
+    lua_toclose(L, -1)?
+    lua_closeslot(L, -1)?
+    lua_pushstring(L, "not reached")?
+    return .Ok(1)
+}
+
+/** Marks a number to be closed. */
+rp_toclose_number :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
+    lua_pushinteger(L, 42)
+    lua_toclose(L, -1)?
+    return .Ok(0)
+}
+
+closing_raises_through_settop_and_closeslot #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    L := testing.require_some(t, state_for_tests(), "a state")?
+    defer lua_close(L)
+    lua_pushcfunction(L, rp_settop_raises)
+    testing.expect_eq(t, test_ok(lua_pcall(L, 0, 1, 0)), LUA_ERRRUN, "settop raises __close's error")
+    testing.expect_eq(t, api_top_text(L), "close err", "its object")
+    test_done(lua_settop(L, 0))
+    lua_pushcfunction(L, rp_closeslot_raises)
+    testing.expect_eq(t, test_ok(lua_pcall(L, 0, 1, 0)), LUA_ERRRUN, "closeslot raises __close's error")
+    testing.expect_eq(t, api_top_text(L), "close err", "its object")
+    test_done(lua_settop(L, 0))
+    // lfunc.c's checkclosemth names a C function's slot with luaG_findlocal: "(C temporary)"
+    lua_pushcfunction(L, rp_toclose_number)
+    testing.expect_eq(t, test_ok(lua_pcall(L, 0, 0, 0)), LUA_ERRRUN, "not closable")
+    testing.expect_eq(t, api_top_text(L), "variable '(C temporary)' got a non-closable value", "upstream's message")
+    return .Ok
+}

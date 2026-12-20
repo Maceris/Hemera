@@ -360,7 +360,8 @@ findfield :: fn(L : ptr[mut lua_State], objidx : i32, level : i32) -> Result[i32
  ** Search for a name for a function in all loaded modules
  */
 /**
- * Pushes a name for ar's function from the loaded modules, package.loaded: "mod.f", or "f" for one of _G's.
+ * Pushes a name for ar's function from the loaded modules, the registry's _LOADED table (package.loaded): "mod.f",
+ * or "f" for one of _G's (its "_G." cut).
  *
  * @param ar A function's activation record, from lua_getstack.
  * @return 1, the name pushed; 0, the stack as it was, for none.
@@ -1529,7 +1530,8 @@ luaL_getsubtable :: fn(L : ptr[mut lua_State], idx : i32, fname : string) -> Res
  ** Leaves resulting module on the top.
  */
 /**
- * Pushes module modname: package.loaded's, or openf(modname)'s result, which is stored there (luaL_requiref).
+ * Pushes module modname: the one in the registry's _LOADED table (package.loaded), or openf(modname)'s result, which
+ * is stored there (luaL_requiref).
  *
  * @param glb Not 0: the module is set as global modname too.
  */
@@ -1620,7 +1622,7 @@ panic :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
     }
     // Upstream: one lua_writestringerror with a format; its pieces in turn here (README, Output)
     lua_writestringerror(L, "PANIC: unprotected error in call to Lua API (")
-    lua_writestringerror(L, msg)
+    lua_writestringerror(L, cstr_string(string_bytes(msg))) // Upstream: "%s", so up to msg's first '\0'
     lua_writestringerror(L, ")\n")
     return .Ok(0) // return to Lua to abort
 }
@@ -1666,10 +1668,14 @@ warnfoff :: fn(ud : rawptr, message : string, tocont : i32) {
  ** Writes the message and handle 'tocont', finishing the message
  ** if needed and setting the next warn function.
  */
-/** The warning function inside a message: writes message, and ends the line unless tocont. ud is the state. */
+/**
+ * The warning function inside a message: writes message up to its first '\0' (a C string upstream), and ends the line
+ * unless tocont. ud is the state.
+ */
 warnfcont :: fn(ud : rawptr, message : string, tocont : i32) {
     L := cast[ptr[mut lua_State]](ud)
-    lua_writestringerror(L, message) // write message
+    // Upstream: lua_writestringerror("%s", message), which stops at the first '\0'
+    lua_writestringerror(L, cstr_string(string_bytes(message))) // write message
     if tocont != 0 {
         // not the last part?
         lua_setwarnf(L, warnfcont, cast[rawptr](onheap(L))) // to be continued

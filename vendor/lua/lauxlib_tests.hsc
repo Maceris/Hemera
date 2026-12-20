@@ -564,3 +564,304 @@ buffer_box_memory_is_given_back #test :: fn(t : ptr[mut testing.T]) -> testing.O
     test_done(lua_settop(L, 0))
     return .Ok
 }
+
+/** A buffer grown into a box, then a raise with the box live. */
+rp_buffer_then_raise :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
+    b : luaL_Buffer
+    luaL_buffinit(L, &b)
+    for i in 0..<3000 {
+        luaL_addchar(&b, cast[u8]('r'))?
+    }
+    return luaL_error(L, "after %d", 3000)
+}
+
+/** A buffer grown into a box and abandoned: the function returns without pushing the result. */
+rp_buffer_abandoned :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
+    b : luaL_Buffer
+    luaL_buffinit(L, &b)
+    for i in 0..<3000 {
+        luaL_addchar(&b, cast[u8]('r'))?
+    }
+    return .Ok(0)
+}
+
+buffer_box_freed_on_a_raise_and_on_return #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    counted := open_counted(0)
+    defer close_counted(t, counted)
+    L := testing.require_some(t, counted.L, "a state")?
+    lua_pushcfunction(L, rp_buffer_then_raise)
+    testing.expect_eq(t, test_ok(lua_pcall(L, 0, 0, 0)), LUA_ERRRUN, "raised")
+    testing.expect_eq(t, api_top_text(L), "after 3000", "its message")
+    test_done(lua_settop(L, 0))
+    lua_pushcfunction(L, rp_buffer_abandoned)
+    testing.expect_eq(t, test_ok(lua_pcall(L, 0, 0, 0)), LUA_OK, "returned")
+    return .Ok
+}
+
+/** Builds a buffer across a stack reallocation and a deep Lua call; gives the result and whether the stack grew. */
+rp_buffer_across_growth :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
+    before := stacksize(L)
+    b : luaL_Buffer
+    luaL_buffinit(L, &b)
+    for i in 0..<2000 {
+        luaL_addchar(&b, cast[u8]('a'))?
+    }
+    luaL_checkstack(L, 3000, null)?
+    for i in 0..<3000 {
+        lua_pushinteger(L, cast[lua_Integer](i))
+    }
+    lua_settop(L, -3001)?
+    text :: "local function r(n) if n == 0 then return 0 end return 1 + r(n - 1) end return r(3000)"
+    if luaL_loadbufferx(L, text, text.count, "=r", null)? != LUA_OK {
+        return lua_error(L)
+    }
+    lua_call(L, 0, 1)?
+    luaL_addvalue(&b)?
+    luaL_addchar(&b, cast[u8]('z'))?
+    luaL_pushresult(&b)?
+    lua_pushboolean(L, if stacksize(L) > before { 1 } else { 0 })
+    return .Ok(2)
+}
+
+buffer_across_a_growing_stack #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    counted := open_counted(0)
+    defer close_counted(t, counted)
+    L := testing.require_some(t, counted.L, "a state")?
+    lua_pushcfunction(L, rp_buffer_across_growth)
+    testing.require_eq(t, test_ok(lua_pcall(L, 0, 2, 0)), LUA_OK, "it ran")?
+    testing.expect_eq(t, lua_toboolean(L, 2), 1, "the stack was reallocated")
+    len : usize = 0
+    s := test_ok(lua_tolstring(L, 1, &len)) or_else ""
+    testing.expect_eq(t, len, 2005, "2000 a's, 3000, z")
+    bytes :: string_bytes(s)
+    if bytes.count == 2005 {
+        testing.expect_eq(t, bytes[0], cast[u8]('a'), "first")
+        testing.expect_eq(t, bytes[1999], cast[u8]('a'), "last a")
+        testing.expect_eq(t, bytes_string(bytes[2000..]), "3000z", "the value, then z")
+    }
+    test_done(lua_settop(L, 0))
+    return .Ok
+}
+
+/** A result from a box cut short with luaL_buffsub is an external string equal to the short one. */
+buffer_short_result_from_a_box #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    L := testing.require_some(t, aux_state(), "a state")?
+    defer lua_close(L)
+    b : luaL_Buffer
+    free := luaL_buffinitsize(L, &b, 2000) or_else abort_state("raised")
+    testing.expect(t, buffonstack(&b), "a size past LUAL_BUFFERSIZE makes a box at once")
+    testing.expect(t, free.count >= 2000, "the room")
+    for i in 0..<free.count {
+        free[i] = cast[u8]('k')
+    }
+    luaL_addsize(&b, 2000)
+    luaL_buffsub(&b, 1997)
+    test_done(luaL_pushresult(&b))
+    test_ok(lua_pushstring(L, "kkk"))
+    testing.expect_eq(t, lua_rawequal(L, -1, -2), 1, "equal to the short string")
+    testing.expect_eq(t, test_ok(lua_compare(L, -1, -2, LUA_OPEQ)), 1, "for == too")
+    testing.expect_eq(t, lua_gettop(L), 2, "only the two strings")
+    return .Ok
+}
+
+/** Returns its upvalues 1 and 2. */
+rp_two_upvalues :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
+    lua_pushvalue(L, lua_upvalueindex(1))
+    lua_pushvalue(L, lua_upvalueindex(2))
+    return .Ok(2)
+}
+
+RP_FUNCS :: luaL_Reg.[
+    luaL_Reg.{name = "f", func = rp_two_upvalues},
+    luaL_Reg.{name = "placeholder", func = null},
+    luaL_Reg.{name = "g", func = rp_two_upvalues}
+]
+
+setfuncs_with_upvalues_and_placeholders #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    L := testing.require_some(t, aux_state(), "a state")?
+    defer lua_close(L)
+    test_done(lua_newtable(L))
+    test_ok(lua_pushstring(L, "u1"))
+    lua_pushinteger(L, 2)
+    test_done(luaL_setfuncs(L, RP_FUNCS, 2))
+    testing.expect_eq(t, lua_gettop(L), 1, "only the table is left")
+    testing.expect_eq(t, test_ok(lua_getfield(L, 1, "placeholder")), LUA_TBOOLEAN, "a placeholder is false")
+    testing.expect_eq(t, lua_toboolean(L, -1), 0, "false")
+    test_done(lua_pop(L, 1))
+    testing.expect_eq(t, test_ok(lua_getfield(L, 1, "g")), LUA_TFUNCTION, "g")
+    test_done(lua_call(L, 0, 2))
+    testing.expect_eq(t, api_str(test_ok(lua_tostring(L, 2))), "u1", "g's upvalue 1")
+    testing.expect_eq(t, lua_tointeger(L, 3), 2, "g's upvalue 2")
+    return .Ok
+}
+
+/** luaL_checkversion_ with another version, then another size. */
+rp_bad_version :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
+    luaL_checkversion_(L, 504.0, LUAL_NUMSIZES)?
+    return .Ok(0)
+}
+
+rp_bad_sizes :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
+    luaL_checkversion_(L, cast[lua_Number](LUA_VERSION_NUM), 1)?
+    return .Ok(0)
+}
+
+/** luaL_len of argument 1. */
+rp_len :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
+    lua_pushinteger(L, luaL_len(L, 1)?)
+    return .Ok(1)
+}
+
+checkversion_and_len_messages #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    L := testing.require_some(t, aux_state(), "a state")?
+    defer lua_close(L)
+    lua_pushcfunction(L, rp_bad_version)
+    testing.expect_eq(t, test_ok(lua_pcall(L, 0, 0, 0)), LUA_ERRRUN, "a mismatch")
+    testing.expect_eq(t, api_top_text(L), "version mismatch: app. needs 504.0, Lua core provides 505.0", "%f's")
+    test_done(lua_settop(L, 0))
+    lua_pushcfunction(L, rp_bad_sizes)
+    testing.expect_eq(t, test_ok(lua_pcall(L, 0, 0, 0)), LUA_ERRRUN, "a mismatch")
+    testing.expect_eq(t, api_top_text(L), "core and library have incompatible numeric types", "sizes")
+    test_done(lua_settop(L, 0))
+    test_done(luaL_openlibs(L))
+    lua_pushcfunction(L, rp_len)
+    testing.require_eq(
+        t,
+        api_run(L, "return setmetatable({}, {__len = function() return 'x' end})", "=l"),
+        LUA_OK,
+        "a table"
+    )?
+    testing.expect_eq(t, test_ok(lua_pcall(L, 1, 1, 0)), LUA_ERRRUN, "a length that's no integer")
+    testing.expect_eq(t, api_top_text(L), "object length is not an integer", "luaL_len's message")
+    test_done(lua_settop(L, 0))
+    lua_pushcfunction(L, rp_len)
+    testing.require_eq(
+        t,
+        api_run(L, "return setmetatable({}, {__len = function() return 2.0 end})", "=l"),
+        LUA_OK,
+        "a table"
+    )?
+    testing.expect_eq(t, test_ok(lua_pcall(L, 1, 1, 0)), LUA_OK, "2.0 is an integer")
+    testing.expect_eq(t, lua_tointeger(L, -1), 2, "2")
+    return .Ok
+}
+
+/** lua.exe: debug.traceback(co, "m", 0) of a coroutine suspended in coroutine.yield. */
+traceback_of_a_suspended_thread #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    L := testing.require_some(t, aux_state(), "a state")?
+    defer lua_close(L)
+    test_done(luaL_openlibs(L))
+    L1 := test_ok(lua_newthread(L))
+    text :: "local function f() coroutine.yield() end\nf()"
+    testing.require_eq(t, test_ok(luaL_loadbufferx(L1, text, text.count, "=t", null)), LUA_OK, "loaded")?
+    nres : i32 = 0
+    testing.require_eq(t, test_ok(lua_resume(L1, L, 0, &nres)), LUA_YIELD, "suspended")?
+    test_done(luaL_traceback(L, L1, "m", 0))
+    testing.expect_eq(
+        t,
+        api_top_text(L),
+        "m\nstack traceback:\n\t[C]: in field 'yield'\n\tt:1: in local 'f'\n\tt:2: in main chunk",
+        "level 0"
+    )
+    test_done(luaL_traceback(L, L1, null, 1))
+    testing.expect_eq(t, api_top_text(L), "stack traceback:\n\tt:1: in local 'f'\n\tt:2: in main chunk", "level 1")
+    test_done(luaL_traceback(L, L1, "m", 5))
+    testing.expect_eq(t, api_top_text(L), "m\nstack traceback:", "past the last level")
+    return .Ok
+}
+
+gsub_and_refs_edges #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    L := testing.require_some(t, aux_state(), "a state")?
+    defer lua_close(L)
+    testing.expect_eq(t, test_ok(luaL_gsub(L, "a.b\u{0}.c", ".", "!")), "a!b", "s ends at its '\\0'")
+    testing.expect_eq(t, test_ok(luaL_gsub(L, "ab.", ".", "!")), "ab!", "at the end")
+    testing.expect_eq(t, test_ok(luaL_gsub(L, "aaaa", "aa", "b")), "bb", "no overlaps")
+    test_done(lua_settop(L, 0))
+    test_done(lua_newtable(L))
+    test_ok(lua_pushstring(L, "x"))
+    r1 := test_ok(luaL_ref(L, 1))
+    test_ok(lua_pushstring(L, "y"))
+    r2 := test_ok(luaL_ref(L, 1))
+    test_done(luaL_unref(L, 1, r1))
+    test_done(luaL_unref(L, 1, r2))
+    test_ok(lua_pushstring(L, "z"))
+    testing.expect_eq(t, test_ok(luaL_ref(L, 1)), r2, "the last freed first")
+    test_ok(lua_pushstring(L, "w"))
+    testing.expect_eq(t, test_ok(luaL_ref(L, 1)), r1, "then the one before")
+    test_ok(lua_pushstring(L, "v"))
+    testing.expect_eq(t, test_ok(luaL_ref(L, 1)), 4, "then a new one")
+    return .Ok
+}
+
+/** warnfcont writes a message up to its first '\0', as upstream's lua_writestringerror("%s", message). */
+warning_stops_at_a_nul #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    L := testing.require_some(t, aux_state(), "a state")?
+    defer lua_close(L)
+    c := runtime.new(Captured)
+    defer runtime.free(c)
+    lua_setwritef(L, capture_write, cast[rawptr](c))
+    lua_warning(L, "a\u{0}b", 0)
+    lua_warning(L, "x\u{0}y", 1)
+    lua_warning(L, "z", 0)
+    testing.expect_eq(
+        t,
+        captured(c),
+        "Lua warning: a\nLua warning: xz\n",
+        "lua.exe -W's output for warn('a\\0b'), warn('x\\0y', 'z')"
+    )
+    return .Ok
+}
+
+/** A C function: luaL_traceback of its own thread from level 0, itself, with argument 1 as the message if given. */
+traceback_here_fn :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
+    msg := lua_tostring(L, 1)?
+    luaL_traceback(L, L, msg, 0)?
+    return .Ok(1)
+}
+
+/*
+ * pushglobalfuncname names a function with no name from code (one pcall calls) by where the registry's _LOADED has
+ * it: "mod.f" for a module's, its "_G." cut for a global's. lua.exe of the reference build: pcall(string.rep) and
+ * pcall(setmetatable) give "bad argument #1 to 'string.rep' (string expected, got no value)" and "... to
+ * 'setmetatable' (table expected, got no value)"; select(2, pcall(debug.traceback, "m", 0)) gives "m\nstack
+ * traceback:\n\t[C]: in function 'debug.traceback'\n\t[C]: in global 'pcall'\n\t...: in main chunk", and the same
+ * function made global mytb (and taken out of debug) "[C]: in function 'mytb'".
+ */
+names_functions_from_the_loaded_modules #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    L := testing.require_some(t, aux_state(), "a state")?
+    defer lua_close(L)
+    test_done(luaL_openlibs(L))
+    testing.require_eq(t, run_chunk(L, "return select(2, pcall(string.rep))"), LUA_OK, "ran")?
+    testing.expect_eq(t, top_string(L), "bad argument #1 to 'string.rep' (string expected, got no value)", "a module's")
+    testing.require_eq(t, run_chunk(L, "return select(2, pcall(setmetatable))"), LUA_OK, "ran")?
+    testing.expect_eq(t, top_string(L), "bad argument #1 to 'setmetatable' (table expected, got no value)", "_G. cut")
+    test_done(lua_settop(L, 0))
+    // tb as a global only (_LOADED._G.mytb)
+    set_cfunction(L, "mytb", traceback_here_fn)
+    testing.require_eq(t, run_chunk(L, "return select(2, pcall(mytb, 'm'))"), LUA_OK, "ran")?
+    testing.expect_eq(
+        t,
+        top_string(L),
+        "m\nstack traceback:\n\t[C]: in function 'mytb'\n\t[C]: in global 'pcall'\n\tt:1: in main chunk",
+        "a global's name, its \"_G.\" cut"
+    )
+    test_done(lua_settop(L, 0))
+    // then as a module's function only (_LOADED.tbmod.tb), reached through a global the chunk takes out first
+    lua_pushnil(L)
+    test_done(lua_setglobal(L, "mytb"))
+    test_ok(lua_getfield(L, LUA_REGISTRYINDEX, LUA_LOADED_TABLE))
+    test_done(lua_newtable(L))
+    lua_pushcfunction(L, traceback_here_fn)
+    test_done(lua_setfield(L, -2, "tb"))
+    test_done(lua_setfield(L, -2, "tbmod"))
+    test_done(lua_settop(L, 0))
+    set_cfunction(L, "f", traceback_here_fn)
+    testing.require_eq(t, run_chunk(L, "local g = f; f = nil; return select(2, pcall(g))"), LUA_OK, "ran")?
+    testing.expect_eq(
+        t,
+        top_string(L),
+        "stack traceback:\n\t[C]: in function 'tbmod.tb'\n\t[C]: in global 'pcall'\n\tt:1: in main chunk",
+        "a module's name"
+    )
+    return .Ok
+}

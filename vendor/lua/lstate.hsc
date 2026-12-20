@@ -542,10 +542,19 @@ luaE_warning :: fn(L : ptr[mut lua_State], msg : string, tocont : i32) {
  ** Generate a warning from an error message
  */
 
-/** Warns "error in <where> (<msg>)", msg being the error object on L's top, or a note when it isn't a string. */
+/**
+ * Warns "error in <where> (<msg>)", msg being the error object on L's top up to its first '\0', or a note when it
+ * isn't a string.
+ */
 luaE_warnerror :: fn(L : ptr[mut lua_State], where : string) {
     errobj := s2v(L, L.top.p - 1) // error object
-    msg := if ttisstring(errobj) { getstring(tsvalue(errobj)) } else { "error object is not a string" }
+    // Upstream: svalue(errobj), a C string, so the message ends at its first '\0'
+    msg := if ttisstring(errobj) {
+        cstr_string(string_bytes(getstring(tsvalue(errobj))))
+    }
+    else {
+        "error object is not a string"
+    }
     // produce warning "error in %s (%s)" (where, msg)
     luaE_warning(L, "error in ", 1)
     luaE_warning(L, where, 1)

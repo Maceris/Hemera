@@ -583,3 +583,131 @@ sends_warnings_to_the_warning_function #test :: fn(t : ptr[mut testing.T]) -> te
     testing.expect_eq(t, seen.calls, 1, "with no function, warnings are dropped")
     return .Ok
 }
+
+user_values_out_of_range #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    L := testing.require_some(t, state_for_tests(), "a state")?
+    defer lua_close(L)
+    test_ok(lua_newuserdatauv(L, 4, 1))
+    ns := i32.[0, -1, 2, 0x7FFF_FFFF, -0x7FFF_FFFF - 1]
+    for n in ns {
+        lua_pushinteger(L, 5)
+        testing.expect_eq(t, lua_setiuservalue(L, 1, n), 0, "no such user value: 0")
+        testing.expect_eq(t, lua_gettop(L), 1, "the value is popped all the same")
+        testing.expect_eq(t, lua_getiuservalue(L, 1, n), LUA_TNONE, "none to get")
+        testing.expect(t, lua_isnil(L, -1), "nil pushed")
+        test_done(lua_pop(L, 1))
+    }
+    lua_pushinteger(L, 5)
+    testing.expect_eq(t, lua_setiuservalue(L, 1, 1), 1, "user value 1 is there")
+    return .Ok
+}
+
+/** What rp_ext_free saw. */
+RpExtSeen :: struct {
+    calls : i32,
+    osize : usize,
+    nsize : usize,
+}
+
+/** An external string's falloc that only records its calls. */
+rp_ext_free :: fn(ud : rawptr, p : rawptr, osize : usize, nsize : usize) -> rawptr {
+    seen := cast[ptr[mut RpExtSeen]](ud)
+    seen.calls += 1
+    seen.osize = osize
+    seen.nsize = nsize
+    return null
+}
+
+external_string_freed_with_the_state #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    seen := runtime.new(RpExtSeen)
+    defer runtime.free(seen)
+    L := testing.require_some(t, state_for_tests(), "a state")?
+    s := test_ok(lua_pushexternalstring(L, "hello\u{0}", 5, rp_ext_free, cast[rawptr](seen)))
+    testing.expect_eq(t, s, "hello", "its bytes")
+    testing.expect_eq(t, seen.calls, 0, "a short one is kept as it is, not copied")
+    test_ok(lua_pushstring(L, "hello"))
+    testing.expect_eq(t, lua_rawequal(L, -1, -2), 1, "equal to the interned one")
+    lua_close(L)
+    testing.expect_eq(t, seen.calls, 1, "freed with the state")
+    testing.expect_eq(t, seen.osize, 6, "len + 1")
+    testing.expect_eq(t, seen.nsize, 0, "to 0")
+    return .Ok
+}
+
+/** Byte i (below LUA_EXTRASPACE) of thread L's extra space, read through lua_getextraspace. */
+extra_byte :: fn(L : ptr[mut lua_State], i : int) -> u8 {
+    return cast[ptr[u8]](lua_getextraspace(L) + cast[usize](i))^
+}
+
+/** Sets byte i (below LUA_EXTRASPACE) of thread L's extra space to v, through lua_getextraspace. */
+set_extra_byte :: fn(L : ptr[mut lua_State], i : int, v : u8) {
+    cast[ptr[mut u8]](lua_getextraspace(L) + cast[usize](i))^ = v
+}
+
+/*
+ * Upstream: lua_getextraspace(L) is the LUA_EXTRASPACE bytes just before L, and lua_newthread copies the main thread's
+ * into the new thread's (lstate.c's lua_newthread memcpy); each thread's are its own after that.
+ */
+extra_space_is_per_thread_and_copied_from_the_main_one #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    L := testing.require_some(t, state_for_tests(), "a state")?
+    defer lua_close(L)
+    for i in 0..<LUA_EXTRASPACE {
+        set_extra_byte(L, i, cast[u8](i + 1))
+    }
+    testing.expect_eq(t, fromstate(L).extra_[0], 1, "the bytes before the state are its LX's extra_")
+    testing.expect_eq(t, fromstate(L).extra_[LUA_EXTRASPACE - 1], cast[u8](LUA_EXTRASPACE), "to the last")
+    L1 := test_ok(lua_newthread(L))
+    testing.expect(t, lua_getextraspace(L1) != lua_getextraspace(L), "a new thread has its own")
+    for i in 0..<LUA_EXTRASPACE {
+        testing.expect_eq(t, extra_byte(L1, i), cast[u8](i + 1), "a copy of the main thread's")
+    }
+    set_extra_byte(L1, 0, 99)
+    testing.expect_eq(t, extra_byte(L, 0), 1, "the main thread's doesn't change with the new one's")
+    set_extra_byte(L, 1, 77)
+    testing.expect_eq(t, extra_byte(L1, 1), 2, "nor the new one's with the main thread's")
+    // a thread made from another one copies the main thread's, not its maker's
+    L2 := test_ok(lua_newthread(L1))
+    testing.expect_eq(t, extra_byte(L2, 0), 1, "the main thread's byte 0")
+    testing.expect_eq(t, extra_byte(L2, 1), 77, "and its byte 1 as it is now")
+    return .Ok
+}
+
+/* lua_rotate by the whole segment, either way, and by 0, leaves it as it was (lapi.c's three reversals). */
+rotates_by_the_whole_segment #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    L := testing.require_some(t, state_for_tests(), "a state")?
+    defer lua_close(L)
+    push_count(L, 5)
+    lua_rotate(L, 1, 5)
+    testing.expect(t, stack_is(L, "12345"), "rotate(1, 5)")
+    lua_rotate(L, 1, -5)
+    testing.expect(t, stack_is(L, "12345"), "rotate(1, -5)")
+    lua_rotate(L, 2, 4)
+    testing.expect(t, stack_is(L, "12345"), "rotate(2, 4)")
+    lua_rotate(L, -4, -4)
+    testing.expect(t, stack_is(L, "12345"), "rotate(-4, -4)")
+    lua_rotate(L, -1, 1)
+    testing.expect(t, stack_is(L, "12345"), "rotate(-1, 1): one value")
+    lua_rotate(L, -1, -1)
+    testing.expect(t, stack_is(L, "12345"), "rotate(-1, -1)")
+    lua_rotate(L, 1, 0)
+    testing.expect(t, stack_is(L, "12345"), "rotate(1, 0)")
+    lua_rotate(L, 1, 4)
+    testing.expect(t, stack_is(L, "23451"), "rotate(1, 4): one short of the count")
+    lua_rotate(L, 1, -4)
+    testing.expect(t, stack_is(L, "12345"), "rotate(1, -4) undoes it")
+    return .Ok
+}
+
+/* luaE_warnerror's message is the error object up to its first '\0', as upstream's "%s" of svalue. */
+warnerror_cuts_the_message_at_its_nul #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    L := testing.require_some(t, state_for_tests(), "a state")?
+    defer lua_close(L)
+    warnings := runtime.new(Warnings)
+    defer runtime.free(warnings)
+    lua_setwarnf(L, record_warning, cast[rawptr](warnings))
+    test_ok(lua_pushlstring(L, "bo\u{0}om", 5))
+    luaE_warnerror(L, "__gc")
+    testing.expect_eq(t, string_of(&warnings.text[0], warnings.count), "error in __gc (bo)", "up to the '\\0'")
+    testing.expect_eq(t, warnings.calls, 5, "in five pieces still")
+    return .Ok
+}

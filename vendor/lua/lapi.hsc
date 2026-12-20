@@ -1025,12 +1025,15 @@ lua_pushlstring :: fn(L : ptr[mut lua_State], s : string, len : usize) -> Result
 }
 
 /**
- * Pushes an external string: s's first len bytes, which Lua uses in place, without copying, and gives back through
- * falloc(ud, s, len + 1, 0) once it no longer needs them (a short one is copied and given back at once).
+ * Pushes an external string: s's first len bytes, which Lua uses in place, without copying, whatever len is (a short
+ * one too), and gives back through falloc(ud, s, len + 1, 0) once, when the string is freed (at lua_close at the
+ * latest). It's equal to the interned string of the same bytes; a table key interns a short one (luaS_normstr).
  *
- * @param s The bytes, with a '\0' at s[len] (api_check), so s's count is more than len.
- * @param falloc What frees s; null when s must never be freed (a constant).
- * @return The string's bytes; raises a memory error.
+ * @param s The bytes, with a '\0' at s[len] (api_check), so s's count is more than len. Lua reads them until falloc
+ *     is called, or until the state is closed when falloc is null.
+ * @param falloc What frees s; null when s must never be freed (a constant, outliving the state).
+ * @param ud Passed to falloc.
+ * @return The string's bytes, s's own; raises a memory error, after giving s back through falloc.
  */
 lua_pushexternalstring :: fn(
     L : ptr[mut lua_State],
@@ -1156,10 +1159,10 @@ lua_pushthread :: fn(L : ptr[mut lua_State]) -> i32 {
  ** get functions (Lua -> stack)
  */
 
-/** Pushes t[k] for string k, with metamethods; its type, a LUA_T constant. */
+/** Pushes t[k] for string k (all its bytes, '\0's included), with metamethods; its type, a LUA_T constant. */
 auxgetstr :: fn(L : ptr[mut lua_State], t : ptr[TValue], k : string) -> Result[i32, Thrown] {
     tag : lu_byte
-    str := luaS_new(L, k)?
+    str := luaS_new(L, k)? // Upstream: k is a C string, the key up to its first '\0'; here all of k's bytes
     /*
      * Upstream: luaV_fastget(t, str, s2v(L->top.p), luaH_getstr, tag), written out: luaH_getstr's key is #escaping,
      * which the generic luaV_fastget can't pass on
@@ -1341,10 +1344,13 @@ lua_getiuservalue :: fn(L : ptr[mut lua_State], idx : i32, n : i32) -> i32 {
 /*
  ** t[k] = value at the top of the stack (where 'k' is a string)
  */
-/** Sets t[k] for string k to the top value, with metamethods, popping it. Raises what the assignment raises. */
+/**
+ * Sets t[k] for string k (all its bytes, '\0's included) to the top value, with metamethods, popping it. Raises
+ * what the assignment raises.
+ */
 auxsetstr :: fn(L : ptr[mut lua_State], t : ptr[TValue], k : string) -> Result[void, Thrown] {
     hres : i32
-    str := luaS_new(L, k)?
+    str := luaS_new(L, k)? // Upstream: k is a C string, the key up to its first '\0'; here all of k's bytes
     api_checkpop(L, 1)
     hres = luaV_fastset(t, str, s2v(L, L.top.p - 1), luaH_psetstr)
     if hres == HOK {
@@ -1861,7 +1867,8 @@ lua_next :: fn(L : ptr[mut lua_State], idx : i32) -> Result[i32, Thrown] {
  * Marks the value at idx, above any marked before, as to be closed: its __close runs when it leaves the stack
  * (lua_settop, lua_closeslot, the function's return or an error).
  *
- * @return Raises "variable '?' got a non-closable value" when it has no __close (false and nil are fine).
+ * @return Raises "variable '(C temporary)' got a non-closable value" when it has no __close (false and nil are fine):
+ *     the slot of a C function is named so (luaG_findlocal).
  */
 lua_toclose :: fn(L : ptr[mut lua_State], idx : i32) -> Result[void, Thrown] {
     o := index2stack(L, idx)
@@ -1947,7 +1954,10 @@ lua_setwarnf :: fn(L : ptr[mut lua_State], f : lua_WarnFunction?, ud #escaping :
     g.warnf = f
 }
 
-/** Emits warning msg, continued by the next call when tocont isn't 0. */
+/**
+ * Emits warning msg, continued by the next call when tocont isn't 0. msg reaches the warning function whole, '\0's
+ * included; lauxlib's warning function writes it up to its first '\0', as upstream's C string ends there.
+ */
 lua_warning :: fn(L : ptr[mut lua_State], msg : string, tocont : i32) {
     luaE_warning(L, msg, tocont)
 }

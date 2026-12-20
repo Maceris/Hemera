@@ -45,7 +45,8 @@ LUA_UTF8LIBNAME :: "utf8"
 LUA_UTF8LIBK :: LUA_TABLIBK << 1
 
 /**
- * Opens (requires) every standard library luaL_openselectedlibs can open, into package.loaded and the globals.
+ * Opens (requires) every standard library luaL_openselectedlibs can open, into the registry's _LOADED table (what
+ * package.loaded is, once package is open) and the globals.
  *
  * @return Raises a memory error, or what a library's opener raises.
  */
@@ -91,8 +92,9 @@ LINIT_PORTED_LIBS :: LUA_GLIBK | LUA_COLIBK | LUA_STRLIBK
  */
 
 /**
- * Requires (opens, into package.loaded and a global of its name) each standard library whose LUA_<libname>K bit is
- * set in load, and adds to package.preload each one whose bit is set in preload but not in load.
+ * Requires (opens, into the registry's _LOADED table and a global of its name) each standard library whose
+ * LUA_<libname>K bit is set in load, and adds to the registry's _PRELOAD table each one whose bit is set in preload
+ * but not in load. package.loaded and package.preload are those tables, once package is open.
  *
  * Upstream: opens every library selected; here only those of LINIT_PORTED_LIBS, and never io and os (stdlibs).
  *

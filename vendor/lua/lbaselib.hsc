@@ -42,7 +42,7 @@ luaB_print :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
  * warn(msg1, ...): one warning made of every argument, through lua_warning.
  *
  * @return 0 results. Raises a "string expected" argument error when an argument isn't a string or a number, before
- *     any piece reaches the warning function.
+ *     any piece reaches the warning function. Each piece ends at its first '\0', as upstream's C strings do.
  */
 // Upstream: a lua_CFunction; its type is that function type's
 luaB_warn :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
@@ -51,11 +51,12 @@ luaB_warn :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
     for i in 2..=n {
         luaL_checkstring(L, i)? // make sure all arguments are strings
     }
+    // Upstream: lua_tostring's char * reaches lua_warning as a C string: each piece ends at its first '\0'
     for i in 1..<n {
         // compose warning
-        lua_warning(L, lua_tostring(L, i)? or_else "", 1)
+        lua_warning(L, cstr_string(string_bytes(lua_tostring(L, i)? or_else "")), 1)
     }
-    lua_warning(L, lua_tostring(L, n)? or_else "", 0) // close warning
+    lua_warning(L, cstr_string(string_bytes(lua_tostring(L, n)? or_else "")), 0) // close warning
     return .Ok(0)
 }
 

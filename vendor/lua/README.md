@@ -149,6 +149,12 @@ panicking`.
 * **Library tables (`luaL_Reg`) are views without upstream's `{NULL, NULL}` sentinel**: `luaL_setfuncs(L, l, nup)`
   and `luaL_newlib` take a `luaL_Reg[]`, and a null `func` is a placeholder, as upstream's. `luaL_checkoption`'s list
   is a `string[]` likewise.
+* **linit opens only what this package holds and what's ported.** `stdlibs` keeps upstream's ten entries in the order
+  of their `LUA_<libname>K` bits, but io's and os's openers are in `os_lib` (package `lua_os` imports `lua`, so `lua`
+  can't name them): their entries are placeholders with a null `func`, which `luaL_openselectedlibs` skips, and a host
+  that grants them opens them itself with `luaL_requiref`. Until linit is ported whole (`LINIT_PORTED`),
+  `LINIT_PORTED_LIBS` masks `load` and `preload` to the libraries whose openers are ported, since the others' stubs
+  would end the program; it goes when they're all ported.
 * **A parameter whose pointer is stored on the heap is `#escaping`** (docs/memory.md, Escaping Parameters):
   `setsvalue(L, obj, x #escaping : ptr[mut TString])`, and so a function passing its own parameter on to one. Objects
   loaded through pointers or made by `luaC_newobj` are unrestricted already, so this is needed only along such chains.
