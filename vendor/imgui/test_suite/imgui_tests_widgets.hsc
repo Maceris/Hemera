@@ -5987,10 +5987,7 @@ widgets_text_unformatted_fastpath_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> 
 
 /** Basic tests for wrapped text (probably more to add). */
 widgets_text_wrapped #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    needs(
-        t,
-        WIDGET_TESTS_PORTED && imgui.WIDGETS_MAIN_PORTED && imgui.WIDGETS_TEXT_PORTED
-    )?
+    needs(t, WIDGET_TESTS_PORTED && imgui.WIDGETS_MAIN_PORTED && imgui.WIDGETS_TEXT_PORTED)?
     return run_test(
         t,
         ImGuiTest.{
