@@ -2245,11 +2245,11 @@ dock_node_preview_dock_render :: fn(
 
     // In case the two windows involved are on different viewports, we will draw the overlay on each of them.
     overlay_draw_lists_count : usize = 0
-    overlay_draw_list_0 :: dock_viewport_foreground_draw_list(g, host_window)
+    overlay_draw_list_0 :: get_foreground_draw_list_window(g, host_window)
     overlay_draw_lists_count += 1
     overlay_draw_list_1 := overlay_draw_list_0
     if host_window.viewport != root_payload.viewport && !is_transparent_payload {
-        overlay_draw_list_1 = dock_viewport_foreground_draw_list(g, root_payload)
+        overlay_draw_list_1 = get_foreground_draw_list_window(g, root_payload)
         overlay_draw_lists_count += 1
     }
 
@@ -2474,13 +2474,4 @@ dock_node_preview_dock_render :: fn(
             return void
         }
     }
-}
-
-/** GetForegroundDrawList(window->Viewport): the foreground draw list of a window's viewport. The port's own. */
-dock_viewport_foreground_draw_list :: fn(
-    g : ptr[mut ImGuiContext],
-    window #escaping : ptr[mut ImGuiWindow]
-) -> ptr[mut ImDrawList] {
-    viewport :: cast[ptr[mut ImGuiViewport]](window_must_viewport(window))
-    return get_foreground_draw_list(g, viewport)
 }
