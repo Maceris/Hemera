@@ -4830,8 +4830,28 @@ ImGuiPlatformIO :: struct {
      */
     draw_callback_set_sampler_from_tex : ImDrawCallback?,
     /*
+     * Input - Interface with Platform & Renderer backends for Multi-Viewport support
+     *
+     * For reference, the second column shows which functions are generally calling the Platform Functions:
+     *   N = ImGui::NewFrame()                        ~ beginning of the dear imgui frame: read info from platform/OS
+     *                                                  windows (latest size/position)
+     *   F = ImGui::Begin(), ImGui::EndFrame()        ~ during the dear imgui frame
+     *   U = ImGui::UpdatePlatformWindows()           ~ after the dear imgui frame: create and update all platform/OS
+     *                                                  windows
+     *   R = ImGui::RenderPlatformWindowsDefault()    ~ render
+     *   D = ImGui::DestroyPlatformWindows()          ~ shutdown
+     * The general idea is that NewFrame() will read the current Platform/OS state, and UpdatePlatformWindows() will
+     * write to it.
+     *
+     * The handlers are designed so we can mix and match two imgui_impl_xxxx files, one Platform backend and one
+     * Renderer backend. Custom engine backends will often provide both Platform and Renderer interfaces together and so
+     * may not need to use all functions. Platform functions are typically called _before_ their Renderer counterpart,
+     * apart from Destroy functions, which are called in the opposite order.
+     *
      * Upstream's Platform_XXX and Renderer_XXX handlers take only the viewport, and backends find their data through
      * GImGui: here they're given the context the viewport is in, g, first.
+     *
+     * Platform Backend functions (e.g. Win32, GLFW, SDL) ------------------- Called by -----
      */
     /** . . U . .  // Create a new platform window for the given viewport */
     platform_create_window : (fn(g : ptr[mut ImGuiContext], vp : ptr[mut ImGuiViewport]))?,
@@ -4906,6 +4926,7 @@ ImGuiPlatformIO :: struct {
         vk_allocators : rawptr,
         out_vk_surface : ptr[mut u64]
     ) -> i32)?,
+    // Renderer Backend functions (e.g. DirectX, OpenGL, Vulkan) ------------ Called by -----
     /** . . U . .  // Create swap chain, frame buffers etc. (called after Platform_CreateWindow) */
     renderer_create_window : (fn(g : ptr[mut ImGuiContext], vp : ptr[mut ImGuiViewport]))?,
     /** N . U . D  // Destroy swap chain, frame buffers etc. (called before Platform_DestroyWindow) */
@@ -4922,12 +4943,31 @@ ImGuiPlatformIO :: struct {
      * render_platform_windows_default().
      */
     renderer_swap_buffers : (fn(g : ptr[mut ImGuiContext], vp : ptr[mut ImGuiViewport], render_arg : rawptr))?,
+    /*
+     * (Optional) Monitor list
+     * - Updated by: app/backend. Update every frame to dynamically support changing monitor or DPI configuration.
+     * - Used by: dear imgui to query DPI info, clamp popups/tooltips within same monitor and not have them straddle
+     *   monitors.
+     */
     monitors : ImGuiPlatformMonitor[..],
+
+    /*
+     * Output
+     *
+     * Textures list (the list is updated by calling ImGui::EndFrame or ImGui::Render)
+     * The ImGui_ImplXXXX_RenderDrawData() function of each backend generally access this via ImDrawData::Textures
+     * which points to this. The array is available here mostly because backends will want to destroy textures on
+     * shutdown.
+     */
     /**
      * List of textures used by Dear ImGui (most often 1) + contents of external texture list is automatically appended
      * into this.
      */
     textures : ptr[mut ImTextureData][..],
+    /*
+     * Viewports list (the list is updated by calling ImGui::EndFrame or ImGui::Render)
+     * (in the future we will attempt to organize this feature to remove the need for a "main viewport")
+     */
     /** Main viewports, followed by all secondary viewports. */
     viewports : ptr[mut ImGuiViewport][..],
 }

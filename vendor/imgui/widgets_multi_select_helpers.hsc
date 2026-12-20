@@ -20,10 +20,7 @@ WIDGETS_MULTI_SELECT_HELPERS_PORTED :: true
 // [SECTION] Widgets: Multi-Select helpers
 
 /** Clear selection */
-selection_basic_storage_clear :: fn(
-    g : ptr[mut ImGuiContext],
-    selection_basic_storage : ptr[mut ImGuiSelectionBasicStorage]
-) {
+selection_basic_storage_clear :: fn(selection_basic_storage : ptr[mut ImGuiSelectionBasicStorage]) {
     selection_basic_storage.size = 0
     // Always >0
     selection_basic_storage.selection_order = 1
@@ -205,7 +202,6 @@ im_gui_selection_basic_storage_batch_finish :: fn(
  * @param ms_io The requests; its items_count must not be -1.
  */
 selection_basic_storage_apply_requests :: fn(
-    g : ptr[mut ImGuiContext],
     selection_basic_storage : ptr[mut ImGuiSelectionBasicStorage],
     ms_io : ptr[mut ImGuiMultiSelectIO]
 ) {
@@ -233,7 +229,7 @@ selection_basic_storage_apply_requests :: fn(
      */
     for req in ms_io.requests {
         if req.type_ == .SetAll {
-            selection_basic_storage_clear(g, selection_basic_storage)
+            selection_basic_storage_clear(selection_basic_storage)
             if req.selected {
                 runtime.array_reserve(&selection_basic_storage.storage.data, cast[usize](max(ms_io.items_count, 0)))
                 size_before_amends :: cast[i32](selection_basic_storage.storage.data.count)

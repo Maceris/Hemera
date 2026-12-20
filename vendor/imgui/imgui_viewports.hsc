@@ -692,7 +692,9 @@ update_viewports_new_frame :: fn(g : ptr[mut ImGuiContext]) {
                             viewport.pos = get_window_pos(g, public)
                             viewport.last_platform_pos = viewport.pos
                         }
-                        case None => {}
+                        case None => {
+                            assert(false, "ImGui: viewports are enabled without platform_io.platform_get_window_pos")
+                        }
                     }
                 }
                 if viewport.platform_request_resize {
@@ -701,7 +703,9 @@ update_viewports_new_frame :: fn(g : ptr[mut ImGuiContext]) {
                             viewport.size = get_window_size(g, public)
                             viewport.last_platform_size = viewport.size
                         }
-                        case None => {}
+                        case None => {
+                            assert(false, "ImGui: viewports are enabled without platform_io.platform_get_window_size")
+                        }
                     }
                 }
                 match g.platform_io.platform_get_window_framebuffer_scale {
@@ -785,6 +789,7 @@ update_viewports_new_frame :: fn(g : ptr[mut ImGuiContext]) {
                 }
             }
             if viewport.platform_monitor != -1 {
+                // Upstream indexes Monitors[PlatformMonitor] unchecked; an index past them gives the fallback's here
                 give viewport_monitor(g, viewport).dpi_scale
             }
             give if viewport.dpi_scale != 0 { viewport.dpi_scale } else { cast[f32](1.0) }
@@ -964,7 +969,7 @@ add_update_viewport :: fn(
     pos : ImVec2,
     size : ImVec2,
     flags : ImGuiViewportFlags
-) -> ptr[mut ImGuiViewportP]? {
+) -> ptr[mut ImGuiViewportP] {
     assert(id != 0, "ImGui: a viewport's ID is 0")
 
     flags := flags | ImGuiViewportFlags_IsPlatformWindow
@@ -1867,7 +1872,7 @@ update_viewport_platform_monitor :: fn(g : ptr[mut ImGuiContext], viewport : ptr
 get_viewport_platform_monitor :: fn(
     g : ptr[mut ImGuiContext],
     viewport_p : ptr[mut ImGuiViewport]
-) -> ptr[ImGuiPlatformMonitor]? {
+) -> ptr[ImGuiPlatformMonitor] {
     return viewport_monitor(g, cast[ptr[mut ImGuiViewportP]](viewport_p))
 }
 

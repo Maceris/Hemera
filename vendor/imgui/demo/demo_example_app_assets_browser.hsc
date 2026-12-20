@@ -42,10 +42,10 @@ example_asset_compare_with_sort_specs :: fn(
     specs :: sort_specs.specs or_else compute[ptr[imgui.ImGuiTableColumnSortSpecs]] {
             return cast[i32](a.id) - cast[i32](b.id)
         }
-    for n in 0..<sort_specs.specs_count {
-        // Upstream indexes Specs[n], an array of SpecsCount
-        sort_spec :: cast[ptr[imgui.ImGuiTableColumnSortSpecs]](cast[uintptr](specs)
-            + cast[uintptr](n) * cast[uintptr](size_of(imgui.ImGuiTableColumnSortSpecs)))
+    // Specs is an array of SpecsCount
+    specs_view :: view_of(specs, cast[usize](max(sort_specs.specs_count, 0)))
+    for n in 0..<specs_view.count {
+        sort_spec :: &specs_view[n]
         delta : i32 = 0
         if sort_spec.column_index == 0 {
             delta = cast[i32](a.id) - cast[i32](b.id)
@@ -154,7 +154,7 @@ example_assets_browser_add_items :: fn(browser : ptr[mut ExampleAssetsBrowser], 
 
 example_assets_browser_clear_items :: fn(g : ptr[mut imgui.ImGuiContext], browser : ptr[mut ExampleAssetsBrowser]) {
     array_resize(&browser.items, 0)
-    imgui.selection_basic_storage_clear(g, &browser.selection.base)
+    imgui.selection_basic_storage_clear(&browser.selection.base)
 }
 
 /*
@@ -393,7 +393,7 @@ example_assets_browser_draw :: fn(
         // Use custom selection adapter: store ID in selection (recommended)
         browser.selection.base.user_data = cast[rawptr](browser)
         browser.selection.base.adapter_index_to_storage_id = example_assets_browser_index_to_storage_id
-        imgui.selection_basic_storage_apply_requests(g, &browser.selection.base, ms_io)
+        imgui.selection_basic_storage_apply_requests(&browser.selection.base, ms_io)
 
         want_delete :: (imgui.shortcut(
             g,
@@ -605,7 +605,7 @@ example_assets_browser_draw :: fn(
         match imgui.end_multi_select(g) {
             case Some(end_ms_io) => {
                 ms_io = end_ms_io
-                imgui.selection_basic_storage_apply_requests(g, &browser.selection.base, ms_io)
+                imgui.selection_basic_storage_apply_requests(&browser.selection.base, ms_io)
                 if want_delete {
                     example_selection_with_deletion_apply_deletion_post_loop(
                         g,

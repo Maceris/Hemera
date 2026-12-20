@@ -31,11 +31,11 @@ ShowExampleAppDockSpaceState :: struct {
 /*
  * THIS IS A DEMO FOR ADVANCED USAGE OF DockSpace().
  * MOST REGULAR APPLICATIONS WANTING TO ALLOW DOCKING WINDOWS ON THE EDGE OF YOUR SCREEN CAN SIMPLY USE:
- *    ImGui::NewFrame(); + ImGui::DockSpaceOverViewport();                                                   // Create a
- *    dockspace in main viewport
+ *    // Create a dockspace in main viewport
+ *    ImGui::NewFrame(); + ImGui::DockSpaceOverViewport();
  * OR:
- *    ImGui::NewFrame(); + ImGui::DockSpaceOverViewport(0, nullptr, ImGuiDockNodeFlags_PassthruCentralNode); // Create a
- *    dockspace in main viewport, where central node is transparent.
+ *    // Create a dockspace in main viewport, where central node is transparent.
+ *    ImGui::NewFrame(); + ImGui::DockSpaceOverViewport(0, nullptr, ImGuiDockNodeFlags_PassthruCentralNode);
  * Demonstrate using DockSpace() to create an explicit docking node within an existing window, with various options.
  * Read https://github.com/ocornut/imgui/wiki/Docking for details.
  * The reasons we do not use DockSpaceOverViewport() in this demo are because:
@@ -60,14 +60,10 @@ show_example_app_dock_space_advanced :: fn(
     window_flags := imgui.ImGuiWindowFlags_NoDocking
     if args.is_fullscreen {
         // Fullscreen dockspace: practically the same as calling DockSpaceOverViewport();
-        match imgui.get_main_viewport(g) {
-            case Some(viewport) => {
-                imgui.set_next_window_pos(g, viewport.work_pos)
-                imgui.set_next_window_size(g, viewport.work_size)
-                imgui.set_next_window_viewport(g, viewport.id)
-            }
-            case None => {}
-        }
+        viewport :: imgui.main_viewport_p(g)
+        imgui.set_next_window_pos(g, viewport.work_pos)
+        imgui.set_next_window_size(g, viewport.work_size)
+        imgui.set_next_window_viewport(g, viewport.id)
         imgui.push_style_var_float(g, imgui.ImGuiStyleVar.WindowRounding, 0.0)
         imgui.push_style_var_float(g, imgui.ImGuiStyleVar.WindowBorderSize, 0.0)
         window_flags |= imgui.ImGuiWindowFlags_NoTitleBar
@@ -120,8 +116,8 @@ show_example_app_dock_space_basic :: fn(g : ptr[mut imgui.ImGuiContext], flags :
      * e.g:
      *   ImGui::DockSpaceOverViewport();
      * or:
-     *   ImGui::DockSpaceOverViewport(0, nullptr, ImGuiDockNodeFlags_PassthruCentralNode); // Central node will be
-     *   transparent
+     *   // Central node will be transparent
+     *   ImGui::DockSpaceOverViewport(0, nullptr, ImGuiDockNodeFlags_PassthruCentralNode);
      * or:
      *   ImGuiViewport* viewport = ImGui::GetMainViewport();
      *   ImGui::DockSpaceOverViewport(0, viewport, ImGuiDockNodeFlags_None);

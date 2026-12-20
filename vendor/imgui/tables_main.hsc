@@ -651,6 +651,7 @@ table_begin_init_memory :: fn(g : ptr[mut ImGuiContext], table : ptr[mut ImGuiTa
     // Upstream's IM_ALLOC and memset of it: table_alloc_raw_data gives it zeroed
     table.raw_data = table_alloc_raw_data(span_allocator_get_arena_size_in_bytes(&span_allocator))
     span_allocator_set_arena_base_ptr(&span_allocator, cast[mut rawptr](table.raw_data.data))
+    // Hemera: T isn't inferred through a ptr[mut (mut T[])] parameter (E4023), so each call spells its arguments
     span_allocator_get_span[6, ImGuiTableColumn](&span_allocator, 0, &table.columns)
     span_allocator_get_span[6, ImGuiTableColumnIdx](&span_allocator, 1, &table.display_order_to_index)
     span_allocator_get_span[6, ImGuiTableCellData](&span_allocator, 2, &table.row_cell_data)
@@ -864,7 +865,8 @@ table_setup_column_flags :: fn(
 
     // Indentation
     if (flags & ImGuiTableColumnFlags_IndentMask_) == 0 {
-        flags |= if table_column_index(table, column) == 0 {
+        // Upstream compares Columns.index_from_ptr(column) with 0; comparing the pointers is the same
+        flags |= if table.columns.count > 0 && cast[rawptr](&table.columns[0]) == cast[rawptr](column) {
             ImGuiTableColumnFlags_IndentEnable
         }
         else {

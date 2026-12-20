@@ -2271,7 +2271,7 @@ docking_undock_large_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outco
 docking_undock_large_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     g :: ctx.ui_context
     main_viewport :: imgui.get_main_viewport(g) or_return im_check(ctx, false)
-    monitor :: imgui.get_viewport_platform_monitor(g, main_viewport) or_return im_check(ctx, false)
+    monitor :: imgui.get_viewport_platform_monitor(g, main_viewport)
     window :: get_window_by_ref(ctx, "Window 1") or_return im_check(ctx, false)
     im_check(ctx, window.dock_node != null)?
 

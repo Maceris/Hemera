@@ -5882,7 +5882,6 @@ begin :: fn(
                         g,
                         cast[ptr[mut ImGuiViewport]](window_must_viewport(window))
                     )
-                        or_else intrinsics.trap()
                     visibility_rect = ImRect.{monitor.work_pos, monitor.work_pos + monitor.work_size}
                 }
                 rect_expand_vec2(&visibility_rect, -visibility_padding)

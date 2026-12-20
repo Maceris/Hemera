@@ -562,7 +562,11 @@ table_settings_handler_read_line :: fn(
         }
         column :: &columns[column_n]
         column.index = cast[ImGuiTableColumnIdx](column_n)
-        // FIXME-LEGACY: Removed 2025/11/12, was never properly set.
+        /*
+         * FIXME-LEGACY: Removed 2025/11/12, was never properly set.
+         * Upstream reads "%08X", at most 8 digits; this reads every digit (as for ID=0x below), the same for any .ini
+         * written here
+         */
         r1 :: table_settings_scan_prefixed_integer(line, "UserID=0x", 16, &n)
         if r1 != 0 {
             line = im_str_skip_blank(line[r1..])

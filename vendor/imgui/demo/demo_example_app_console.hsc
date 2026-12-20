@@ -279,7 +279,7 @@ example_app_console_draw :: fn(
         imgui.push_style_var(g, imgui.ImGuiStyleVar.ItemSpacing, f32.[4, 1])
         // Until Logging/Capture is ported
         if copy_to_clipboard && imgui.IMGUI_LOGGING_PORTED {
-            imgui.log_to_clipboard(g, -1)
+            imgui.log_to_clipboard(g)
         }
         for item in console.items {
             if !imgui.text_filter_pass_filter(&console.filter, item) {

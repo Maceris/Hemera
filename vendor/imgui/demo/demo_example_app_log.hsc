@@ -131,7 +131,7 @@ example_app_log_draw :: fn(
         }
         // Until Logging/Capture is ported
         if copy && imgui.IMGUI_LOGGING_PORTED {
-            imgui.log_to_clipboard(g, -1)
+            imgui.log_to_clipboard(g)
         }
 
         imgui.push_style_var(g, imgui.ImGuiStyleVar.ItemSpacing, f32.[0, 0])

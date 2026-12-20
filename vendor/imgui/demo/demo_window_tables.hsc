@@ -498,9 +498,10 @@ demo_window_tables :: fn(g : ptr[mut imgui.ImGuiContext], state : ptr[mut DemoWi
      *   style.Colors[ImGuiCol_TableHeaderBg]       // Table header background
      *   style.Colors[ImGuiCol_TableBorderStrong]   // Table outer and header borders
      *   style.Colors[ImGuiCol_TableBorderLight]    // Table inner borders
-     *   style.Colors[ImGuiCol_TableRowBg]          // Table row background when ImGuiTableFlags_RowBg is enabled (even
-     *   rows) style.Colors[ImGuiCol_TableRowBgAlt]       // Table row background when ImGuiTableFlags_RowBg is enabled
-     *   (odd rows)
+     *   style.Colors[ImGuiCol_TableRowBg]          // Table row background when ImGuiTableFlags_RowBg is enabled
+     *                                              // (even rows)
+     *   style.Colors[ImGuiCol_TableRowBgAlt]       // Table row background when ImGuiTableFlags_RowBg is enabled
+     *                                              // (odd rows)
      */
 
     // Demos
@@ -1072,6 +1073,10 @@ demo_window_tables :: fn(g : ptr[mut imgui.ImGuiContext], state : ptr[mut DemoWi
                 imgui.push_id_int(g, cell)
                 label_buf : u8[32]
                 label :: format_to_buffer(label_buf[..], "Hello %,%", column, row)
+                /*
+                 * Hemera: `match cast[TablesSizingContentsType](s.contents_type) {` doesn't parse (E3009), so it's
+                 * bound first
+                 */
                 contents_type :: cast[TablesSizingContentsType](s.contents_type)
                 match contents_type {
                     case .CT_ShortText => imgui.text_unformatted(g, label)
@@ -1671,8 +1676,10 @@ demo_window_tables :: fn(g : ptr[mut imgui.ImGuiContext], state : ptr[mut DemoWi
 
                 /*
                  * Demonstrate setting a row background color with 'ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBgX,
-                 * ...)' We use a transparent color so we can see the one behind in case our target is RowBg1 and RowBg0
-                 * was already targeted by the ImGuiTableFlags_RowBg flag.
+                 * ...)'
+                 *
+                 * We use a transparent color so we can see the one behind in case our target is RowBg1 and RowBg0 was
+                 * already targeted by the ImGuiTableFlags_RowBg flag.
                  */
                 if s.row_bg_type != 0 {
                     // Flat or Gradient?
@@ -1700,9 +1707,11 @@ demo_window_tables :: fn(g : ptr[mut imgui.ImGuiContext], state : ptr[mut DemoWi
                     /*
                      * Change background of Cells B1->C2
                      * Demonstrate setting a cell background color with
-                     * 'ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, ...)' (the CellBg color will be blended over
-                     * the RowBg and ColumnBg colors) We can also pass a column number as a third parameter to
-                     * TableSetBgColor() and do this outside the column loop.
+                     * 'ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, ...)'
+                     * (the CellBg color will be blended over the RowBg and ColumnBg colors)
+                     *
+                     * We can also pass a column number as a third parameter to TableSetBgColor() and do this outside
+                     * the column loop.
                      */
                     if row >= 1 && row <= 2 && column >= 1 && column <= 2 && s.cell_bg_type == 1 {
                         cell_bg_color :: imgui.get_color_u32_vec4(g, f32.[0.3, 0.3, 0.7, 0.65])

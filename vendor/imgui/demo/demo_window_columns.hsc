@@ -120,7 +120,7 @@ demo_window_columns :: fn(g : ptr[mut imgui.ImGuiContext], state : ptr[mut DemoW
             imgui.text(g, "%1%1%1", c)
             imgui.text(g, "Width %{.2}", imgui.get_column_width(g))
             imgui.text(g, "Avail %{.2}", imgui.get_content_region_avail(g).x)
-            imgui.text(g, "Offset %{.2}", imgui.get_column_offset(g, -1))
+            imgui.text(g, "Offset %{.2}", imgui.get_column_offset(g))
             imgui.text(g, "Long text that is likely to clip")
             _ = imgui.button(g, "Button", f32.[-imgui.FLT_MIN, 0.0])
             imgui.pop_id(g)

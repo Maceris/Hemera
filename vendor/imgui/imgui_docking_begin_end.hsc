@@ -155,7 +155,7 @@ begin_docked :: fn(g : ptr[mut ImGuiContext], window #escaping : ptr[mut ImGuiWi
         }
     }
     /*
-     * Hemera: upstream dereferences the node from here on; a window with neither a node nor a dock ID can't get here
+     * Upstream dereferences the node from here on; a window with neither a node nor a dock ID can't get here
      * from Begin, which only calls this for windows with one or the other.
      */
     node :: dock_node_must(node_opt)
@@ -292,7 +292,7 @@ begin_dockable_drag_drop_source :: fn(g : ptr[mut ImGuiContext], window_arg #esc
          * UpdateViewportsNewFrame() function)
          */
         assert(g.next_window_data.has_flags == 0, "BeginDockableDragDropSource: next-window data set")
-        // Hemera: upstream compares the ID with 1.0f too, which only says it isn't 0
+        // Upstream compares the ID with 1.0f, which only says it isn't 0
         if g.io.config_docking_with_shift && g.mouse_stationary_timer >= 1.0 && g.active_id != 0 {
             set_tooltip(g, "%", localize_get_msg(g, .DockingHoldShiftToDock))
         }

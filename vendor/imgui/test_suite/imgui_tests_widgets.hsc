@@ -7175,7 +7175,7 @@ example_selection_apply_requests :: fn(
     ms_io : ptr[mut imgui.ImGuiMultiSelectIO]?
 ) {
     match ms_io {
-        case Some(io) => imgui.selection_basic_storage_apply_requests(g, selection, io)
+        case Some(io) => imgui.selection_basic_storage_apply_requests(selection, io)
         case None => assert(false, "no multi-select IO")
     }
 }
@@ -7335,7 +7335,7 @@ multiselect_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
         vars.multi_select_flags |= imgui.ImGuiMultiSelectFlags_ClearOnEscape
         click_release :: (vars.multi_select_flags & imgui.ImGuiMultiSelectFlags_SelectOnClickRelease) != 0
 
-        imgui.selection_basic_storage_clear(g, selection)
+        imgui.selection_basic_storage_clear(selection)
         yield(ctx)
         im_check_eq(ctx, selection.size, 0)?
 
@@ -7680,8 +7680,8 @@ widgets_multiselect_3_multiple_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> te
     selection1 :: &vars.selection_1
 
     set_ref(ctx, "Test Window")
-    imgui.selection_basic_storage_clear(g, selection0)
-    imgui.selection_basic_storage_clear(g, selection1)
+    imgui.selection_basic_storage_clear(selection0)
+    imgui.selection_basic_storage_clear(selection1)
 
     item_click(ctx, "Scope 0/Object 0001")
     im_check_eq(ctx, selection0.size, 1)?
@@ -8544,7 +8544,7 @@ widgets_multiselect_boxselect_2_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> t
 
     for step in 0..<4 {
         vars.multi_select_flags = imgui.ImGuiMultiSelectFlags_BoxSelect1d
-        imgui.selection_basic_storage_clear(g, &vars.selection)
+        imgui.selection_basic_storage_clear(&vars.selection)
         vars.table_flags = if (step & 1) != 0 {
             vars.table_flags | imgui.ImGuiTableFlags_BordersOuter
         }
@@ -8639,20 +8639,20 @@ widgets_multiselect_batch_requests_test :: fn(ctx : ptr[mut ImGuiTestContext]) -
         idx -= 10
     }
     while idx >= 10
-    imgui.selection_basic_storage_apply_requests(g, &selection, &io)
+    imgui.selection_basic_storage_apply_requests(&selection, &io)
     im_check_eq(ctx, selection.size, 9)?
     runtime.array_reset(&io.requests)
     push_set_range_request(&io, false, 60, 60)
-    imgui.selection_basic_storage_apply_requests(g, &selection, &io)
+    imgui.selection_basic_storage_apply_requests(&selection, &io)
     im_check_eq(ctx, selection.size, 8)?
 
     runtime.array_reset(&io.requests)
     push_set_range_request(&io, true, 12, 15)
-    imgui.selection_basic_storage_apply_requests(g, &selection, &io)
+    imgui.selection_basic_storage_apply_requests(&selection, &io)
     im_check_eq(ctx, selection.size, 8 + 4)?
     runtime.array_reset(&io.requests)
     push_set_range_request(&io, false, 12, 15)
-    imgui.selection_basic_storage_apply_requests(g, &selection, &io)
+    imgui.selection_basic_storage_apply_requests(&selection, &io)
     im_check_eq(ctx, selection.size, 8)?
 
     // Multiple set ranges (emulates what BoxSelect can do)
@@ -8664,12 +8664,12 @@ widgets_multiselect_batch_requests_test :: fn(ctx : ptr[mut ImGuiTestContext]) -
     push_set_range_request(&io, true, 25, 25)
     push_set_range_request(&io, false, 40, 40)
     push_set_range_request(&io, true, 65, 65)
-    imgui.selection_basic_storage_apply_requests(g, &selection, &io)
+    imgui.selection_basic_storage_apply_requests(&selection, &io)
     im_check_eq(ctx, selection.size, 8 + 2 - 1)?
 
     // Upstream's destructors free these
     runtime.array_free(&io.requests)
-    imgui.selection_basic_storage_clear(g, &selection)
+    imgui.selection_basic_storage_clear(&selection)
     return .Ok
 }
 
@@ -8831,7 +8831,7 @@ widgets_multiselect_cell_width_loss2_gui :: fn(ctx : ptr[mut ImGuiTestContext]) 
             example_selection_apply_requests(g, &selection, ms_io)
         }
         // Upstream's destructor frees it
-        imgui.selection_basic_storage_clear(g, &selection)
+        imgui.selection_basic_storage_clear(&selection)
 
         table :: imgui.get_current_table(g) or_return im_check(ctx, false)
         im_check(ctx, table.columns.count >= 2)?
@@ -8914,7 +8914,7 @@ widgets_typingselect_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outco
     items_count :: cast[i32](EXAMPLE_NAMES.count)
     ms_io := imgui.begin_multi_select(g, imgui.ImGuiMultiSelectFlags_None, selection.size, items_count)
     match ms_io {
-        case Some(io) => imgui.selection_basic_storage_apply_requests(g, selection, io)
+        case Some(io) => imgui.selection_basic_storage_apply_requests(selection, io)
         case None => {}
     }
 
@@ -8955,7 +8955,7 @@ widgets_typingselect_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outco
     }
     ms_io = imgui.end_multi_select(g)
     match ms_io {
-        case Some(io) => imgui.selection_basic_storage_apply_requests(g, selection, io)
+        case Some(io) => imgui.selection_basic_storage_apply_requests(selection, io)
         case None => {}
     }
     imgui.end(g)

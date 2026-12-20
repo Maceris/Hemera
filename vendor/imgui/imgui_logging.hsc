@@ -63,21 +63,21 @@ log_set_next_text_decoration :: fn(g : ptr[mut ImGuiContext], prefix #escaping :
     g.log_next_suffix = suffix
 }
 
-log_to_tty :: fn(g : ptr[mut ImGuiContext], auto_open_depth : i32) {
+log_to_tty :: fn(g : ptr[mut ImGuiContext], auto_open_depth : i32 = -1) {
     not_ported("LogToTTY isn't ported")
 }
 
 // Start logging/capturing text output to given file
-log_to_file :: fn(g : ptr[mut ImGuiContext], auto_open_depth : i32, filename : string) {
+log_to_file :: fn(g : ptr[mut ImGuiContext], auto_open_depth : i32 = -1, filename : string = "") {
     not_ported("LogToFile isn't ported")
 }
 
 // Start logging/capturing text output to clipboard
-log_to_clipboard :: fn(g : ptr[mut ImGuiContext], auto_open_depth : i32) {
+log_to_clipboard :: fn(g : ptr[mut ImGuiContext], auto_open_depth : i32 = -1) {
     not_ported("LogToClipboard isn't ported")
 }
 
-log_to_buffer :: fn(g : ptr[mut ImGuiContext], auto_open_depth : i32) {
+log_to_buffer :: fn(g : ptr[mut ImGuiContext], auto_open_depth : i32 = -1) {
     not_ported("LogToBuffer isn't ported")
 }
 

@@ -602,6 +602,7 @@ dock_builder_copy_dock_space :: fn(
     defer runtime.array_free(&dock_remaining_windows)
     dock_remap_n : usize = 0
     loop {
+        // Bounds: upstream's < Size test, kept as the checks forget the count across the calls below
         if dock_remap_n >= node_remap_pairs.count || dock_remap_n + 1 >= node_remap_pairs.count {
             break
         }
@@ -611,7 +612,7 @@ dock_builder_copy_dock_space :: fn(
         if src_dock_id == 0 {
             continue
         }
-        node :: dock_builder_get_node(g, src_dock_id) or_continue
+        node :: dock_node_must(dock_builder_get_node(g, src_dock_id))
         for window in node.windows {
             remapped := false
             for src_window_id in src_windows {

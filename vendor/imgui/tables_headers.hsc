@@ -109,8 +109,7 @@ table_headers_row :: fn(g : ptr[mut ImGuiContext]) {
             ""
         }
         else {
-            // Upstream's TableHeader shows a null name as ""
-            table_get_column_name(g, column_n) or_else ""
+            table_get_column_name(g, column_n)
         }
         push_id_int(g, column_n)
         table_header(g, name)
@@ -134,10 +133,10 @@ table_headers_row :: fn(g : ptr[mut ImGuiContext]) {
  * TableHeader()
  */
 /**
- * @param label The header's text, shown up to a "##", which with what follows is its ID in the column. Upstream's
- *     NULL is "".
+ * @param label_arg The header's text, shown up to a "##", which with what follows is its ID in the column; null is
+ *     "".
  */
-table_header :: fn(g : ptr[mut ImGuiContext], label : string) {
+table_header :: fn(g : ptr[mut ImGuiContext], label_arg : string?) {
     window :: current_window_must(g)
     if window.skip_items {
         return void
@@ -153,6 +152,7 @@ table_header :: fn(g : ptr[mut ImGuiContext], label : string) {
     column :: table_column(table, column_n)
 
     // Label
+    label :: label_arg or_else ""
     label_end :: find_rendered_text_end(string_bytes(label))
     label_shown :: label[0..<min(label_end, label.count)]
     label_size := calc_text_size(g, label_shown, false)
@@ -553,6 +553,10 @@ table_angled_headers_row_ex :: fn(
                     + im_ceil(cast[f32](label_lines) * line_off_step_x - line_off_for_align_x)
                 column.content_max_x_headers_used = column.content_max_x_headers_ideal
 
+                /*
+                 * Upstream: strchr looks for the line's end in the whole C string, past label_name_end into a hidden
+                 * "##" part; here it's looked for in the shown label only
+                 */
                 label_name : usize = 0
                 loop {
                     rest :: label_text[min(label_name, label_text.count)..]

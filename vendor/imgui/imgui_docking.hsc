@@ -865,7 +865,7 @@ dock_context_queue_dock :: fn(
     split_ratio : f32,
     split_outer : bool
 ) {
-    assert(target != payload || target == null, "DockContextQueueDock: a window docked into itself")
+    assert(target != payload, "DockContextQueueDock: a window docked into itself")
     req := ImGuiDockRequest.{}
     req.type_ = .Dock
     req.dock_target_window = target
@@ -1155,10 +1155,8 @@ fix_large_windows_when_undocking :: fn(
 
     max_size := im_trunc_vec2(ref_viewport.work_size * 0.90)
     if (g.config_flags_curr_frame & ImGuiConfigFlags_ViewportsEnable) != 0 {
-        match get_viewport_platform_monitor(g, cast[ptr[mut ImGuiViewport]](ref_viewport)) {
-            case Some(monitor) => max_size = im_trunc_vec2(monitor.work_size * 0.90)
-            case None => {}
-        }
+        monitor :: get_viewport_platform_monitor(g, cast[ptr[mut ImGuiViewport]](ref_viewport))
+        max_size = im_trunc_vec2(monitor.work_size * 0.90)
     }
     return linalg.minimum(size, max_size)
 }

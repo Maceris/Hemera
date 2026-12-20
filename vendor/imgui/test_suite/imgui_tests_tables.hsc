@@ -5984,7 +5984,7 @@ table_custom_header_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcom
         imgui.table_setup_column(g, "One")
         imgui.table_next_row(g, imgui.ImGuiTableRowFlags_Headers)
         _ = imgui.table_set_column_index(g, 0)
-        imgui.table_header(g, imgui.table_get_column_name(g, 0) or_else "")
+        imgui.table_header(g, imgui.table_get_column_name(g, 0))
         ret :: imgui.checkbox(g, "##checkall", &vars.bool_1)
         test_generic_item_status_query_inc(g, &vars.status, ret)
         imgui.table_next_row(g)
@@ -6682,7 +6682,7 @@ columns_cov_legacy_columns_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testin
 
     set_ref(ctx, "Test window")
     window :: get_window_by_ref(ctx, "") or_return im_check(ctx, false)
-    columns :: imgui.find_or_create_columns(window, vars.columns_id) or_return im_check(ctx, false)
+    columns :: imgui.find_or_create_columns(window, vars.columns_id)
 
     vars.flags = imgui.ImGuiOldColumnFlags_None
     vars.count = -1

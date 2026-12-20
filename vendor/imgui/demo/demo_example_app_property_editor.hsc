@@ -121,7 +121,7 @@ example_app_property_editor_draw :: fn(
                         imgui.align_text_to_frame_padding(g)
                         imgui.text_unformatted(g, field_desc.name)
                         _ = imgui.table_next_column(g)
-                        field_ptr :: cast[mut rawptr](cast[uintptr](node) + cast[uintptr](field_desc.offset))
+                        field_ptr :: cast[mut rawptr](node) + cast[usize](field_desc.offset)
                         match field_desc.data_type {
                             case .Bool => {
                                 assert(field_desc.data_count == 1, "a bool member is one value")

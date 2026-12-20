@@ -317,7 +317,16 @@ stb_textedit's hooks in `imgui_widgets.cpp` keep the names stb calls them by: `I
   with its `else` saying what isn't ported; `grep -rn '_PORTED'` finds them (a gate may be one term of an `&&`).
   A gate is on the constant only: never on a condition of its own (`if g.log_enabled`) that upstream doesn't have.
 * **A workaround for a problem in Hemera itself has a comment starting `// Hemera:`**, saying what it works around, so
-  it can be taken out when Hemera is fixed.
+  it can be taken out when Hemera is fixed. Only for that: a choice of the port's own (a check upstream skips, a read
+  that takes more digits) is an `// Upstream` note.
+* **A pointer is never cast to an integer and back** (`cast[ptr[T]](cast[uintptr](p) + ...)`, a node's address as
+  selection user data): Hemera's checks stop at the integer, and dereferencing what comes back is undefined behavior.
+  Index a `ptr[T]?` array through `view_of(p, count)`, offset a `rawptr` by adding a `usize` to it, keep an index or an
+  ID where upstream keeps an address and look it up, and reach a heap object through `g.io.ctx`. A pointer isn't cast
+  to an integer to subtract either (Hemera has no pointer difference): compare pointers, or keep the index. An integer
+  upstream passes only as an ID (`(void*)(intptr_t)n` to `PushID`/`TreeNode`) may stay a `rawptr` of it, never read.
+* **A result upstream never returns null isn't optional** (`GetViewportPlatformMonitor`, `FindOrCreateColumns`), and a
+  parameter upstream accepts NULL for is (`TableHeader(NULL)`): read the upstream function, not the skeleton's guess.
 * **Upstream's `IM_ASSERT_USER_ERROR(expr, msg)` is `im_assert_user_error(g, expr, msg)`**, which returns whether
   `expr` held after reporting the error the way the context is set to; its `_RET` form is
   `if !im_assert_user_error(g, expr, msg) { return void }`. `IM_DEBUG_BREAK` is `intrinsics.trap()`.
@@ -367,6 +376,9 @@ Hemera idioms that come up translating upstream's C++:
 * `ImClamp` on a number is base's `clamp`, which, as `ImClamp` does, gives `low` when the bounds are inverted.
   `linalg.clamp` on vectors is `minimum(maximum(...))` and gives `high` there: use it only where the bounds can't be
   inverted, and `clamp` on each component otherwise.
+* `hemera-format` rewraps a `/* */` block's lines as paragraphs, so upstream's trailing `// note` on a code example
+  in a comment runs into the next line: put such a note on its own line above, and keep list items as `- ` bullets
+  (continuation lines indented under them), which it leaves alone.
 * A generic parameter that the arguments already bind isn't also given in brackets: `im_mod(a, b)`, not
   `im_mod[f32](a, b)`, which warns (W4000).
 

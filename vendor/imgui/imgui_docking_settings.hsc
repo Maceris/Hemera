@@ -214,7 +214,7 @@ dock_settings_handler_read_line :: fn(
         return void
     }
     /*
-     * Hemera: upstream reads the IDs with "%08X", at most 8 digits; these read every digit and keep the low 32 bits,
+     * Upstream reads the IDs with "%08X", at most 8 digits; these read every digit and keep the low 32 bits,
      * the same for any .ini written here
      */
     read_1 :: dock_settings_scan_field(line, "ID=0x", 16, &x)

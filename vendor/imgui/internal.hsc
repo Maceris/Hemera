@@ -837,7 +837,8 @@ im_bit_array_get_storage_size_in_bytes :: fn(bitcount : i32) -> usize {
  */
 im_bit_array_clear_all_bits :: fn(arr : mut u32[], bitcount : i32) {
     words :: cast[usize]((bitcount + 31) >> 5)
-    for i in 0..<min(words, arr.count) {
+    assert(words <= arr.count, "ImBitArrayClearAllBits: no such bits")
+    for i in 0..<words {
         arr[i] = 0
     }
 }
@@ -1063,9 +1064,13 @@ span_allocator_get_span :: fn[CHUNKS : i32, T](
     n : i32,
     span : ptr[mut (mut T[])]
 ) {
+    assert(n >= 0 && n < CHUNKS, "ImSpanAllocator::GetSpan: no such span")
     begin :: span_allocator_get_span_ptr_begin(span_allocator, n)
-    end :: span_allocator_get_span_ptr_end(span_allocator, n)
-    span^ = view_of(cast[ptr[mut T]](begin), (cast[usize](end) - cast[usize](begin)) / size_of(T))
+    /*
+     * Upstream's GetSpanPtrEnd(n) - GetSpanPtrBegin(n) is the span's size; read here without a pointer cast to an
+     * integer
+     */
+    span^ = view_of(cast[ptr[mut T]](begin), cast[usize](span_allocator.sizes[n]) / size_of(T))
 }
 
 /*
@@ -5717,16 +5722,19 @@ table_set_display_order_to_index :: fn(table : ptr[ImGuiTable], order_n : i32, c
 
 /**
  * table->Columns.index_from_ptr(column): the index of one of the table's columns, as a pointer to it gives it. The
- * port's own.
+ * port's own. Upstream subtracts the pointers; Hemera can't subtract pointers without casting them to integers, so
+ * this looks for the column, in time linear in the column's index.
+ *
+ * @param column One of table.columns; asserts otherwise.
  */
 table_column_index :: fn(table : ptr[ImGuiTable], column : ptr[ImGuiTableColumn]) -> i32 {
-    first :: cast[usize](cast[rawptr](table.columns.data))
-    at :: cast[usize](cast[rawptr](column))
-    assert(
-        at >= first && at < first + table.columns.count * size_of(ImGuiTableColumn),
-        "ImGui: a column not of the table"
-    )
-    return cast[i32]((at - first) / size_of(ImGuiTableColumn))
+    for i in 0..<table.columns.count {
+        if cast[rawptr](&table.columns[i]) == cast[rawptr](column) {
+            return cast[i32](i)
+        }
+    }
+    assert(false, "ImGui: a column not of the table")
+    return -1
 }
 
 /**

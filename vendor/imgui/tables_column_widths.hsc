@@ -145,13 +145,11 @@ table_set_column_width :: fn(g : ptr[mut ImGuiContext], column_n : i32, width : 
      * FIXME-TABLE: Find a way to rewrite all of this so interactions feel more consistent for the user.
      * Scenarios:
      * - F1 F2 F3  resize from F1| or F2|   --> ok: alter ->WidthRequested of Fixed column. Subsequent columns will be
-     * offset.
+     *   offset.
      * - F1 F2 F3  resize from F3|          --> ok: alter ->WidthRequested of Fixed column. If active, ScrollX extent
-     *   can
-     * be altered.
+     *   can be altered.
      * - F1 F2 W3  resize from F1| or F2|   --> ok: alter ->WidthRequested of Fixed column. If active, ScrollX extent
-     *   can
-     * be altered, but it doesn't make much sense as the Stretch column will always be minimal size.
+     *   can be altered, but it doesn't make much sense as the Stretch column will always be minimal size.
      * - F1 F2 W3  resize from W3|          --> ok: no-op (disabled by Resize Rule 1)
      * - W1 W2 W3  resize from W1| or W2|   --> ok
      * - W1 W2 W3  resize from W3|          --> ok: no-op (disabled by Resize Rule 1)

@@ -808,7 +808,7 @@ show_demo_window :: fn(g : ptr[mut imgui.ImGuiContext], state : ptr[mut DemoStat
                     "You can also call ImGui::LogText() to output directly to the log without a visual output."
                 )
                 if imgui.button(g, "Copy \"Hello, world!\" to clipboard") {
-                    imgui.log_to_clipboard(g, -1)
+                    imgui.log_to_clipboard(g)
                     imgui.log_text(g, "Hello, world!")
                     imgui.log_finish(g)
                 }

@@ -55,7 +55,7 @@ run_multi_select_frame :: fn(
     seen := MultiSelectFrame.{}
     ms_io := begin_multi_select(g, flags, selection.size, MS_ITEMS_COUNT) or_else intrinsics.trap()
     seen.begin_requests = ms_io.requests.count
-    selection_basic_storage_apply_requests(g, selection, ms_io)
+    selection_basic_storage_apply_requests(selection, ms_io)
     if typing {
         req :: get_typing_select_request(g, ImGuiTypingSelectFlags_AllowSingleCharMode)
         seen.typing_match = typing_select_find_match(g, req, MS_ITEMS_COUNT, ms_item_name, null, -1)
@@ -67,7 +67,7 @@ run_multi_select_frame :: fn(
     }
     ms_io = end_multi_select(g) or_else intrinsics.trap()
     seen.end_requests = ms_io.requests.count
-    selection_basic_storage_apply_requests(g, selection, ms_io)
+    selection_basic_storage_apply_requests(selection, ms_io)
     end(g)
     render(g)
     return seen
@@ -369,17 +369,17 @@ selection_basic_storage_applies_requests #test :: fn(t : ptr[mut testing.T]) -> 
     }
 
     add(&io, .SetAll, true, -1, -1)
-    selection_basic_storage_apply_requests(g, &selection, &io)
+    selection_basic_storage_apply_requests(&selection, &io)
     testing.expect_eq(t, selection.size, 6, "SetAll selects every item")
     runtime.array_reset(&io.requests)
     add(&io, .SetRange, false, 1, 3)
-    selection_basic_storage_apply_requests(g, &selection, &io)
+    selection_basic_storage_apply_requests(&selection, &io)
     testing.expect(t, selection_is(&selection, 0b110001), "SetRange unselects 1 to 3")
     runtime.array_reset(&io.requests)
     add(&io, .SetAll, false, -1, -1)
     add(&io, .SetRange, true, 4, 4)
     add(&io, .SetRange, true, 2, 2)
-    selection_basic_storage_apply_requests(g, &selection, &io)
+    selection_basic_storage_apply_requests(&selection, &io)
     testing.expect(t, selection_is(&selection, 0b10100), "a clear, then 4 and 2")
 
     // Iterating gives the IDs; with preserve_order, in the order they were selected
@@ -398,7 +398,7 @@ selection_basic_storage_applies_requests #test :: fn(t : ptr[mut testing.T]) -> 
     defer runtime.array_free(&other.storage.data)
     selection_basic_storage_swap(&selection, &other)
     testing.expect(t, selection.size == 0 && other.size == 2, "swapped")
-    selection_basic_storage_clear(g, &other)
+    selection_basic_storage_clear(&other)
     testing.expect(t, other.size == 0 && !selection_basic_storage_contains(&other, 4), "cleared")
     return .Ok
 }

@@ -1,5 +1,6 @@
 package imgui_demo
 
+import intrinsics from "base:intrinsics"
 import runtime from "base:runtime"
 import imgui from "vendor:imgui"
 
@@ -168,7 +169,7 @@ example_selection_with_deletion_apply_deletion_post_loop :: fn[ITEM_TYPE](
     array_free(&old_items)
 
     // Update selection
-    imgui.selection_basic_storage_clear(g, &selection.base)
+    imgui.selection_basic_storage_clear(&selection.base)
     if item_next_idx_to_select != -1 && ms_io.nav_id_selected {
         imgui.selection_basic_storage_set_item_selected(
             &selection.base,
@@ -215,7 +216,7 @@ example_dual_list_box_move_all :: fn(
     array_resize(&dlb.items[src], 0)
     example_dual_list_box_sort_items(dlb, dst)
     imgui.selection_basic_storage_swap(&dlb.selections[src], &dlb.selections[dst])
-    imgui.selection_basic_storage_clear(g, &dlb.selections[src])
+    imgui.selection_basic_storage_clear(&dlb.selections[src])
 }
 
 example_dual_list_box_move_selected :: fn(
@@ -249,7 +250,7 @@ example_dual_list_box_move_selected :: fn(
         example_dual_list_box_sort_items(dlb, dst)
     }
     imgui.selection_basic_storage_swap(&dlb.selections[src], &dlb.selections[dst])
-    imgui.selection_basic_storage_clear(g, &dlb.selections[src])
+    imgui.selection_basic_storage_clear(&dlb.selections[src])
 }
 
 /*
@@ -277,7 +278,7 @@ example_dual_list_box_apply_selection_requests :: fn(
     items :: dlb.items[side]
     dlb.selections[side].user_data = if items.count > 0 { cast[rawptr](&items[0]) } else { null }
     dlb.selections[side].adapter_index_to_storage_id = example_dual_list_box_index_to_storage_id
-    imgui.selection_basic_storage_apply_requests(g, &dlb.selections[side], ms_io)
+    imgui.selection_basic_storage_apply_requests(&dlb.selections[side], ms_io)
 }
 
 example_dual_list_box_compare_items_by_value :: fn(lhs : rawptr, rhs : rawptr) -> i32 {
@@ -607,7 +608,11 @@ example_tree_funcs_draw_node :: fn(
      * Using SetNextItemStorageID() to specify storage id, so we can easily peek into
      * the storage holding open/close stage, using our TreeNodeGetOpen/TreeNodeSetOpen() functions.
      */
-    imgui.set_next_item_selection_user_data(g, cast[imgui.ImGuiSelectionUserData](cast[uintptr](node)))
+    /*
+     * Upstream passes the node's address as an integer, and casts it back in ApplySelectionRequests; a pointer cast
+     * to an integer and back is undefined behavior in Hemera, so here it's the node's UID, looked up from the root
+     */
+    imgui.set_next_item_selection_user_data(g, cast[imgui.ImGuiSelectionUserData](node.uid))
     imgui.set_next_item_storage_id(g, cast[imgui.ImGuiID](node.uid))
     if imgui.tree_node_ex(g, imgui.text_before_zero(node.name[..]), tree_node_flags) {
         for child in node.childs {
@@ -667,12 +672,12 @@ example_tree_funcs_apply_selection_requests :: fn(
                 example_tree_funcs_tree_set_all_in_open_nodes(g, tree, selection, req.selected)
             }
             else {
-                imgui.selection_basic_storage_clear(g, selection)
+                imgui.selection_basic_storage_clear(selection)
             }
         }
         else if req.type_ == .SetRange {
-            first_node :: cast[ptr[mut ExampleTreeNode]](cast[uintptr](req.range_first_item))
-            last_node :: cast[ptr[mut ExampleTreeNode]](cast[uintptr](req.range_last_item))
+            first_node :: example_tree_funcs_find_node_by_uid(tree, req.range_first_item) or_else intrinsics.trap()
+            last_node :: example_tree_funcs_find_node_by_uid(tree, req.range_last_item) or_else intrinsics.trap()
             node : ptr[mut ExampleTreeNode]? = first_node
             loop {
                 match node {
@@ -689,6 +694,27 @@ example_tree_funcs_apply_selection_requests :: fn(
             }
         }
     }
+}
+
+/**
+ * The port's own: the node under root (root included) whose UID is uid, the selection user data DrawNode gives it.
+ *
+ * @return The node; null when none has that UID.
+ */
+example_tree_funcs_find_node_by_uid :: fn(
+    root : ptr[mut ExampleTreeNode],
+    uid : imgui.ImGuiSelectionUserData
+) -> ptr[mut ExampleTreeNode]? {
+    if cast[imgui.ImGuiSelectionUserData](root.uid) == uid {
+        return root
+    }
+    for child in root.childs {
+        match example_tree_funcs_find_node_by_uid(child, uid) {
+            case Some(found) => return found
+            case None => {}
+        }
+    }
+    return null
 }
 
 example_tree_funcs_tree_set_all_in_open_nodes :: fn(
@@ -835,7 +861,7 @@ demo_window_widgets_selection_and_multi_select :: fn(
             ) {
                 flags :: imgui.ImGuiMultiSelectFlags_ClearOnEscape | imgui.ImGuiMultiSelectFlags_BoxSelect1d
                 match imgui.begin_multi_select(g, flags, selection.size, ITEMS_COUNT) {
-                    case Some(ms_io) => imgui.selection_basic_storage_apply_requests(g, selection, ms_io)
+                    case Some(ms_io) => imgui.selection_basic_storage_apply_requests(selection, ms_io)
                     case None => {}
                 }
 
@@ -848,7 +874,7 @@ demo_window_widgets_selection_and_multi_select :: fn(
                 }
 
                 match imgui.end_multi_select(g) {
-                    case Some(ms_io) => imgui.selection_basic_storage_apply_requests(g, selection, ms_io)
+                    case Some(ms_io) => imgui.selection_basic_storage_apply_requests(selection, ms_io)
                     case None => {}
                 }
             }
@@ -877,7 +903,7 @@ demo_window_widgets_selection_and_multi_select :: fn(
                 range_src_item : imgui.ImGuiSelectionUserData = -1
                 match imgui.begin_multi_select(g, flags, selection.size, ITEMS_COUNT) {
                     case Some(ms_io) => {
-                        imgui.selection_basic_storage_apply_requests(g, selection, ms_io)
+                        imgui.selection_basic_storage_apply_requests(selection, ms_io)
                         range_src_item = ms_io.range_src_item
                     }
                     case None => {}
@@ -902,7 +928,7 @@ demo_window_widgets_selection_and_multi_select :: fn(
                 imgui.free_list_clipper(g, &clipper)
 
                 match imgui.end_multi_select(g) {
-                    case Some(ms_io) => imgui.selection_basic_storage_apply_requests(g, selection, ms_io)
+                    case Some(ms_io) => imgui.selection_basic_storage_apply_requests(selection, ms_io)
                     case None => {}
                 }
             }
@@ -968,7 +994,7 @@ demo_window_widgets_selection_and_multi_select :: fn(
                 range_src_item : imgui.ImGuiSelectionUserData = -1
                 match imgui.begin_multi_select(g, flags, selection.size, ITEMS_COUNT) {
                     case Some(ms_io) => {
-                        imgui.selection_basic_storage_apply_requests(g, selection, ms_io)
+                        imgui.selection_basic_storage_apply_requests(selection, ms_io)
                         range_src_item = ms_io.range_src_item
                     }
                     case None => {}
@@ -1004,7 +1030,7 @@ demo_window_widgets_selection_and_multi_select :: fn(
                 imgui.free_list_clipper(g, &clipper)
 
                 match imgui.end_multi_select(g) {
-                    case Some(ms_io) => imgui.selection_basic_storage_apply_requests(g, selection, ms_io)
+                    case Some(ms_io) => imgui.selection_basic_storage_apply_requests(selection, ms_io)
                     case None => {}
                 }
                 imgui.end_table(g)
@@ -1115,7 +1141,7 @@ demo_window_widgets_selection_and_multi_select :: fn(
                 imgui.push_id_int(g, cast[i32](selection_scope_n))
                 selection :: &state.selections_data[selection_scope_n]
                 match imgui.begin_multi_select(g, flags^, selection.size, ITEMS_COUNT) {
-                    case Some(ms_io) => imgui.selection_basic_storage_apply_requests(g, selection, ms_io)
+                    case Some(ms_io) => imgui.selection_basic_storage_apply_requests(selection, ms_io)
                     case None => {}
                 }
 
@@ -1132,7 +1158,7 @@ demo_window_widgets_selection_and_multi_select :: fn(
 
                 // Apply multi-select requests
                 match imgui.end_multi_select(g) {
-                    case Some(ms_io) => imgui.selection_basic_storage_apply_requests(g, selection, ms_io)
+                    case Some(ms_io) => imgui.selection_basic_storage_apply_requests(selection, ms_io)
                     case None => {}
                 }
                 imgui.pop_id(g)
@@ -1286,7 +1312,7 @@ selection_and_multi_select_with_deletion :: fn(
         item_curr_idx_to_focus : i32 = -1
         match imgui.begin_multi_select(g, flags, selection.base.size, cast[i32](items.count)) {
             case Some(ms_io) => {
-                imgui.selection_basic_storage_apply_requests(g, &selection.base, ms_io)
+                imgui.selection_basic_storage_apply_requests(&selection.base, ms_io)
 
                 want_delete = imgui.shortcut(
                     g,
@@ -1324,7 +1350,7 @@ selection_and_multi_select_with_deletion :: fn(
         // Apply multi-select requests
         match imgui.end_multi_select(g) {
             case Some(ms_io) => {
-                imgui.selection_basic_storage_apply_requests(g, &selection.base, ms_io)
+                imgui.selection_basic_storage_apply_requests(&selection.base, ms_io)
                 if want_delete {
                     example_selection_with_deletion_apply_deletion_post_loop(
                         g,
@@ -1510,7 +1536,7 @@ selection_and_multi_select_advanced :: fn(
         range_src_item : imgui.ImGuiSelectionUserData = -1
         match imgui.begin_multi_select(g, flags^, selection.base.size, cast[i32](items.count)) {
             case Some(ms_io) => {
-                imgui.selection_basic_storage_apply_requests(g, &selection.base, ms_io)
+                imgui.selection_basic_storage_apply_requests(&selection.base, ms_io)
 
                 want_delete = (imgui.shortcut(
                     g,
@@ -1733,7 +1759,7 @@ selection_and_multi_select_advanced :: fn(
         // Apply multi-select requests
         match imgui.end_multi_select(g) {
             case Some(ms_io) => {
-                imgui.selection_basic_storage_apply_requests(g, &selection.base, ms_io)
+                imgui.selection_basic_storage_apply_requests(&selection.base, ms_io)
                 if want_delete {
                     example_selection_with_deletion_apply_deletion_post_loop(
                         g,

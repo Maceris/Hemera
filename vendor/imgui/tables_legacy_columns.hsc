@@ -131,7 +131,7 @@ get_dragged_column_offset :: fn(
  * @param column_index_arg From 0 to the columns count (its right edge); -1 is the current column.
  * @return Its left edge from the window's left, in pixels; 0 outside columns.
  */
-get_column_offset :: fn(g : ptr[mut ImGuiContext], column_index_arg : i32) -> f32 {
+get_column_offset :: fn(g : ptr[mut ImGuiContext], column_index_arg : i32 = -1) -> f32 {
     window :: current_window_must(g)
     columns :: window.dc.current_columns or_return 0.0
 
@@ -281,10 +281,10 @@ pop_columns_background :: fn(g : ptr[mut ImGuiContext]) {
 }
 
 /**
- * @return The window's columns of that ID, added if it has none: good until the window's columns storage next grows.
- *     Never null: optional as the section's stub declared it, which callers were written against.
+ * @return The window's columns of that ID, added if it has none: never null, good until the window's columns storage
+ *     next grows.
  */
-find_or_create_columns :: fn(window : ptr[mut ImGuiWindow], id : ImGuiID) -> ptr[mut ImGuiOldColumns]? {
+find_or_create_columns :: fn(window : ptr[mut ImGuiWindow], id : ImGuiID) -> ptr[mut ImGuiOldColumns] {
     // We have few columns per window so for now we don't need bother much with turning this into a faster lookup.
     for &columns in window.columns_storage {
         if columns.id == id {
@@ -322,7 +322,7 @@ get_columns_id :: fn(g : ptr[mut ImGuiContext], str_id : string?, columns_count 
  * @param str_id The columns' ID within the window; null for none.
  * @param columns_count At least 1.
  */
-begin_columns :: fn(g : ptr[mut ImGuiContext], str_id : string?, columns_count : i32, flags : ImGuiOldColumnFlags) {
+begin_columns :: fn(g : ptr[mut ImGuiContext], str_id : string?, columns_count : i32, flags : ImGuiOldColumnFlags = 0) {
     window :: get_current_window(g)
 
     assert(columns_count >= 1, "BeginColumns: no columns")
@@ -331,7 +331,7 @@ begin_columns :: fn(g : ptr[mut ImGuiContext], str_id : string?, columns_count :
 
     // Acquire storage for the columns set
     id :: get_columns_id(g, str_id, columns_count)
-    columns :: find_or_create_columns(window, id) or_else intrinsics.trap()
+    columns :: find_or_create_columns(window, id)
     assert(columns.id == id, "BeginColumns: columns of another ID")
     columns.current = 0
     columns.count = columns_count
