@@ -15,32 +15,116 @@ F2Imod :: enum #backed_by(u8) {
 }
 
 /*
- * lvm.h's macros, to port as functions or constants (README, Names):
- *
- * #define cvt2str(o) ttisnumber(o)  (defined more than once, under #if)
- * #define cvt2num(o) ttisstring(o)  (defined more than once, under #if)
- * #define tonumber(o,n) \
- * 	(ttisfloat(o) ? (*(n) = fltvalue(o), 1) : luaV_tonumber_(o,n))
- * #define tointeger(o,i) \
- *   (l_likely(ttisinteger(o)) ? (*(i) = ivalue(o), 1) \
- *                           : luaV_tointeger(o,i,LUA_FLOORN2I))
- * #define luaV_fastget(t,k,res,f, tag) \
- *   (tag = (!ttistable(t) ? LUA_VNOTABLE : f(hvalue(t), k, res)))
- * #define luaV_fastgeti(t,k,res,tag) \
- *   if (!ttistable(t)) tag = LUA_VNOTABLE; \
- *   else { luaH_fastgeti(hvalue(t), k, res, tag); }
- * #define luaV_fastset(t,k,val,hres,f) \
- *   (hres = (!ttistable(t) ? HNOTATABLE : f(hvalue(t), k, val)))
- * #define luaV_fastseti(t,k,val,hres) \
- *   if (!ttistable(t)) hres = HNOTATABLE; \
- *   else { luaH_fastseti(hvalue(t), k, val, hres); }
- * #define luaV_finishfastset(L,t,v) luaC_barrierback(L, gcvalue(t), v)
- *
- * intop(op, v1, v2), l_castU2S(l_castS2U(v1) op l_castS2U(v2)), is written out where it's used.
+ * lvm.h's macros. intop(op, v1, v2), l_castU2S(l_castS2U(v1) op l_castS2U(v2)), is written out where it's used.
  */
+
+/** Whether o converts to a string, for concatenation and string functions: a number (cvt2str, LUA_NOCVTN2S off). */
+cvt2str :: fn(o : ptr[TValue]) -> bool {
+    return ttisnumber(o)
+}
+
+/** Whether o may convert to a number, for arithmetic: a string, which must still be a numeral (cvt2num). */
+cvt2num :: fn(o : ptr[TValue]) -> bool {
+    return ttisstring(o)
+}
 
 /** How floats with a fraction are rounded to integers by default (LUA_FLOORN2I): they aren't, they fail. */
 LUA_FLOORN2I :: F2Imod.F2Ieq
+
+/**
+ * o as a float, with string coercion (tonumber): a float, an integer converted, or a string holding a numeral.
+ *
+ * @param o Any value.
+ * @param n Where the float goes; untouched on failure.
+ * @return Whether o converted.
+ */
+tonumber :: fn(o : ptr[TValue], n : ptr[mut lua_Number]) -> bool {
+    if ttisfloat(o) {
+        n^ = fltvalue(o)
+        return true
+    }
+    return luaV_tonumber_(o, n) != 0
+}
+
+/**
+ * o as an integer, with string coercion (tointeger): an integer, a float with an integral value in range, or a string
+ * holding such a numeral (LUA_FLOORN2I).
+ *
+ * @param o Any value.
+ * @param i Where the integer goes; untouched on failure.
+ * @return Whether o converted.
+ */
+tointeger :: fn(o : ptr[TValue], i : ptr[mut lua_Integer]) -> bool {
+    if ttisinteger(o) {
+        i^ = ivalue(o)
+        return true
+    }
+    return luaV_tointeger(o, i, LUA_FLOORN2I) != 0
+}
+
+/**
+ * The fast part of t[k] (luaV_fastget): a raw get by f when t is a table, without metamethods.
+ *
+ * Upstream: a macro assigning its tag argument; the tag is the result here.
+ *
+ * @param t Any value.
+ * @param k The key, of the type f takes: luaH_get's ptr[TValue], luaH_getshortstr's ptr[mut TString].
+ * @param res Where the value goes when t is a table holding k; untouched otherwise.
+ * @param f The table's getter.
+ * @return LUA_VNOTABLE when t isn't a table; else f's tag, empty (tagisempty) when k is absent, which
+ *     luaV_finishget then finishes.
+ */
+luaV_fastget :: fn[K, F](t : ptr[TValue], k : K, res : ptr[mut TValue], f : F) -> lu_byte {
+    return if !ttistable(t) { LUA_VNOTABLE } else { f(hvalue(t), k, res) }
+}
+
+/**
+ * luaV_fastget for an integer key, through luaH_fastgeti (luaV_fastgeti).
+ *
+ * Upstream: a macro assigning its tag argument; the tag is the result here.
+ *
+ * @return LUA_VNOTABLE when t isn't a table; else the value's tag, empty when k is absent.
+ */
+luaV_fastgeti :: fn(t : ptr[TValue], k : lua_Integer, res : ptr[mut TValue]) -> lu_byte {
+    if !ttistable(t) {
+        return LUA_VNOTABLE
+    }
+    return luaH_fastgeti(hvalue(t), k, res)
+}
+
+/**
+ * The fast part of t[k] = val (luaV_fastset): a raw set by f when t is a table and no __newindex can apply. On HOK
+ * the caller still runs luaV_finishfastset (the barrier); on anything else, luaV_finishset with the code.
+ *
+ * Upstream: a macro assigning its hres argument; the code is the result here.
+ *
+ * @param k The key, of the type f takes: luaH_pset's ptr[TValue], luaH_psetshortstr's ptr[mut TString].
+ * @param val The value, of the type f takes.
+ * @param f The table's setter. k is #escaping, as luaH_psetshortstr's key is (stored in the table).
+ * @return HNOTATABLE when t isn't a table; else f's code: HOK when set.
+ */
+luaV_fastset :: fn[K, V, F](t : ptr[TValue], k #escaping : K, val : V, f : F) -> i32 {
+    return if !ttistable(t) { HNOTATABLE } else { f(hvalue(t), k, val) }
+}
+
+/**
+ * luaV_fastset for an integer key, through luaH_fastseti (luaV_fastseti).
+ *
+ * Upstream: a macro assigning its hres argument; the code is the result here.
+ *
+ * @return HNOTATABLE when t isn't a table; else luaH_fastseti's code: HOK when set.
+ */
+luaV_fastseti :: fn(t : ptr[TValue], k : lua_Integer, val : ptr[mut TValue]) -> i32 {
+    if !ttistable(t) {
+        return HNOTATABLE
+    }
+    return luaH_fastseti(hvalue(t), k, val)
+}
+
+/** What a fast set that gave HOK still does (luaV_finishfastset): the barrier for table t, now holding v. */
+luaV_finishfastset :: fn(L : ptr[mut lua_State], t : ptr[TValue], v : ptr[TValue]) {
+    luaC_barrierback(L, gcvalue(t), v)
+}
 
 /**
  * Float n of number o, without string coercion (tonumberns).
@@ -89,16 +173,53 @@ luaV_shiftr :: fn(x : lua_Integer, y : lua_Integer) -> lua_Integer {
  ** are disabled via macro 'cvt2num'), do not modify 'result'
  ** and return 0.
  */
+/**
+ * String obj's numeral as a number, an integer or a float as it reads (luaO_str2num).
+ *
+ * @param obj Any value; a string converts only when all of it, '\0's included, is one numeral (spaces around it
+ *     allowed).
+ * @param result Where the number goes, never obj; untouched on failure.
+ * @return 1 if it converted, 0 if obj isn't a string or isn't a numeral.
+ */
 l_strton :: fn(obj : ptr[TValue], result : ptr[mut TValue]) -> i32 {
-    not_ported("lvm.c's l_strton isn't ported")
+    lua_assert(obj != cast[ptr[TValue]](result))
+    if !cvt2num(obj) {
+        // is object not a string?
+        return 0
+    }
+    else {
+        st := tsvalue(obj)
+        stlen : usize
+        getlstr(st, &stlen)
+        return if luaO_str2num(getstring(st), result) == stlen + 1 { 1 } else { 0 }
+    }
 }
 
 /*
  ** Try to convert a value to a float. The float case is already handled
  ** by the macro 'tonumber'.
  */
+/**
+ * obj as a float when it isn't one already (luaV_tonumber_, the slow part of tonumber): an integer converted, or a
+ * string's numeral (l_strton) converted.
+ *
+ * @param n Where the float goes; untouched on failure.
+ * @return 1 if it converted, 0 if not (a float obj included: tonumber handles those).
+ */
 luaV_tonumber_ :: fn(obj : ptr[TValue], n : ptr[mut lua_Number]) -> i32 {
-    not_ported("lvm.c's luaV_tonumber_ isn't ported")
+    v : TValue
+    if ttisinteger(obj) {
+        n^ = cast[lua_Number](ivalue(obj))
+        return 1
+    }
+    else if l_strton(obj, &v) != 0 {
+        // string coercible to number?
+        n^ = nvalue(&v) // convert result of 'luaO_str2num' to a float
+        return 1
+    }
+    else {
+        return 0 // conversion failed
+    }
 }
 
 /*
@@ -154,8 +275,21 @@ luaV_tointegerns :: fn(obj : ptr[TValue], p : ptr[mut lua_Integer], mode : F2Imo
 /*
  ** try to convert a value to an integer.
  */
+/**
+ * obj as an integer, with string coercion: a string's numeral is read first (l_strton), then converted as
+ * luaV_tointegerns converts numbers, a float rounded as mode says.
+ *
+ * @param p Where the integer goes; untouched on failure.
+ * @return 1 if it converted, 0 if not.
+ */
 luaV_tointeger :: fn(obj : ptr[TValue], p : ptr[mut lua_Integer], mode : F2Imod) -> i32 {
-    not_ported("lvm.c's luaV_tointeger isn't ported")
+    v : TValue
+    o := obj
+    if l_strton(obj, &v) != 0 {
+        // does 'obj' point to a numerical string?
+        o = &v // change it to point to its corresponding number
+    }
+    return luaV_tointegerns(o, p, mode)
 }
 
 /*
