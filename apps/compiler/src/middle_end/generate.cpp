@@ -236,6 +236,12 @@ namespace hemera {
 		/// </summary>
 		OSType target_os = OSType::UnknownOS;
 		/// <summary>
+		/// For compile-time code, the options of the program being compiled, which compiler.current_build_options and
+		/// the other questions about the program answer from, while the code is compiled with the host's (options).
+		/// Null otherwise.
+		/// </summary>
+		const Options* program_options = nullptr;
+		/// <summary>
 		/// Which x86 extensions the target has, by LLVM's name, as they're asked about (x86_has).
 		/// </summary>
 		std::map<std::string, bool, std::less<>> x86_features;
@@ -4102,6 +4108,7 @@ namespace hemera {
 		compiled.input_package = generator.input_package;
 		compiled.compile_time = true;
 		compiled.target_os = generator.compile_time ? generator.target_os : generator.options->os;
+		compiled.program_options = generator.compile_time ? generator.program_options : generator.options;
 		compiled.links.library = &compile_time_library(generator.program);
 		// Quietly: anything that can't be generated just fails the run, like a constant reflection can't show
 		std::vector<Declaration*> ignored;
@@ -4200,8 +4207,13 @@ namespace hemera {
 		}
 		bool captured = true;
 		std::string error;
-		// The program's options, not the ones compile-time code is compiled with, when this runs from compile-time code
-		const Options* program_options = generator.compile_time && service_scope != nullptr ? service_scope->options : generator.options;
+		/*
+		 * The program's options, not the ones compile-time code is compiled with, when this runs from compile-time code:
+		 * a constant that code names, worked out as the code is generated, as an #if's condition is
+		 */
+		const Options* program_options = !generator.compile_time ? generator.options
+			: generator.program_options != nullptr ? generator.program_options
+			: service_scope != nullptr ? service_scope->options : generator.options;
 		ServiceScope scope{ generator.program, program_options };
 		scope.build_started = in_input_package(compiled.file_path, *program_options);
 		scope.unsatisfied = unsatisfied;

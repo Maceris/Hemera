@@ -171,11 +171,8 @@ setup_vulkan :: fn(app : ptr[mut App], instance_extensions : ptr[mut cstring[..]
             create_info.flags |= vk.VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR
         }
 
-        /*
-         * Enabling validation layers
-         * Hemera: an #if reads a #run constant before the target's options are known, so this is an if
-         */
-        if APP_USE_VULKAN_DEBUG_REPORT {
+        // Enabling validation layers
+        #if APP_USE_VULKAN_DEBUG_REPORT {
             layers :: memory.new_value(cstring.["VK_LAYER_KHRONOS_validation"], from_frame)
             create_info.enabledLayerCount = 1
             create_info.ppEnabledLayerNames = &layers[0]
@@ -191,11 +188,8 @@ setup_vulkan :: fn(app : ptr[mut App], instance_extensions : ptr[mut cstring[..]
         check_vk_result(err)
         vk.load_instance_procs(app.instance, &app.procs)
 
-        /*
-         * Setup the debug report callback
-         * Hemera: an #if reads a #run constant before the target's options are known, so this is an if
-         */
-        if APP_USE_VULKAN_DEBUG_REPORT {
+        // Setup the debug report callback
+        #if APP_USE_VULKAN_DEBUG_REPORT {
             f_vkCreateDebugReportCallbackEXT :: app.procs.vkCreateDebugReportCallbackEXT or_else {
                 assert(false, "vkCreateDebugReportCallbackEXT isn't there")
                 return void
@@ -378,8 +372,7 @@ setup_vulkan_window :: fn(
 cleanup_vulkan :: fn(app : ptr[mut App]) {
     vk.vkDestroyDescriptorPool(app.device, app.descriptor_pool, app.allocator)
 
-    // Hemera: an #if reads a #run constant before the target's options are known, so this is an if
-    if APP_USE_VULKAN_DEBUG_REPORT {
+    #if APP_USE_VULKAN_DEBUG_REPORT {
         // Remove the debug report callback
         match app.procs.vkDestroyDebugReportCallbackEXT {
             case Some(f_vkDestroyDebugReportCallbackEXT) => {

@@ -2212,6 +2212,16 @@ TEST(Hosted, BranchesOnCompileTimeValues)
 	run_hosted("compile_time_branches", hemera::TargetStackCheck::Off, 42);
 }
 
+/*
+ * #if on constants worked out from compiler.current_build_options, in a program built with debug info and unoptimized:
+ * the branches, and the constants read elsewhere, have the program's options.
+ */
+TEST(Hosted, BranchesOnBuildOptions)
+{
+	run_hosted("build_options_in_branches", hemera::TargetStackCheck::Off, 42, "", true, false, false, {}, false, "", "", false, "",
+		true);
+}
+
 // base/intrinsics' generic atomics and volatile accesses do what their named forms do, ordered as given or by default.
 TEST(Hosted, UsesGenericAtomics)
 {
