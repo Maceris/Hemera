@@ -203,6 +203,7 @@ destroy_window :: fn(g : ptr[mut imgui.ImGuiContext], viewport : ptr[mut imgui.I
  * for the device to be idle), at the size the surface reports, or at size where it leaves that to the swap chain.
  * Nothing for a viewport with no renderer data: the main viewport, whose swap chain is the application's.
  *
+ * @param viewport The viewport resized, with renderer data or none.
  * @param size The viewport's new size, in pixels; truncated to whole pixels.
  */
 set_window_size :: fn(g : ptr[mut imgui.ImGuiContext], viewport : ptr[mut imgui.ImGuiViewport], size : imgui.ImVec2) {
@@ -246,6 +247,7 @@ set_window_size :: fn(g : ptr[mut imgui.ImGuiContext], viewport : ptr[mut imgui.
  * date, nothing is drawn this call, and swap_buffers presents nothing. Failed calls go to CheckVkResultFn. Nothing for
  * a viewport with no renderer data (the main viewport, which the application draws).
  *
+ * @param viewport The viewport to draw, with its draw data from render(), and renderer data or none.
  * @param render_arg Unused: what render_platform_windows_default was given.
  */
 render_window :: fn(g : ptr[mut imgui.ImGuiContext], viewport : ptr[mut imgui.ImGuiViewport], render_arg : rawptr) {
@@ -474,6 +476,7 @@ render_window :: fn(g : ptr[mut imgui.ImGuiContext], viewport : ptr[mut imgui.Im
  * render_window, and the semaphores stay; suboptimal, it's presented and made again the same way. Nothing when
  * render_window found it out of date, and for a viewport with no renderer data (the main viewport).
  *
+ * @param viewport The viewport render_window drew this frame, with renderer data or none.
  * @param render_arg Unused: what render_platform_windows_default was given.
  */
 swap_buffers :: fn(g : ptr[mut imgui.ImGuiContext], viewport : ptr[mut imgui.ImGuiViewport], render_arg : rawptr) {

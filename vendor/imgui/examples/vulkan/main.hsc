@@ -654,10 +654,8 @@ main :: fn() -> int {
     io.config_flags |= imgui.ImGuiConfigFlags_NavEnableGamepad
     // Enable Docking
     io.config_flags |= imgui.ImGuiConfigFlags_DockingEnable
-    if imgui_impl_vulkan.IMGUI_IMPL_VULKAN_VIEWPORTS_PORTED && imgui_impl_window.IMGUI_IMPL_WINDOW_VIEWPORTS_PORTED {
-        // Enable Multi-Viewport / Platform Windows
-        io.config_flags |= imgui.ImGuiConfigFlags_ViewportsEnable
-    }
+    // Enable Multi-Viewport / Platform Windows
+    io.config_flags |= imgui.ImGuiConfigFlags_ViewportsEnable
     /*
      * io.ConfigFlags |= ImGuiConfigFlags_ViewportsNoTaskBarIcons;
      * io.ConfigFlags |= ImGuiConfigFlags_ViewportsNoMerge;

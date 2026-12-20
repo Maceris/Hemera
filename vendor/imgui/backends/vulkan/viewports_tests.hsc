@@ -15,7 +15,8 @@ import vulkan as vk from "vendor:vulkan"
  * and whose platform_create_vk_surface makes a surface on one. A window placed outside the main viewport gets a
  * secondary viewport, which is drawn and presented for several frames, read back and compared with what backends/cpu
  * draws from the same frames, resized, destroyed, made again and left for shutdown() to destroy; on the test device,
- * whose validation layer reports anything wrong, leaks at vkDestroyDevice included. Skipped without a display.
+ * whose validation layer reports anything wrong, leaks at vkDestroyDevice and vkDestroyInstance included. Skipped
+ * without a display, but for a viewport the platform gives no surface, which needs none.
  */
 
 // [SECTION] A mock platform backend
@@ -388,6 +389,60 @@ vulkan_viewports_render_pass #test :: fn(t : ptr[mut testing.T]) -> testing.Outc
 /** The same, with dynamic rendering: the viewports' pipeline is made for their swap chain's format. */
 vulkan_viewports_dynamic_rendering #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     return viewports_test(t, true)
+}
+
+/**
+ * A platform window with no surface (the mock's records, which have no window): the renderer gives up on the viewport,
+ * leaving it no renderer data, and draws, presents, resizes and destroys nothing for it, while Dear ImGui goes on
+ * using the platform window. Needs no display.
+ */
+vulkan_viewports_without_a_surface #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    device :: open_test_device(t)?
+    return end_test_device(t, device, viewports_without_a_surface(t, device))
+}
+
+viewports_without_a_surface :: fn(t : ptr[mut testing.T], device : ptr[mut TestDevice]) -> testing.Outcome {
+    g :: new_viewports_context()
+    defer imgui.destroy_context(g)
+    mock_platform_install(g, false)
+    defer mock_platform_shutdown(g)
+    info := InitInfo.{
+        ApiVersion = vk.VK_API_VERSION_1_3,
+        Instance = device.instance,
+        PhysicalDevice = device.physical_device,
+        Device = device.device,
+        QueueFamily = device.queue_family,
+        Queue = device.queue,
+        DescriptorPoolSize = IMGUI_IMPL_VULKAN_MINIMUM_SAMPLED_IMAGE_POOL_SIZE,
+        MinImageCount = 2,
+        ImageCount = 2,
+    }
+    testing.require(t, init(g, &info), "init")?
+    defer {
+        _ = vk.vkDeviceWaitIdle(device.device)
+        shutdown(g)
+    }
+    mock :: mock_platform(g)
+    for size, phase in VIEWPORTS_SIZES {
+        for frame_index in 0..<3 {
+            out :: viewports_frame(g, size, true) or_return testing.require(t, false, "the window was shown")
+            imgui.render_platform_windows_default(g)
+            viewport :: cast[ptr[mut imgui.ImGuiViewport]](imgui.window_must_viewport(out))
+            testing.note(t, "at size %, frame %", phase, frame_index)
+            testing.expect(t, viewport != imgui.get_main_viewport(g), "the window has its own viewport")
+            testing.expect(t, viewport.renderer_user_data == null, "with no renderer data")
+            testing.end_note(t)
+        }
+    }
+    testing.expect_eq(t, mock.window_count, 1, "its platform window was made")
+    testing.expect_eq(t, mock.surface_count, 0, "with no surface")
+    testing.expect_eq(t, cast[u64](backend_data_must(g).PipelineForViewports), cast[u64](0), "nor a pipeline for it")
+    for frame_index in 0..<5 {
+        _ = viewports_frame(g, VIEWPORTS_SIZES[0], false)
+        imgui.render_platform_windows_default(g)
+    }
+    testing.expect_eq(t, mock.window_count, 0, "its platform window destroyed with the window")
+    return .Ok
 }
 
 viewports_test :: fn(t : ptr[mut testing.T], dynamic : bool) -> testing.Outcome {

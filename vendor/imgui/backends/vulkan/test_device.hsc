@@ -277,10 +277,27 @@ open_test_device_with :: fn(
     extensions :: memory.new_value(cstring.[vk.VK_EXT_DEBUG_UTILS_EXTENSION_NAME, "", ""], from_frame)
     extension_count : u32 = 0
     create := vk.VkInstanceCreateInfo.{pApplicationInfo = application}
+    messenger_info := vk.VkDebugUtilsMessengerCreateInfoEXT.{
+        messageSeverity = vk.VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT
+            | vk.VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT,
+        messageType = vk.VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT
+            | vk.VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT,
+        pfnUserCallback = test_device_message,
+        pUserData = device,
+    }
     if device.validation {
         create.enabledLayerCount = 1
         create.ppEnabledLayerNames = &layers[0]
         extension_count = 1
+        /*
+         * The messenger below hears nothing of vkCreateInstance and vkDestroyInstance, which reports what the test
+         * left alive on the instance (a surface): one in the create info's chain does. It hears validation only: the
+         * loader's general warnings at vkCreateInstance are about the machine's other layers (an overlay's name),
+         * not the test.
+         */
+        instance_messenger_info := messenger_info
+        instance_messenger_info.messageType = vk.VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT
+        create.pNext = memory.new_value(instance_messenger_info, from_frame)
     }
     if options.surface {
         extensions[extension_count] = vk.VK_KHR_SURFACE_EXTENSION_NAME
@@ -301,14 +318,6 @@ open_test_device_with :: fn(
     if device.validation {
         match device.procs.vkCreateDebugUtilsMessengerEXT {
             case Some(create_messenger) => {
-                messenger_info := vk.VkDebugUtilsMessengerCreateInfoEXT.{
-                    messageSeverity = vk.VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT
-                        | vk.VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT,
-                    messageType = vk.VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT
-                        | vk.VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT,
-                    pfnUserCallback = test_device_message,
-                    pUserData = device,
-                }
                 _ = create_messenger(device.instance, &messenger_info, null, &device.messenger)
             }
             case None => {}
@@ -440,20 +449,32 @@ family_presents :: fn(physical_device : vk.VkPhysicalDevice, family : u32) -> bo
 
 /**
  * Close a test device: wait for it, destroy what open_test_device made, and free it. What the test made on it must be
- * destroyed first, or the validation layer reports it. A device end_test_device_objects destroyed already is skipped.
+ * destroyed first, or the validation layer reports it. What end_test_device_objects and end_test_instance destroyed
+ * already is skipped.
  */
 close_test_device :: fn(device : ptr[mut TestDevice]) {
     end_test_device_objects(device)
+    end_test_instance(device)
+    free(device)
+}
+
+/**
+ * Destroy a test device's messenger and instance, after end_test_device_objects: what the test left alive on the
+ * instance (a surface) is reported then, to the messenger in the instance's create info, which counts it as the other
+ * does. The TestDevice itself stays, for its messages.
+ */
+end_test_instance :: fn(device : ptr[mut TestDevice]) {
     if cast[u64](device.messenger) != 0 {
         match device.procs.vkDestroyDebugUtilsMessengerEXT {
             case Some(destroy_messenger) => destroy_messenger(device.instance, device.messenger, null)
             case None => {}
         }
+        device.messenger = cast[vk.VkDebugUtilsMessengerEXT](0)
     }
     if cast[rawptr](device.instance) != null {
         vk.vkDestroyInstance(device.instance, null)
+        device.instance = cast[vk.VkInstance](null)
     }
-    free(device)
 }
 
 /**
@@ -471,8 +492,8 @@ end_test_device_objects :: fn(device : ptr[mut TestDevice]) {
 }
 
 /**
- * End a test on its device: destroy the VkDevice (so the validation layer reports what the test left alive on it),
- * fail the test on anything the layer reported in all, and close the device.
+ * End a test on its device: destroy the VkDevice and the VkInstance (so the validation layer reports what the test
+ * left alive on either), fail the test on anything the layer reported in all, and close the device.
  *
  * @param device From open_test_device, which mustn't be used after.
  * @param outcome The test's own, from what it did on the device before.
@@ -485,6 +506,7 @@ end_test_device :: fn(
     location := #caller_location
 ) -> testing.Outcome {
     end_test_device_objects(device)
+    end_test_instance(device)
     clean :: require_validation_clean(t, device, location)
     close_test_device(device)
     if outcome is_error {
@@ -1188,6 +1210,41 @@ test_device_hears_what_a_test_leaves_alive #test :: fn(t : ptr[mut testing.T]) -
     left :: device.message_count
     close_test_device(device)
     return testing.require(t, left > 0, "the buffer left alive is reported as the device is destroyed")
+}
+
+/**
+ * What a test leaves alive on the instance, where the validation layer is installed, is reported as end_test_device
+ * destroys the instance: a debug messenger here, as a viewport's surface would be.
+ */
+test_device_hears_what_a_test_leaves_alive_on_the_instance #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    device :: open_test_device(t)?
+    if !device.validation {
+        close_test_device(device)
+        return testing.skip(t, "VK_LAYER_KHRONOS_validation isn't installed")
+    }
+    create_messenger :: device.procs.vkCreateDebugUtilsMessengerEXT or_else {
+        close_test_device(device)
+        return testing.require(t, false, "the validation layer comes with VK_EXT_debug_utils")
+    }
+    messenger_info := vk.VkDebugUtilsMessengerCreateInfoEXT.{
+        messageSeverity = vk.VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT,
+        messageType = vk.VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT,
+        pfnUserCallback = test_device_message,
+        pUserData = device,
+    }
+    messenger : vk.VkDebugUtilsMessengerEXT
+    testing.expect_eq(
+        t,
+        create_messenger(device.instance, &messenger_info, null, &messenger),
+        vk.VkResult.VK_SUCCESS,
+        "the messenger is made"
+    )
+    end_test_device_objects(device)
+    testing.expect_eq(t, device.message_count, cast[u32](0), "nothing is left alive on the device")
+    end_test_instance(device)
+    left :: device.message_count
+    close_test_device(device)
+    return testing.require(t, left > 0, "the messenger left alive is reported as the instance is destroyed")
 }
 
 /**
