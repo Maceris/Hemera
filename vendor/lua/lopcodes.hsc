@@ -283,9 +283,9 @@ checkopm :: fn(i : Instruction, m : OpMode) -> bool {
 /**
  * The size bits of i at pos, as an unsigned value below 2^size.
  *
- * Upstream: an int; a u32 here, since a function's u32 result carries the mask's bound to its caller and an i32 one
- * doesn't (Hemera), and luaV_execute's frame view needs R[GETARG_A(i)] proven below 256 (plan.md 2.3). Every field
- * fits an i32, so a caller casts it to one where upstream computes with ints.
+ * Upstream: an int; a u32 here, the instruction's own type, which the GETARG_ getters give as an i32, upstream's int.
+ * Each getter's mask bounds what it gives, which reaches its callers through the i32: luaV_execute's frame view needs
+ * R[GETARG_A(i)] proven below 256 (plan.md 2.3).
  */
 getarg :: fn(i : Instruction, pos : u32, size : u32) -> u32 {
     return (i >> pos) & MASK1(size, 0)
@@ -297,8 +297,8 @@ setarg :: fn(i : ptr[mut Instruction], v : i32, pos : u32, size : u32) {
 }
 
 /** Field A of i, a register: at most MAXARG_A (255). Every format but iAx and isJ has it. */
-GETARG_A :: fn(i : Instruction) -> u32 {
-    return (i >> POS_A) & MAXARG_A
+GETARG_A :: fn(i : Instruction) -> i32 {
+    return cast[i32]((i >> POS_A) & MAXARG_A)
 }
 
 /** Sets field A of *i to v's low 8 bits. */
@@ -307,20 +307,20 @@ SETARG_A :: fn(i : ptr[mut Instruction], v : i32) {
 }
 
 /** Field B of i, whose format must be iABC: at most MAXARG_B (255). */
-GETARG_B :: fn(i : Instruction) -> u32 {
+GETARG_B :: fn(i : Instruction) -> i32 {
     lua_assert(checkopm(i, .iABC))
-    return (i >> POS_B) & MAXARG_B
+    return cast[i32]((i >> POS_B) & MAXARG_B)
 }
 
 /** Field vB of i, whose format must be ivABC: at most MAXARG_vB (63). */
-GETARG_vB :: fn(i : Instruction) -> u32 {
+GETARG_vB :: fn(i : Instruction) -> i32 {
     lua_assert(checkopm(i, .ivABC))
-    return (i >> POS_vB) & MAXARG_vB
+    return cast[i32]((i >> POS_vB) & MAXARG_vB)
 }
 
 /** Field B of i, an iABC, as the signed sB it holds in excess K: from -127 to 128. */
 GETARG_sB :: fn(i : Instruction) -> i32 {
-    return sC2int(cast[i32](GETARG_B(i)))
+    return sC2int(GETARG_B(i))
 }
 
 /** Sets field B of *i to v's low 8 bits. */
@@ -334,20 +334,20 @@ SETARG_vB :: fn(i : ptr[mut Instruction], v : i32) {
 }
 
 /** Field C of i, whose format must be iABC: at most MAXARG_C (255). */
-GETARG_C :: fn(i : Instruction) -> u32 {
+GETARG_C :: fn(i : Instruction) -> i32 {
     lua_assert(checkopm(i, .iABC))
-    return (i >> POS_C) & MAXARG_C
+    return cast[i32]((i >> POS_C) & MAXARG_C)
 }
 
 /** Field vC of i, whose format must be ivABC: at most MAXARG_vC (1023). */
-GETARG_vC :: fn(i : Instruction) -> u32 {
+GETARG_vC :: fn(i : Instruction) -> i32 {
     lua_assert(checkopm(i, .ivABC))
-    return (i >> POS_vC) & MAXARG_vC
+    return cast[i32]((i >> POS_vC) & MAXARG_vC)
 }
 
 /** Field C of i, an iABC, as the signed sC it holds in excess K: from -127 to 128. */
 GETARG_sC :: fn(i : Instruction) -> i32 {
-    return sC2int(cast[i32](GETARG_C(i)))
+    return sC2int(GETARG_C(i))
 }
 
 /** Sets field C of *i to v's low 8 bits. */
@@ -366,8 +366,8 @@ TESTARG_k :: fn(i : Instruction) -> i32 {
 }
 
 /** Bit k of i: 0 or 1. */
-GETARG_k :: fn(i : Instruction) -> u32 {
-    return getarg(i, POS_k, 1)
+GETARG_k :: fn(i : Instruction) -> i32 {
+    return cast[i32](getarg(i, POS_k, 1))
 }
 
 /** Sets bit k of *i to v's low bit. */
@@ -376,9 +376,9 @@ SETARG_k :: fn(i : ptr[mut Instruction], v : i32) {
 }
 
 /** Field Bx of i, whose format must be iABx: at most MAXARG_Bx (2^17 - 1). */
-GETARG_Bx :: fn(i : Instruction) -> u32 {
+GETARG_Bx :: fn(i : Instruction) -> i32 {
     lua_assert(checkopm(i, .iABx))
-    return getarg(i, POS_Bx, SIZE_Bx)
+    return cast[i32](getarg(i, POS_Bx, SIZE_Bx))
 }
 
 /** Sets field Bx of *i to v's low 17 bits. */
@@ -387,9 +387,9 @@ SETARG_Bx :: fn(i : ptr[mut Instruction], v : i32) {
 }
 
 /** Field Ax of i, whose format must be iAx: at most MAXARG_Ax (2^25 - 1). */
-GETARG_Ax :: fn(i : Instruction) -> u32 {
+GETARG_Ax :: fn(i : Instruction) -> i32 {
     lua_assert(checkopm(i, .iAx))
-    return getarg(i, POS_Ax, SIZE_Ax)
+    return cast[i32](getarg(i, POS_Ax, SIZE_Ax))
 }
 
 /** Sets field Ax of *i to v's low 25 bits. */

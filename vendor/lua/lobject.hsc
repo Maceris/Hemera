@@ -1267,10 +1267,7 @@ fmtarg_string :: fn(value : any) -> string? {
     if value.type == string {
         return cast[ptr[string]](value.data)^
     }
-    // Hemera: comparing value.type with an optional type in place crashes the compiler (hemera_issues)
-    given := value.type
-    optional : type = Optional[string]
-    if given == optional {
+    if value.type == Optional[string] {
         return cast[ptr[Optional[string]]](value.data)^
     }
     abort_state("luaO_pushvfstring: %s given something that isn't a string")

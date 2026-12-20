@@ -111,8 +111,6 @@ panicking`.
 * **A parameter whose pointer is stored on the heap is `#escaping`** (docs/memory.md, Escaping Parameters):
   `setsvalue(L, obj, x #escaping : ptr[mut TString])`, and so a function passing its own parameter on to one. Objects
   loaded through pointers or made by `luaC_newobj` are unrestricted already, so this is needed only along such chains.
-* **A `match` on a raise from a call through a function value** binds the result first and matches
-  `compiler.take(&result)` (`// Hemera:`): matched straight, the raise is taken as borrowed.
 * **No mutable globals.** Upstream has none but constant tables (`luaP_opmodes`, `luaT_typenames_`, `luai_ctype_`, the
   libraries' `luaL_Reg` arrays): those are constant arrays, or built by `#run` where upstream computes them.
 * **`goto`.** Hemera has none. A backward `goto` to the top of a block (`retry` in `luaD_precall`, `init` in

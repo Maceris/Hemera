@@ -56,10 +56,10 @@ iABC_fields_round_trip #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
                 for k in i32.[0, 1] {
                     i := CREATE_ABCk(.OP_ADD, a, b, c, k)
                     testing.expect_eq(t, GET_OPCODE(i), OpCode.OP_ADD, "the opcode survives the fields")
-                    testing.expect_eq(t, GETARG_A(i), cast[u32](a), "A")
-                    testing.expect_eq(t, GETARG_B(i), cast[u32](b), "B")
-                    testing.expect_eq(t, GETARG_C(i), cast[u32](c), "C")
-                    testing.expect_eq(t, GETARG_k(i), cast[u32](k), "k")
+                    testing.expect_eq(t, GETARG_A(i), cast[i32](a), "A")
+                    testing.expect_eq(t, GETARG_B(i), cast[i32](b), "B")
+                    testing.expect_eq(t, GETARG_C(i), cast[i32](c), "C")
+                    testing.expect_eq(t, GETARG_k(i), cast[i32](k), "k")
                     testing.expect_eq(t, TESTARG_k(i) != 0, k != 0, "TESTARG_k is nonzero exactly when k is set")
                     testing.expect_eq(t, GETARG_sB(i), b - 127, "sB is B in excess 127")
                     testing.expect_eq(t, GETARG_sC(i), c - 127, "sC is C in excess 127")
@@ -78,10 +78,10 @@ ivABC_fields_round_trip #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
                 for k in i32.[0, 1] {
                     i := CREATE_vABCk(.OP_NEWTABLE, a, vb, vc, k)
                     testing.expect_eq(t, GET_OPCODE(i), OpCode.OP_NEWTABLE, "the opcode survives the fields")
-                    testing.expect_eq(t, GETARG_A(i), cast[u32](a), "A")
-                    testing.expect_eq(t, GETARG_vB(i), cast[u32](vb), "vB")
-                    testing.expect_eq(t, GETARG_vC(i), cast[u32](vc), "vC")
-                    testing.expect_eq(t, GETARG_k(i), cast[u32](k), "k")
+                    testing.expect_eq(t, GETARG_A(i), cast[i32](a), "A")
+                    testing.expect_eq(t, GETARG_vB(i), cast[i32](vb), "vB")
+                    testing.expect_eq(t, GETARG_vC(i), cast[i32](vc), "vC")
+                    testing.expect_eq(t, GETARG_k(i), cast[i32](k), "k")
                 }
             }
         }
@@ -94,14 +94,14 @@ iABx_and_iAsBx_round_trip #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome
     for bx in i32.[0, 1, 65535, 65536, 131070, 131071] {
         i := CREATE_ABx(.OP_LOADK, 255, bx)
         testing.expect_eq(t, GET_OPCODE(i), OpCode.OP_LOADK, "the opcode")
-        testing.expect_eq(t, GETARG_A(i), cast[u32](255), "A")
-        testing.expect_eq(t, GETARG_Bx(i), cast[u32](bx), "Bx")
+        testing.expect_eq(t, GETARG_A(i), cast[i32](255), "A")
+        testing.expect_eq(t, GETARG_Bx(i), cast[i32](bx), "Bx")
     }
     for sbx in i32.[-65535, -1, 0, 1, 65535, 65536] {
         // upstream's codeAsBx writes sBx in excess OFFSET_sBx
         i := CREATE_ABx(.OP_LOADI, 7, sbx + OFFSET_sBx)
         testing.expect_eq(t, GETARG_sBx(i), sbx, "sBx")
-        testing.expect_eq(t, GETARG_A(i), cast[u32](7), "A")
+        testing.expect_eq(t, GETARG_A(i), cast[i32](7), "A")
         j := CREATE_ABx(.OP_LOADI, 7, 0)
         SETARG_sBx(&j, sbx)
         testing.expect_eq(t, j, i, "SETARG_sBx writes what CREATE_ABx did")
@@ -114,7 +114,7 @@ iAx_and_isJ_round_trip #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     for ax in i32.[0, 1, 16777215, 16777216, 33554431] {
         i := CREATE_Ax(.OP_EXTRAARG, ax)
         testing.expect_eq(t, GET_OPCODE(i), OpCode.OP_EXTRAARG, "the opcode")
-        testing.expect_eq(t, GETARG_Ax(i), cast[u32](ax), "Ax")
+        testing.expect_eq(t, GETARG_Ax(i), cast[i32](ax), "Ax")
         j := CREATE_Ax(.OP_EXTRAARG, 0)
         SETARG_Ax(&j, ax)
         testing.expect_eq(t, j, i, "SETARG_Ax writes what CREATE_Ax did")
@@ -151,21 +151,21 @@ setters_change_only_their_field #test :: fn(t : ptr[mut testing.T]) -> testing.O
     testing.expect_eq(t, i, cast[Instruction](0xFF << 7), "a value past 8 bits is masked to A's bits")
     i = 0
     SETARG_C(&i, -1)
-    testing.expect_eq(t, GETARG_C(i), cast[u32](255), "-1 sets every bit of C, as cast_Inst(-1) does")
+    testing.expect_eq(t, GETARG_C(i), cast[i32](255), "-1 sets every bit of C, as cast_Inst(-1) does")
     testing.expect_eq(t, i, cast[Instruction](0xFF000000), "and no other")
     vfull := CREATE_vABCk(.OP_NEWTABLE, 0, 0x3F, 0x3FF, 1)
     i = vfull
     SETARG_vB(&i, 5)
-    testing.expect_eq(t, GETARG_vB(i), cast[u32](5), "SETARG_vB")
-    testing.expect_eq(t, GETARG_vC(i), cast[u32](0x3FF), "leaves vC")
+    testing.expect_eq(t, GETARG_vB(i), cast[i32](5), "SETARG_vB")
+    testing.expect_eq(t, GETARG_vC(i), cast[i32](0x3FF), "leaves vC")
     SETARG_vC(&i, 6)
-    testing.expect_eq(t, GETARG_vC(i), cast[u32](6), "SETARG_vC")
-    testing.expect_eq(t, GETARG_vB(i), cast[u32](5), "leaves vB")
-    testing.expect_eq(t, GETARG_k(i), cast[u32](1), "and k")
+    testing.expect_eq(t, GETARG_vC(i), cast[i32](6), "SETARG_vC")
+    testing.expect_eq(t, GETARG_vB(i), cast[i32](5), "leaves vB")
+    testing.expect_eq(t, GETARG_k(i), cast[i32](1), "and k")
     bx := CREATE_ABx(.OP_LOADK, 9, 0)
     SETARG_Bx(&bx, MAXARG_Bx)
-    testing.expect_eq(t, GETARG_Bx(bx), cast[u32](MAXARG_Bx), "SETARG_Bx")
-    testing.expect_eq(t, GETARG_A(bx), cast[u32](9), "leaves A")
+    testing.expect_eq(t, GETARG_Bx(bx), cast[i32](MAXARG_Bx), "SETARG_Bx")
+    testing.expect_eq(t, GETARG_A(bx), cast[i32](9), "leaves A")
     return .Ok
 }
 

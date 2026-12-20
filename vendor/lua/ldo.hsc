@@ -135,9 +135,8 @@ luaD_throw :: fn(L : ptr[mut lua_State], errcode : TStatus) -> Thrown {
          * Upstream: the panic function may longjmp out, its last chance; nothing can jump here, so what it raises is
          * dropped and the program ends all the same
          */
-        result := panic(L) // call panic function (last chance to jump out)
-        // Hemera: a match straight on a call through a function value takes its raise as borrowed (E4035)
-        match compiler.take(&result) {
+        // call panic function (last chance to jump out)
+        match panic(L) {
             case Ok(n) => {}
             case Error(thrown) => {
                 Thrown_release(thrown)
@@ -166,9 +165,8 @@ luaD_rawrunprotected :: fn(L : ptr[mut lua_State], f : Pfunc, ud : rawptr) -> TS
     oldstatus := L.errorstatus
     L.errorstatus = LUA_OK
     L.nerrorJmp += 1 // chain new error handler
-    result := f(L, ud) // call 'f' catching errors
-    // Hemera: a match straight on a call through a function value takes its raise as borrowed (E4035)
-    match compiler.take(&result) {
+    // call 'f' catching errors
+    match f(L, ud) {
         case Ok => {}
         case Error(thrown) => {
             /*
