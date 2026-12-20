@@ -1,0 +1,74 @@
+getfield	idx:f	keep1
+gettable	idx:k	keep2
+geti	idx:3	keep3
+gettable float	idx:2.5	keep1
+mmbini	add	keep1
+mmbink	sub	keep2
+mmbin	mul	keep3
+mmbin mod	mod	keep1
+idiv	idiv	keep1
+band	band	keep2
+shl	shl	keep3
+unm	unm	keep1
+bnot	bnot	keep2
+len	77	keep3
+concat	acat	keep1
+lt	true	keep2
+le	false	keep3
+lti	true	keep1
+lei/gei	false	keep2
+gti	true	keep3
+gei float	false	keep1
+eq	true	keep2
+ne	false	keep3
+call	5	called	keep1
+setfield	9	keep2
+settable	10	keep3
+seti	11	keep1
+self	m	keep2
+lt jump	keep3
+le jump	keep1
+close	keep2
+keep1	keep2	keep3
+getfield	idx:f	keep1
+gettable	idx:k	keep2
+geti	idx:3	keep3
+gettable float	idx:2.5	keep1
+mmbini	add	keep1
+mmbink	sub	keep2
+mmbin	mul	keep3
+mmbin mod	mod	keep1
+idiv	idiv	keep1
+band	band	keep2
+shl	shl	keep3
+unm	unm	keep1
+bnot	bnot	keep2
+len	77	keep3
+concat	acat	keep1
+lt	true	keep2
+le	false	keep3
+lti	true	keep1
+lei/gei	false	keep2
+gti	true	keep3
+gei float	false	keep1
+eq	true	keep2
+ne	false	keep3
+call	5	called	keep1
+setfield	9	keep2
+settable	10	keep3
+seti	11	keep1
+self	m	keep2
+lt jump	keep3
+le jump	keep1
+close	keep2
+keep1	keep2	keep3
+a	g:undefinedvar	g:undefined2
+10z210z320z
+1	2	3
+0
+4	1	nil	3	1	nil	3	nil
+q	true	600
+3	3	4
+true	600
+false	grow.lua:108: deep
+r	10

@@ -29,6 +29,7 @@ lua_Debug :: struct {
     ntransfer       : i32,
     short_src       : u8[60],
     i_ci            : ptr[mut CallInfo]?,
+    i_L             : ptr[mut lua_State]?, // Upstream: none; the thread whose stack i_ci indexes (ldebug's arthread)
 }
 
 lua_Number :: alias f64

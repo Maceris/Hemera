@@ -220,8 +220,8 @@ lua_gethookcount :: fn(L : ptr[mut lua_State]) -> i32 {
 }
 
 /**
- * Finds the call level levels below the running one (0 the running function, 1 its caller) and keeps it in ar.i_ci
- * for lua_getinfo and lua_getlocal.
+ * Finds the call level levels below the running one (0 the running function, 1 its caller) and keeps it in ar.i_ci,
+ * and L in ar.i_L, for lua_getinfo, lua_getlocal and lua_setlocal, which may be given another thread.
  *
  * @return 1 if there's such a level; 0 if level is negative or deeper than the stack of calls (ar untouched).
  */
@@ -243,6 +243,7 @@ lua_getstack :: fn(L : ptr[mut lua_State], level_ : i32, ar : ptr[mut lua_Debug]
         // level found?
         status = 1
         ar.i_ci = ci
+        ar.i_L = cast[ptr[mut lua_State]](onheap(L)) // Upstream: none; ci's slots are indexes into L's stack
     }
     else {
         status = 0 // no such level
@@ -331,8 +332,20 @@ luaG_findlocal :: fn(L : ptr[mut lua_State], ci : ptr[mut CallInfo], n : i32, po
 }
 
 /**
- * Pushes local n of the call ar describes (lua_getstack), and gives its name; or, with no ar, gives the name of
- * parameter n of the Lua function on the top of the stack, pushing nothing.
+ * The thread whose stack ar's call (ar.i_ci) indexes: ar.i_L, which lua_getstack and luaD_hook set, or L for an ar
+ * neither filled.
+ *
+ * Upstream: none; i_ci is a pointer there, reaching its slots in whatever thread it's in, so lua_getinfo(L, "f", ar)
+ * with ar from lua_getstack(L1, ...) (luaL_traceback's pushglobalfuncname) reads L1's stack. Here a CallInfo holds
+ * indexes, so they're read in the thread ar remembers.
+ */
+arthread :: fn(L : ptr[mut lua_State], ar : ptr[lua_Debug]) -> ptr[mut lua_State] {
+    return ar.i_L or_else L
+}
+
+/**
+ * Pushes local n of the call ar describes (lua_getstack, perhaps of another thread), and gives its name; or, with no
+ * ar, gives the name of parameter n of the Lua function on the top of the stack, pushing nothing.
  *
  * @param ar The call; null for the function on the top.
  * @param n The local's number, as luaG_findlocal's.
@@ -354,9 +367,11 @@ lua_getlocal :: fn(L : ptr[mut lua_State], ar : ptr[lua_Debug]?, n : i32) -> str
     else {
         // active function; get information through 'ar'
         pos : StkId = 0 // to avoid warnings
-        name = luaG_findlocal(L, bit_cast[ptr[mut CallInfo]](bit_cast[ptr[lua_Debug]](ar).i_ci), n, &pos)
+        ard := bit_cast[ptr[lua_Debug]](ar)
+        L1 := arthread(L, ard) // Upstream: L; ci's slots are in its own thread (arthread)
+        name = luaG_findlocal(L1, bit_cast[ptr[mut CallInfo]](ard.i_ci), n, &pos)
         if name is_some {
-            setobjs2s(L, L.top.p, pos)
+            setobj2s(L, L.top.p, s2v(L1, pos)) // Upstream: setobjs2s; two stacks
             api_incr_top(L)
         }
     }
@@ -364,14 +379,16 @@ lua_getlocal :: fn(L : ptr[mut lua_State], ar : ptr[lua_Debug]?, n : i32) -> str
 }
 
 /**
- * Pops the value on the top of the stack into local n of the call ar describes (lua_getstack).
+ * Pops the value on the top of the stack into local n of the call ar describes (lua_getstack, perhaps of another
+ * thread).
  *
  * @param n The local's number, as luaG_findlocal's.
  * @return The local's name; null when there's no such local, and then nothing is popped.
  */
 lua_setlocal :: fn(L : ptr[mut lua_State], ar : ptr[lua_Debug], n : i32) -> string? {
     pos : StkId = 0 // to avoid warnings
-    name := luaG_findlocal(L, bit_cast[ptr[mut CallInfo]](ar.i_ci), n, &pos)
+    L1 := arthread(L, ar) // Upstream: L; ci's slots are in its own thread (arthread)
+    name := luaG_findlocal(L1, bit_cast[ptr[mut CallInfo]](ar.i_ci), n, &pos)
     if name is_some {
         // Upstream: lapi.h's api_checkpop(L, 1)
         api_check(
@@ -379,7 +396,7 @@ lua_setlocal :: fn(L : ptr[mut lua_State], ar : ptr[lua_Debug], n : i32) -> stri
             1 < cast[i64](L.top.p) - cast[i64](bit_cast[ptr[mut CallInfo]](L.ci).func.p) && L.tbclist.p < L.top.p - 1,
             "not enough free elements in the stack"
         )
-        setobjs2s(L, pos, L.top.p - 1)
+        setobj2s(L1, pos, s2v(L, L.top.p - 1)) // Upstream: setobjs2s; two stacks
         L.top.p -= 1 // pop value
     }
     return name
@@ -579,8 +596,9 @@ auxgetinfo :: fn(
 
 /**
  * Fills ar for each option in what: 'S' source, 'l' current line, 'u' upvalues and parameters, 't' tail call, 'n'
- * name, 'r' transferred values; 'f' pushes the function, 'L' its lines (collectvalidlines). The function is the call
- * ar.i_ci (lua_getstack), or, when what starts with '>', the function on the top of the stack, popped.
+ * name, 'r' transferred values; 'f' pushes the function, 'L' its lines (collectvalidlines), both onto L's stack. The
+ * function is the call ar.i_ci (lua_getstack), read in the thread ar.i_L, which may be another than L; or, when what
+ * starts with '>', the function on the top of L's stack, popped.
  *
  * @param what_ The options; its first '\0' ends it, as upstream's C string.
  * @return 1, or 0 if an option is unknown. Raises a memory error ('L').
@@ -589,6 +607,7 @@ lua_getinfo :: fn(L : ptr[mut lua_State], what_ : string, ar : ptr[mut lua_Debug
     what := what_
     ci : ptr[mut CallInfo]? = null
     func : ptr[mut TValue]
+    L1 := L // the thread ci is in: Upstream: L, which i_ci's pointer needs not (arthread)
     if cstr_at(what, 0) == cast[i32]('>') {
         ci = null
         func = s2v(L, L.top.p - 1)
@@ -601,11 +620,12 @@ lua_getinfo :: fn(L : ptr[mut lua_State], what_ : string, ar : ptr[mut lua_Debug
     }
     else {
         ci = ar.i_ci
-        func = s2v(L, bit_cast[ptr[mut CallInfo]](ci).func.p)
+        L1 = arthread(L, ar)
+        func = s2v(L1, bit_cast[ptr[mut CallInfo]](ci).func.p)
         lua_assert(ttisfunction(func))
     }
     cl : ptr[mut Closure]? = if ttisclosure(func) { clvalue(func) } else { null }
-    status := auxgetinfo(L, what, ar, cl, ci)
+    status := auxgetinfo(L1, what, ar, cl, ci) // reads ci's frame (and its caller's) in L1; pushes nothing
     if cstr_chr(what, cast[u8]('f')) >= 0 {
         setobj2s(L, L.top.p, func)
         api_incr_top(L)

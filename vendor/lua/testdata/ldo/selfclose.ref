@@ -1,0 +1,23 @@
+nny selfclose in close | true | 
+status | dead | 
+nny selfclose | true | 
+log | y(nil)z(nil) | dead | 
+selfclose err nny pcall | false | zerr | 
+status | dead | 
+double selfclose | true | 
+log | cba | dead | 
+wrap selfclose | true | 
+pcall after | false | e2 | 
+xpcall after | false | he3 | 
+nested | true | true | dead | false | in outer | 
+nest1 | true | inner | 
+nest2 | true | c-close | ie | 
+nest3 | true | mid | false | ie | 
+nest4 | true | done | false | oe | 
+nest5 | false | cannot resume dead coroutine | 
+nest6 | false | cannot resume dead coroutine | 
+handler yields | true | false | error in error handling | 
+status | dead | 
+wrap index | false | selfclose.lua:110: attempt to index a nil value (local 'x') | 
+status suspended | suspended | true | dead | 
+close running main | false | cannot close main thread | 

@@ -158,6 +158,13 @@ luaD_throw :: fn(L : ptr[mut lua_State], errcode : TStatus) -> Thrown {
         // close all upvalues
         case Ok(reset) => status = reset
         case Error(thrown) => {
+            /*
+             * Unreachable: luaE_resetthread raises only a raise for L's outermost protected call (luaD_throwbaselevel
+             * from a __close closing L itself), and L has none here: its luaD_closeprotected's own
+             * luaD_rawrunprotected is then the outermost, and catches it. Its luaD_reallocstack (raiseerror 0, the
+             * emergency collection stopped) raises nothing.
+             */
+            lua_assert(false)
             Thrown_release(thrown)
         }
     }
@@ -349,9 +356,15 @@ luaD_reallocstack :: fn(L : ptr[mut lua_State], newsize : i32, raiseerror : i32)
     onheap(L).stack = lua_view[StackValue](newblock, stackslots(newsize))
     correctstack(L, 0) // change offsets back to pointers
     L.stack_last.p = cast[StkId](newsize)
-    // erase new segment; Upstream: the new FRAME_SLACK slots too
-    for i in oldstack.count..<L.stack.count {
-        setnilvalue2s(L, cast[StkId](i))
+    /*
+     * erase new segment: from oldsize + EXTRA_STACK, as upstream, not from the old block's end, since a shrink may have
+     * copied stale values into the old FRAME_SLACK; nothing to erase when the new stack ends before that
+     */
+    erase_from := cast[usize](cast[u32](oldsize)) + EXTRA_STACK
+    if erase_from < L.stack.count {
+        for i in erase_from..<L.stack.count {
+            setnilvalue2s(L, cast[StkId](i))
+        }
     }
     return .Ok(1)
 }
@@ -479,6 +492,7 @@ luaD_hook :: fn(
         ar.event = event
         ar.currentline = line
         ar.i_ci = ci
+        ar.i_L = cast[ptr[mut lua_State]](onheap(L)) // Upstream: none; ci's slots are indexes into L's stack
         L.transferinfo.ftransfer = ftransfer
         L.transferinfo.ntransfer = ntransfer
         if isLua(ci) && L.top.p < ci.top.p {

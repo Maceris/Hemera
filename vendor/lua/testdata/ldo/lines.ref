@@ -1,0 +1,11 @@
+false	lines:2: at 1
+false	lines:22: at 6
+false	lines:26: at 7
+false	lines:1227: at 8
+false	lines:22056: at 128
+false	lines:22060: at 129
+false	lines:34314: at 200
+false	lines:68626: at 399
+false	lines:69827: at 400
+false	far:70001: attempt to index a nil value (local 't')
+false	long:5302: attempt to perform arithmetic on a nil value

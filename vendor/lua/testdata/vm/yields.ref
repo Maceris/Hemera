@@ -1,0 +1,12 @@
+cmp true	14	__lt	__le	__lt	__le	true	true,true,true,true,true,true,true,false,true,true,j1j3j4	nil	nil	nil	nil
+cmp false	14	__lt	__le	__lt	__le	true	false,false,false,false,false,false,false,true,false,false,j2	nil	nil	nil	nil
+cmp 0	14	__lt	__le	__lt	__le	true	true,true,true,true,true,true,true,false,true,true,j1j3j4	nil	nil	nil	nil
+arith	14	__add	__sub	__mul	__div	true	r1	r2	r3	r4	r5
+more	9	__len	__index	__index	__index	true	L	B	C	D	E
+concat	4	__concat	__concat	__concat	__concat	true	xC	D	nil	nil	nil
+global	2	__index	__index	nil	nil	true	GX	GY	nil	nil	nil
+setglobal	2	__newindex	__newindex	nil	nil	true	SZ	SW	nil	nil	nil
+close	3	__close	__close	__close	nil	true	1	2	3	nil	nil
+tforcall	3	it0	it1	it2	nil	true	1v2v3v	nil	nil	nil	nil
+pcall	1	__add	nil	nil	nil	true	true	P	nil	nil	nil
+true	false	attempt to yield across a C-call boundary

@@ -718,3 +718,34 @@ a_raise_with_no_handler_moves_to_the_main_thread #test :: fn(t : ptr[mut testing
     close_counted(t, counted)
     return .Ok
 }
+
+/*
+ * Growing a stack erases the new segment from oldsize + EXTRA_STACK on (upstream's luaD_reallocstack). After a
+ * shrink copies stale values into the slack, a growth must not bring them into the stack's usable part.
+ */
+growth_erases_the_old_slack #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    counted := open_counted(0)
+    L := testing.require_some(t, counted.L, "a state")?
+    test_done(luaD_checkstack(L, 300))
+    big := stacksize(L)
+    for i in 1..<(big + EXTRA_STACK) {
+        setivalue(s2v(L, cast[StkId](i)), 77)
+    }
+    test_done(luaD_shrinkstack(L))
+    small := stacksize(L)
+    testing.expect(t, small < big / 3, "shrunk")
+    _ = test_ok(luaD_growstack(L, 100, 1))
+    testing.expect(t, stacksize(L) > small, "grown")
+    stale := 0
+    for i in (small + EXTRA_STACK)..<(stacksize(L) + EXTRA_STACK) {
+        if !ttisnil(s2v(L, cast[StkId](i))) {
+            stale += 1
+        }
+    }
+    testing.expect_eq(t, stale, 0, "upstream: every slot past the old size + EXTRA_STACK is nil")
+    for i in 1..<cast[i32](L.stack.count) {
+        setnilvalue(s2v(L, cast[StkId](i)))
+    }
+    close_counted(t, counted)
+    return .Ok
+}

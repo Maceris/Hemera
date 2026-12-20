@@ -380,17 +380,21 @@ forlimit :: fn(
  **   ra + 2 : control variable
  */
 /**
- * Prepares a numerical for loop at ra (OP_FORPREP): initial value, limit and step become the integer loop's count,
- * step and control variable, or the float loop's limit, step and control variable, all floats.
+ * Prepares a numerical for loop at register A of OP_FORPREP i: initial value, limit and step become the integer
+ * loop's count, step and control variable, or the float loop's limit, step and control variable, all floats.
  *
- * @param ra The loop's first register; ra + 2 must be inside the frame.
+ * Upstream: takes ra; the frame view and the instruction here, so A to A + 2 are reached through R with no check.
+ *
+ * @param R The running frame's view (frameregs).
+ * @param i The OP_FORPREP instruction.
  * @return 1 to skip the loop, 0 to run it. Raises "'for' step is zero", or "'for' initial value must be a number"
  *     and its kin (luaG_forerror) for a value that isn't a number.
  */
-forprep :: fn(L : ptr[mut lua_State], ra : StkId) -> Result[i32, Thrown] {
-    pinit := s2v(L, ra)
-    plimit := s2v(L, ra + 1)
-    pstep := s2v(L, ra + 2)
+forprep :: fn(L : ptr[mut lua_State], R : ptr[mut StackValue[FRAME_VIEW]], i : Instruction) -> Result[i32, Thrown] {
+    a := GETARG_A(i)
+    pinit := &R[a].val
+    plimit := &R[a + 1].val
+    pstep := &R[a + 2].val
     if ttisinteger(pinit) && ttisinteger(pstep) {
         // integer loop?
         init := ivalue(pinit)
@@ -420,9 +424,9 @@ forprep :: fn(L : ptr[mut lua_State], ra : StkId) -> Result[i32, Thrown] {
                 count /= l_castS2U(-(step + 1)) + 1
             }
             // use 'chgivalue' for places that for sure had integers
-            chgivalue(s2v(L, ra), l_castU2S(count)) // change init to count
-            setivalue(s2v(L, ra + 1), step) // change limit to step
-            chgivalue(s2v(L, ra + 2), init) // change step to init
+            chgivalue(pinit, l_castU2S(count)) // change init to count
+            setivalue(plimit, step) // change limit to step
+            chgivalue(pstep, init) // change step to init
         }
     }
     else {
@@ -447,9 +451,9 @@ forprep :: fn(L : ptr[mut lua_State], ra : StkId) -> Result[i32, Thrown] {
         }
         else {
             // make sure all values are floats
-            setfltvalue(s2v(L, ra), limit)
-            setfltvalue(s2v(L, ra + 1), step)
-            setfltvalue(s2v(L, ra + 2), init) // control variable
+            setfltvalue(pinit, limit)
+            setfltvalue(plimit, step)
+            setfltvalue(pstep, init) // control variable
         }
     }
     return .Ok(0)
@@ -461,18 +465,23 @@ forprep :: fn(L : ptr[mut lua_State], ra : StkId) -> Result[i32, Thrown] {
  ** written inline with opcode OP_FORLOOP, for performance.)
  */
 /**
- * Steps the float loop forprep prepared at ra: adds the step to the control variable at ra + 2 while it stays within
- * the limit.
+ * Steps the float loop forprep prepared at register A of OP_FORLOOP i: adds the step (A + 1) to the control variable
+ * (A + 2) while it stays within the limit (A).
  *
+ * Upstream: takes ra; the frame view and the instruction here, so A to A + 2 are reached through R with no check.
+ *
+ * @param R The running frame's view (frameregs).
+ * @param i The OP_FORLOOP instruction.
  * @return 1 to run the body again (the control variable updated), 0 to leave the loop (left as it was).
  */
-floatforloop :: fn(L : ptr[mut lua_State], ra : StkId) -> i32 {
-    step := fltvalue(s2v(L, ra + 1))
-    limit := fltvalue(s2v(L, ra))
-    idx := fltvalue(s2v(L, ra + 2)) // control variable
+floatforloop :: fn(L : ptr[mut lua_State], R : ptr[mut StackValue[FRAME_VIEW]], i : Instruction) -> i32 {
+    a := GETARG_A(i)
+    step := fltvalue(&R[a + 1].val)
+    limit := fltvalue(&R[a].val)
+    idx := fltvalue(&R[a + 2].val) // control variable
     idx = luai_numadd(L, idx, step) // increment index
     if (if 0 < step { idx <= limit } else { limit <= idx }) {
-        chgfltvalue(s2v(L, ra + 2), idx) // update control variable
+        chgfltvalue(&R[a + 2].val, idx) // update control variable
         return 1 // jump back
     }
     else {
@@ -1258,7 +1267,10 @@ luaV_mod :: fn(L : ptr[mut lua_State], m : lua_Integer, n : lua_Integer) -> Resu
 /*
  ** Float modulus
  */
-/** m % n on floats: the remainder with n's sign (luai_nummod); NaN for n 0, m for an infinite n of m's sign. */
+/**
+ * m % n on floats: the remainder with n's sign (luai_nummod); NaN for n 0 or an infinite m, m for an infinite n of
+ * m's sign. The NaN's sign is l_fmod's: negative here, positive in MSVC's lua.exe (l_fmod's `// Upstream` note).
+ */
 luaV_modf :: fn(L : ptr[mut lua_State], m : lua_Number, n : lua_Number) -> lua_Number {
     r := luai_nummod(L, m, n)
     return r
@@ -1430,21 +1442,21 @@ luaV_finishOp :: fn(L : ptr[mut lua_State]) -> Result[void, Thrown] {
  */
 
 /**
- * The 256 slots from base (FRAME_SLACK, MAXARG_A + 1), as an array an 8-bit register field indexes with no check at
- * run time (plan.md 2.3): upstream's updatebase, and where the frame view is made.
+ * The FRAME_VIEW slots from base, as an array an 8-bit register field indexes with no check at run time (plan.md
+ * 2.3): upstream's updatebase, and where the frame view is made.
  *
  * The pointer lives as long as the stack does: anything that may reallocate it sets the frames' trap
  * (luaD_reallocstack), and luaV_execute makes the view again where it refreshes base.
  *
- * @param base A Lua frame's first register; every stack keeps FRAME_SLACK slots past stack_last + EXTRA_STACK, so
- *     base + 256 is within it (ends the program otherwise).
+ * @param base A Lua frame's first register, below stack_last; every stack keeps EXTRA_STACK + FRAME_SLACK slots past
+ *     stack_last, so base + FRAME_VIEW is within it (ends the program otherwise).
  */
-frameregs :: fn(L : ptr[mut lua_State], base : StkId) -> ptr[mut StackValue[FRAME_SLACK]] {
-    if cast[usize](base) + FRAME_SLACK > L.stack.count {
+frameregs :: fn(L : ptr[mut lua_State], base : StkId) -> ptr[mut StackValue[FRAME_VIEW]] {
+    if cast[usize](base) + FRAME_VIEW > L.stack.count {
         // Bounds: every stack keeps FRAME_SLACK slots past its last frame's registers (README)
         stack_overrun()
     }
-    return cast[ptr[mut StackValue[FRAME_SLACK]]](cast[rawptr](&L.stack[base]))
+    return cast[ptr[mut StackValue[FRAME_VIEW]]](cast[rawptr](&L.stack[base]))
 }
 
 /**
@@ -1516,11 +1528,20 @@ protoof :: fn(L : ptr[mut lua_State], ci : ptr[CallInfo]) -> ptr[mut Proto] {
  * closing one as to-be-closed.
  *
  * Upstream: the body of luaV_execute's case, a function here so OP_TFORPREP's case can run on into OP_TFORCALL's code.
+ * It reads the registers through the frame view R, A from instruction i, with no check.
  *
- * @param ra The loop's first register; ra + 3 must be inside the frame.
+ * @param R The running frame's view (frameregs).
+ * @param i The OP_TFORPREP instruction.
+ * @param ra Its register A's stack index: base + A.
  * @return Raises "variable '?' got a non-closable value" and its kin (luaF_newtbcupval).
  */
-tforprep :: fn(L : ptr[mut lua_State], ra : StkId) -> Result[void, Thrown] {
+tforprep :: fn(
+    L : ptr[mut lua_State],
+    R : ptr[mut StackValue[FRAME_VIEW]],
+    i : Instruction,
+    ra : StkId
+) -> Result[void, Thrown] {
+    a := GETARG_A(i)
     /*
      * before: 'ra' has the iterator function, 'ra + 1' has the state,
      * 'ra + 2' has the initial value for the control variable, and
@@ -1529,9 +1550,9 @@ tforprep :: fn(L : ptr[mut lua_State], ra : StkId) -> Result[void, Thrown] {
      * as to-be-closed.
      */
     temp : TValue // to swap control and closing variables
-    setobj(L, &temp, s2v(L, ra + 3))
-    setobjs2s(L, ra + 3, ra + 2)
-    setobj2s(L, ra + 2, &temp)
+    setobj(L, &temp, &R[a + 3].val)
+    setobj(L, &R[a + 3].val, &R[a + 2].val) // Upstream: setobjs2s(L, ra + 3, ra + 2), through the frame view
+    setobj(L, &R[a + 2].val, &temp) // Upstream: setobj2s(L, ra + 2, &temp)
     // create to-be-closed upvalue (if closing var. is not nil)
     luaF_newtbcupval(L, ra + 2)?
     return .Ok
@@ -1540,12 +1561,23 @@ tforprep :: fn(L : ptr[mut lua_State], ra : StkId) -> Result[void, Thrown] {
 /**
  * OP_TFORCALL's call: the iterator at ra with the state and control variable, its nresults results from ra + 3.
  *
- * Upstream: the body of luaV_execute's case, at the label l_tforcall.
+ * Upstream: the body of luaV_execute's case, at the label l_tforcall. It copies the registers through the frame view
+ * R, A from instruction i, with no check.
  *
- * @param ra The loop's first register; ra + 5 must be inside the frame.
+ * @param R The running frame's view (frameregs); not valid after the call, which may move the stack.
+ * @param i The OP_TFORCALL instruction.
+ * @param ra Its register A's stack index: base + A.
+ * @param nresults The iterator's results wanted: i's C.
  * @return Raises what the iterator raises; it may yield (luaV_finishOp has nothing to finish for it).
  */
-tforcall :: fn(L : ptr[mut lua_State], ra : StkId, nresults : i32) -> Result[void, Thrown] {
+tforcall :: fn(
+    L : ptr[mut lua_State],
+    R : ptr[mut StackValue[FRAME_VIEW]],
+    i : Instruction,
+    ra : StkId,
+    nresults : i32
+) -> Result[void, Thrown] {
+    a := GETARG_A(i)
     /*
      * 'ra' has the iterator function, 'ra + 1' has the state,
      * 'ra + 2' has the closing variable, and 'ra + 3' has the control
@@ -1553,9 +1585,10 @@ tforcall :: fn(L : ptr[mut lua_State], ra : StkId, nresults : i32) -> Result[voi
      * so that it preserves the first three values, and the first
      * return will be the new value for the control variable.
      */
-    setobjs2s(L, ra + 5, ra + 3) // copy the control variable
-    setobjs2s(L, ra + 4, ra + 1) // copy state
-    setobjs2s(L, ra + 3, ra) // copy function
+    // Upstream: setobjs2s(L, ra + n, ...); through the frame view here
+    setobj(L, &R[a + 5].val, &R[a + 3].val) // copy the control variable
+    setobj(L, &R[a + 4].val, &R[a + 1].val) // copy state
+    setobj(L, &R[a + 3].val, &R[a].val) // copy function
     L.top.p = ra + 3 + 3
     luaD_call(L, ra + 3, nresults)?
     return .Ok
@@ -1634,14 +1667,15 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                         pc += 1 // skip next instruction
                     case .OP_LOADTRUE: setbtvalue(&R[GETARG_A(i)].val)
                     case .OP_LOADNIL:
-                        ra := base + cast[StkId](GETARG_A(i))
-                        b := GETARG_B(i)
-                        loop #at_least_once {
-                            setnilvalue(s2v(L, ra))
-                            ra += 1
-                            b -= 1
+                        a := GETARG_A(i)
+                        last := a + GETARG_B(i) // Upstream: ra and b, counted down by do ... while (b--)
+                        if last >= FRAME_VIEW {
+                            // Bounds: the code generator keeps A + B below maxstacksize (at most 255)
+                            stack_overrun()
                         }
-                        while b >= 0 // Upstream: do ... while (b--)
+                        for r in a..=last {
+                            setnilvalue(&R[r].val)
+                        }
                     case .OP_GETUPVAL:
                         b := GETARG_B(i)
                         setobj(L, &R[GETARG_A(i)].val, upvalue(cl, b))
@@ -2242,8 +2276,7 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                              * checkGC(L, L.top.p): luaC_condGC; Upstream: no collector before L4 (plan.md), as
                              * luaC_checkGC
                              */
-                            ci.u.l.savedpc = pc
-                            L.top.p = L.top.p
+                            ci.u.l.savedpc = pc // Upstream: and L->top.p = L->top.p, which does nothing
                             luaC_step(L)?
                             trap = ci.u.l.trap // updatetrap
                         } // 'luaV_concat' ensures correct top
@@ -2645,37 +2678,37 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                         }
                         break 2 // Upstream: the label ret follows, after the dispatch loop here
                     case .OP_FORLOOP:
-                        ra := base + cast[StkId](GETARG_A(i))
-                        if ttisinteger(s2v(L, ra + 1)) {
+                        // Upstream: ra and s2v(ra + n); through the frame view here, with no check
+                        a := GETARG_A(i)
+                        if ttisinteger(&R[a + 1].val) {
                             // integer loop?
-                            count := l_castS2U(ivalue(s2v(L, ra)))
+                            count := l_castS2U(ivalue(&R[a].val))
                             if count > 0 {
                                 // still more iterations?
-                                step := ivalue(s2v(L, ra + 1))
-                                idx := ivalue(s2v(L, ra + 2)) // control variable
-                                chgivalue(s2v(L, ra), l_castU2S(count - 1)) // update counter
+                                step := ivalue(&R[a + 1].val)
+                                idx := ivalue(&R[a + 2].val) // control variable
+                                chgivalue(&R[a].val, l_castU2S(count - 1)) // update counter
                                 idx = l_castU2S(l_castS2U(idx) + l_castS2U(step)) // add step to index
-                                chgivalue(s2v(L, ra + 2), idx) // update control variable
+                                chgivalue(&R[a + 2].val, idx) // update control variable
                                 pc -= cast[u32](GETARG_Bx(i)) // jump back
                             }
                         }
-                        else if floatforloop(L, ra) != 0 {
+                        else if floatforloop(L, R, i) != 0 {
                             // float loop
                             pc -= cast[u32](GETARG_Bx(i)) // jump back
                         }
                         trap = ci.u.l.trap // allows a signal to break the loop
                     case .OP_FORPREP:
-                        ra := base + cast[StkId](GETARG_A(i))
                         ci.u.l.savedpc = pc // savestate
                         L.top.p = ci.top.p // in case of errors
-                        if forprep(L, ra)? != 0 {
+                        if forprep(L, R, i)? != 0 {
                             pc += cast[u32](GETARG_Bx(i)) + 1 // skip the loop
                         }
                     case .OP_TFORPREP:
                         ra := base + cast[StkId](GETARG_A(i))
                         ci.u.l.savedpc = pc // halfProtect
                         L.top.p = ci.top.p
-                        tforprep(L, ra)?
+                        tforprep(L, R, i, ra)?
                         pc += cast[u32](GETARG_Bx(i)) // go to end of the loop
                         i = instat(code, pc) // fetch next instruction
                         pc += 1
@@ -2688,7 +2721,7 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                         {
                             ra := base + cast[StkId](GETARG_A(i))
                             ci.u.l.savedpc = pc // ProtectNT
-                            tforcall(L, ra, GETARG_C(i))? // do the call
+                            tforcall(L, R, i, ra, GETARG_C(i))? // do the call
                             trap = ci.u.l.trap
                             if trap != 0 {
                                 // updatestack: stack may have changed
@@ -2701,8 +2734,8 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                             lua_assert(GET_OPCODE(i) == .OP_TFORLOOP && ra == base + cast[StkId](GETARG_A(i)))
                         }
                         {
-                            ra := base + cast[StkId](GETARG_A(i))
-                            if !ttisnil(s2v(L, ra + 3)) {
+                            // Upstream: s2v(ra + 3); through the frame view here, with no check
+                            if !ttisnil(&R[GETARG_A(i) + 3].val) {
                                 // continue loop?
                                 pc -= cast[u32](GETARG_Bx(i)) // jump back
                             }
@@ -2711,7 +2744,7 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                         {
                             ra := base + cast[StkId](GETARG_A(i))
                             ci.u.l.savedpc = pc // ProtectNT
-                            tforcall(L, ra, GETARG_C(i))? // do the call
+                            tforcall(L, R, i, ra, GETARG_C(i))? // do the call
                             trap = ci.u.l.trap
                             if trap != 0 {
                                 // updatestack: stack may have changed
@@ -2725,15 +2758,15 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                         }
                         // Upstream: goto l_tforloop
                         {
-                            ra := base + cast[StkId](GETARG_A(i))
-                            if !ttisnil(s2v(L, ra + 3)) {
+                            // Upstream: s2v(ra + 3); through the frame view here, with no check
+                            if !ttisnil(&R[GETARG_A(i) + 3].val) {
                                 // continue loop?
                                 pc -= cast[u32](GETARG_Bx(i)) // jump back
                             }
                         }
                     case .OP_TFORLOOP:
-                        ra := base + cast[StkId](GETARG_A(i))
-                        if !ttisnil(s2v(L, ra + 3)) {
+                        // Upstream: s2v(ra + 3); through the frame view here, with no check
+                        if !ttisnil(&R[GETARG_A(i) + 3].val) {
                             // continue loop?
                             pc -= cast[u32](GETARG_Bx(i)) // jump back
                         }
@@ -2766,6 +2799,10 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                             if !(n > 0) {
                                 break
                             }
+                            /*
+                             * Bounds: n may reach past the frame view (up to the top, after a call's or a vararg's
+                             * results), so this slot is read through s2v, checked, not R
+                             */
                             val := s2v(L, ra + n)
                             obj2arr(h, last - 1, val)
                             last -= 1

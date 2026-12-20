@@ -1481,6 +1481,16 @@ stacksize :: fn(th : ptr[lua_State]) -> i32 {
  */
 FRAME_SLACK :: 256
 
+/**
+ * The slots of luaV_execute's frame view (frameregs): an 8-bit register field's (MAXARG_A + 1, FRAME_SLACK) plus
+ * EXTRA_STACK, so a register and the few after it an instruction reaches (OP_FORLOOP's A + 2, OP_TFORLOOP's A + 3,
+ * OP_TFORCALL's A + 5) index it with no check. A frame's base is at most stack_last, and every stack has EXTRA_STACK +
+ * FRAME_SLACK slots past stack_last.
+ *
+ * Upstream: none.
+ */
+FRAME_VIEW :: FRAME_SLACK + EXTRA_STACK
+
 /** The slots a stack of size slots (stacksize) is allocated with: size, then EXTRA_STACK, then FRAME_SLACK. */
 stackslots :: fn(size : i32) -> usize {
     lua_assert(size >= 0)

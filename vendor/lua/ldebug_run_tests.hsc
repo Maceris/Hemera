@@ -444,3 +444,94 @@ calls_hooks #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     )
     return .Ok
 }
+
+/*
+ * luaL_traceback(L, L1, ...) names a level with no name from code through pushglobalfuncname, whose lua_getinfo(L,
+ * "f", ar) reads the function of ar, a level of L1: in L1's stack (lua_Debug's i_L), not L's, where slot 1 holds a
+ * table (the api review's probe, item 1). lua.exe: debug.traceback(co, nil, 0) of a coroutine whose body is an
+ * anonymous function gives "function <t:1>".
+ */
+traceback_of_a_thread_reads_its_own_stack #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    L := testing.require_some(t, luaL_newstate(), "a state")?
+    defer lua_close(L)
+    test_done(luaL_openlibs(L))
+    test_ok(lua_getglobal(L, "string")) // L's slot 1: a table package.loaded has
+    L1 := test_ok(lua_newthread(L))
+    text :: "return function() coroutine.yield() end"
+    testing.require_eq(t, test_ok(luaL_loadbufferx(L1, text, text.count, "=t", null)), LUA_OK, "loaded")?
+    test_done(lua_call(L1, 0, 1)) // L1's slot 1: the body
+    nres : i32 = 0
+    testing.require_eq(t, test_ok(lua_resume(L1, L, 0, &nres)), LUA_YIELD, "suspended")?
+    test_done(luaL_traceback(L, L1, null, 0))
+    testing.expect_eq(
+        t,
+        vm_text(L, lua_gettop(L)),
+        "stack traceback:\n\t[C]: in field 'yield'\n\tt:1: in function <t:1>",
+        "the body, unnamed"
+    )
+    return .Ok
+}
+
+/*
+ * lua_getinfo, lua_getlocal and lua_setlocal called on L with a level of another thread (lua_getstack(L1, ...)) read
+ * and write that thread's stack, as upstream's pointers do (api review item 1). L's own slots hold tables where L1's
+ * hold the coroutine's function and locals. The expectations are lua.exe's debug.getinfo(co, 1, "nSl"),
+ * debug.getinfo(co, 0, "nSl"), debug.getlocal(co, 1, n), debug.setlocal(co, 1, 2, 40) and debug.traceback(co, nil, 0)
+ * for the same coroutine.
+ */
+debug_interface_reads_another_threads_levels #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    L := testing.require_some(t, luaL_newstate(), "a state")?
+    defer lua_close(L)
+    test_done(luaL_openlibs(L))
+    for slot in 0..<4 {
+        test_ok(lua_getglobal(L, "string")) // L's slots 1 to 4: tables
+    }
+    L1 := test_ok(lua_newthread(L))
+    text :: "return function(x)\n  local y = x + 1\n  coroutine.yield(y)\nend"
+    testing.require_eq(t, test_ok(luaL_loadbufferx(L1, text, text.count, "=t", null)), LUA_OK, "loaded")?
+    test_done(lua_call(L1, 0, 1)) // L1's slot 1: the body
+    lua_pushinteger(L1, 5)
+    nres : i32 = 0
+    testing.require_eq(t, test_ok(lua_resume(L1, L, 1, &nres)), LUA_YIELD, "suspended")?
+    ar : lua_Debug
+    testing.require_eq(t, lua_getstack(L1, 1, &ar), 1, "level 1: the body")?
+    testing.expect_eq(t, test_ok(lua_getinfo(L, "nSl", &ar)), 1, "options known")
+    testing.expect_eq(t, ar.currentline, 3, "at the yield")
+    testing.expect_eq(t, ar.source, "=t", "its source")
+    testing.expect_eq(t, ar.what, "Lua", "a Lua function")
+    testing.expect_eq(t, ar.linedefined, 1, "defined at line 1")
+    testing.expect_eq(t, ar.lastlinedefined, 4, "to line 4")
+    testing.expect(t, ar.name is_none, "no name: resume called it")
+    testing.expect_eq(t, ar.namewhat, "", "nor what")
+    ar0 : lua_Debug
+    testing.require_eq(t, lua_getstack(L1, 0, &ar0), 1, "level 0: the yield")?
+    testing.expect_eq(t, test_ok(lua_getinfo(L, "nSl", &ar0)), 1, "options known")
+    testing.expect_eq(t, ar0.currentline, -1, "a C function has no line")
+    testing.expect_eq(t, ar0.what, "C", "a C function")
+    testing.expect_eq(t, ar0.name or_else "(none)", "yield", "named from the body's code")
+    testing.expect_eq(t, ar0.namewhat, "field", "a field")
+    top := lua_gettop(L)
+    testing.expect_eq(t, lua_getlocal(L, &ar, 1) or_else "(none)", "x", "local 1")
+    testing.expect_eq(t, vm_text(L, lua_gettop(L)), "5", "its value, pushed on L")
+    testing.expect_eq(t, lua_getlocal(L, &ar, 2) or_else "(none)", "y", "local 2")
+    testing.expect_eq(t, vm_text(L, lua_gettop(L)), "6", "its value")
+    testing.expect(t, lua_getlocal(L, &ar, 3) is_none, "no local 3: the yield's frame starts there")
+    test_done(lua_settop(L, top))
+    lua_pushinteger(L, 40)
+    testing.expect_eq(t, lua_setlocal(L, &ar, 2) or_else "(none)", "y", "set local 2")
+    testing.expect_eq(t, lua_gettop(L), top, "popped from L")
+    testing.expect_eq(t, lua_getlocal(L, &ar, 2) or_else "(none)", "y", "local 2 again")
+    testing.expect_eq(t, vm_text(L, lua_gettop(L)), "40", "set in L1's stack")
+    test_done(lua_settop(L, top))
+    testing.expect_eq(t, test_ok(lua_getinfo(L, "f", &ar)), 1, "'f'")
+    testing.expect_eq(t, lua_type(L, -1), LUA_TFUNCTION, "pushes L1's function on L")
+    test_done(lua_settop(L, top))
+    test_done(luaL_traceback(L, L1, null, 0))
+    testing.expect_eq(
+        t,
+        vm_text(L, lua_gettop(L)),
+        "stack traceback:\n\t[C]: in field 'yield'\n\tt:3: in function <t:1>",
+        "lua.exe's debug.traceback(co, nil, 0)"
+    )
+    return .Ok
+}

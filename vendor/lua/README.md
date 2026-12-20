@@ -90,6 +90,23 @@ the `Thrown`; `luaD_rawrunprotected` is the one place a raise is caught. A yield
 
 `Thrown` is `#owned`, so a raise nothing passes on or catches is a compile error (E4035): no error can be lost.
 
+**A raise to the base level.** Upstream's `luaD_throwbaselevel` (from `lua_closethread` when a coroutine closes
+itself, from a `__close` or `coroutine.close` inside its own body) longjmps to the thread's *first* `errorJmp`,
+skipping every protected call inside it. The port can't skip frames, so it marks the raise instead:
+
+* `luaD_throwbaselevel` sets `L.throwbase` when L has protected calls running (`L.nerrorJmp > 0`), then raises as
+  `luaD_throw` does.
+* Each `luaD_rawrunprotected` still catches it, but while `throwbase` is set and an outer protected call remains, it
+  returns the status without restoring `L.errorstatus`, so the status stays recorded for the outermost; the outermost
+  clears `throwbase` and returns as for any raise.
+* A caller of `luaD_rawrunprotected` that acts on the status (restores `L.ci`, closes variables, runs a message
+  handler's recovery) first asks `passbaselevel(L)`, and if it's true returns `.Error(Thrown.{})` at once, touching
+  nothing, as the longjmp would have skipped it. `luaD_pcall` and `luaD_closeprotected` do, and every function
+  between them passes the `Thrown` on with `?` as usual.
+* The rest don't need to: `lua_resume` and `precover`'s `unroll` run on a coroutine whose protected calls they begin,
+  so theirs is always the outermost; `lua_newstate`'s `f_luaopen`, `lobject`'s `clearbuff` (`pushbuff`) and
+  `luaS_newextlstr`'s `f_newext` run no Lua code, so nothing in them can close a thread.
+
 The public C API keeps this shape: a `lua_*`/`luaL_*` function that can raise returns `Result[..., Thrown]`, where
 upstream would call the panic function outside a protected call. `// Upstream: errors return to the host instead of
 panicking`.
@@ -110,7 +127,8 @@ panicking`.
   `L` is passed through every raiser and `#escaping` would spread through them all.
 * **Every stack has FRAME_SLACK (256) slots past `stack_last + EXTRA_STACK`** (`stackslots(size)`, types.hsc), so a
   Lua frame's 8-bit registers, `base` to `base + 255`, are always inside it and `luaV_execute` reads them through a
-  256-slot view with no check at run time. `stacksize`, `stack_last` and `MAXSTACK` keep upstream's values, so
+  view of FRAME_VIEW (FRAME_SLACK + EXTRA_STACK) slots with no check at run time, an instruction's few slots past
+  its register A (a for loop's) too. `stacksize`, `stack_last` and `MAXSTACK` keep upstream's values, so
   "stack overflow" comes where it does upstream. Every reallocation keeps the slack (`luaD_reallocstack`).
 * **Output goes through the state's write function.** The package reaches no files, so `lua_writestring`,
   `lua_writeline` and `lua_writestringerror` (types.hsc) write through the `lua_WriteFunction` that
@@ -168,8 +186,8 @@ panicking`.
   `// Upstream: goto <label>`.
 * **`break` inside a `switch` leaves the `switch`**, as in C, and counts as a level for `break N`. Hemera's cases
   don't fall through, so a `break` at a case's end can be left out; upstream's `vmbreak` is `break`.
-* **Registers are read through the frame view** `R`, 256 slots from `base`, made where upstream's `updatebase` re-reads
-  `base`: an 8-bit register field indexes it with no check at run time.
+* **Registers are read through the frame view** `R`, FRAME_VIEW slots from `base`, made where upstream's `updatebase`
+  re-reads `base`: an 8-bit register field indexes it with no check at run time.
 * **A change in behavior has a comment starting `// Upstream`**, saying what upstream does and why this doesn't.
 * **A check that's only there for the bounds checks has a comment starting `// Bounds:`**, saying what it can't
   prove without it.

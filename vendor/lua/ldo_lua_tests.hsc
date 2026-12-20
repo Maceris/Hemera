@@ -271,3 +271,179 @@ lua_stack_grows_and_shrinks #test :: fn(t : ptr[mut testing.T]) -> testing.Outco
     expected :: string.["10000", "200", "snippet:5: stack overflow", "100", "nil\t3\t2\t1", "3"]
     return expect_snippet(t, code, expected)
 }
+
+/** A count hook that yields: the coroutine suspends before the instruction and goes on with it when resumed. */
+ldo_count_yield_hook :: fn(L : ptr[mut lua_State], ar : ptr[mut lua_Debug]) -> Result[void, Thrown] {
+    if ar.event == LUA_HOOKCOUNT {
+        _ = lua_yield(L, 0)?
+    }
+    return .Ok
+}
+
+/*
+ * A count hook yielding on every instruction (lua_yieldk from a hook: CIST_HOOKYIELD, resume's isLua branch) still
+ * runs the chunk to its end with the right result.
+ */
+count_hook_yields_every_instruction #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    counted := open_counted(0)
+    L := testing.require_some(t, counted.L, "a state")?
+    co := test_ok(lua_newthread(L))
+    ldo_load_chunk(co, "local s = 0 for i = 1, 3 do s = s + i end local t = {} t.x = s return t.x, 'end'")
+    lua_sethook(co, ldo_count_yield_hook, LUA_MASKCOUNT, 1)
+    n : i32 = -1
+    yields := 0
+    status := LUA_YIELD
+    loop {
+        status = test_ok(lua_resume(co, L, 0, &n))
+        if status != LUA_YIELD || yields > 1000 {
+            break
+        }
+        testing.expect_eq(t, n, 0, "a hook yields no values")
+        yields += 1
+    }
+    testing.expect_eq(t, status, LUA_OK, "ends")
+    testing.expect(t, yields > 10, "yielded at the instructions")
+    testing.expect_eq(t, n, 2, "two results")
+    testing.expect(t, ldo_is_int(co, co.top.p - 2, 6), "the sum")
+    testing.expect_eq(t, string_at(co, co.top.p - 1), "end", "and the string")
+    close_counted(t, counted)
+    return .Ok
+}
+
+/** Logs each call/return of chunk "=t" as "event:name:ftransfer:ntransfer" into the registry's "hooklog". */
+ldo_transfer_hook :: fn(L : ptr[mut lua_State], ar : ptr[mut lua_Debug]) -> Result[void, Thrown] {
+    _ = lua_getinfo(L, "rnS", ar)?
+    if ar.source != "=t" {
+        return .Ok
+    }
+    event := cast[usize](ar.event)
+    if event >= debug_hook_events.count {
+        return .Ok
+    }
+    _ = lua_getfield(L, LUA_REGISTRYINDEX, "hooklog")?
+    sep := if lua_rawlen(L, -1) == 0 { "" } else { " " }
+    _ = lua_pushfstring(
+        L,
+        "%s%s:%s:%d:%d",
+        sep,
+        debug_hook_events[event],
+        ar.name or_else "nil",
+        cast[i32](ar.ftransfer),
+        cast[i32](ar.ntransfer)
+    )?
+    lua_concat(L, 2)?
+    lua_setfield(L, LUA_REGISTRYINDEX, "hooklog")?
+    return .Ok
+}
+
+ldo_expect_transfer_log :: fn(
+    t : ptr[mut testing.T],
+    L : ptr[mut lua_State],
+    code #escaping : string,
+    log : string,
+    location := #caller_location
+) {
+    _ = test_ok(lua_pushstring(L, ""))
+    test_done(lua_setfield(L, LUA_REGISTRYINDEX, "hooklog"))
+    lua_sethook(L, ldo_transfer_hook, LUA_MASKCALL | LUA_MASKRET, 0)
+    status := api_run(L, code, "=t")
+    lua_sethook(L, null, 0, 0)
+    testing.expect_eq(t, status, LUA_OK, "runs", location)
+    test_done(lua_settop(L, 0))
+    test_ok(lua_getfield(L, LUA_REGISTRYINDEX, "hooklog"))
+    testing.expect_eq(t, api_top_text(L), log, "the hook's transfers", location)
+    test_done(lua_settop(L, 0))
+}
+
+/*
+ * lua_getinfo's 'r' in call and return hooks: vararg functions' returns (rethook's PF_VAHID delta), fixed ones, a
+ * return through a to-be-closed variable (moveresults' rethook), and a tail call. lua.exe's debug.getinfo(2, "rnS")
+ * in a "cr" hook on a coroutine gives these (the main chunk's call as "call:nil:1:0" is lua.exe's too).
+ */
+hooks_see_transferred_values #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    L := testing.require_some(t, debug_run_state(), "a state")?
+    defer lua_close(L)
+    ldo_expect_transfer_log(
+        t,
+        L,
+        "local function f(a, ...) return ... end\nf(1, 2, 3)\n",
+        "call:nil:1:0 call:f:1:1 return:f:3:2 return:nil:2:0"
+    )
+    ldo_expect_transfer_log(
+        t,
+        L,
+        "local function g(a, b) return a, b, 3 end\ng(1, 2)\n",
+        "call:nil:1:0 call:g:1:2 return:g:3:3 return:nil:2:0"
+    )
+    ldo_expect_transfer_log(
+        t,
+        L,
+        "local function h(...) local x <close> = nil; return 1, ... end\nh(7, 8)\n",
+        "call:nil:1:0 call:h:1:0 return:h:3:3 return:nil:2:0"
+    )
+    ldo_expect_transfer_log(
+        t,
+        L,
+        "local function k(...) return select('#', ...) end\nlocal function j(...) return k(...) end\nj(4, 5, 6)\n",
+        "call:nil:1:0 call:j:1:0 tail call:nil:1:0 return:nil:2:1 return:nil:3:0"
+    )
+    return .Ok
+}
+
+/** A C function marking its first argument to be closed, then returning 10 and 20 (lua_toclose). */
+ldo_tbc_cfunc :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
+    lua_toclose(L, 1)?
+    lua_pushinteger(L, 10)
+    lua_pushinteger(L, 20)
+    return .Ok(2)
+}
+
+/*
+ * A C function's to-be-closed variable whose __close yields while the function returns (moveresults: CIST_CLSRET,
+ * then finishCcall redoing luaD_poscall on the next resume). Upstream: the first resume yields "closing", the second
+ * gives the function's two results through the Lua caller.
+ */
+c_tbc_close_yields_as_it_returns #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    L := testing.require_some(t, debug_run_state(), "a state")?
+    defer lua_close(L)
+    test_done(lua_register(L, "tbcf", ldo_tbc_cfunc))
+    co := test_ok(lua_newthread(L))
+    ldo_load_chunk(
+        co,
+        "local mt = {__close = function(o, e) coroutine.yield('closing', e) end}\nlocal a, b = tbcf(setmetatable({}, mt))\nreturn a, b, 'end'"
+    )
+    n : i32 = -1
+    testing.expect_eq(t, test_ok(lua_resume(co, L, 0, &n)), LUA_YIELD, "the __close yields")
+    testing.expect_eq(t, n, 2, "two values")
+    testing.expect_eq(t, string_at(co, co.top.p - 2), "closing", "its first")
+    testing.expect(t, ttisnil(s2v(co, co.top.p - 1)), "no error")
+    co.top.p -= 2
+    testing.expect_eq(t, test_ok(lua_resume(co, L, 0, &n)), LUA_OK, "then returns")
+    testing.expect_eq(t, n, 3, "three results")
+    testing.expect(t, ldo_is_int(co, co.top.p - 3, 10) && ldo_is_int(co, co.top.p - 2, 20), "10 and 20")
+    testing.expect_eq(t, string_at(co, co.top.p - 1), "end", "and the chunk's own")
+    return .Ok
+}
+
+/*
+ * A coroutine closing itself (luaD_throwbaselevel) inside a non-yieldable pcall, during a __close of an erroring
+ * pcall, with a __close that raises, and twice over; yields in the __close of nested yieldable pcalls; an xpcall
+ * handler that yields. testdata/ldo/selfclose.lua against lua.exe's output (vm_expect_script; the calls review's
+ * co2.lua).
+ */
+coroutines_closing_themselves #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    return vm_expect_script(
+        t,
+        "selfclose",
+        #file_data("testdata/ldo/selfclose.lua"),
+        #file_data("testdata/ldo/selfclose.ref")
+    )
+}
+
+/*
+ * Error positions far into a chunk, where the line information has absolute entries (gaps of over 127 lines, runs
+ * of over 128 instructions): luaG_getfuncline's search. testdata/ldo/lines.lua against lua.exe's output.
+ */
+lines_past_absolute_line_info #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    return vm_expect_script(t, "lines", #file_data("testdata/ldo/lines.lua"), #file_data("testdata/ldo/lines.ref"))
+}

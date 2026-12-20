@@ -59,6 +59,12 @@ l_floor :: fn(x : lua_Number) -> lua_Number {
 
 /** x - n × y, n the quotient x / y rounded toward zero: C's fmod. NaN for y 0. */
 l_fmod :: fn(x : lua_Number, y : lua_Number) -> lua_Number {
+    /*
+     * Upstream: the C library's fmod, whose NaN's sign is the library's: MSVC's is positive, so lua.exe prints
+     * 5.5 % 0, inf % 2 and 3 % -0.0 as "nan". std's truncated_remainder makes its NaN as (x*y)/(x*y), x86's default
+     * NaN, whose sign bit is set (the one MSVC's printf shows as "-nan(ind)"): the port prints them "-nan". Kept:
+     * upstream leaves the sign to the C library (lvm_tests' float_mod_nan_is_negative).
+     */
     return math.truncated_remainder(x, y)
 }
 

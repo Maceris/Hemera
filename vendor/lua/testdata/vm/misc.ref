@@ -1,0 +1,28 @@
+function	3	xxx
+false	misc.lua:3: attempt to index a number value
+false	misc.lua:4: attempt to index a number value
+true	function
+false	misc.lua:8: C stack overflow
+false	misc.lua:11: C stack overflow
+3000	1	1024	1025	3000
+241	240
+1	1100
+132000	1.5	131071.5	131072.5	132000.5
+1	3	1	3
+x	x	2
+2	6	6	nil
+function
+10
+nil	false	[string "gv2 = 1 global gv2 = 10 return gv2"]:1: global 'gv2' already defined
+a	b	z	3	1
+false	misc.lua:45: table index is NaN
+false	misc.lua:46: table index is nil
+nil	nil
+3
+3	3	4	16
+2
+3	1	2
+2	20	nil
+false	nil	2	nil	x	0	y
+5	nil
+true
