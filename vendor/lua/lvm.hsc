@@ -1512,6 +1512,56 @@ protoof :: fn(L : ptr[mut lua_State], ci : ptr[CallInfo]) -> ptr[mut Proto] {
 }
 
 /**
+ * OP_TFORPREP's work: swaps the generic for's control variable (ra + 2) and closing variable (ra + 3), and marks the
+ * closing one as to-be-closed.
+ *
+ * Upstream: the body of luaV_execute's case, a function here so OP_TFORPREP's case can run on into OP_TFORCALL's code.
+ *
+ * @param ra The loop's first register; ra + 3 must be inside the frame.
+ * @return Raises "variable '?' got a non-closable value" and its kin (luaF_newtbcupval).
+ */
+tforprep :: fn(L : ptr[mut lua_State], ra : StkId) -> Result[void, Thrown] {
+    /*
+     * before: 'ra' has the iterator function, 'ra + 1' has the state,
+     * 'ra + 2' has the initial value for the control variable, and
+     * 'ra + 3' has the closing variable. This opcode then swaps the
+     * control and the closing variables and marks the closing variable
+     * as to-be-closed.
+     */
+    temp : TValue // to swap control and closing variables
+    setobj(L, &temp, s2v(L, ra + 3))
+    setobjs2s(L, ra + 3, ra + 2)
+    setobj2s(L, ra + 2, &temp)
+    // create to-be-closed upvalue (if closing var. is not nil)
+    luaF_newtbcupval(L, ra + 2)?
+    return .Ok
+}
+
+/**
+ * OP_TFORCALL's call: the iterator at ra with the state and control variable, its nresults results from ra + 3.
+ *
+ * Upstream: the body of luaV_execute's case, at the label l_tforcall.
+ *
+ * @param ra The loop's first register; ra + 5 must be inside the frame.
+ * @return Raises what the iterator raises; it may yield (luaV_finishOp has nothing to finish for it).
+ */
+tforcall :: fn(L : ptr[mut lua_State], ra : StkId, nresults : i32) -> Result[void, Thrown] {
+    /*
+     * 'ra' has the iterator function, 'ra + 1' has the state,
+     * 'ra + 2' has the closing variable, and 'ra + 3' has the control
+     * variable. The call will use the stack starting at 'ra + 3',
+     * so that it preserves the first three values, and the first
+     * return will be the new value for the control variable.
+     */
+    setobjs2s(L, ra + 5, ra + 3) // copy the control variable
+    setobjs2s(L, ra + 4, ra + 1) // copy state
+    setobjs2s(L, ra + 3, ra) // copy function
+    L.top.p = ra + 3 + 3
+    luaD_call(L, ra + 3, nresults)?
+    return .Ok
+}
+
+/**
  * Runs the Lua function ci calls, and every Lua function it calls in turn, in this one Hemera frame, till it returns
  * from ci (marked CIST_FRESH by its caller): upstream's main interpreter loop.
  *
@@ -2621,51 +2671,24 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                         if forprep(L, ra)? != 0 {
                             pc += cast[u32](GETARG_Bx(i)) + 1 // skip the loop
                         }
-                    case .OP_TFORPREP, .OP_TFORCALL, .OP_TFORLOOP:
+                    case .OP_TFORPREP:
+                        ra := base + cast[StkId](GETARG_A(i))
+                        ci.u.l.savedpc = pc // halfProtect
+                        L.top.p = ci.top.p
+                        tforprep(L, ra)?
+                        pc += cast[u32](GETARG_Bx(i)) // go to end of the loop
+                        i = instat(code, pc) // fetch next instruction
+                        pc += 1
+                        lua_assert(GET_OPCODE(i) == .OP_TFORCALL && ra == base + cast[StkId](GETARG_A(i)))
                         /*
-                         * Upstream: three cases, OP_TFORPREP going to l_tforcall and OP_TFORCALL to l_tforloop, each
-                         * after fetching the next instruction itself, without vmfetch's hook check. One case here, the
-                         * opcode tested within it.
+                         * Upstream: goto l_tforcall, and from there goto l_tforloop, which run the next instructions
+                         * without vmfetch's hook check. Their code is repeated here, its calls in tforprep and
+                         * tforcall, so that each opcode keeps a case of its own and the switch stays one jump table.
                          */
-                        op := GET_OPCODE(i)
-                        if op == .OP_TFORPREP {
-                            /*
-                             * before: 'ra' has the iterator function, 'ra + 1' has the state,
-                             * 'ra + 2' has the initial value for the control variable, and
-                             * 'ra + 3' has the closing variable. This opcode then swaps the
-                             * control and the closing variables and marks the closing variable
-                             * as to-be-closed.
-                             */
+                        {
                             ra := base + cast[StkId](GETARG_A(i))
-                            temp : TValue // to swap control and closing variables
-                            setobj(L, &temp, s2v(L, ra + 3))
-                            setobjs2s(L, ra + 3, ra + 2)
-                            setobj2s(L, ra + 2, &temp)
-                            // create to-be-closed upvalue (if closing var. is not nil)
-                            ci.u.l.savedpc = pc // halfProtect
-                            L.top.p = ci.top.p
-                            luaF_newtbcupval(L, ra + 2)?
-                            pc += cast[u32](GETARG_Bx(i)) // go to end of the loop
-                            i = instat(code, pc) // fetch next instruction
-                            pc += 1
-                            lua_assert(GET_OPCODE(i) == .OP_TFORCALL && ra == base + cast[StkId](GETARG_A(i)))
-                            op = .OP_TFORCALL // Upstream: goto l_tforcall
-                        }
-                        if op == .OP_TFORCALL {
-                            /*
-                             * 'ra' has the iterator function, 'ra + 1' has the state,
-                             * 'ra + 2' has the closing variable, and 'ra + 3' has the control
-                             * variable. The call will use the stack starting at 'ra + 3',
-                             * so that it preserves the first three values, and the first
-                             * return will be the new value for the control variable.
-                             */
-                            ra := base + cast[StkId](GETARG_A(i))
-                            setobjs2s(L, ra + 5, ra + 3) // copy the control variable
-                            setobjs2s(L, ra + 4, ra + 1) // copy state
-                            setobjs2s(L, ra + 3, ra) // copy function
-                            L.top.p = ra + 3 + 3
                             ci.u.l.savedpc = pc // ProtectNT
-                            luaD_call(L, ra + 3, GETARG_C(i))? // do the call
+                            tforcall(L, ra, GETARG_C(i))? // do the call
                             trap = ci.u.l.trap
                             if trap != 0 {
                                 // updatestack: stack may have changed
@@ -2676,8 +2699,39 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                             i = instat(code, pc) // go to next instruction
                             pc += 1
                             lua_assert(GET_OPCODE(i) == .OP_TFORLOOP && ra == base + cast[StkId](GETARG_A(i)))
-                            // Upstream: goto l_tforloop
                         }
+                        {
+                            ra := base + cast[StkId](GETARG_A(i))
+                            if !ttisnil(s2v(L, ra + 3)) {
+                                // continue loop?
+                                pc -= cast[u32](GETARG_Bx(i)) // jump back
+                            }
+                        }
+                    case .OP_TFORCALL:
+                        {
+                            ra := base + cast[StkId](GETARG_A(i))
+                            ci.u.l.savedpc = pc // ProtectNT
+                            tforcall(L, ra, GETARG_C(i))? // do the call
+                            trap = ci.u.l.trap
+                            if trap != 0 {
+                                // updatestack: stack may have changed
+                                base = ci.func.p + 1 // updatebase
+                                R = frameregs(L, base)
+                                ra = base + cast[StkId](GETARG_A(i))
+                            }
+                            i = instat(code, pc) // go to next instruction
+                            pc += 1
+                            lua_assert(GET_OPCODE(i) == .OP_TFORLOOP && ra == base + cast[StkId](GETARG_A(i)))
+                        }
+                        // Upstream: goto l_tforloop
+                        {
+                            ra := base + cast[StkId](GETARG_A(i))
+                            if !ttisnil(s2v(L, ra + 3)) {
+                                // continue loop?
+                                pc -= cast[u32](GETARG_Bx(i)) // jump back
+                            }
+                        }
+                    case .OP_TFORLOOP:
                         ra := base + cast[StkId](GETARG_A(i))
                         if !ttisnil(s2v(L, ra + 3)) {
                             // continue loop?
