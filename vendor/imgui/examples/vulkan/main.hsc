@@ -654,8 +654,7 @@ main :: fn() -> int {
     io.config_flags |= imgui.ImGuiConfigFlags_NavEnableGamepad
     // Enable Docking
     io.config_flags |= imgui.ImGuiConfigFlags_DockingEnable
-    // Until imgui_impl_vulkan_viewports.hsc and backends/window's viewports are ported
-    if imgui_impl_vulkan.IMGUI_IMPL_VULKAN_VIEWPORTS_PORTED {
+    if imgui_impl_vulkan.IMGUI_IMPL_VULKAN_VIEWPORTS_PORTED && imgui_impl_window.IMGUI_IMPL_WINDOW_VIEWPORTS_PORTED {
         // Enable Multi-Viewport / Platform Windows
         io.config_flags |= imgui.ImGuiConfigFlags_ViewportsEnable
     }
@@ -772,9 +771,9 @@ main :: fn() -> int {
         /*
          * Poll and handle messages (inputs, window resize, etc.)
          * See handle_event() below for how to dispatch events to the window backend.
-         * Upstream polls while minimized too; this waits for the window to come back, as there's nothing to draw.
+         * Polled while minimized too, as upstream does: the other platform windows are still drawn.
          */
-        events :: if window.is_minimized(win) { window.wait_events(win) } else { window.poll_events(win) }
+        events :: window.poll_events(win)
         for event in events {
             if !handle_event(app, g, win, event) {
                 done = true

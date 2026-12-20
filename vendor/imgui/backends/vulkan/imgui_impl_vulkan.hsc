@@ -1981,10 +1981,7 @@ init :: fn(g : ptr[mut imgui.ImGuiContext], info : ptr[mut InitInfo], functions 
     main_viewport :: imgui.get_main_viewport(g)
     main_viewport.renderer_user_data = cast[rawptr](new(ViewportData))
 
-    // Until imgui_impl_vulkan_viewports.hsc is ported
-    if IMGUI_IMPL_VULKAN_VIEWPORTS_PORTED {
-        init_multi_viewport_support(g)
-    }
+    init_multi_viewport_support(g)
 
     return true
 }
@@ -2014,13 +2011,8 @@ shutdown :: fn(g : ptr[mut imgui.ImGuiContext]) {
     }
     main_viewport.renderer_user_data = null
 
-    /*
-     * Clean up windows
-     * Until imgui_impl_vulkan_viewports.hsc is ported
-     */
-    if IMGUI_IMPL_VULKAN_VIEWPORTS_PORTED {
-        shutdown_multi_viewport_support(g)
-    }
+    // Clean up windows
+    shutdown_multi_viewport_support(g)
 
     io.backend_renderer_name = ""
     io.backend_renderer_user_data = null

@@ -2,6 +2,7 @@ package imgui_impl_vulkan
 
 import runtime from "base:runtime"
 import c_string from "std:c_string"
+import io from "std:io"
 import memory from "std:memory"
 import os from "std:os"
 import testing from "std:testing"
@@ -503,6 +504,8 @@ require_validation_clean :: fn(
     location := #caller_location
 ) -> testing.Outcome {
     if device.message_count > 0 {
+        // A failure's notes are cut at 160 bytes, all together: the whole message goes to standard error
+        io.eprintf("the validation layer's first message: %\n", test_device_first_message(device))
         testing.note(t, "% messages; the first: %", device.message_count, test_device_first_message(device))
         testing.fail(t, "the validation layer reported problems", location)
         return .Error(.Failed)
