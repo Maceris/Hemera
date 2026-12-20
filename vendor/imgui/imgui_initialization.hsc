@@ -168,13 +168,8 @@ initialize :: fn(g : ptr[mut ImGuiContext]) {
     // Setup default localization table
     localize_register_entries(g, G_LOCALIZATION_ENTRIES_EN_US)
 
-    /*
-     * Setup default ImGuiPlatformIO clipboard/IME handlers.
-     * Until PLATFORM DEPENDENT HELPERS is ported
-     */
-    if IMGUI_PLATFORM_HELPERS_PORTED {
-        initialize_default_platform_handlers(&g.platform_io)
-    }
+    // Setup default ImGuiPlatformIO clipboard/IME handlers.
+    initialize_default_platform_handlers(&g.platform_io)
 
     /*
      * Setup session starting date

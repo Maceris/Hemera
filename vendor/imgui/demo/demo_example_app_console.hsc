@@ -277,8 +277,7 @@ example_app_console_draw :: fn(
          */
         // Tighten spacing
         imgui.push_style_var(g, imgui.ImGuiStyleVar.ItemSpacing, f32.[4, 1])
-        // Until Logging/Capture is ported
-        if copy_to_clipboard && imgui.IMGUI_LOGGING_PORTED {
+        if copy_to_clipboard {
             imgui.log_to_clipboard(g)
         }
         for item in console.items {
@@ -308,8 +307,7 @@ example_app_console_draw :: fn(
                 imgui.pop_style_color(g)
             }
         }
-        // Until Logging/Capture is ported
-        if copy_to_clipboard && imgui.IMGUI_LOGGING_PORTED {
+        if copy_to_clipboard {
             imgui.log_finish(g)
         }
 

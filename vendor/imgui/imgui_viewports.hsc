@@ -83,13 +83,8 @@ platform_io_clear_platform_handlers :: fn(platform_io : ptr[mut ImGuiPlatformIO]
     platform_io.platform_on_changed_viewport = null
     platform_io.platform_get_window_work_area_insets = null
     platform_io.platform_create_vk_surface = null
-    /*
-     * Prevents losing the functionality provided by Platform_*_DefaultImpl on backend re-creation.
-     * Until PLATFORM DEPENDENT HELPERS is ported
-     */
-    if IMGUI_PLATFORM_HELPERS_PORTED {
-        initialize_default_platform_handlers(platform_io)
-    }
+    // Prevents losing the functionality provided by Platform_*_DefaultImpl on backend re-creation.
+    initialize_default_platform_handlers(platform_io)
 }
 
 /** Clear all Renderer_XXX fields. Typically called on Renderer Backend shutdown. */

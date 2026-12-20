@@ -420,6 +420,11 @@ workarounds go once `X_PORTED` is true.
 * **C and C++ build details**: `imconfig.h`'s options (the port is as upstream is with none set, but `ImWchar` is
   32 bits), compiler warnings, debugger hints, `IM_ASSERT` (Hemera's `assert`), and `ImVec2`'s operators.
 * **Upstream's backends.** The port has its own, over what Hemera has.
+* **Upstream's OS-specific defaults (PLATFORM DEPENDENT HELPERS) and C's stdio.** The defaults use only what Hemera's
+  std has: the clipboard is upstream's in-context fallback on every OS (std has no system clipboard; a backend with one
+  installs its own handlers), open-in-shell runs `xdg-open`, `open` or, for Windows' ShellExecuteW, `rundll32
+  url.dll,FileProtocolHandler` through std:os's `run_process`, and the IME handler is upstream's no-op (Win32's needs
+  Imm32). Log files are std:os's, and `log_to_tty` writes through std:io, as std:os has no file for standard output.
 * **`stb_truetype`, and `stb_decompress` with it.** Glyphs are drawn with std/fonts and std/canvas; `stb_rect_pack` is
   ported, as the atlas's packer. The default fonts are embedded uncompressed, so `AddFontFromMemoryCompressedTTF` and
   `AddFontFromMemoryCompressedBase85TTF` stay stubs, and a section counts as ported without what this list leaves out.

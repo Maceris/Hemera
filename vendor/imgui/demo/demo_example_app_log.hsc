@@ -129,8 +129,7 @@ example_app_log_draw :: fn(
         if clear {
             example_app_log_clear(g, log)
         }
-        // Until Logging/Capture is ported
-        if copy && imgui.IMGUI_LOGGING_PORTED {
+        if copy {
             imgui.log_to_clipboard(g)
         }
 
