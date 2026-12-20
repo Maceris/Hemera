@@ -24,12 +24,17 @@ LOBJECT_PORTED :: true
 
 /**
  * Upstream's lua_str2number, C's strtod: reads the longest number at the start of s, after spaces, as strtod does in
- * the "C" locale: a decimal numeral, a hexadecimal one ("0x", through lua_strx2number), or inf, infinity or nan, any
- * case, each with an optional sign.
+ * the "C" locale: a decimal numeral, a hexadecimal one ("0x"), or inf, infinity or nan, any case, each with an
+ * optional sign. "0x" with no hexadecimal digit after it reads as the 0 alone, as strtod does.
+ *
+ * A hexadecimal numeral goes through lua_strx2number (lobject.c's fallback), not strtod, and the two differ on a 'p'
+ * with no exponent digits after it: for "0x1p" strtod gives 1 and ends before the 'p', while this gives 0 and ends
+ * there too. Lua never sees the difference, since l_str2d rejects a numeral that doesn't end at the text's end.
  *
  * @param s The text; its first '\0', if any, ends it, as in C.
  * @param endptr Where the index after the number goes: 0 when there's none, as strtod sets its endptr to s.
- * @return The number, correctly rounded (std:math's parse_64); 0 when there's none.
+ * @return The number: a decimal one correctly rounded (std:math's parse_64), a hexadecimal one as lua_strx2number
+ *     reads it; 0 when there's none.
  */
 // Upstream: C's strtod; std:math's parser here, over the numeral strtod would take (plan.md 2.7)
 lua_str2number :: fn(s : string, endptr : ptr[mut int]) -> lua_Number {

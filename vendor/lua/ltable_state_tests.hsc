@@ -73,6 +73,36 @@ presets_and_finishes_in_a_state #test :: fn(t : ptr[mut testing.T]) -> testing.O
     return check_pset(t, L)
 }
 
+borders_are_searched_in_the_hash_part_in_a_state #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    L :: new_test_state(t) or_return .Ok
+    defer close_test_state(t, L)
+    return check_hash_search(t, L)
+}
+
+border_search_reaches_maxinteger_in_a_state #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    L :: new_test_state(t) or_return .Ok
+    defer close_test_state(t, L)
+    return check_hash_search_max(t, L)
+}
+
+shrinking_into_a_used_hash_part_in_a_state #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    L :: new_test_state(t) or_return .Ok
+    defer close_test_state(t, L)
+    return check_shrink_into_used_hash(t, L)
+}
+
+finishset_takes_every_code_in_a_state #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    L :: new_test_state(t) or_return .Ok
+    defer close_test_state(t, L)
+    return check_finishset_codes(t, L)
+}
+
+psetshortstr_leaves_barriers_to_the_caller_in_a_state #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    L :: new_test_state(t) or_return .Ok
+    defer close_test_state(t, L)
+    return check_psetshortstr_barrier(t, L)
+}
+
 /** A string made by lstring, or null with a failure recorded. */
 new_test_string :: fn(t : ptr[mut testing.T], L : ptr[mut lua_State], text : string) -> ptr[mut TString]? {
     result := luaS_newlstr(L, text, text.count)

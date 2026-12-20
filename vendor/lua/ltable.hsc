@@ -159,7 +159,6 @@ setgnext :: fn(n : ptr[mut Node], next : i32) {
 
 /** Forgets which metamethods t's metatable lacks (invalidateTMcache): every assignment may make one. */
 invalidateTMcache :: fn(t : ptr[mut Table]) {
-    maskflags :: cast[lu_byte](~(~cast[u32](0) << (cast[u32](TMS.TM_EQ) + 1))) // ltm.h's maskflags
     t.flags &= ~maskflags
 }
 
@@ -244,25 +243,13 @@ luaH_fastseti :: fn(t : ptr[mut Table], k : lua_Integer, val : ptr[mut TValue]) 
     u := l_castS2U(k) - 1
     if u < cast[lua_Unsigned](h.asize) {
         tag := getArrTag(h, cast[u32](u))
-        if nonewindexTM(h.metatable) || !tagisempty(tag^) {
+        if checknoTM(h.metatable, .TM_NEWINDEX) || !tagisempty(tag^) {
             fval2arr(h, cast[u32](u), tag, val)
             return HOK
         }
         return ~cast[i32](u)
     }
     return luaH_psetint(h, k, val)
-}
-
-/**
- * Whether metatable mt has no __newindex, as its flags cache: ltm.h's checknoTM(mt, TM_NEWINDEX), till ltm.hsc ports
- * checknoTM.
- *
- * @param mt The metatable, or null for none.
- * @return true when there's no metatable, or its flags say it lacks __newindex; false when it may have one.
- */
-nonewindexTM :: fn(mt : ptr[mut Table]?) -> bool {
-    m :: mt or_return true
-    return (cast[u32](m.flags) & (cast[u32](1) << cast[u32](TMS.TM_NEWINDEX))) != 0
 }
 
 // results from get/pset
@@ -1254,7 +1241,6 @@ rehash :: fn(L : ptr[mut lua_State], t : ptr[mut Table], ek : ptr[TValue]) -> Re
 luaH_new :: fn(L : ptr[mut lua_State]) -> Result[ptr[mut Table], Thrown] {
     o :: luaC_newobj(L, LUA_VTABLE, size_of(Table))?
     t :: gco2t(o)
-    maskflags :: cast[lu_byte](~(~cast[u32](0) << (cast[u32](TMS.TM_EQ) + 1))) // ltm.h's maskflags
     t.metatable = null
     t.flags = maskflags // table has no metamethod fields
     t.array = null
@@ -1652,7 +1638,7 @@ luaH_psetshortstr :: fn(t : ptr[mut Table], key #escaping : ptr[mut TString], va
         setobj(null, cast[ptr[mut TValue]](slot), val) // update it
         return HOK // done
     }
-    if nonewindexTM(t.metatable) {
+    if checknoTM(t.metatable, .TM_NEWINDEX) {
         // no metamethod?
         if ttisnil(val) {
             // new value is nil?

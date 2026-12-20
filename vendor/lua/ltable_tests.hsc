@@ -210,7 +210,8 @@ free_table :: fn(L : ptr[mut lua_State], h : ptr[mut Table]) {
     o := obj2gco(h)
     if g.allgc == o {
         g.allgc = o.next
-    } else {
+    }
+    else {
         p := g.allgc
         loop {
             current := p or_break
@@ -648,6 +649,279 @@ check_pset :: fn(t : ptr[mut testing.T], L : ptr[mut lua_State]) -> testing.Outc
 }
 
 /*
+ * The expected values of the checks below come from upstream's C (5.5.1's ltable.c, built with clang, on a state
+ * whose seed is 0x2545F491, as both states here have): the same calls, and what they gave.
+ */
+
+/** One entry luaH_next gives: an integer key, or a float one, and its integer value. */
+NextEntry :: struct {
+    key : f64,
+    float : bool,
+    value : lua_Integer,
+}
+
+/** Checks that luaH_next walks h's entries in exactly the order and with the values of expected. */
+expect_next_order :: fn(
+    t : ptr[mut testing.T],
+    L : ptr[mut lua_State],
+    h : ptr[mut Table],
+    expected : NextEntry[],
+    why : string
+) {
+    slot :: L.top.p // two free slots: the key, then the value
+    setnilvalue(s2v(L, slot))
+    count : usize = 0
+    loop {
+        result := luaH_next(L, h, slot)
+        more := 0
+        match compiler.take(&result) {
+            case Ok(n) => more = n
+            case Error(thrown) => {
+                Thrown_release(thrown)
+                testing.fail(t, "luaH_next raised")
+                return void
+            }
+        }
+        if more == 0 {
+            break
+        }
+        if count >= expected.count {
+            testing.fail(t, why)
+            return void
+        }
+        e :: expected[count]
+        key :: s2v(L, slot)
+        if e.float {
+            testing.expect(t, ttisfloat(key) && fltvalue(key) == e.key, why)
+        }
+        else {
+            testing.expect(t, ttisinteger(key) && cast[f64](ivalue(key)) == e.key, why)
+        }
+        value :: s2v(L, slot + 1)
+        testing.expect(t, ttisinteger(value) && ivalue(value) == e.value, why)
+        count += 1
+    }
+    testing.expect_eq(t, count, expected.count, why)
+}
+
+/**
+ * Borders in the hash part (hash_search), past the 10 keys of check_borders: a run of 30 keys, and two runs whose
+ * probes, steered by the seed's bits, land in the second.
+ */
+check_hash_search :: fn(t : ptr[mut testing.T], L : ptr[mut lua_State]) -> testing.Outcome {
+    debt :: G(L).GCdebt
+    h :: new_table(t, L) or_return .Ok
+    no_raise(t, luaH_resize(L, h, 0, 64), "luaH_resize raised")
+    for i in 1..=30 {
+        set_int(t, L, h, cast[lua_Integer](i), cast[lua_Integer](i))
+    }
+    testing.expect_eq(t, h.asize, 0, "all 30 in the hash part")
+    testing.expect_eq(t, luaH_getn(L, h), 30, "the only border, 30")
+    free_table(L, h)
+    // 1 to 20 and 22 to 40: borders 20 and 40; probes 1, 2, 5, 10, 20, 40, then 81 is absent, so 40
+    g :: new_table(t, L) or_return .Ok
+    no_raise(t, luaH_resize(L, g, 0, 64), "luaH_resize raised")
+    for i in 1..=40 {
+        if i != 21 {
+            set_int(t, L, g, cast[lua_Integer](i), cast[lua_Integer](i))
+        }
+    }
+    testing.expect_eq(t, g.asize, 0, "all 39 in the hash part")
+    testing.expect_eq(t, luaH_getn(L, g), 40, "upstream finds 40, not 20")
+    free_table(L, g)
+    testing.expect_eq(t, G(L).GCdebt, debt, "every byte is given back")
+    return .Ok
+}
+
+/**
+ * The keys hash_search probes in a table with no array part and the given seed, as upstream's loop makes them: 1, then
+ * 2, then each doubled plus the seed's next bit, till one past LUA_MAXINTEGER / 2 - 1.
+ *
+ * @param keys Room for them all (63 for any seed).
+ * @return How many there are.
+ */
+probe_chain :: fn(seed : u32, keys : mut lua_Unsigned[]) -> usize {
+    if keys.count == 0 {
+        return 0
+    }
+    keys[0] = 1
+    n : usize = 1
+    j : lua_Unsigned = 2
+    rnd := seed
+    loop {
+        if n >= keys.count {
+            break
+        }
+        keys[n] = j
+        n += 1
+        if j > l_castS2U(LUA_MAXINTEGER) / 2 - 1 {
+            break
+        }
+        j = j * 2 + cast[lua_Unsigned](rnd & 1)
+        rnd >>= 1
+    }
+    return n
+}
+
+/**
+ * A table holding exactly the keys hash_search probes: the doubling runs out, so it tries LUA_MAXINTEGER, whose absence
+ * ends in a binary search and whose presence makes it the border ("weird case").
+ */
+check_hash_search_max :: fn(t : ptr[mut testing.T], L : ptr[mut lua_State]) -> testing.Outcome {
+    debt :: G(L).GCdebt
+    keys : lua_Unsigned[100]
+    n :: probe_chain(G(L).seed, keys)
+    testing.expect_eq(t, n, 63, "upstream's chain has 63 keys")
+    h :: new_table(t, L) or_return .Ok
+    no_raise(t, luaH_resize(L, h, 0, 128), "luaH_resize raised")
+    last : lua_Unsigned = 0
+    for key, i in keys {
+        if i >= n {
+            break
+        }
+        set_int(t, L, h, l_castU2S(key), 1)
+        last = key
+    }
+    testing.expect_eq(t, last, 5847348334972370944, "the last of them, past LUA_MAXINTEGER / 2 - 1")
+    testing.expect_eq(t, h.asize, 0, "all in the hash part")
+    testing.expect_eq(t, luaH_getn(L, h), 5847348334972370944, "LUA_MAXINTEGER absent: the last probe is the border")
+    set_int(t, L, h, LUA_MAXINTEGER, 1)
+    testing.expect_eq(t, luaH_getn(L, h), l_castS2U(LUA_MAXINTEGER), "LUA_MAXINTEGER present: it's the border")
+    free_table(L, h)
+    testing.expect_eq(t, G(L).GCdebt, debt, "every byte is given back")
+    return .Ok
+}
+
+/** Shrinking the array part into a hash part that already holds keys: all kept, in upstream's next order. */
+check_shrink_into_used_hash :: fn(t : ptr[mut testing.T], L : ptr[mut lua_State]) -> testing.Outcome {
+    debt :: G(L).GCdebt
+    h :: new_table(t, L) or_return .Ok
+    no_raise(t, luaH_resize(L, h, 8, 4), "luaH_resize raised")
+    for i in 1..=8 {
+        set_int(t, L, h, cast[lua_Integer](i), cast[lua_Integer](i) * 10)
+    }
+    set_int(t, L, h, 100, 1)
+    set_int(t, L, h, 200, 2)
+    set_int(t, L, h, 300, 3)
+    half := float_key(0.5)
+    set_key(t, L, h, &half, 5)
+    testing.expect_eq(t, h.asize, 8, "8 in the array part")
+    testing.expect_eq(t, sizenode(h), 4, "and 4 filling the hash part")
+    before :: NextEntry.[
+        NextEntry.{key = 1.0, value = 10},
+        NextEntry.{key = 2.0, value = 20},
+        NextEntry.{key = 3.0, value = 30},
+        NextEntry.{key = 4.0, value = 40},
+        NextEntry.{key = 5.0, value = 50},
+        NextEntry.{key = 6.0, value = 60},
+        NextEntry.{key = 7.0, value = 70},
+        NextEntry.{key = 8.0, value = 80},
+        NextEntry.{key = 300.0, value = 3},
+        NextEntry.{key = 100.0, value = 1},
+        NextEntry.{key = 200.0, value = 2},
+        NextEntry.{key = 0.5, float = true, value = 5}
+    ]
+    expect_next_order(t, L, h, before, "upstream's order before")
+    no_raise(t, luaH_resize(L, h, 2, 16), "luaH_resize raised")
+    testing.expect_eq(t, h.asize, 2, "the array part shrinks to 2")
+    testing.expect_eq(t, sizenode(h), 16, "the hash part grows to 16")
+    testing.expect_eq(t, luaH_getn(L, h), 8, "the border is 8, now in the hash part")
+    after :: NextEntry.[
+        NextEntry.{key = 1.0, value = 10},
+        NextEntry.{key = 2.0, value = 20},
+        NextEntry.{key = 300.0, value = 3},
+        NextEntry.{key = 3.0, value = 30},
+        NextEntry.{key = 4.0, value = 40},
+        NextEntry.{key = 5.0, value = 50},
+        NextEntry.{key = 6.0, value = 60},
+        NextEntry.{key = 7.0, value = 70},
+        NextEntry.{key = 8.0, value = 80},
+        NextEntry.{key = 100.0, value = 1},
+        NextEntry.{key = 0.5, float = true, value = 5},
+        NextEntry.{key = 200.0, value = 2}
+    ]
+    expect_next_order(t, L, h, after, "upstream's order after")
+    free_table(L, h)
+    testing.expect_eq(t, G(L).GCdebt, debt, "every byte is given back")
+    return .Ok
+}
+
+/**
+ * luaH_finishset's other two codes: a node whose key is there with an empty value (HFIRSTNODE + its index), and an
+ * empty array slot luaH_fastseti couldn't fill because a metatable may have __newindex (~ its index).
+ */
+check_finishset_codes :: fn(t : ptr[mut testing.T], L : ptr[mut lua_State]) -> testing.Outcome {
+    debt :: G(L).GCdebt
+    h :: new_table(t, L) or_return .Ok
+    set_int(t, L, h, 100, 1)
+    key := int_key(100)
+    remove_key(t, L, h, &key) // the node keeps its key, with an empty value
+    v : TValue
+    setivalue(&v, 7)
+    hres :: luaH_pset(h, &key, &v)
+    testing.expect_eq(t, hres, HFIRSTNODE, "upstream gives node 0's code, 3")
+    no_raise(t, luaH_finishset(L, h, &key, &v, hres), "luaH_finishset raised")
+    testing.expect_eq(t, get_int(h, 100), 7, "the node's value is set")
+    testing.expect_eq(t, sizenode(h), 1, "in place: no new node")
+    testing.expect_eq(t, count_entries(t, L, h), 1, "one entry")
+    free_table(L, h)
+
+    a :: new_table(t, L) or_return .Ok
+    mt :: new_table(t, L) or_return .Ok
+    no_raise(t, luaH_resize(L, a, 4, 0), "luaH_resize raised")
+    invalidateTMcache(mt) // no absent metamethod cached, __newindex may be there; the dummy node bit stays
+    a.metatable = mt
+    setivalue(&v, 9)
+    code :: luaH_fastseti(a, 3, &v)
+    testing.expect_eq(t, code, -3, "upstream gives ~2 for the empty slot of key 3")
+    no_raise(t, luaH_finishset(L, a, &key, &v, code), "luaH_finishset raised")
+    testing.expect_eq(t, get_int(a, 3), 9, "the array slot is set")
+    setivalue(&v, 11)
+    testing.expect_eq(t, luaH_fastseti(a, 3, &v), HOK, "a slot with a value is set at once")
+    mt.flags |= maskflags
+    testing.expect_eq(t, luaH_fastseti(a, 1, &v), HOK, "with __newindex's absence cached, an empty one too")
+    entries :: NextEntry.[NextEntry.{key = 1.0, value = 11}, NextEntry.{key = 3.0, value = 11}]
+    expect_next_order(t, L, a, entries, "1 and 3 set")
+    a.metatable = null
+    free_table(L, mt)
+    free_table(L, a)
+    testing.expect_eq(t, G(L).GCdebt, debt, "every byte is given back")
+    return .Ok
+}
+
+/**
+ * luaH_psetshortstr refuses to insert a white key into a black table, which needs a barrier: HNOTFOUND for an absent
+ * key, the node's code for one there with an empty value.
+ */
+check_psetshortstr_barrier :: fn(t : ptr[mut testing.T], L : ptr[mut lua_State]) -> testing.Outcome {
+    debt :: G(L).GCdebt
+    h :: new_table(t, L) or_return .Ok
+    no_raise(t, luaH_resize(L, h, 0, 4), "luaH_resize raised")
+    key :: fake_shortstr(L, 0) // white; its main position is node 0
+    white :: h.marked
+    black :: cast[lu_byte]((cast[u32](white) & ~cast[u32](WHITEBITS)) | (cast[u32](1) << BLACKBIT))
+    v : TValue
+    setivalue(&v, 1)
+    h.marked = black
+    testing.expect(t, isblack(obj2gco(h)) && iswhite(obj2gco(key)), "a black table, a white key")
+    testing.expect_eq(t, luaH_psetshortstr(h, key, &v), HNOTFOUND, "upstream won't insert it: HNOTFOUND")
+    res : TValue
+    testing.expect_eq(t, luaH_getshortstr(h, key, &res), LUA_VABSTKEY, "nothing was inserted")
+    h.marked = white
+    testing.expect_eq(t, luaH_psetshortstr(h, key, &v), HOK, "a white table takes it")
+    setnilvalue(&v)
+    testing.expect_eq(t, luaH_psetshortstr(h, key, &v), HOK, "setting it to nil keeps the node")
+    setivalue(&v, 2)
+    h.marked = black
+    testing.expect_eq(t, luaH_psetshortstr(h, key, &v), HFIRSTNODE, "black again: node 0's code, 3")
+    h.marked = white
+    free_table(L, h)
+    free(key)
+    testing.expect_eq(t, G(L).GCdebt, debt, "every byte is given back")
+    return .Ok
+}
+
+/*
  * -------------------------------------------------------------------------------------------------
  * The checks, on the state made here
  */
@@ -698,6 +972,36 @@ presets_and_finishes #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     L :: fake_table_state()
     defer free_fake_table_state(L)
     return check_pset(t, L)
+}
+
+borders_are_searched_in_the_hash_part #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    L :: fake_table_state()
+    defer free_fake_table_state(L)
+    return check_hash_search(t, L)
+}
+
+border_search_reaches_maxinteger #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    L :: fake_table_state()
+    defer free_fake_table_state(L)
+    return check_hash_search_max(t, L)
+}
+
+shrinking_into_a_used_hash_part #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    L :: fake_table_state()
+    defer free_fake_table_state(L)
+    return check_shrink_into_used_hash(t, L)
+}
+
+finishset_takes_every_code #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    L :: fake_table_state()
+    defer free_fake_table_state(L)
+    return check_finishset_codes(t, L)
+}
+
+psetshortstr_leaves_barriers_to_the_caller #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    L :: fake_table_state()
+    defer free_fake_table_state(L)
+    return check_psetshortstr_barrier(t, L)
 }
 
 /** Short strings with one hash all collide; each is still found, and a rehash keeps them. */
