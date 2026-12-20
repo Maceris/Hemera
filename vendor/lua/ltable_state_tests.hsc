@@ -17,32 +17,18 @@ import testing from "std:testing"
 /** The tag of the tests that need lua_newstate. */
 TABLE_NEEDS_STATE :: testing.Tag.{name = "table_needs_state", by_default = .Excluded}
 
-/** upstream's realloc contract over the context's allocator, for lua_newstate's lua_Alloc. */
-table_test_alloc :: fn(ud : rawptr, block : rawptr, osize : usize, nsize : usize) -> rawptr {
-    old_size :: if block == null { 0 } else { osize }
-    memory, error :: context.allocator.function(context.allocator.data, nsize, LUAI_ALIGN, block, old_size)
-    if error is_some || nsize == 0 {
-        return null
-    }
-    return cast[rawptr](memory.data)
-}
-
-/** A new state, or null with a failure recorded. */
+/** A new state over the context's allocator, or null with a failure recorded. */
 new_test_state :: fn(t : ptr[mut testing.T]) -> ptr[mut lua_State]? {
-    result := lua_newstate(table_test_alloc, null, 0x2545F491)
-    match compiler.take(&result) {
-        case Ok(L) => return L
-        case Error(thrown) => {
-            Thrown_release(thrown)
-            testing.fail(t, "lua_newstate raised")
-            return null
-        }
+    L := lua_newstate(context.allocator, 0x2545F491)
+    if L is_none {
+        testing.fail(t, "lua_newstate found no memory")
     }
+    return L
 }
 
-/** Closes L, recording a failure if that raises. */
+/** Closes L's state. */
 close_test_state :: fn(t : ptr[mut testing.T], L : ptr[mut lua_State]) {
-    no_raise(t, lua_close(L), "lua_close raised")
+    lua_close(L)
 }
 
 empty_tables_have_nothing_in_a_state #test #tags(TABLE_NEEDS_STATE) :: fn(t : ptr[mut testing.T]) -> testing.Outcome {

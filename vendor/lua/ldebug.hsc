@@ -17,8 +17,12 @@ MAXIWTHABS :: 128
  *
  * #define pcRel(pc, p) (cast_int((pc) - (p)->code) - 1)
  * #define ci_func(ci) (clLvalue(s2v((ci)->func.p)))
- * #define resethookcount(L) (L->hookcount = L->basehookcount)
  */
+
+/** Restarts L's count hook's countdown from its base count (resethookcount). */
+resethookcount :: fn(L : ptr[mut lua_State]) {
+    L.hookcount = L.basehookcount
+}
 
 /*
  * Upstream's strlocal, to port as a constant (README, Writing the Code):

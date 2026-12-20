@@ -46,7 +46,11 @@ lua_CFunction :: alias fn(L : ptr[mut lua_State]) -> Result[i32, Thrown]
 
 lua_KFunction :: alias fn(L : ptr[mut lua_State], status : i32, ctx : lua_KContext) -> Result[i32, Thrown]
 
-lua_Reader :: alias fn(L : ptr[mut lua_State], ud : rawptr, sz : ptr[mut usize]) -> Result[string, Thrown]
+/*
+ * A chunk's reader: its next block, sz set to its size, or an empty block at the end. The block is the reader's own
+ * memory, never what it's given: #unrestricted, so the stream (ZIO) can keep it.
+ */
+lua_Reader :: alias fn(L : ptr[mut lua_State], ud : rawptr, sz : ptr[mut usize]) -> Result[string, Thrown] #unrestricted
 
 lua_Writer :: alias fn(L : ptr[mut lua_State], p : rawptr, sz : usize, ud : rawptr) -> Result[i32, Thrown]
 
@@ -178,9 +182,6 @@ LUA_HOOKTAILCALL      :: 4
 /*
  * lapi.h's macros, to port as functions or constants (README, Names):
  *
- * #define api_check(l,e,msg) assert(e)  (defined more than once, under #if)
- * #define api_incr_top(L) \
- *     (L->top.p++, api_check(L, L->top.p <= L->ci->top.p, "stack overflow"))
  * #define lua_lock(L) ((void) 0)
  * #define lua_unlock(L) ((void) 0)
  * #define adjustresults(L,nres) \
@@ -194,6 +195,23 @@ LUA_HOOKTAILCALL      :: 4
  *                      L->tbclist.p < L->top.p - (n), \
  * 			  "not enough free elements in the stack")
  */
+
+/**
+ * Upstream's check of an API call's arguments: when LUAI_ASSERT is on, ends the program saying msg if e is false.
+ *
+ * @param location Where it's checked; the caller's location by default.
+ */
+api_check :: fn(L : ptr[lua_State], e : bool, msg : string, location := #caller_location) {
+    if LUAI_ASSERT && !e {
+        abort_state(msg, location)
+    }
+}
+
+/** Pushes the slot at L's top, which the caller has set, checking it's within the current call's frame. */
+api_incr_top :: fn(L : ptr[mut lua_State]) {
+    L.top.p += 1
+    api_check(L, L.top.p <= bit_cast[ptr[mut CallInfo]](L.ci).top.p, "stack overflow")
+}
 
 /*
  * Upstream's lua_ident, to port as a constant (README, Writing the Code):

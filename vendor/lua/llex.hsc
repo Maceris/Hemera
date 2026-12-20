@@ -76,34 +76,47 @@ TK_INT      :: 291
 TK_NAME     :: 292
 TK_STRING   :: 293
 
-/*
- * llex.h's macros, to port as functions or constants (README, Names):
- *
- * #define FIRST_RESERVED (UCHAR_MAX + 1)
- * #define LUA_ENV "_ENV"
- * #define NUM_RESERVED (cast_int(TK_WHILE-FIRST_RESERVED + 1))
- */
+/** The first token past the single characters: reserved words' and other tokens' numbers start here. */
+FIRST_RESERVED :: 255 + 1
 
-/*
- * Upstream's luaX_tokens, to port as a constant (README, Writing the Code):
- *
- * static const char *const luaX_tokens [] = {
- *     "and", "break", "do", "else", "elseif",
- *     "end", "false", "for", "function", "global", "goto", "if",
- *     "in", "local", "nil", "not", "or", "repeat",
- *     "return", "then", "true", "until", "while",
- *     "//", "..", "...", "==", ">=", "<=", "~=",
- *     "<<", ">>", "::", "<eof>",
- *     "<number>", "<integer>", "<name>", "<string>"
- * };
- */
+/** The name of the upvalue holding a chunk's environment. */
+LUA_ENV :: "_ENV"
+
+/** How many reserved words there are: the tokens from TK_AND to TK_WHILE. */
+NUM_RESERVED :: TK_WHILE - FIRST_RESERVED + 1
+
+/* ORDER RESERVED */
+
+/** Each token's text, from FIRST_RESERVED on: the reserved words first, then the other tokens. */
+luaX_tokens :: string.[
+    "and", "break", "do", "else", "elseif",
+    "end", "false", "for", "function", "global", "goto", "if",
+    "in", "local", "nil", "not", "or", "repeat",
+    "return", "then", "true", "until", "while",
+    "//", "..", "...", "==", ">=", "<=", "~=",
+    "<<", ">>", "::", "<eof>",
+    "<number>", "<integer>", "<name>", "<string>"
+]
 
 save :: fn(ls : ptr[mut LexState], c : i32) -> Result[void, Thrown] {
     not_ported("llex.c's save isn't ported")
 }
 
+/**
+ * Interns LUA_ENV's name and the reserved words, fixed so they're never collected, each reserved word's extra its
+ * token's number from 1 (isreserved).
+ *
+ * @return Raises a memory error.
+ */
 luaX_init :: fn(L : ptr[mut lua_State]) -> Result[void, Thrown] {
-    not_ported("llex.c's luaX_init isn't ported")
+    e := luaS_newliteral(L, LUA_ENV)? // create env name
+    luaC_fix(L, obj2gco(e)) // never collect this name
+    for i in 0..<NUM_RESERVED {
+        ts := luaS_new(L, luaX_tokens[i])?
+        luaC_fix(L, obj2gco(ts)) // reserved words are never collected
+        ts.extra = cast[lu_byte](i + 1) // reserved word
+    }
+    return .Ok
 }
 
 luaX_token2str :: fn(ls : ptr[mut LexState], token : i32) -> Result[string, Thrown] {

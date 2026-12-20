@@ -167,6 +167,24 @@ isold :: fn(o : ptr[GCObject]) -> bool {
 /** Bytes of work the collector does per step. */
 LUAI_GCSTEPSIZE :: 200 * size_of(Table)
 
+/**
+ * Sets g's collector parameter p (a LUA_GCP constant) to v percent, encoded as a floating-point byte (setgcparam).
+ */
+setgcparam :: fn(g : ptr[mut global_State], p : i32, v : u32) {
+    if p < 0 || p >= LUA_GCPN {
+        abort_state("setgcparam: not a LUA_GCP constant") // Bounds: callers pass a LUA_GCP constant
+    }
+    g.gcparams[p] = luaO_codeparam(v)
+}
+
+/** x times g's collector parameter p (a LUA_GCP constant), as a percentage: luaO_applyparam (applygcparam). */
+applygcparam :: fn(g : ptr[global_State], p : i32, x : l_mem) -> l_mem {
+    if p < 0 || p >= LUA_GCPN {
+        abort_state("applygcparam: not a LUA_GCP constant") // Bounds: callers pass a LUA_GCP constant
+    }
+    return luaO_applyparam(g.gcparams[p], x)
+}
+
 /** Whether g's collector is running: nothing stopped it. */
 gcrunning :: fn(g : ptr[global_State]) -> bool {
     return g.gcstp == 0
@@ -209,8 +227,48 @@ luaC_barrierback :: fn(L : ptr[mut lua_State], p : ptr[mut GCObject], v : ptr[TV
     }
 }
 
+/** The bytes object o holds, its own block and the arrays it owns, as freeobj frees them. */
 objsize :: fn(o : ptr[mut GCObject]) -> l_mem {
-    not_ported("lgc.c's objsize isn't ported")
+    res : lu_mem = 0
+    match o.tt {
+        case LUA_VTABLE => {
+            res = luaH_size(gco2t(o))
+        }
+        case LUA_VLCL => {
+            cl := gco2lcl(o)
+            res = sizeLclosure(cast[i32](cl.nupvalues))
+        }
+        case LUA_VCCL => {
+            cl := gco2ccl(o)
+            res = sizeCclosure(cast[i32](cl.nupvalues))
+        }
+        case LUA_VUSERDATA => {
+            u := gco2u(o)
+            res = sizeudata(cast[i32](u.nuvalue), u.len)
+        }
+        case LUA_VPROTO => {
+            res = luaF_protosize(gco2p(o))
+        }
+        case LUA_VTHREAD => {
+            res = luaE_threadsize(gco2th(o))
+        }
+        case LUA_VSHRSTR => {
+            ts := gco2ts(o)
+            res = sizestrshr(cast[usize](cast[u8](ts.shrlen)))
+        }
+        case LUA_VLNGSTR => {
+            ts := gco2ts(o)
+            res = luaS_sizelngstr(ts.u.lnglen, cast[i32](ts.shrlen))
+        }
+        case LUA_VUPVAL => {
+            res = size_of(UpVal)
+        }
+        case _ => {
+            res = 0
+            lua_assert(false)
+        }
+    }
+    return cast[l_mem](res)
 }
 
 getgclist :: fn(o : ptr[mut GCObject]) -> ptr[mut ptr[mut GCObject]] {
@@ -516,12 +574,62 @@ clearbyvalues :: fn(g : ptr[mut global_State], l : ptr[mut GCObject], f : ptr[mu
     not_ported("lgc.c's clearbyvalues isn't ported")
 }
 
+/** Frees upvalue uv, unlinking it from its thread's open upvalues first if it's open. */
 freeupval :: fn(L : ptr[mut lua_State], uv : ptr[mut UpVal]) {
-    not_ported("lgc.c's freeupval isn't ported")
+    if upisopen(uv) {
+        luaF_unlinkupval(uv)
+    }
+    luaM_free(L, uv)
 }
 
-freeobj :: fn(L : ptr[mut lua_State], o : ptr[mut GCObject]) -> Result[void, Thrown] {
-    not_ported("lgc.c's freeobj isn't ported")
+/**
+ * Frees object o and what it owns, through L; a short string leaves the string table first, and an external string
+ * whose memory it owns frees that with its falloc.
+ */
+freeobj :: fn(L : ptr[mut lua_State], o : ptr[mut GCObject]) {
+    newmem := if LUAI_ASSERT { gettotalbytes(G(L)) - objsize(o) } else { 0 } // assert_code
+    match o.tt {
+        case LUA_VPROTO => {
+            luaF_freeproto(L, gco2p(o))
+        }
+        case LUA_VUPVAL => {
+            freeupval(L, gco2upv(o))
+        }
+        case LUA_VLCL => {
+            cl := gco2lcl(o)
+            luaM_freemem(L, cast[rawptr](cl), sizeLclosure(cast[i32](cl.nupvalues)))
+        }
+        case LUA_VCCL => {
+            cl := gco2ccl(o)
+            luaM_freemem(L, cast[rawptr](cl), sizeCclosure(cast[i32](cl.nupvalues)))
+        }
+        case LUA_VTABLE => {
+            luaH_free(L, gco2t(o))
+        }
+        case LUA_VTHREAD => {
+            luaE_freethread(L, gco2th(o))
+        }
+        case LUA_VUSERDATA => {
+            u := gco2u(o)
+            luaM_freemem(L, cast[rawptr](o), sizeudata(cast[i32](u.nuvalue), u.len))
+        }
+        case LUA_VSHRSTR => {
+            ts := gco2ts(o)
+            luaS_remove(L, ts) // remove it from hash table
+            luaM_freemem(L, cast[rawptr](ts), sizestrshr(cast[usize](cast[u8](ts.shrlen))))
+        }
+        case LUA_VLNGSTR => {
+            ts := gco2ts(o)
+            if ts.shrlen == LSTRMEM {
+                // must free external string?
+                falloc := ts.falloc or_else abort_state("an external string with no falloc")
+                falloc(ts.ud, cast[rawptr](ts.contents.data), ts.u.lnglen + 1, 0)
+            }
+            luaM_freemem(L, cast[rawptr](ts), luaS_sizelngstr(ts.u.lnglen, cast[i32](ts.shrlen)))
+        }
+        case _ => lua_assert(false)
+    }
+    lua_assert(!LUAI_ASSERT || gettotalbytes(G(L)) == newmem)
 }
 
 /*
@@ -798,16 +906,48 @@ entersweep :: fn(L : ptr[mut lua_State]) -> Result[void, Thrown] {
  ** Delete all objects in list 'p' until (but not including) object
  ** 'limit'.
  */
-deletelist :: fn(L : ptr[mut lua_State], p : ptr[mut GCObject], limit : ptr[mut GCObject]) -> Result[void, Thrown] {
-    not_ported("lgc.c's deletelist isn't ported")
+
+/** Frees every object of list p, linked through next, up to limit (not freed), or to the list's end for null. */
+deletelist :: fn(L : ptr[mut lua_State], p : ptr[mut GCObject]?, limit : ptr[mut GCObject]?) {
+    current := p
+    loop {
+        o := current or_break
+        if limit is_some && o == bit_cast[ptr[mut GCObject]](limit) {
+            break
+        }
+        next := o.next
+        freeobj(L, o)
+        current = next
+    }
 }
 
 /*
  ** Call all finalizers of the objects in the given Lua state, and
  ** then free all objects, except for the main thread.
  */
+
+/**
+ * Runs every pending finalizer of L's state, then frees all its objects but the main thread: those in allgc and the
+ * fixed ones. After it no finalizer runs (gcstp is GCSTPCLS).
+ *
+ * @return Raises only what a finalizer would.
+ */
 luaC_freeallobjects :: fn(L : ptr[mut lua_State]) -> Result[void, Thrown] {
-    not_ported("lgc.c's luaC_freeallobjects isn't ported")
+    g := G(L)
+    g.gcstp = GCSTPCLS // no extra finalizers after here
+    if LGC_PORTED {
+        // Upstream: no finalizers before L4 (plan.md), so no mode to change and nothing to separate or call
+        luaC_changemode(L, KGC_INC)?
+        separatetobefnz(g, 1) // separate all objects with finalizers
+        lua_assert(g.finobj is_none)
+        callallpendingfinalizers(L)?
+    }
+    lua_assert(g.finobj is_none && g.tobefnz is_none)
+    deletelist(L, g.allgc, obj2gco(mainthread(g)))
+    lua_assert(g.finobj is_none) // no new finalizers
+    deletelist(L, g.fixedgc, null) // collect fixed objects
+    lua_assert(g.strt.nuse == 0)
+    return .Ok
 }
 
 atomic :: fn(L : ptr[mut lua_State]) -> Result[void, Thrown] {

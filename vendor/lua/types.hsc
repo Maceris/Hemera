@@ -491,6 +491,11 @@ luai_numpow :: fn(L : ptr[mut lua_State], a : lua_Number, b : lua_Number) -> lua
     return if b == 2 { a * a } else { l_pow(a, b) }
 }
 
+/** A thread status as the API gives it: an int (APIstatus). */
+APIstatus :: fn(st : TStatus) -> i32 {
+    return cast[i32](st)
+}
+
 /** Whether a is NaN. */
 luai_numisnan :: fn(a : lua_Number) -> bool {
     return a != a

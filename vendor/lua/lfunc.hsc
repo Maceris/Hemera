@@ -15,15 +15,32 @@ MAXMISS :: 10
 /*
  * lfunc.h's macros, to port as functions or constants (README, Names):
  *
- * #define sizeCclosure(n) \
- * 	(offsetof(CClosure, upvalue) + sizeof(TValue) * cast_uint(n))
- * #define sizeLclosure(n) \
- * 	(offsetof(LClosure, upvals) + sizeof(UpVal *) * cast_uint(n))
  * #define isintwups(L) (L->twups != L)
- * #define upisopen(up) ((up)->v.p != &(up)->u.value)
  * #define uplevel(up) check_exp(upisopen(up), cast(StkId, (up)->v.p))
  * #define CLOSEKTOP (LUA_ERRERR + 1)
  */
+
+/**
+ * The size in bytes of a C closure with n upvalues: its header, then the upvalues (sizeCclosure). Upstream:
+ * offsetof(CClosure, upvalue); the header rounded up to a TValue's alignment here, where cclosure_upvalue starts.
+ */
+sizeCclosure :: fn(n : i32) -> usize {
+    return header_size(size_of(CClosure), align_of(TValue)) + size_of(TValue) * cast[usize](cast[u32](n))
+}
+
+/**
+ * The size in bytes of a Lua closure with n upvalues: its header, then the upvalue pointers (sizeLclosure). Upstream:
+ * offsetof(LClosure, upvals); the header rounded up to a pointer's alignment here, where lclosure_upvals starts.
+ */
+sizeLclosure :: fn(n : i32) -> usize {
+    return header_size(size_of(LClosure), align_of(Optional[ptr[mut UpVal]]))
+        + size_of(Optional[ptr[mut UpVal]]) * cast[usize](cast[u32](n))
+}
+
+/** Whether upvalue up is open: it points into its thread's stack, not at its own u.value (upisopen). */
+upisopen :: fn(up : ptr[mut UpVal]) -> bool {
+    return up.v.p != &up.u.value
+}
 
 luaF_newCclosure :: fn(L : ptr[mut lua_State], nupvals : i32) -> Result[ptr[mut CClosure], Thrown] {
     not_ported("lfunc.c's luaF_newCclosure isn't ported")

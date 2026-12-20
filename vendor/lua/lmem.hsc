@@ -342,7 +342,8 @@ luaM_freearray :: fn[T](L : ptr[mut lua_State], v : T[]) {
 
 /**
  * Resizes vector v to n elements (luaM_reallocvector): the new ones are zeroed when it grows. Unlike upstream, which
- * gives null on failure, it raises a memory error, leaving v as it was; every caller of upstream's raises on null.
+ * gives null on failure, it raises a memory error, leaving v as it was; a caller that needs the null (luaS_resize,
+ * luaE_extendCI) calls luaM_realloc_ itself.
  */
 luaM_reallocvector :: fn[T](L : ptr[mut lua_State], v : mut T[], n : usize) -> Result[(mut T[]), Thrown] {
     block := luaM_saferealloc_(L, view_block(v), v.count * size_of(T), n * size_of(T))?
