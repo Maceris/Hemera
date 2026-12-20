@@ -21,6 +21,18 @@ not_ported :: fn(upstream : string, location := #caller_location) #never_returns
 
 /**
  * Whether upstream's internal checks run: lua_assert and api_check, which upstream turns on with LUAI_ASSERT and
- * LUA_USE_APICHECK. Off; the test builds turn it on.
+ * LUA_USE_APICHECK. On while the port is written (plan.md, L1-L3); off for the benchmarks.
  */
-LUAI_ASSERT :: false
+LUAI_ASSERT :: true
+
+/** Ends the program for a stack index past the stack's end, which upstream's checks before each push rule out. */
+stack_overrun :: fn(location := #caller_location) #never_returns {
+    runtime.assert(false, "a stack slot past the stack's end", location)
+    intrinsics.trap()
+}
+
+/** Ends the program where upstream calls abort(). */
+abort_state :: fn(why : string, location := #caller_location) #never_returns {
+    runtime.assert(false, why, location)
+    intrinsics.trap()
+}

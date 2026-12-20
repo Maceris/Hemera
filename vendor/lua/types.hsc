@@ -1,8 +1,22 @@
 package lua
 
+import runtime from "base:runtime"
+
 /*
- * lobject.h, lstate.h and llimits.h's types, which every file uses, from Lua 5.5.1, translated to Hemera (README.md).
- * Under LICENSE.txt, as upstream is.
+ * lobject.h, lstate.h and llimits.h's types and macros, which every file uses, from Lua 5.5.1, translated to Hemera
+ * (README.md). Under LICENSE.txt, as upstream is.
+ *
+ * Where the port's types differ from upstream's (README, Types):
+ * - A stack slot is an index into L.stack (StkId is a u32), not a pointer, so a reallocation of the stack moves
+ *   nothing: savestack, restorestack and the StkIdRel offsets are identities. L.stack is a view of the stack's slots;
+ *   upstream's L->stack.p is index 0. s2v takes L.
+ * - A saved pc is an index into the proto's code (CallInfo.u.l.savedpc).
+ * - A proto's arrays and a table's node array are views, whose count always equals the size field upstream keeps
+ *   beside them (sizek, sizecode... and sizenode); luaM_'s vector functions set both.
+ * - A string's bytes are TString.contents, a view, for short strings too (upstream keeps those inline, at contents'
+ *   own address): it covers the length, without the '\0' after it.
+ * - global_State's allocator is a runtime.Allocator, in place of frealloc and ud, and memlimit caps its bytes.
+ * - The function values upstream lets be NULL (hook, panic, warnf, a continuation) are optional.
  */
 
 Value :: struct #union {
@@ -30,9 +44,9 @@ StackValue :: struct #union {
     tbclist : StackValue_tbclist,
 }
 
-StkIdRel :: struct #union {
+/** Upstream's StkIdRel: a stack slot that survives a reallocation of the stack, which an index always does. */
+StkIdRel :: struct {
     p : StkId,
-    offset : int,
 }
 
 GCObject :: struct {
@@ -47,16 +61,17 @@ TString_u :: struct #union {
 }
 
 TString :: struct {
-    next     : ptr[mut GCObject]?,
-    tt       : lu_byte,
-    marked   : lu_byte,
-    extra    : lu_byte,
-    shrlen   : ls_byte,
-    hash     : u32,
-    u        : TString_u,
+    next   : ptr[mut GCObject]?,
+    tt     : lu_byte,
+    marked : lu_byte,
+    extra  : lu_byte,
+    shrlen : ls_byte,
+    hash   : u32,
+    u      : TString_u,
+    // Upstream: char *contents, or a short string's bytes inline at its address; a view of the bytes here, always
     contents : mut u8[],
-    falloc   : lua_Alloc,
-    ud       : rawptr,
+    falloc : lua_Alloc?,
+    ud : rawptr,
 }
 
 UValue :: struct #union {
@@ -74,7 +89,7 @@ Udata :: struct {
     len       : usize,
     metatable : ptr[mut Table]?,
     gclist    : ptr[mut GCObject]?,
-    // Upstream: UValue uv[1], the room after the header (README, Types)
+    // Upstream: UValue uv[1], the room after the header: udata_uv
 }
 
 Udata0_bindata :: struct #union {
@@ -127,25 +142,27 @@ Proto :: struct {
     sizeabslineinfo : i32,
     linedefined     : i32,
     lastlinedefined : i32,
-    k               : ptr[mut TValue]?,
-    code            : ptr[mut Instruction]?,
-    p               : ptr[mut ptr[mut Proto]]?,
-    upvalues        : ptr[mut Upvaldesc]?,
-    lineinfo        : ptr[mut ls_byte]?,
-    abslineinfo     : ptr[mut AbsLineInfo]?,
-    locvars         : ptr[mut LocVar]?,
-    source          : ptr[mut TString]?,
-    gclist          : ptr[mut GCObject]?,
+    // Upstream: pointers; views here, each with the count its size field above says
+    k           : mut TValue[],
+    code        : mut Instruction[],
+    p           : mut Optional[ptr[mut Proto]][],
+    upvalues    : mut Upvaldesc[],
+    lineinfo    : mut ls_byte[],
+    abslineinfo : mut AbsLineInfo[],
+    locvars     : mut LocVar[],
+    source      : ptr[mut TString]?,
+    gclist      : ptr[mut GCObject]?,
 }
 
 UpVal_v :: struct #union {
+    // An open upvalue's slot in its thread's stack, or a closed one's own u.value; never null once made
     p : ptr[mut TValue]?,
     offset : int,
 }
 
 UpVal_u_open :: struct {
     next : ptr[mut UpVal]?,
-    previous : ptr[mut ptr[mut UpVal]]?,
+    previous : ptr[mut Optional[ptr[mut UpVal]]]?,
 }
 
 UpVal_u :: struct #union {
@@ -168,7 +185,7 @@ CClosure :: struct {
     nupvalues : lu_byte,
     gclist    : ptr[mut GCObject]?,
     f         : lua_CFunction,
-    // Upstream: TValue upvalue[1], the room after the header (README, Types)
+    // Upstream: TValue upvalue[1], the room after the header: cclosure_upvalue
 }
 
 LClosure :: struct {
@@ -178,7 +195,7 @@ LClosure :: struct {
     nupvalues : lu_byte,
     gclist    : ptr[mut GCObject]?,
     p         : ptr[mut Proto]?,
-    // Upstream: UpVal * upvals[1], the room after the header (README, Types)
+    // Upstream: UpVal *upvals[1], the room after the header: lclosure_upvals
 }
 
 Closure :: struct #union {
@@ -206,26 +223,30 @@ Table :: struct {
     flags     : lu_byte,
     lsizenode : lu_byte,
     asize     : u32,
-    array     : ptr[mut Value]?,
-    node      : ptr[mut Node]?,
+    // Upstream's Value *array: between the values, laid out backwards before it, and the tags after it (ltable.h)
+    array : rawptr,
+    // Upstream: Node *node; a view here, sizenode(t) nodes, or global_State's dummynode
+    node : mut Node[],
     metatable : ptr[mut Table]?,
-    gclist    : ptr[mut GCObject]?,
+    gclist : ptr[mut GCObject]?,
 }
 
 stringtable :: struct {
-    hash : ptr[mut ptr[mut TString]]?,
+    // Upstream: TString **hash; a view here, of size buckets
+    hash : mut Optional[ptr[mut TString]][],
     nuse : i32,
     size : i32,
 }
 
 CallInfo_u_l :: struct {
-    savedpc : ptr[Instruction]?,
+    // Upstream: const Instruction *; the index in the proto's code of the next instruction
+    savedpc : u32,
     trap : i32,
     nextraargs : i32,
 }
 
 CallInfo_u_c :: struct {
-    k : lua_KFunction,
+    k : lua_KFunction?,
     old_errfunc : int,
     ctx : lua_KContext,
 }
@@ -257,23 +278,29 @@ lua_State_transferinfo :: struct {
 }
 
 lua_State :: struct {
-    next          : ptr[mut GCObject]?,
-    tt            : lu_byte,
-    marked        : lu_byte,
-    allowhook     : lu_byte,
-    status        : TStatus,
-    top           : StkIdRel,
-    l_G           : ptr[mut global_State]?,
-    ci            : ptr[mut CallInfo]?,
-    stack_last    : StkIdRel,
-    stack         : StkIdRel,
-    openupval     : ptr[mut UpVal]?,
-    tbclist       : StkIdRel,
-    gclist        : ptr[mut GCObject]?,
-    twups         : ptr[mut lua_State]?,
-    errorJmp      : ptr[mut lua_longjmp]?,
+    next       : ptr[mut GCObject]?,
+    tt         : lu_byte,
+    marked     : lu_byte,
+    allowhook  : lu_byte,
+    status     : TStatus,
+    top        : StkIdRel,
+    l_G        : ptr[mut global_State]?,
+    ci         : ptr[mut CallInfo]?,
+    stack_last : StkIdRel,
+    // Upstream: StkIdRel stack, the first slot; the slots themselves here, upstream's stack.p being index 0
+    stack     : mut StackValue[],
+    openupval : ptr[mut UpVal]?,
+    tbclist   : StkIdRel,
+    gclist    : ptr[mut GCObject]?,
+    twups     : ptr[mut lua_State]?,
+    /*
+     * Upstream: lua_longjmp *errorJmp, a chain on the C stack; how many protected calls are running, and the status
+     * the innermost one reads (luaD_rawrunprotected)
+     */
+    nerrorJmp     : i32,
+    errorstatus   : TStatus,
     base_ci       : CallInfo,
-    hook          : lua_Hook,
+    hook          : lua_Hook?,
     errfunc       : int,
     nCcalls       : l_uint32,
     oldpc         : i32,
@@ -285,13 +312,15 @@ lua_State :: struct {
 }
 
 LX :: struct {
-    extra_ : lu_byte[8],
+    extra_ : lu_byte[LUA_EXTRASPACE],
     l : lua_State,
 }
 
 global_State :: struct {
-    frealloc     : lua_Alloc,
-    ud           : rawptr,
+    // Upstream: lua_Alloc frealloc and void *ud
+    allocator : runtime.Allocator,
+    // Upstream: an addition, the most bytes the state may hold (gettotalbytes), or 0 for no limit (README, Memory)
+    memlimit     : l_mem,
     GCtotalbytes : l_mem,
     GCdebt       : l_mem,
     GCmarked     : l_mem,
@@ -300,7 +329,7 @@ global_State :: struct {
     l_registry   : TValue,
     nilvalue     : TValue,
     seed         : u32,
-    gcparams     : lu_byte[6],
+    gcparams     : lu_byte[LUA_GCPN],
     currentwhite : lu_byte,
     gcstate      : lu_byte,
     gckind       : lu_byte,
@@ -308,7 +337,7 @@ global_State :: struct {
     gcstp        : lu_byte,
     gcemergency  : lu_byte,
     allgc        : ptr[mut GCObject]?,
-    sweepgc      : ptr[mut ptr[mut GCObject]]?,
+    sweepgc      : ptr[mut Optional[ptr[mut GCObject]]]?,
     finobj       : ptr[mut GCObject]?,
     gray         : ptr[mut GCObject]?,
     grayagain    : ptr[mut GCObject]?,
@@ -325,14 +354,16 @@ global_State :: struct {
     finobjold1   : ptr[mut GCObject]?,
     finobjrold   : ptr[mut GCObject]?,
     twups        : ptr[mut lua_State]?,
-    panic        : lua_CFunction,
+    panic        : lua_CFunction?,
     memerrmsg    : ptr[mut TString]?,
-    tmname       : Optional[ptr[mut TString]][25],
-    mt           : Optional[ptr[mut Table]][9],
-    strcache     : Optional[ptr[mut TString]][53][2],
-    warnf        : lua_WarnFunction,
+    tmname       : Optional[ptr[mut TString]][25], // TM_N
+    mt           : Optional[ptr[mut Table]][LUA_NUMTYPES],
+    strcache     : Optional[ptr[mut TString]][STRCACHE_N][STRCACHE_M],
+    warnf        : lua_WarnFunction?,
     ud_warn      : rawptr,
-    mainth       : LX,
+    // Upstream: ltable.c's static dummynode_, the node array of every table with no hash part
+    dummynode : Node[1],
+    mainth : LX,
 }
 
 GCUnion :: struct #union {
@@ -364,7 +395,8 @@ voidf :: alias fn()
 
 l_uint32 :: alias u32
 
-StkId :: alias ptr[mut StackValue]?
+/** Upstream's StkId, a pointer to a stack slot: the slot's index in L.stack here (README, Types). */
+StkId :: alias u32
 
 Instruction :: alias l_uint32
 
@@ -376,212 +408,6 @@ PF_VAHID   :: 1
 PF_VATAB   :: 2
 PF_FIXED   :: 4
 UTF8BUFFSZ :: 8
-
-/*
- * lobject.h's macros, to port as functions or constants (README, Names):
- *
- * #define LUA_TUPVAL LUA_NUMTYPES  / * upvalues * /
- * #define LUA_TPROTO (LUA_NUMTYPES+1)  / * function prototypes * /
- * #define LUA_TDEADKEY (LUA_NUMTYPES+2)  / * removed keys in tables * /
- * #define LUA_TOTALTYPES (LUA_TPROTO + 2)
- * #define makevariant(t,v) ((t) | ((v) << 4))
- * #define TValuefields Value value_; lu_byte tt_
- * #define val_(o) ((o)->value_)
- * #define valraw(o) (val_(o))
- * #define rawtt(o) ((o)->tt_)
- * #define novariant(t) ((t) & 0x0F)
- * #define withvariant(t) ((t) & 0x3F)
- * #define ttypetag(o) withvariant(rawtt(o))
- * #define ttype(o) (novariant(rawtt(o)))
- * #define checktag(o,t) (rawtt(o) == (t))
- * #define checktype(o,t) (ttype(o) == (t))
- * #define righttt(obj) (ttypetag(obj) == gcvalue(obj)->tt)
- * #define checkliveness(L,obj) \
- * 	((void)L, lua_longassert(!iscollectable(obj) || \
- * 		(righttt(obj) && (L == NULL || !isdead(G(L),gcvalue(obj))))))
- * #define settt_(o,t) ((o)->tt_=(t))
- * #define setobj(L,obj1,obj2) \
- * 	{ TValue *io1=(obj1); const TValue *io2=(obj2); \
- *           io1->value_ = io2->value_; settt_(io1, io2->tt_); \
- * 	  checkliveness(L,io1); lua_assert(!isnonstrictnil(io1)); }
- * #define setobjs2s(L,o1,o2) setobj(L,s2v(o1),s2v(o2))
- * #define setobj2s(L,o1,o2) setobj(L,s2v(o1),o2)
- * #define setobjt2t setobj
- * #define setobj2n setobj
- * #define setobj2t setobj
- * #define s2v(o) (&(o)->val)
- * #define LUA_VNIL makevariant(LUA_TNIL, 0)
- * #define LUA_VEMPTY makevariant(LUA_TNIL, 1)
- * #define LUA_VABSTKEY makevariant(LUA_TNIL, 2)
- * #define LUA_VNOTABLE makevariant(LUA_TNIL, 3)
- * #define ttisnil(v) checktype((v), LUA_TNIL)
- * #define tagisempty(tag) (novariant(tag) == LUA_TNIL)
- * #define ttisstrictnil(o) checktag((o), LUA_VNIL)
- * #define setnilvalue(obj) settt_(obj, LUA_VNIL)
- * #define setnilvalue2s(stk) setnilvalue(s2v(stk))
- * #define isabstkey(v) checktag((v), LUA_VABSTKEY)
- * #define isnonstrictnil(v) (ttisnil(v) && !ttisstrictnil(v))
- * #define isempty(v) ttisnil(v)
- * #define ABSTKEYCONSTANT {NULL}, LUA_VABSTKEY
- * #define setempty(v) settt_(v, LUA_VEMPTY)
- * #define LUA_VFALSE makevariant(LUA_TBOOLEAN, 0)
- * #define LUA_VTRUE makevariant(LUA_TBOOLEAN, 1)
- * #define ttisboolean(o) checktype((o), LUA_TBOOLEAN)
- * #define ttisfalse(o) checktag((o), LUA_VFALSE)
- * #define ttistrue(o) checktag((o), LUA_VTRUE)
- * #define l_isfalse(o) (ttisfalse(o) || ttisnil(o))
- * #define tagisfalse(t) ((t) == LUA_VFALSE || novariant(t) == LUA_TNIL)
- * #define setbfvalue(obj) settt_(obj, LUA_VFALSE)
- * #define setbtvalue(obj) settt_(obj, LUA_VTRUE)
- * #define LUA_VTHREAD makevariant(LUA_TTHREAD, 0)
- * #define ttisthread(o) checktag((o), ctb(LUA_VTHREAD))
- * #define thvalue(o) check_exp(ttisthread(o), gco2th(val_(o).gc))
- * #define setthvalue(L,obj,x) \
- *   { TValue *io = (obj); lua_State *x_ = (x); \
- *     val_(io).gc = obj2gco(x_); settt_(io, ctb(LUA_VTHREAD)); \
- *     checkliveness(L,io); }
- * #define setthvalue2s(L,o,t) setthvalue(L,s2v(o),t)
- * #define CommonHeader struct GCObject *next; lu_byte tt; lu_byte marked
- * #define BIT_ISCOLLECTABLE (1 << 6)
- * #define iscollectable(o) (rawtt(o) & BIT_ISCOLLECTABLE)
- * #define ctb(t) ((t) | BIT_ISCOLLECTABLE)
- * #define gcvalue(o) check_exp(iscollectable(o), val_(o).gc)
- * #define gcvalueraw(v) ((v).gc)
- * #define setgcovalue(L,obj,x) \
- *   { TValue *io = (obj); GCObject *i_g=(x); \
- *     val_(io).gc = i_g; settt_(io, ctb(i_g->tt)); }
- * #define LUA_VNUMINT makevariant(LUA_TNUMBER, 0)  / * integer numbers * /
- * #define LUA_VNUMFLT makevariant(LUA_TNUMBER, 1)  / * float numbers * /
- * #define ttisnumber(o) checktype((o), LUA_TNUMBER)
- * #define ttisfloat(o) checktag((o), LUA_VNUMFLT)
- * #define ttisinteger(o) checktag((o), LUA_VNUMINT)
- * #define nvalue(o) check_exp(ttisnumber(o), \
- * 	(ttisinteger(o) ? cast_num(ivalue(o)) : fltvalue(o)))
- * #define fltvalue(o) check_exp(ttisfloat(o), val_(o).n)
- * #define ivalue(o) check_exp(ttisinteger(o), val_(o).i)
- * #define fltvalueraw(v) ((v).n)
- * #define ivalueraw(v) ((v).i)
- * #define setfltvalue(obj,x) \
- *   { TValue *io=(obj); val_(io).n=(x); settt_(io, LUA_VNUMFLT); }
- * #define chgfltvalue(obj,x) \
- *   { TValue *io=(obj); lua_assert(ttisfloat(io)); val_(io).n=(x); }
- * #define setivalue(obj,x) \
- *   { TValue *io=(obj); val_(io).i=(x); settt_(io, LUA_VNUMINT); }
- * #define chgivalue(obj,x) \
- *   { TValue *io=(obj); lua_assert(ttisinteger(io)); val_(io).i=(x); }
- * #define LUA_VSHRSTR makevariant(LUA_TSTRING, 0)  / * short strings * /
- * #define LUA_VLNGSTR makevariant(LUA_TSTRING, 1)  / * long strings * /
- * #define ttisstring(o) checktype((o), LUA_TSTRING)
- * #define ttisshrstring(o) checktag((o), ctb(LUA_VSHRSTR))
- * #define ttislngstring(o) checktag((o), ctb(LUA_VLNGSTR))
- * #define tsvalueraw(v) (gco2ts((v).gc))
- * #define tsvalue(o) check_exp(ttisstring(o), gco2ts(val_(o).gc))
- * #define setsvalue(L,obj,x) \
- *   { TValue *io = (obj); TString *x_ = (x); \
- *     val_(io).gc = obj2gco(x_); settt_(io, ctb(x_->tt)); \
- *     checkliveness(L,io); }
- * #define setsvalue2s(L,o,s) setsvalue(L,s2v(o),s)
- * #define setsvalue2n setsvalue
- * #define strisshr(ts) ((ts)->shrlen >= 0)
- * #define isextstr(ts) (ttislngstring(ts) && tsvalue(ts)->shrlen != LSTRREG)
- * #define rawgetshrstr(ts) (cast_charp(&(ts)->contents))
- * #define getshrstr(ts) check_exp(strisshr(ts), rawgetshrstr(ts))
- * #define getlngstr(ts) check_exp(!strisshr(ts), (ts)->contents)
- * #define getstr(ts) (strisshr(ts) ? rawgetshrstr(ts) : (ts)->contents)
- * #define tsslen(ts) \
- * 	(strisshr(ts) ? cast_sizet((ts)->shrlen) : (ts)->u.lnglen)
- * #define getlstr(ts, len) \
- * 	(strisshr(ts) \
- * 	? (cast_void((len) = cast_sizet((ts)->shrlen)), rawgetshrstr(ts)) \
- * 	: (cast_void((len) = (ts)->u.lnglen), (ts)->contents))
- * #define LUA_VLIGHTUSERDATA makevariant(LUA_TLIGHTUSERDATA, 0)
- * #define LUA_VUSERDATA makevariant(LUA_TUSERDATA, 0)
- * #define ttislightuserdata(o) checktag((o), LUA_VLIGHTUSERDATA)
- * #define ttisfulluserdata(o) checktag((o), ctb(LUA_VUSERDATA))
- * #define pvalue(o) check_exp(ttislightuserdata(o), val_(o).p)
- * #define uvalue(o) check_exp(ttisfulluserdata(o), gco2u(val_(o).gc))
- * #define pvalueraw(v) ((v).p)
- * #define setpvalue(obj,x) \
- *   { TValue *io=(obj); val_(io).p=(x); settt_(io, LUA_VLIGHTUSERDATA); }
- * #define setuvalue(L,obj,x) \
- *   { TValue *io = (obj); Udata *x_ = (x); \
- *     val_(io).gc = obj2gco(x_); settt_(io, ctb(LUA_VUSERDATA)); \
- *     checkliveness(L,io); }
- * #define udatamemoffset(nuv) \
- *        ((nuv) == 0 ? offsetof(Udata0, bindata)  \
- * 		   : offsetof(Udata, uv) + (sizeof(UValue) * (nuv)))
- * #define getudatamem(u) (cast_charp(u) + udatamemoffset((u)->nuvalue))
- * #define sizeudata(nuv,nb) (udatamemoffset(nuv) + (nb))
- * #define LUA_VPROTO makevariant(LUA_TPROTO, 0)
- * #define isvararg(p) ((p)->flag & (PF_VAHID | PF_VATAB))
- * #define needvatab(p) ((p)->flag |= PF_VATAB)
- * #define LUA_VUPVAL makevariant(LUA_TUPVAL, 0)
- * #define LUA_VLCL makevariant(LUA_TFUNCTION, 0)  / * Lua closure * /
- * #define LUA_VLCF makevariant(LUA_TFUNCTION, 1)  / * light C function * /
- * #define LUA_VCCL makevariant(LUA_TFUNCTION, 2)  / * C closure * /
- * #define ttisfunction(o) checktype(o, LUA_TFUNCTION)
- * #define ttisLclosure(o) checktag((o), ctb(LUA_VLCL))
- * #define ttislcf(o) checktag((o), LUA_VLCF)
- * #define ttisCclosure(o) checktag((o), ctb(LUA_VCCL))
- * #define ttisclosure(o) (ttisLclosure(o) || ttisCclosure(o))
- * #define isLfunction(o) ttisLclosure(o)
- * #define clvalue(o) check_exp(ttisclosure(o), gco2cl(val_(o).gc))
- * #define clLvalue(o) check_exp(ttisLclosure(o), gco2lcl(val_(o).gc))
- * #define fvalue(o) check_exp(ttislcf(o), val_(o).f)
- * #define clCvalue(o) check_exp(ttisCclosure(o), gco2ccl(val_(o).gc))
- * #define fvalueraw(v) ((v).f)
- * #define setclLvalue(L,obj,x) \
- *   { TValue *io = (obj); LClosure *x_ = (x); \
- *     val_(io).gc = obj2gco(x_); settt_(io, ctb(LUA_VLCL)); \
- *     checkliveness(L,io); }
- * #define setclLvalue2s(L,o,cl) setclLvalue(L,s2v(o),cl)
- * #define setfvalue(obj,x) \
- *   { TValue *io=(obj); val_(io).f=(x); settt_(io, LUA_VLCF); }
- * #define setclCvalue(L,obj,x) \
- *   { TValue *io = (obj); CClosure *x_ = (x); \
- *     val_(io).gc = obj2gco(x_); settt_(io, ctb(LUA_VCCL)); \
- *     checkliveness(L,io); }
- * #define ClosureHeader \
- * 	CommonHeader; lu_byte nupvalues; GCObject *gclist
- * #define getproto(o) (clLvalue(o)->p)
- * #define LUA_VTABLE makevariant(LUA_TTABLE, 0)
- * #define ttistable(o) checktag((o), ctb(LUA_VTABLE))
- * #define hvalue(o) check_exp(ttistable(o), gco2t(val_(o).gc))
- * #define sethvalue(L,obj,x) \
- *   { TValue *io = (obj); Table *x_ = (x); \
- *     val_(io).gc = obj2gco(x_); settt_(io, ctb(LUA_VTABLE)); \
- *     checkliveness(L,io); }
- * #define sethvalue2s(L,o,h) sethvalue(L,s2v(o),h)
- * #define setnodekey(node,obj) \
- * 	{ Node *n_=(node); const TValue *io_=(obj); \
- * 	  n_->u.key_val = io_->value_; n_->u.key_tt = io_->tt_; }
- * #define getnodekey(L,obj,node) \
- * 	{ TValue *io_=(obj); const Node *n_=(node); \
- * 	  io_->value_ = n_->u.key_val; io_->tt_ = n_->u.key_tt; \
- * 	  checkliveness(L,io_); }
- * #define keytt(node) ((node)->u.key_tt)
- * #define keyval(node) ((node)->u.key_val)
- * #define keyisnil(node) (keytt(node) == LUA_TNIL)
- * #define keyisinteger(node) (keytt(node) == LUA_VNUMINT)
- * #define keyival(node) (keyval(node).i)
- * #define keyisshrstr(node) (keytt(node) == ctb(LUA_VSHRSTR))
- * #define keystrval(node) (gco2ts(keyval(node).gc))
- * #define setnilkey(node) (keytt(node) = LUA_TNIL)
- * #define keyiscollectable(n) (keytt(n) & BIT_ISCOLLECTABLE)
- * #define gckey(n) (keyval(n).gc)
- * #define gckeyN(n) (keyiscollectable(n) ? gckey(n) : NULL)
- * #define setdeadkey(node) (keytt(node) = LUA_TDEADKEY)
- * #define keyisdead(node) (keytt(node) == LUA_TDEADKEY)
- * #define lmod(s,size) \
- * 	(check_exp((size&(size-1))==0, (cast_uint(s) & cast_uint((size)-1))))
- * #define twoto(x) (1u<<(x))
- * #define sizenode(t) (twoto((t)->lsizenode))
- * #define pushvfstring(L, argp, fmt, msg) \
- *   { va_start(argp, fmt); \
- *   msg = luaO_pushvfstring(L, fmt, argp); \
- *   va_end(argp); \
- *   if (msg == NULL) luaD_throw(L, LUA_ERRMEM);  / * only after 'va_end' * / }
- */
 
 // lstate.h's constants
 EXTRA_STACK   :: 5
@@ -596,128 +422,986 @@ CIST_CCMT     :: 8
 CIST_RECST    :: 12
 
 /*
- * lstate.h's macros, to port as functions or constants (README, Names):
- *
- * #define yieldable(L) (((L)->nCcalls & 0xffff0000) == 0)
- * #define getCcalls(L) ((L)->nCcalls & 0xffff)
- * #define incnny(L) ((L)->nCcalls += 0x10000)
- * #define decnny(L) ((L)->nCcalls -= 0x10000)
- * #define nyci (0x10000 | 1)
- * #define l_signalT sig_atomic_t
- * #define BASIC_STACK_SIZE (2*LUA_MINSTACK)
- * #define stacksize(th) cast_int((th)->stack_last.p - (th)->stack.p)
- * #define MAX_CCMT (0xfu << CIST_CCMT)
- * #define CIST_C (1u << (CIST_RECST + 3))
- * #define CIST_FRESH (cast(l_uint32, CIST_C) << 1)
- * #define CIST_CLSRET (CIST_FRESH << 1)
- * #define CIST_TBC (CIST_CLSRET << 1)
- * #define CIST_OAH (CIST_TBC << 1)
- * #define CIST_HOOKED (CIST_OAH << 1)
- * #define CIST_YPCALL (CIST_HOOKED << 1)
- * #define CIST_TAIL (CIST_YPCALL << 1)
- * #define CIST_HOOKYIELD (CIST_TAIL << 1)
- * #define CIST_FIN (CIST_HOOKYIELD << 1)
- * #define get_nresults(cs) (cast_int((cs) & CIST_NRESULTS) - 1)
- * #define getcistrecst(ci) (((ci)->callstatus >> CIST_RECST) & 7)
- * #define setcistrecst(ci,st) \
- *   check_exp(((st) & 7) == (st),   / * status must fit in three bits * /  \
- *             ((ci)->callstatus = ((ci)->callstatus & ~(7u << CIST_RECST))  \
- *                                 | (cast(l_uint32, st) << CIST_RECST)))
- * #define isLua(ci) (!((ci)->callstatus & CIST_C))
- * #define isLuacode(ci) (!((ci)->callstatus & (CIST_C | CIST_HOOKED)))
- * #define setoah(ci,v) \
- *   ((ci)->callstatus = ((v) ? (ci)->callstatus | CIST_OAH  \
- *                            : (ci)->callstatus & ~CIST_OAH))
- * #define getoah(ci) (((ci)->callstatus & CIST_OAH) ? 1 : 0)
- * #define G(L) (L->l_G)
- * #define mainthread(G) (&(G)->mainth.l)
- * #define completestate(g) ttisnil(&g->nilvalue)
- * #define gco2(v,T,o) check_exp((o)->tt == v, cast(T*, o))
- * #define gco2nv(t,T,o) check_exp(novariant((o)->tt) == t, cast(T*, o))
- * #define gco2ts(o) gco2nv(LUA_TSTRING, TString, o)
- * #define gco2u(o) gco2(LUA_VUSERDATA, Udata, o)
- * #define gco2lcl(o) (&gco2(LUA_VLCL, Closure, o)->l)
- * #define gco2ccl(o) (&gco2(LUA_VCCL, Closure, o)->c)
- * #define gco2cl(o) gco2nv(LUA_TFUNCTION, Closure, o)
- * #define gco2t(o) gco2(LUA_VTABLE, Table, o)
- * #define gco2p(o) gco2(LUA_VPROTO, Proto, o)
- * #define gco2th(o) gco2(LUA_VTHREAD, lua_State, o)
- * #define gco2upv(o) gco2(LUA_VUPVAL, UpVal, o)
- * #define obj2gco(v) \
- * 	check_exp(novariant((v)->tt) >= LUA_TSTRING, cast(GCObject*, v))
- * #define gettotalbytes(g) ((g)->GCtotalbytes - (g)->GCdebt)
+ * -------------------------------------------------------------------------------------------------
+ * llimits.h
  */
 
 /*
- * llimits.h's macros, to port as functions or constants (README, Names):
- *
- * #define l_numbits(t) cast_int(sizeof(t) * CHAR_BIT)
- * #define MAX_LMEM \
- * 	cast(l_mem, (cast(lu_mem, 1) << (l_numbits(l_mem) - 1)) - 1)
- * #define APIstatus(st) cast_int(st)
- * #define MAX_SIZET ((size_t)(~(size_t)0))
- * #define MAX_SIZE (sizeof(size_t) < sizeof(lua_Integer) ? MAX_SIZET \
- * 			  : cast_sizet(LUA_MAXINTEGER))
- * #define ispow2(x) (((x) & ((x) - 1)) == 0)
- * #define LL(x) (sizeof(x)/sizeof(char) - 1)
- * #define L_P2I uintptr_t  (defined more than once, under #if)
- * #define point2uint(p) cast_uint((L_P2I)(p) & UINT_MAX)
- * #define lua_assert(c) assert(c)  (defined more than once, under #if)
- * #define assert_code(c) c  (defined more than once, under #if)
- * #define check_exp(c,e) (lua_assert(c), (e))
- * #define lua_longassert(c) assert_code((c) ? (void)0 : lua_assert(0))
- * #define UNUSED(x) ((void)(x))
- * #define cast(t, exp) ((t)(exp))
- * #define cast_void(i) cast(void, (i))
- * #define cast_voidp(i) cast(void *, (i))
- * #define cast_num(i) cast(lua_Number, (i))
- * #define cast_int(i) cast(int, (i))
- * #define cast_short(i) cast(short, (i))
- * #define cast_uint(i) cast(unsigned int, (i))
- * #define cast_byte(i) cast(lu_byte, (i))
- * #define cast_uchar(i) cast(unsigned char, (i))
- * #define cast_char(i) cast(char, (i))
- * #define cast_charp(i) cast(char *, (i))
- * #define cast_sizet(i) cast(size_t, (i))
- * #define cast_Integer(i) cast(lua_Integer, (i))
- * #define cast_Inst(i) cast(Instruction, (i))
- * #define l_castS2U(i) ((lua_Unsigned)(i))
- * #define l_castU2S(i) ((lua_Integer)(i))
- * #define cast_st2S(sz) ((lua_Integer)(sz))
- * #define ct_diff2sz(df) ((size_t)(df))
- * #define ct_diff2S(df) cast_st2S(ct_diff2sz(df))
- * #define cast_func(p) (__extension__ (voidf)(p))  (defined more than once, under #if)
- * #define l_noret void __attribute__((noreturn))  (defined more than once, under #if)
- * #define l_inline inline  (defined more than once, under #if)
- * #define l_sinline static l_inline
- * #define luai_numidiv(L,a,b) l_floor(luai_numdiv(L,a,b))
- * #define luai_numdiv(L,a,b) ((void)L, (a)/(b))
- * #define luai_nummod(L,a,b,m) \
- *   { (void)L; (m) = l_mathop(fmod)(a,b); \
- *     if (((m) > 0) ? (b) < 0 : ((m) < 0 && (b) > 0)) (m) += (b); }
- * #define luai_numpow(L,a,b) \
- *   ((void)L, (b == 2) ? (a)*(a) : l_mathop(pow)(a,b))
- * #define luai_numadd(L,a,b) ((void)L, (a)+(b))
- * #define luai_numsub(L,a,b) ((void)L, (a)-(b))
- * #define luai_nummul(L,a,b) ((void)L, (a)*(b))
- * #define luai_numunm(L,a) ((void)L, -(a))
- * #define luai_numeq(a,b) ((a)==(b))
- * #define luai_numlt(a,b) ((a)<(b))
- * #define luai_numle(a,b) ((a)<=(b))
- * #define luai_numgt(a,b) ((a)>(b))
- * #define luai_numge(a,b) ((a)>=(b))
- * #define luai_numisnan(a) (!luai_numeq((a), (a)))
- * #define lua_numbertointeger(n,p) \
- *   ((n) >= (LUA_NUMBER)(LUA_MININTEGER) && \
- *    (n) < -(LUA_NUMBER)(LUA_MININTEGER) && \
- *       (*(p) = (LUA_INTEGER)(n), 1))
- * #define LUAI_FUNC __attribute__((visibility("internal"))) extern  (defined more than once, under #if)
- * #define LUAI_DDEC(dec) LUAI_FUNC dec
- * #define LUAI_DDEF / * empty * /
- * #define l_likely(x) luai_likely(x)
- * #define l_unlikely(x) luai_unlikely(x)
- * #define lua_writestring(s,l) fwrite((s), sizeof(char), (l), stdout)
- * #define lua_writeline() (lua_writestring("\n", 1), fflush(stdout))
- * #define lua_writestringerror(s,p) \
- *         (fprintf(stderr, (s), (p)), fflush(stderr))
+ * upstream's cast_int, cast_byte, cast_num and the other cast_ macros are written as Hemera casts where they're used,
+ * and l_likely/l_unlikely as their condition. check_exp(c, e) is lua_assert(c) before e.
  */
+
+/** The largest l_mem. */
+MAX_LMEM : l_mem : 0x7FFF_FFFF_FFFF_FFFF
+
+/** The largest size_t. */
+MAX_SIZET : usize : 0xFFFF_FFFF_FFFF_FFFF
+
+/** The largest size an object may have: the smaller of MAX_SIZET and LUA_MAXINTEGER. */
+MAX_SIZE : usize : 0x7FFF_FFFF_FFFF_FFFF
+
+/** Whether x is a power of two, or 0. */
+ispow2 :: fn(x : usize) -> bool {
+    return (x & (x - 1)) == 0
+}
+
+/** The low 32 bits of an address, for hashing pointers (llimits.h's point2uint). */
+point2uint :: fn(p : rawptr) -> u32 {
+    return cast[u32](cast[uint](p) & 0xFFFF_FFFF)
+}
+
+/**
+ * Upstream's internal check: when LUAI_ASSERT is on, ends the program if c is false. Off, it costs nothing.
+ *
+ * @param c What upstream asserts.
+ * @param location Where it's asserted; the caller's location by default.
+ */
+lua_assert :: fn(c : bool, location := #caller_location) {
+    if LUAI_ASSERT {
+        runtime.assert(c, "lua_assert", location)
+    }
+}
+
+/** An integer as an unsigned one, keeping its bits (l_castS2U). */
+l_castS2U :: fn(i : lua_Integer) -> lua_Unsigned {
+    return cast[lua_Unsigned](i)
+}
+
+/** An unsigned integer as a signed one, keeping its bits (l_castU2S). */
+l_castU2S :: fn(i : lua_Unsigned) -> lua_Integer {
+    return cast[lua_Integer](i)
+}
+
+/** a / b, rounded down: Lua's // on floats. */
+luai_numidiv :: fn(L : ptr[mut lua_State], a : lua_Number, b : lua_Number) -> lua_Number {
+    return l_floor(a / b)
+}
+
+/** a % b with the sign of b, as Lua's % on floats (llimits.h's luai_nummod); NaN when b is 0. */
+luai_nummod :: fn(L : ptr[mut lua_State], a : lua_Number, b : lua_Number) -> lua_Number {
+    m := l_fmod(a, b)
+    if (m > 0 && b < 0) || (m < 0 && b > 0) {
+        m += b
+    }
+    return m
+}
+
+/** a to the power b; a * a when b is 2, as upstream. */
+luai_numpow :: fn(L : ptr[mut lua_State], a : lua_Number, b : lua_Number) -> lua_Number {
+    return if b == 2 { a * a } else { l_pow(a, b) }
+}
+
+/** Whether a is NaN. */
+luai_numisnan :: fn(a : lua_Number) -> bool {
+    return a != a
+}
+
+/**
+ * n as an integer, when it's within lua_Integer's range: lua_numbertointeger. n must have no fraction (callers floor
+ * or check it first).
+ *
+ * @param n The float.
+ * @param p Where the integer goes when it fits; untouched when it doesn't.
+ * @return Whether it fit.
+ */
+lua_numbertointeger :: fn(n : lua_Number, p : ptr[mut lua_Integer]) -> bool {
+    if n >= cast[lua_Number](LUA_MININTEGER) && n < -cast[lua_Number](LUA_MININTEGER) {
+        p^ = cast[lua_Integer](n)
+        return true
+    }
+    return false
+}
+
+/*
+ * -------------------------------------------------------------------------------------------------
+ * lobject.h: tags
+ */
+
+LUA_TUPVAL     :: LUA_NUMTYPES
+LUA_TPROTO     :: LUA_NUMTYPES + 1
+LUA_TDEADKEY   :: LUA_NUMTYPES + 2
+LUA_TOTALTYPES :: LUA_TPROTO + 2
+
+/*
+ * A tag's bits (lobject.h): 0-3 the type (LUA_TNIL...), 4-5 the variant, 6 whether the value is collectable. These
+ * are the variants' tags; makevariant(t, v) is t | (v << 4), and ctb(t) t | BIT_ISCOLLECTABLE.
+ */
+BIT_ISCOLLECTABLE  : lu_byte : 1 << 6
+LUA_VNIL           : lu_byte : LUA_TNIL | (0 << 4)
+LUA_VEMPTY         : lu_byte : LUA_TNIL | (1 << 4)
+LUA_VABSTKEY       : lu_byte : LUA_TNIL | (2 << 4)
+LUA_VNOTABLE       : lu_byte : LUA_TNIL | (3 << 4)
+LUA_VFALSE         : lu_byte : LUA_TBOOLEAN | (0 << 4)
+LUA_VTRUE          : lu_byte : LUA_TBOOLEAN | (1 << 4)
+LUA_VTHREAD        : lu_byte : LUA_TTHREAD | (0 << 4)
+LUA_VNUMINT        : lu_byte : LUA_TNUMBER | (0 << 4)
+LUA_VNUMFLT        : lu_byte : LUA_TNUMBER | (1 << 4)
+LUA_VSHRSTR        : lu_byte : LUA_TSTRING | (0 << 4)
+LUA_VLNGSTR        : lu_byte : LUA_TSTRING | (1 << 4)
+LUA_VLIGHTUSERDATA : lu_byte : LUA_TLIGHTUSERDATA | (0 << 4)
+LUA_VUSERDATA      : lu_byte : LUA_TUSERDATA | (0 << 4)
+LUA_VPROTO         : lu_byte : LUA_TPROTO | (0 << 4)
+LUA_VUPVAL         : lu_byte : LUA_TUPVAL | (0 << 4)
+LUA_VLCL           : lu_byte : LUA_TFUNCTION | (0 << 4)
+LUA_VLCF           : lu_byte : LUA_TFUNCTION | (1 << 4)
+LUA_VCCL           : lu_byte : LUA_TFUNCTION | (2 << 4)
+LUA_VTABLE         : lu_byte : LUA_TTABLE | (0 << 4)
+
+/** t's type, without its variant: a LUA_T constant. */
+novariant :: fn(t : i32) -> i32 {
+    return t & 0x0F
+}
+
+/** t's type and variant, without the collectable bit. */
+withvariant :: fn(t : i32) -> i32 {
+    return t & 0x3F
+}
+
+/** t, marked collectable. */
+ctb :: fn(t : lu_byte) -> lu_byte {
+    return t | BIT_ISCOLLECTABLE
+}
+
+/** t's variant tag: type and variant, from type t and variant v (each must fit its bits). */
+makevariant :: fn(t : i32, v : i32) -> lu_byte {
+    return cast[lu_byte](t | (v << 4))
+}
+
+/*
+ * -------------------------------------------------------------------------------------------------
+ * lobject.h: reading a TValue's tag
+ */
+
+/** o's whole tag, collectable bit and all. */
+rawtt :: fn(o : ptr[TValue]) -> lu_byte {
+    return o.tt_
+}
+
+/** o's type and variant. */
+ttypetag :: fn(o : ptr[TValue]) -> i32 {
+    return withvariant(cast[i32](o.tt_))
+}
+
+/** o's type: a LUA_T constant. */
+ttype :: fn(o : ptr[TValue]) -> i32 {
+    return novariant(cast[i32](o.tt_))
+}
+
+/** Whether o's whole tag is t. */
+checktag :: fn(o : ptr[TValue], t : lu_byte) -> bool {
+    return o.tt_ == t
+}
+
+/** Whether o's type is t, a LUA_T constant. */
+checktype :: fn(o : ptr[TValue], t : i32) -> bool {
+    return ttype(o) == t
+}
+
+/** Whether o holds a collectable object. */
+iscollectable :: fn(o : ptr[TValue]) -> bool {
+    return (o.tt_ & BIT_ISCOLLECTABLE) != 0
+}
+
+/** Sets o's tag, leaving its value as it is. */
+settt_ :: fn(o : ptr[mut TValue], t : lu_byte) {
+    o.tt_ = t
+}
+
+/** Whether o's tag matches the object it holds (upstream's righttt, for checkliveness). */
+righttt :: fn(o : ptr[TValue]) -> bool {
+    return cast[lu_byte](ttypetag(o)) == gcvalue(o).tt
+}
+
+/** Upstream's checkliveness: under LUAI_ASSERT, that a collectable o is the right type and not dead. */
+checkliveness :: fn(L : ptr[mut lua_State]?, o : ptr[TValue]) {
+    if LUAI_ASSERT && iscollectable(o) {
+        lua_assert(righttt(o))
+        th := L or_return void
+        lua_assert(!isdead(G(th), gcvalue(o)))
+    }
+}
+
+/*
+ * -------------------------------------------------------------------------------------------------
+ * lobject.h: copying values, and the stack
+ */
+
+/** Copies obj2 into obj1, tag and value. */
+setobj :: fn(L : ptr[mut lua_State]?, obj1 : ptr[mut TValue], obj2 : ptr[TValue]) {
+    obj1.value_ = obj2.value_
+    obj1.tt_ = obj2.tt_
+    checkliveness(L, obj1)
+    lua_assert(!isnonstrictnil(obj1))
+}
+
+/**
+ * The value in stack slot o (s2v). Ends the program if o is past the stack's end, which upstream's checks before each
+ * push keep from happening (`// Bounds:`).
+ *
+ * @param L The thread whose stack it is.
+ * @param o The slot's index.
+ */
+s2v :: fn(L : ptr[mut lua_State], o : StkId) -> ptr[mut TValue] {
+    if cast[usize](o) >= L.stack.count {
+        stack_overrun()
+    }
+    return &L.stack[o].val
+}
+
+/** Copies stack slot o2 into stack slot o1. */
+setobjs2s :: fn(L : ptr[mut lua_State], o1 : StkId, o2 : StkId) {
+    setobj(L, s2v(L, o1), s2v(L, o2))
+}
+
+/** Copies a value into stack slot o1. */
+setobj2s :: fn(L : ptr[mut lua_State], o1 : StkId, o2 : ptr[TValue]) {
+    setobj(L, s2v(L, o1), o2)
+}
+
+/** Upstream's setobjt2t, setobj2n and setobj2t: copies into a table or a node, as setobj. */
+setobjt2t :: fn(L : ptr[mut lua_State]?, obj1 : ptr[mut TValue], obj2 : ptr[TValue]) {
+    setobj(L, obj1, obj2)
+}
+
+/** Copies a value into a new object (setobj2n), as setobj. */
+setobj2n :: fn(L : ptr[mut lua_State]?, obj1 : ptr[mut TValue], obj2 : ptr[TValue]) {
+    setobj(L, obj1, obj2)
+}
+
+/** Copies a value into a table (setobj2t), as setobj. */
+setobj2t :: fn(L : ptr[mut lua_State]?, obj1 : ptr[mut TValue], obj2 : ptr[TValue]) {
+    setobj(L, obj1, obj2)
+}
+
+/*
+ * -------------------------------------------------------------------------------------------------
+ * lobject.h: nil, empty and booleans
+ */
+
+/** Whether o is nil, of any variant: nil, empty or an absent key. */
+ttisnil :: fn(o : ptr[TValue]) -> bool {
+    return checktype(o, LUA_TNIL)
+}
+
+/** Whether tag is a nil variant's. */
+tagisempty :: fn(tag : lu_byte) -> bool {
+    return novariant(cast[i32](tag)) == LUA_TNIL
+}
+
+/** Whether o is the plain nil. */
+ttisstrictnil :: fn(o : ptr[TValue]) -> bool {
+    return checktag(o, LUA_VNIL)
+}
+
+/** Makes o nil. */
+setnilvalue :: fn(o : ptr[mut TValue]) {
+    o.tt_ = LUA_VNIL
+}
+
+/** Makes stack slot o nil. */
+setnilvalue2s :: fn(L : ptr[mut lua_State], o : StkId) {
+    setnilvalue(s2v(L, o))
+}
+
+/** Whether o is the absent key, which a lookup gives when a key isn't there. */
+isabstkey :: fn(o : ptr[TValue]) -> bool {
+    return checktag(o, LUA_VABSTKEY)
+}
+
+/** Whether o is nil but not the plain nil: empty or absent, which must never reach Lua code. */
+isnonstrictnil :: fn(o : ptr[TValue]) -> bool {
+    return ttisnil(o) && !ttisstrictnil(o)
+}
+
+/** Whether o is empty: any nil, in a table's slot. */
+isempty :: fn(o : ptr[TValue]) -> bool {
+    return ttisnil(o)
+}
+
+/** Upstream's ABSTKEYCONSTANT: the absent key's value. */
+ABSTKEYCONSTANT :: TValue.{tt_ = LUA_VABSTKEY}
+
+/** Marks a table slot empty. */
+setempty :: fn(o : ptr[mut TValue]) {
+    o.tt_ = LUA_VEMPTY
+}
+
+/** Whether o is a boolean. */
+ttisboolean :: fn(o : ptr[TValue]) -> bool {
+    return checktype(o, LUA_TBOOLEAN)
+}
+
+/** Whether o is false. */
+ttisfalse :: fn(o : ptr[TValue]) -> bool {
+    return checktag(o, LUA_VFALSE)
+}
+
+/** Whether o is true. */
+ttistrue :: fn(o : ptr[TValue]) -> bool {
+    return checktag(o, LUA_VTRUE)
+}
+
+/** Whether o is false in a condition: false or nil. */
+l_isfalse :: fn(o : ptr[TValue]) -> bool {
+    return ttisfalse(o) || ttisnil(o)
+}
+
+/** Whether tag t is false in a condition. */
+tagisfalse :: fn(t : lu_byte) -> bool {
+    return t == LUA_VFALSE || novariant(cast[i32](t)) == LUA_TNIL
+}
+
+/** Makes o false. */
+setbfvalue :: fn(o : ptr[mut TValue]) {
+    o.tt_ = LUA_VFALSE
+}
+
+/** Makes o true. */
+setbtvalue :: fn(o : ptr[mut TValue]) {
+    o.tt_ = LUA_VTRUE
+}
+
+/*
+ * -------------------------------------------------------------------------------------------------
+ * lobject.h: collectable objects
+ */
+
+/** The object o holds; o must be collectable. */
+gcvalue :: fn(o : ptr[TValue]) -> ptr[mut GCObject] {
+    lua_assert(iscollectable(o))
+    return bit_cast[ptr[mut GCObject]](o.value_.gc)
+}
+
+/** Makes obj hold collectable object x, with x's own tag. */
+setgcovalue :: fn(L : ptr[mut lua_State]?, obj : ptr[mut TValue], x #escaping : ptr[mut GCObject]) {
+    obj.value_.gc = x
+    obj.tt_ = ctb(x.tt)
+}
+
+/** Whether o is a thread. */
+ttisthread :: fn(o : ptr[TValue]) -> bool {
+    return checktag(o, ctb(LUA_VTHREAD))
+}
+
+/** The thread o holds; o must be one. */
+thvalue :: fn(o : ptr[TValue]) -> ptr[mut lua_State] {
+    lua_assert(ttisthread(o))
+    return gco2th(gcvalue(o))
+}
+
+/** Makes obj hold thread x. */
+setthvalue :: fn(L : ptr[mut lua_State]?, obj : ptr[mut TValue], x #escaping : ptr[mut lua_State]) {
+    obj.value_.gc = obj2gco(x)
+    obj.tt_ = ctb(LUA_VTHREAD)
+    checkliveness(L, obj)
+}
+
+/** Makes stack slot o hold thread t. */
+setthvalue2s :: fn(L : ptr[mut lua_State], o : StkId, t #escaping : ptr[mut lua_State]) {
+    setthvalue(L, s2v(L, o), t)
+}
+
+/*
+ * -------------------------------------------------------------------------------------------------
+ * lobject.h: numbers
+ */
+
+/** Whether o is a number, integer or float. */
+ttisnumber :: fn(o : ptr[TValue]) -> bool {
+    return checktype(o, LUA_TNUMBER)
+}
+
+/** Whether o is a float. */
+ttisfloat :: fn(o : ptr[TValue]) -> bool {
+    return checktag(o, LUA_VNUMFLT)
+}
+
+/** Whether o is an integer. */
+ttisinteger :: fn(o : ptr[TValue]) -> bool {
+    return checktag(o, LUA_VNUMINT)
+}
+
+/** o's number as a float, converting an integer; o must be a number. */
+nvalue :: fn(o : ptr[TValue]) -> lua_Number {
+    lua_assert(ttisnumber(o))
+    return if ttisinteger(o) { cast[lua_Number](o.value_.i) } else { o.value_.n }
+}
+
+/** o's float; o must be one. */
+fltvalue :: fn(o : ptr[TValue]) -> lua_Number {
+    lua_assert(ttisfloat(o))
+    return o.value_.n
+}
+
+/** o's integer; o must be one. */
+ivalue :: fn(o : ptr[TValue]) -> lua_Integer {
+    lua_assert(ttisinteger(o))
+    return o.value_.i
+}
+
+/** Makes o the float x. */
+setfltvalue :: fn(o : ptr[mut TValue], x : lua_Number) {
+    o.value_.n = x
+    o.tt_ = LUA_VNUMFLT
+}
+
+/** Changes float o's value to x; o must be a float. */
+chgfltvalue :: fn(o : ptr[mut TValue], x : lua_Number) {
+    lua_assert(ttisfloat(o))
+    o.value_.n = x
+}
+
+/** Makes o the integer x. */
+setivalue :: fn(o : ptr[mut TValue], x : lua_Integer) {
+    o.value_.i = x
+    o.tt_ = LUA_VNUMINT
+}
+
+/** Changes integer o's value to x; o must be an integer. */
+chgivalue :: fn(o : ptr[mut TValue], x : lua_Integer) {
+    lua_assert(ttisinteger(o))
+    o.value_.i = x
+}
+
+/*
+ * -------------------------------------------------------------------------------------------------
+ * lobject.h: strings
+ */
+
+/** Whether o is a string, short or long. */
+ttisstring :: fn(o : ptr[TValue]) -> bool {
+    return checktype(o, LUA_TSTRING)
+}
+
+/** Whether o is a short string. */
+ttisshrstring :: fn(o : ptr[TValue]) -> bool {
+    return checktag(o, ctb(LUA_VSHRSTR))
+}
+
+/** Whether o is a long string. */
+ttislngstring :: fn(o : ptr[TValue]) -> bool {
+    return checktag(o, ctb(LUA_VLNGSTR))
+}
+
+/** The string o holds; o must be one. */
+tsvalue :: fn(o : ptr[TValue]) -> ptr[mut TString] {
+    lua_assert(ttisstring(o))
+    return gco2ts(gcvalue(o))
+}
+
+/** Makes obj hold string x. */
+setsvalue :: fn(L : ptr[mut lua_State]?, obj : ptr[mut TValue], x #escaping : ptr[mut TString]) {
+    obj.value_.gc = obj2gco(x)
+    obj.tt_ = ctb(x.tt)
+    checkliveness(L, obj)
+}
+
+/** Makes stack slot o hold string s. */
+setsvalue2s :: fn(L : ptr[mut lua_State], o : StkId, s #escaping : ptr[mut TString]) {
+    setsvalue(L, s2v(L, o), s)
+}
+
+/** Makes a new object's obj hold string x (setsvalue2n), as setsvalue. */
+setsvalue2n :: fn(L : ptr[mut lua_State]?, obj : ptr[mut TValue], x #escaping : ptr[mut TString]) {
+    setsvalue(L, obj, x)
+}
+
+/** Whether ts is a short string. */
+strisshr :: fn(ts : ptr[TString]) -> bool {
+    return ts.shrlen >= 0
+}
+
+/** Whether string value o is an external long string, or a fixed one: a long string whose bytes the GC doesn't own. */
+isextstr :: fn(o : ptr[TValue]) -> bool {
+    return ttislngstring(o) && tsvalue(o).shrlen != LSTRREG
+}
+
+/** ts's bytes, without the '\0' after them (getstr, getshrstr, getlngstr and rawgetshrstr: one view here). */
+getstr :: fn(ts : ptr[TString]) -> mut u8[] {
+    return ts.contents
+}
+
+/** ts's length in bytes (tsslen). */
+tsslen :: fn(ts : ptr[TString]) -> usize {
+    return if strisshr(ts) { cast[usize](ts.shrlen) } else { ts.u.lnglen }
+}
+
+/** ts's bytes, and through len their count (getlstr). */
+getlstr :: fn(ts : ptr[TString], len : ptr[mut usize]) -> mut u8[] {
+    len^ = tsslen(ts)
+    return ts.contents
+}
+
+/*
+ * -------------------------------------------------------------------------------------------------
+ * lobject.h: userdata
+ */
+
+/** Whether o is a light userdata. */
+ttislightuserdata :: fn(o : ptr[TValue]) -> bool {
+    return checktag(o, LUA_VLIGHTUSERDATA)
+}
+
+/** Whether o is a full userdata. */
+ttisfulluserdata :: fn(o : ptr[TValue]) -> bool {
+    return checktag(o, ctb(LUA_VUSERDATA))
+}
+
+/** The pointer light userdata o holds; o must be one. */
+pvalue :: fn(o : ptr[TValue]) -> rawptr {
+    lua_assert(ttislightuserdata(o))
+    return o.value_.p
+}
+
+/** The full userdata o holds; o must be one. */
+uvalue :: fn(o : ptr[TValue]) -> ptr[mut Udata] {
+    lua_assert(ttisfulluserdata(o))
+    return gco2u(gcvalue(o))
+}
+
+/** Makes o the light userdata x. */
+setpvalue :: fn(o : ptr[mut TValue], x #escaping : rawptr) {
+    o.value_.p = x
+    o.tt_ = LUA_VLIGHTUSERDATA
+}
+
+/** Makes obj hold full userdata x. */
+setuvalue :: fn(L : ptr[mut lua_State]?, obj : ptr[mut TValue], x #escaping : ptr[mut Udata]) {
+    obj.value_.gc = obj2gco(x)
+    obj.tt_ = ctb(LUA_VUSERDATA)
+    checkliveness(L, obj)
+}
+
+/** Rounds a header's size up to the alignment of what follows it. */
+header_size :: fn(size : usize, alignment : usize) -> usize {
+    return (size + alignment - 1) / alignment * alignment
+}
+
+/** Where a userdata's memory starts, from the start of its header: udatamemoffset. */
+udatamemoffset :: fn(nuv : i32) -> usize {
+    if nuv == 0 {
+        return offset_of(Udata0, bindata)
+    }
+    return header_size(size_of(Udata), align_of(UValue)) + size_of(UValue) * cast[usize](nuv)
+}
+
+/** A userdata's memory: its len bytes, after its user values (getudatamem). */
+getudatamem :: fn(u : ptr[mut Udata]) -> mut u8[] {
+    first := cast[ptr[mut u8]](cast[rawptr](u) + udatamemoffset(cast[i32](u.nuvalue)))
+    return view_of(first, u.len)
+}
+
+/** The size of a userdata with nuv user values and nb bytes of memory (sizeudata). */
+sizeudata :: fn(nuv : i32, nb : usize) -> usize {
+    return udatamemoffset(nuv) + nb
+}
+
+/** A userdata's user values: upstream's uv[], nuvalue of them in the room after its header. */
+udata_uv :: fn(u : ptr[mut Udata]) -> mut UValue[] {
+    first := cast[ptr[mut UValue]](cast[rawptr](u) + header_size(size_of(Udata), align_of(UValue)))
+    return view_of(first, cast[usize](u.nuvalue))
+}
+
+/*
+ * -------------------------------------------------------------------------------------------------
+ * lobject.h: prototypes and closures
+ */
+
+/** Whether p takes varargs. */
+isvararg :: fn(p : ptr[Proto]) -> bool {
+    return (p.flag & (PF_VAHID | PF_VATAB)) != 0
+}
+
+/** Marks p as needing a vararg table. */
+needvatab :: fn(p : ptr[mut Proto]) {
+    p.flag |= PF_VATAB
+}
+
+/** Whether o is a function: a Lua closure, a light C function or a C closure. */
+ttisfunction :: fn(o : ptr[TValue]) -> bool {
+    return checktype(o, LUA_TFUNCTION)
+}
+
+/** Whether o is a Lua closure. */
+ttisLclosure :: fn(o : ptr[TValue]) -> bool {
+    return checktag(o, ctb(LUA_VLCL))
+}
+
+/** Whether o is a light C function. */
+ttislcf :: fn(o : ptr[TValue]) -> bool {
+    return checktag(o, LUA_VLCF)
+}
+
+/** Whether o is a C closure. */
+ttisCclosure :: fn(o : ptr[TValue]) -> bool {
+    return checktag(o, ctb(LUA_VCCL))
+}
+
+/** Whether o is a closure, Lua or C. */
+ttisclosure :: fn(o : ptr[TValue]) -> bool {
+    return ttisLclosure(o) || ttisCclosure(o)
+}
+
+/** Whether o is a Lua function. */
+isLfunction :: fn(o : ptr[TValue]) -> bool {
+    return ttisLclosure(o)
+}
+
+/** The closure o holds; o must be one. */
+clvalue :: fn(o : ptr[TValue]) -> ptr[mut Closure] {
+    lua_assert(ttisclosure(o))
+    return gco2cl(gcvalue(o))
+}
+
+/** The Lua closure o holds; o must be one. */
+clLvalue :: fn(o : ptr[TValue]) -> ptr[mut LClosure] {
+    lua_assert(ttisLclosure(o))
+    return gco2lcl(gcvalue(o))
+}
+
+/** The light C function o holds; o must be one. */
+fvalue :: fn(o : ptr[TValue]) -> lua_CFunction {
+    lua_assert(ttislcf(o))
+    return o.value_.f
+}
+
+/** The C closure o holds; o must be one. */
+clCvalue :: fn(o : ptr[TValue]) -> ptr[mut CClosure] {
+    lua_assert(ttisCclosure(o))
+    return gco2ccl(gcvalue(o))
+}
+
+/** Makes obj hold Lua closure x. */
+setclLvalue :: fn(L : ptr[mut lua_State]?, obj : ptr[mut TValue], x #escaping : ptr[mut LClosure]) {
+    obj.value_.gc = obj2gco(x)
+    obj.tt_ = ctb(LUA_VLCL)
+    checkliveness(L, obj)
+}
+
+/** Makes stack slot o hold Lua closure cl. */
+setclLvalue2s :: fn(L : ptr[mut lua_State], o : StkId, cl #escaping : ptr[mut LClosure]) {
+    setclLvalue(L, s2v(L, o), cl)
+}
+
+/** Makes o the light C function x. */
+setfvalue :: fn(o : ptr[mut TValue], x : lua_CFunction) {
+    o.value_.f = x
+    o.tt_ = LUA_VLCF
+}
+
+/** Makes obj hold C closure x. */
+setclCvalue :: fn(L : ptr[mut lua_State]?, obj : ptr[mut TValue], x #escaping : ptr[mut CClosure]) {
+    obj.value_.gc = obj2gco(x)
+    obj.tt_ = ctb(LUA_VCCL)
+    checkliveness(L, obj)
+}
+
+/** The prototype of the Lua closure o holds. */
+getproto :: fn(o : ptr[TValue]) -> ptr[mut Proto] {
+    return bit_cast[ptr[mut Proto]](clLvalue(o).p)
+}
+
+/** A C closure's upvalues: upstream's upvalue[], nupvalues of them in the room after its header. */
+cclosure_upvalue :: fn(cl : ptr[mut CClosure]) -> mut TValue[] {
+    first := cast[ptr[mut TValue]](cast[rawptr](cl) + header_size(size_of(CClosure), align_of(TValue)))
+    return view_of(first, cast[usize](cl.nupvalues))
+}
+
+/** A Lua closure's upvalues: upstream's upvals[], nupvalues of them in the room after its header. */
+lclosure_upvals :: fn(cl : ptr[mut LClosure]) -> mut Optional[ptr[mut UpVal]][] {
+    first := cast[ptr[mut Optional[ptr[mut UpVal]]]](cast[rawptr](cl)
+        + header_size(size_of(LClosure), align_of(Optional[ptr[mut UpVal]])))
+    return view_of(first, cast[usize](cl.nupvalues))
+}
+
+/*
+ * -------------------------------------------------------------------------------------------------
+ * lobject.h: tables and their nodes
+ */
+
+/** Whether o is a table. */
+ttistable :: fn(o : ptr[TValue]) -> bool {
+    return checktag(o, ctb(LUA_VTABLE))
+}
+
+/** The table o holds; o must be one. */
+hvalue :: fn(o : ptr[TValue]) -> ptr[mut Table] {
+    lua_assert(ttistable(o))
+    return gco2t(gcvalue(o))
+}
+
+/** Makes obj hold table x. */
+sethvalue :: fn(L : ptr[mut lua_State]?, obj : ptr[mut TValue], x #escaping : ptr[mut Table]) {
+    obj.value_.gc = obj2gco(x)
+    obj.tt_ = ctb(LUA_VTABLE)
+    checkliveness(L, obj)
+}
+
+/** Makes stack slot o hold table h. */
+sethvalue2s :: fn(L : ptr[mut lua_State], o : StkId, h #escaping : ptr[mut Table]) {
+    sethvalue(L, s2v(L, o), h)
+}
+
+/** Sets node's key to obj. */
+setnodekey :: fn(node : ptr[mut Node], obj : ptr[TValue]) {
+    node.u.key_val = obj.value_
+    node.u.key_tt = obj.tt_
+}
+
+/** Copies node's key into obj. */
+getnodekey :: fn(L : ptr[mut lua_State]?, obj : ptr[mut TValue], node : ptr[Node]) {
+    obj.value_ = node.u.key_val
+    obj.tt_ = node.u.key_tt
+    checkliveness(L, obj)
+}
+
+/** node's key's tag. */
+keytt :: fn(node : ptr[Node]) -> lu_byte {
+    return node.u.key_tt
+}
+
+/** node's key's value. */
+keyval :: fn(node : ptr[Node]) -> Value {
+    return node.u.key_val
+}
+
+/** Whether node's key is nil: the node is free. */
+keyisnil :: fn(node : ptr[Node]) -> bool {
+    return node.u.key_tt == LUA_TNIL
+}
+
+/** Whether node's key is an integer. */
+keyisinteger :: fn(node : ptr[Node]) -> bool {
+    return node.u.key_tt == LUA_VNUMINT
+}
+
+/** node's integer key; it must be one. */
+keyival :: fn(node : ptr[Node]) -> lua_Integer {
+    return node.u.key_val.i
+}
+
+/** Whether node's key is a short string. */
+keyisshrstr :: fn(node : ptr[Node]) -> bool {
+    return node.u.key_tt == ctb(LUA_VSHRSTR)
+}
+
+/** node's string key; it must be one. */
+keystrval :: fn(node : ptr[Node]) -> ptr[mut TString] {
+    return gco2ts(bit_cast[ptr[mut GCObject]](node.u.key_val.gc))
+}
+
+/** Makes node's key nil. */
+setnilkey :: fn(node : ptr[mut Node]) {
+    node.u.key_tt = LUA_TNIL
+}
+
+/** Whether node's key is collectable. */
+keyiscollectable :: fn(node : ptr[Node]) -> bool {
+    return (node.u.key_tt & BIT_ISCOLLECTABLE) != 0
+}
+
+/** node's key's object; the key must be collectable. */
+gckey :: fn(node : ptr[Node]) -> ptr[mut GCObject] {
+    return bit_cast[ptr[mut GCObject]](node.u.key_val.gc)
+}
+
+/** node's key's object, or null when it isn't collectable. */
+gckeyN :: fn(node : ptr[Node]) -> ptr[mut GCObject]? {
+    return if keyiscollectable(node) { node.u.key_val.gc } else { null }
+}
+
+/** Marks node's key dead: its entry was removed, but it may still be in a traversal. */
+setdeadkey :: fn(node : ptr[mut Node]) {
+    node.u.key_tt = LUA_TDEADKEY
+}
+
+/** Whether node's key is dead. */
+keyisdead :: fn(node : ptr[Node]) -> bool {
+    return node.u.key_tt == LUA_TDEADKEY
+}
+
+/** s modulo size, which must be a power of two: an index below size (lmod). */
+lmod :: fn(s : u32, size : i32) -> i32 {
+    lua_assert((size & (size - 1)) == 0)
+    return cast[i32](s & cast[u32](size - 1))
+}
+
+/** 2 to the x. */
+twoto :: fn(x : i32) -> i32 {
+    return 1 << cast[u32](x)
+}
+
+/** How many nodes t's hash part has. */
+sizenode :: fn(t : ptr[Table]) -> i32 {
+    return twoto(cast[i32](t.lsizenode))
+}
+
+/*
+ * -------------------------------------------------------------------------------------------------
+ * lstate.h
+ */
+
+/** Whether L can yield: no non-yieldable call is under it. */
+yieldable :: fn(L : ptr[lua_State]) -> bool {
+    return (L.nCcalls & 0xffff0000) == 0
+}
+
+/** How many C calls deep L is. */
+getCcalls :: fn(L : ptr[lua_State]) -> u32 {
+    return L.nCcalls & 0xffff
+}
+
+/** Counts one more non-yieldable call. */
+incnny :: fn(L : ptr[mut lua_State]) {
+    L.nCcalls += 0x10000
+}
+
+/** Counts one fewer non-yieldable call. */
+decnny :: fn(L : ptr[mut lua_State]) {
+    L.nCcalls -= 0x10000
+}
+
+/** A C call that's also non-yieldable, to add to nCcalls. */
+nyci :: 0x10000 | 1
+
+/** The stack size a new thread starts with. */
+BASIC_STACK_SIZE :: 2 * LUA_MINSTACK
+
+/** How many slots th's stack has, not counting EXTRA_STACK. */
+stacksize :: fn(th : ptr[lua_State]) -> i32 {
+    return cast[i32](th.stack_last.p)
+}
+
+MAX_CCMT       : l_uint32 : 0xF << CIST_CCMT
+CIST_C         : l_uint32 : 1 << (CIST_RECST + 3)
+CIST_FRESH     : l_uint32 : CIST_C << 1
+CIST_CLSRET    : l_uint32 : CIST_FRESH << 1
+CIST_TBC       : l_uint32 : CIST_CLSRET << 1
+CIST_OAH       : l_uint32 : CIST_TBC << 1
+CIST_HOOKED    : l_uint32 : CIST_OAH << 1
+CIST_YPCALL    : l_uint32 : CIST_HOOKED << 1
+CIST_TAIL      : l_uint32 : CIST_YPCALL << 1
+CIST_HOOKYIELD : l_uint32 : CIST_TAIL << 1
+CIST_FIN       : l_uint32 : CIST_HOOKYIELD << 1
+
+/** How many results a call with status cs wants, or -1 (LUA_MULTRET) for all of them. */
+get_nresults :: fn(cs : l_uint32) -> i32 {
+    return cast[i32](cs & CIST_NRESULTS) - 1
+}
+
+/** The status ci keeps while it recovers from an error. */
+getcistrecst :: fn(ci : ptr[CallInfo]) -> i32 {
+    return cast[i32]((ci.callstatus >> CIST_RECST) & 7)
+}
+
+/** Sets the status ci keeps while it recovers from an error; st must fit three bits. */
+setcistrecst :: fn(ci : ptr[mut CallInfo], st : i32) {
+    lua_assert((st & 7) == st)
+    ci.callstatus = (ci.callstatus & ~(cast[l_uint32](7) << CIST_RECST)) | (cast[l_uint32](st) << CIST_RECST)
+}
+
+/** Whether ci is running a Lua function. */
+isLua :: fn(ci : ptr[CallInfo]) -> bool {
+    return (ci.callstatus & CIST_C) == 0
+}
+
+/** Whether ci is running Lua code: a Lua function, and not a hook. */
+isLuacode :: fn(ci : ptr[CallInfo]) -> bool {
+    return (ci.callstatus & (CIST_C | CIST_HOOKED)) == 0
+}
+
+/** Sets ci's original allowhook. */
+setoah :: fn(ci : ptr[mut CallInfo], v : bool) {
+    ci.callstatus = if v { ci.callstatus | CIST_OAH } else { ci.callstatus & ~CIST_OAH }
+}
+
+/** ci's original allowhook, 1 or 0. */
+getoah :: fn(ci : ptr[CallInfo]) -> lu_byte {
+    return if (ci.callstatus & CIST_OAH) != 0 { 1 } else { 0 }
+}
+
+/** L's global state (G); every thread has one. */
+G :: fn(L : ptr[lua_State]) -> ptr[mut global_State] {
+    return bit_cast[ptr[mut global_State]](L.l_G)
+}
+
+/** g's main thread. */
+mainthread :: fn(g : ptr[mut global_State]) -> ptr[mut lua_State] {
+    return &g.mainth.l
+}
+
+/** Whether g is fully built: its nilvalue is nil only once lua_newstate is done. */
+completestate :: fn(g : ptr[global_State]) -> bool {
+    return ttisnil(&g.nilvalue)
+}
+
+/*
+ * Upstream's gco2ts, gco2u... check o's tag (under LUAI_ASSERT) and give the object as its own type; obj2gco gives
+ * any object as a GCObject. The objects all start with CommonHeader, so these are casts.
+ */
+
+/** o as a string. */
+gco2ts :: fn(o : ptr[mut GCObject]) -> ptr[mut TString] {
+    lua_assert(novariant(cast[i32](o.tt)) == LUA_TSTRING)
+    return cast[ptr[mut TString]](o)
+}
+
+/** o as a userdata. */
+gco2u :: fn(o : ptr[mut GCObject]) -> ptr[mut Udata] {
+    lua_assert(o.tt == LUA_VUSERDATA)
+    return cast[ptr[mut Udata]](o)
+}
+
+/** o as a Lua closure. */
+gco2lcl :: fn(o : ptr[mut GCObject]) -> ptr[mut LClosure] {
+    lua_assert(o.tt == LUA_VLCL)
+    return cast[ptr[mut LClosure]](o)
+}
+
+/** o as a C closure. */
+gco2ccl :: fn(o : ptr[mut GCObject]) -> ptr[mut CClosure] {
+    lua_assert(o.tt == LUA_VCCL)
+    return cast[ptr[mut CClosure]](o)
+}
+
+/** o as a closure, Lua or C. */
+gco2cl :: fn(o : ptr[mut GCObject]) -> ptr[mut Closure] {
+    lua_assert(novariant(cast[i32](o.tt)) == LUA_TFUNCTION)
+    return cast[ptr[mut Closure]](o)
+}
+
+/** o as a table. */
+gco2t :: fn(o : ptr[mut GCObject]) -> ptr[mut Table] {
+    lua_assert(o.tt == LUA_VTABLE)
+    return cast[ptr[mut Table]](o)
+}
+
+/** o as a prototype. */
+gco2p :: fn(o : ptr[mut GCObject]) -> ptr[mut Proto] {
+    lua_assert(o.tt == LUA_VPROTO)
+    return cast[ptr[mut Proto]](o)
+}
+
+/** o as a thread. */
+gco2th :: fn(o : ptr[mut GCObject]) -> ptr[mut lua_State] {
+    lua_assert(o.tt == LUA_VTHREAD)
+    return cast[ptr[mut lua_State]](o)
+}
+
+/** o as an upvalue. */
+gco2upv :: fn(o : ptr[mut GCObject]) -> ptr[mut UpVal] {
+    lua_assert(o.tt == LUA_VUPVAL)
+    return cast[ptr[mut UpVal]](o)
+}
+
+/** Any collectable object, which starts with CommonHeader, as a GCObject (obj2gco). */
+obj2gco :: fn[T](v : ptr[mut T]) -> ptr[mut GCObject] {
+    o := cast[ptr[mut GCObject]](v)
+    lua_assert(novariant(cast[i32](o.tt)) >= LUA_TSTRING)
+    return o
+}
+
+/** The bytes g holds now (gettotalbytes). */
+gettotalbytes :: fn(g : ptr[global_State]) -> l_mem {
+    return g.GCtotalbytes - g.GCdebt
+}

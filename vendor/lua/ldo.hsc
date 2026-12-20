@@ -69,16 +69,87 @@ luaD_seterrorobj :: fn(L : ptr[mut lua_State], errcode : TStatus, oldtop : StkId
     not_ported("ldo.c's luaD_seterrorobj isn't ported")
 }
 
+/**
+ * Raises: records errcode where the innermost luaD_rawrunprotected reads it, and gives the Thrown to return. With no
+ * protected call on this thread, resets the thread, and moves the error to the main thread to raise there; with none
+ * there either, calls the panic function and ends the program, as upstream's abort.
+ *
+ * @param L The thread raising; its error object is on its stack's top, as upstream leaves it.
+ * @param errcode The status: LUA_ERRRUN, LUA_ERRMEM, LUA_ERRERR, LUA_ERRSYNTAX, or LUA_YIELD for a yield.
+ * @return The raise, for the caller to return: `return .Error(luaD_throw(L, LUA_ERRRUN))`.
+ */
 luaD_throw :: fn(L : ptr[mut lua_State], errcode : TStatus) -> Thrown {
-    not_ported("ldo.c's luaD_throw isn't ported")
+    if L.nerrorJmp > 0 {
+        // thread has an error handler?
+        L.errorstatus = errcode // set status
+        return Thrown.{} // Upstream: LUAI_THROW, a longjmp; returned up to luaD_rawrunprotected here
+    }
+    // thread has no error handler
+    g := G(L)
+    mainth := mainthread(g)
+    status := errcode
+    match luaE_resetthread(L, errcode) {
+        // close all upvalues
+        case Ok(reset) => status = reset
+        case Error(thrown) => {
+            Thrown_release(thrown)
+        }
+    }
+    L.status = status
+    if mainth.nerrorJmp > 0 {
+        // main thread has a handler?
+        setobjs2s(L, mainth.top.p, L.top.p - 1) // copy error obj.
+        mainth.top.p += 1
+        return luaD_throw(mainth, status) // re-throw in main thread
+    }
+    // no handler at all; abort
+    if g.panic is_some {
+        // panic function?
+        panic := g.panic or_else abort_state("unreachable")
+        result := panic(L) // call panic function (last chance to jump out)
+        // Hemera: a match straight on a call through a function value takes its raise as borrowed (E4035)
+        match compiler.take(&result) {
+            case Ok(n) => {}
+            case Error(thrown) => {
+                Thrown_release(thrown)
+            }
+        }
+    }
+    abort_state("an error with no protected call to catch it")
 }
 
+/**
+ * Raises errcode at L's outermost protected call. Not ported yet: a raise returns to the innermost protected call,
+ * so reaching the outermost needs each to pass it on (plan.md, L3).
+ */
 luaD_throwbaselevel :: fn(L : ptr[mut lua_State], errcode : TStatus) -> Thrown {
     not_ported("ldo.c's luaD_throwbaselevel isn't ported")
 }
 
+/**
+ * Calls f(L, ud), catching what it raises: the one function that ends a raise (README, Errors and Yields).
+ *
+ * @return LUA_OK, or the status the raise recorded (LUA_YIELD for a yield); L.nCcalls is as it was before the call.
+ */
 luaD_rawrunprotected :: fn(L : ptr[mut lua_State], f : Pfunc, ud : rawptr) -> TStatus {
-    not_ported("ldo.c's luaD_rawrunprotected isn't ported")
+    oldnCcalls := L.nCcalls
+    // Upstream: a lua_longjmp on the C stack, chained from L->errorJmp; a count and a status in L here
+    oldstatus := L.errorstatus
+    L.errorstatus = LUA_OK
+    L.nerrorJmp += 1 // chain new error handler
+    result := f(L, ud) // call 'f' catching errors
+    // Hemera: a match straight on a call through a function value takes its raise as borrowed (E4035)
+    match compiler.take(&result) {
+        case Ok => {}
+        case Error(thrown) => {
+            Thrown_release(thrown)
+        }
+    }
+    status := L.errorstatus
+    L.nerrorJmp -= 1 // restore old error handler
+    L.errorstatus = oldstatus
+    L.nCcalls = oldnCcalls
+    return status
 }
 
 /* raise a stack error while running the message handler */

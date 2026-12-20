@@ -41,54 +41,173 @@ GCSTPGC          :: 2
 GCSTPCLS         :: 4
 
 /*
- * lgc.h's macros, to port as functions or constants (README, Names):
- *
- * #define issweepphase(g) \
- * 	(GCSswpallgc <= (g)->gcstate && (g)->gcstate <= GCSswpend)
- * #define keepinvariant(g) ((g)->gcstate <= GCSatomic)
- * #define resetbits(x,m) ((x) &= cast_byte(~(m)))
- * #define setbits(x,m) ((x) |= (m))
- * #define testbits(x,m) ((x) & (m))
- * #define bitmask(b) (1<<(b))
- * #define bit2mask(b1,b2) (bitmask(b1) | bitmask(b2))
- * #define l_setbit(x,b) setbits(x, bitmask(b))
- * #define resetbit(x,b) resetbits(x, bitmask(b))
- * #define testbit(x,b) testbits(x, bitmask(b))
- * #define WHITEBITS bit2mask(WHITE0BIT, WHITE1BIT)
- * #define iswhite(x) testbits((x)->marked, WHITEBITS)
- * #define isblack(x) testbit((x)->marked, BLACKBIT)
- * #define isgray(x) / * neither white nor black * /  \
- * 	(!testbits((x)->marked, WHITEBITS | bitmask(BLACKBIT)))
- * #define tofinalize(x) testbit((x)->marked, FINALIZEDBIT)
- * #define otherwhite(g) ((g)->currentwhite ^ WHITEBITS)
- * #define isdeadm(ow,m) ((m) & (ow))
- * #define isdead(g,v) isdeadm(otherwhite(g), (v)->marked)
- * #define changewhite(x) ((x)->marked ^= WHITEBITS)
- * #define nw2black(x) \
- * 	check_exp(!iswhite(x), l_setbit((x)->marked, BLACKBIT))
- * #define luaC_white(g) cast_byte((g)->currentwhite & WHITEBITS)
- * #define getage(o) ((o)->marked & AGEBITS)
- * #define setage(o,a) ((o)->marked = cast_byte(((o)->marked & (~AGEBITS)) | a))
- * #define isold(o) (getage(o) > G_SURVIVAL)
- * #define LUAI_GCSTEPSIZE (200 * sizeof(Table))
- * #define setgcparam(g,p,v) (g->gcparams[LUA_GCP##p] = luaO_codeparam(v))
- * #define applygcparam(g,p,x) luaO_applyparam(g->gcparams[LUA_GCP##p], x)
- * #define gcrunning(g) ((g)->gcstp == 0)
- * #define condchangemem(L,pre,pos,emg) ((void)0)  (defined more than once, under #if)
- * #define luaC_condGC(L,pre,pos) \
- * 	{ if (G(L)->GCdebt <= 0) { pre; luaC_step(L); pos;}; \
- * 	  condchangemem(L,pre,pos,0); }
- * #define luaC_checkGC(L) luaC_condGC(L,(void)0,(void)0)
- * #define luaC_objbarrier(L,p,o) (  \
- * 	(isblack(p) && iswhite(o)) ? \
- * 	luaC_barrier_(L,obj2gco(p),obj2gco(o)) : cast_void(0))
- * #define luaC_barrier(L,p,v) (  \
- * 	iscollectable(v) ? luaC_objbarrier(L,p,gcvalue(v)) : cast_void(0))
- * #define luaC_objbarrierback(L,p,o) (  \
- * 	(isblack(p) && iswhite(o)) ? luaC_barrierback_(L,p) : cast_void(0))
- * #define luaC_barrierback(L,p,v) (  \
- * 	iscollectable(v) ? luaC_objbarrierback(L, p, gcvalue(v)) : cast_void(0))
+ * lgc.h's macros. Before L4 (plan.md) the collector doesn't run: luaC_checkGC and luaC_condGC do nothing while
+ * LGC_PORTED is false, objects are only allocated and linked, and lua_close frees them all.
  */
+
+/** Whether g is sweeping. */
+issweepphase :: fn(g : ptr[global_State]) -> bool {
+    return GCSswpallgc <= g.gcstate && g.gcstate <= GCSswpend
+}
+
+/** Whether g must keep the invariant that no black object points to a white one. */
+keepinvariant :: fn(g : ptr[global_State]) -> bool {
+    return g.gcstate <= GCSatomic
+}
+
+/** Clears m's bits in x. */
+resetbits :: fn(x : ptr[mut lu_byte], m : i32) {
+    x^ &= cast[lu_byte](~m)
+}
+
+/** Sets m's bits in x. */
+setbits :: fn(x : ptr[mut lu_byte], m : i32) {
+    x^ |= cast[lu_byte](m)
+}
+
+/** Whether any of m's bits are set in x. */
+testbits :: fn(x : lu_byte, m : i32) -> bool {
+    return (cast[i32](x) & m) != 0
+}
+
+/** Bit b alone. */
+bitmask :: fn(b : i32) -> i32 {
+    return 1 << cast[u32](b)
+}
+
+/** Bits b1 and b2. */
+bit2mask :: fn(b1 : i32, b2 : i32) -> i32 {
+    return bitmask(b1) | bitmask(b2)
+}
+
+/** Sets bit b of x. */
+l_setbit :: fn(x : ptr[mut lu_byte], b : i32) {
+    setbits(x, bitmask(b))
+}
+
+/** Clears bit b of x. */
+resetbit :: fn(x : ptr[mut lu_byte], b : i32) {
+    resetbits(x, bitmask(b))
+}
+
+/** Whether bit b of x is set. */
+testbit :: fn(x : lu_byte, b : i32) -> bool {
+    return testbits(x, bitmask(b))
+}
+
+/** Both white bits. */
+WHITEBITS :: (1 << WHITE0BIT) | (1 << WHITE1BIT)
+
+/** Whether x is white: not yet marked. */
+iswhite :: fn(x : ptr[GCObject]) -> bool {
+    return testbits(x.marked, WHITEBITS)
+}
+
+/** Whether x is black: marked, and what it points to marked too. */
+isblack :: fn(x : ptr[GCObject]) -> bool {
+    return testbit(x.marked, BLACKBIT)
+}
+
+/** Whether x is gray: neither white nor black. */
+isgray :: fn(x : ptr[GCObject]) -> bool {
+    return !testbits(x.marked, WHITEBITS | bitmask(BLACKBIT))
+}
+
+/** Whether x is marked to be finalized. */
+tofinalize :: fn(x : ptr[GCObject]) -> bool {
+    return testbit(x.marked, FINALIZEDBIT)
+}
+
+/** The white that isn't g's current one: dead objects' color. */
+otherwhite :: fn(g : ptr[global_State]) -> i32 {
+    return cast[i32](g.currentwhite) ~ WHITEBITS
+}
+
+/** Whether marks m are dead, for other white ow. */
+isdeadm :: fn(ow : i32, m : lu_byte) -> bool {
+    return (cast[i32](m) & ow) != 0
+}
+
+/** Whether v is dead: of the other white, so to be swept. */
+isdead :: fn(g : ptr[global_State], v : ptr[GCObject]) -> bool {
+    return isdeadm(otherwhite(g), v.marked)
+}
+
+/** Flips x's white. */
+changewhite :: fn(x : ptr[mut GCObject]) {
+    x.marked ~= cast[lu_byte](WHITEBITS)
+}
+
+/** Turns x, which isn't white, black. */
+nw2black :: fn(x : ptr[mut GCObject]) {
+    lua_assert(!iswhite(x))
+    l_setbit(&x.marked, BLACKBIT)
+}
+
+/** g's current white. */
+luaC_white :: fn(g : ptr[global_State]) -> lu_byte {
+    return cast[lu_byte](cast[i32](g.currentwhite) & WHITEBITS)
+}
+
+/** o's age, for the generational mode. */
+getage :: fn(o : ptr[GCObject]) -> i32 {
+    return cast[i32](o.marked) & AGEBITS
+}
+
+/** Sets o's age to a. */
+setage :: fn(o : ptr[mut GCObject], a : i32) {
+    o.marked = cast[lu_byte]((cast[i32](o.marked) & ~AGEBITS) | a)
+}
+
+/** Whether o is old. */
+isold :: fn(o : ptr[GCObject]) -> bool {
+    return getage(o) > G_SURVIVAL
+}
+
+/** Bytes of work the collector does per step. */
+LUAI_GCSTEPSIZE :: 200 * size_of(Table)
+
+/** Whether g's collector is running: nothing stopped it. */
+gcrunning :: fn(g : ptr[global_State]) -> bool {
+    return g.gcstp == 0
+}
+
+/** Runs a collector step when g's debt is due (luaC_checkGC; luaC_condGC with no pre and pos code). */
+luaC_checkGC :: fn(L : ptr[mut lua_State]) -> Result[void, Thrown] {
+    if LGC_PORTED && G(L).GCdebt <= 0 {
+        // Upstream: no collector before L4 (plan.md)
+        luaC_step(L)?
+    }
+    return .Ok
+}
+
+/** The barrier for a black object p made to point to object o (luaC_objbarrier). */
+luaC_objbarrier :: fn(L : ptr[mut lua_State], p : ptr[mut GCObject], o : ptr[mut GCObject]) {
+    if isblack(p) && iswhite(o) {
+        luaC_barrier_(L, p, o)
+    }
+}
+
+/** The barrier for an object p made to hold value v (luaC_barrier). */
+luaC_barrier :: fn(L : ptr[mut lua_State], p : ptr[mut GCObject], v : ptr[TValue]) {
+    if iscollectable(v) {
+        luaC_objbarrier(L, p, gcvalue(v))
+    }
+}
+
+/** The backward barrier for a black object p made to point to object o (luaC_objbarrierback). */
+luaC_objbarrierback :: fn(L : ptr[mut lua_State], p : ptr[mut GCObject], o : ptr[mut GCObject]) {
+    if isblack(p) && iswhite(o) {
+        luaC_barrierback_(L, p)
+    }
+}
+
+/** The backward barrier for an object p, a table, made to hold value v (luaC_barrierback). */
+luaC_barrierback :: fn(L : ptr[mut lua_State], p : ptr[mut GCObject], v : ptr[TValue]) {
+    if iscollectable(v) {
+        luaC_objbarrierback(L, p, gcvalue(v))
+    }
+}
 
 objsize :: fn(o : ptr[mut GCObject]) -> l_mem {
     not_ported("lgc.c's objsize isn't ported")
@@ -150,13 +269,27 @@ luaC_barrierback_ :: fn(L : ptr[mut lua_State], o : ptr[mut GCObject]) {
     not_ported("lgc.c's luaC_barrierback_ isn't ported")
 }
 
-luaC_fix :: fn(L : ptr[mut lua_State], o : ptr[mut GCObject]) {
-    not_ported("lgc.c's luaC_fix isn't ported")
+/** Makes o permanent: gray and old forever, moved from allgc, whose first object it must be, to fixedgc. */
+luaC_fix :: fn(L : ptr[mut lua_State], o #escaping : ptr[mut GCObject]) {
+    g := G(L)
+    lua_assert(g.allgc == o) // object must be 1st in 'allgc' list!
+    resetbits(&o.marked, bitmask(BLACKBIT) | WHITEBITS) // set2gray: they will be gray forever
+    setage(o, G_OLD) // and old forever
+    g.allgc = o.next // remove object from 'allgc' list
+    o.next = g.fixedgc // link it to 'fixedgc' list
+    g.fixedgc = o
 }
 
 /*
  ** create a new collectable object (with given type, size, and offset)
  ** and link it to 'allgc' list.
+ */
+
+/**
+ * A new collectable object of tag tt, sz bytes, zeroed, linked to allgc in g's current white.
+ *
+ * @param offset Where the object's header starts in the block (a thread's lua_State follows LX's extra room).
+ * @return The object's header; raises a memory error.
  */
 luaC_newobjdt :: fn(
     L : ptr[mut lua_State],
@@ -164,14 +297,23 @@ luaC_newobjdt :: fn(
     sz : usize,
     offset : usize
 ) -> Result[ptr[mut GCObject], Thrown] {
-    not_ported("lgc.c's luaC_newobjdt isn't ported")
+    g := G(L)
+    p := luaM_newobject(L, novariant(cast[i32](tt)), sz)?
+    o := cast[ptr[mut GCObject]](p + offset)
+    o.marked = luaC_white(g)
+    o.tt = tt
+    o.next = g.allgc
+    g.allgc = o
+    return .Ok(o)
 }
 
 /*
  ** create a new collectable object with no offset.
  */
+
+/** luaC_newobjdt with no offset. */
 luaC_newobj :: fn(L : ptr[mut lua_State], tt : lu_byte, sz : usize) -> Result[ptr[mut GCObject], Thrown] {
-    not_ported("lgc.c's luaC_newobj isn't ported")
+    return luaC_newobjdt(L, tt, sz, 0)
 }
 
 /*

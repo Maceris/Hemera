@@ -64,15 +64,20 @@ for a name finds both. `lua_host` is the port's own and uses Hemera's names.
 | `lua_Integer`, `lua_Unsigned`, `lua_Number` | `i64`, `u64`, `f64` | `luaconf.h`'s defaults |
 | `int`, `unsigned int`, `lu_byte`, `ls_byte`, `size_t` | `i32`, `u32`, `u8`, `i8`, `usize` | |
 | `Value` (a C `union`) | `struct #union`, upstream's members | `TValue` is `Value` plus a `u8` tag, 16 bytes, upstream's tag bits kept |
-| `StkId`, `StkIdRel` | `distinct alias u32`, an index into `L.stack` | `savestack`/`restorestack` are identities |
-| `const Instruction *pc` | `u32`, an index into the proto's code | |
+| `StkId` | `alias u32`, an index into `L.stack`, a view of the stack's slots | Upstream's `L->stack.p` is index 0, so `savestack`/`restorestack` are identities and `StkIdRel` is `struct { p : StkId }`. `s2v(L, o)` takes `L` |
+| `const Instruction *pc`, `CallInfo.u.l.savedpc` | `u32`, an index into the proto's code | |
+| A proto's arrays (`k`, `code`, `p`...), a table's `node`, the string table's `hash` | Views, whose count is always the size field upstream keeps beside them (`sizek`, `sizenode`) | `luaM_growvector(L, &f.k, n, &f.sizek, limit, what)` sets both |
+| `TString.contents` and a short string's inline bytes | One view of the string's bytes, without the `'\0'` after them | `getstr(ts)` is that view |
+| `Table.array` | `rawptr`, between the backward values and the tags, as upstream | Read only through `ltable`'s `getArrVal`/`getArrTag` |
+| A pointer upstream sets to `NULL` | An optional, `ptr[mut T]?`; a function value too (`hook`, `panic`, a continuation) | `G(L)` and `gcvalue` unwrap with `bit_cast`, as upstream assumes them set |
+| `L->errorJmp` | `L.nerrorJmp` (protected calls running) and `L.errorstatus` (what the innermost reads) | A `lua_longjmp` would live on the C stack, which the heap can't point to |
 | `const char *` text Lua reads | `string` | |
 | `const char *` walked by pointer (`lstrlib`'s matcher, `llex`, `l_str2d`) | An index into a view; NULL for "no match" is `-1` | Hemera has no pointer arithmetic on typed pointers |
-| A struct ending in `x[1]` (`TString`, `Udata`, `CClosure`, `LClosure`) | A fixed header, allocated with room after it for the elements, read through a view over the room | Upstream's size formulas kept (`sizeCclosure`) |
-| `GCObject *` and its casts (`gco2t`, `obj2gco`) | `ptr[mut GCObject]`, cast through `rawptr` to and from the object's own type | Every GC object starts with upstream's `CommonHeader` fields, in order |
+| A struct ending in `x[1]` (`TString`, `Udata`, `CClosure`, `LClosure`) | A fixed header, allocated with room after it for the elements, read through a view over the room | Upstream's size formulas kept (`sizeCclosure`); `udata_uv(u)`, `cclosure_upvalue(cl)` and `lclosure_upvals(cl)` give the views |
+| `GCObject *` and its casts (`gco2t`, `obj2gco`) | `ptr[mut GCObject]`, cast to and from the object's own type | Every GC object starts with upstream's `CommonHeader` fields, in order |
 | `lua_CFunction` | `alias fn(L : ptr[mut lua_State]) -> Result[i32, Thrown]` | A function value, stored in a `TValue` or a `CClosure` |
 | `lua_KFunction`, `lua_Hook`, `lua_Reader`, `lua_Writer`, `lua_WarnFunction` | Function values, their `void *ud` a `rawptr` marked `#escaping` | |
-| `lua_Alloc` | `runtime.Allocator` | Its function has the same shape |
+| `lua_Alloc` | `runtime.Allocator`, `global_State.allocator` | `memlimit` caps the bytes it holds (plan.md 2.5); `lua_Alloc` stays only for external strings |
 | A function's `...` (`lua_pushfstring`) | `args : any...` | |
 
 ## Errors and Yields
@@ -93,6 +98,17 @@ panicking`.
 
 * **One Hemera file per upstream `.c` file**, in upstream's order, keeping upstream's comments. A helper of the port's
   own goes next to what uses it.
+* **Macros are functions of the same name**, in the `.hsc` of their header's `.c` (`lobject.h`'s `ttisnil` in
+  `types.hsc`, which holds `lobject.h`'s, `lstate.h`'s and `llimits.h`'s, and `lgc.h`'s `iswhite` in `lgc.hsc`). One
+  that takes an lvalue (`setobj`, `setnilvalue`) takes a pointer to it. `cast_int` and the other `cast_` macros are
+  Hemera casts, and `l_likely` is its condition.
+* **Memory goes through `lmem.hsc`'s generic functions**: `luaM_newvector(L, n, TValue)?`, `luaM_freearray(L, v)`,
+  `luaM_growvector(L, &v, n, &size, limit, "what")?`, `luaM_new(L, T)?`, `luaM_free(L, p)`. A new block is zeroed.
+* **A parameter whose pointer is stored on the heap is `#escaping`** (docs/memory.md, Escaping Parameters):
+  `setsvalue(L, obj, x #escaping : ptr[mut TString])`, and so a function passing its own parameter on to one. Objects
+  loaded through pointers or made by `luaC_newobj` are unrestricted already, so this is needed only along such chains.
+* **A `match` on a raise from a call through a function value** binds the result first and matches
+  `compiler.take(&result)` (`// Hemera:`): matched straight, the raise is taken as borrowed.
 * **No mutable globals.** Upstream has none but constant tables (`luaP_opmodes`, `luaT_typenames_`, `luai_ctype_`, the
   libraries' `luaL_Reg` arrays): those are constant arrays, or built by `#run` where upstream computes them.
 * **`goto`.** Hemera has none. A backward `goto` to the top of a block (`retry` in `luaD_precall`, `init` in
@@ -111,8 +127,8 @@ panicking`.
 * **A workaround for a problem in Hemera itself has a comment starting `// Hemera:`**, with a minimal program showing
   it, so it can go when Hemera is fixed.
 * **A function not ported yet has the body `not_ported("lvm.c's luaV_concat")`**, which ends the program saying so.
-* **`lua_assert` and `api_check`** are `assert`s under `LUAI_ASSERT`, a package constant on in the test builds.
-* **Number formats** are Hemera's: `"%.14g"` is `"%{.14g}"`; `%a` is the port's own writer, since Hemera has none.
+* **`lua_assert` and `api_check`** are `assert`s under `LUAI_ASSERT`, a package constant, on while the port is written.
+* **Number formats** are Hemera's: `"%.15g"` is `"%{.15g}"`; `%a` is the port's own writer, since Hemera has none.
 
 ## luaconf.h
 
