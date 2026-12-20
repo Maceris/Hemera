@@ -667,17 +667,21 @@ limits_assignment_targets #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome
 }
 
 /*
- * A chunk name holding '\0' is kept whole by luaY_parser: the name comes in as a Hemera string, with its length.
- * Upstream's luaY_parser makes the source from a C string, so lua.exe's load("x=1", "=a\0b") has source "=a". The
- * port cuts the name where it comes in as a C string, lua_load (L3); then this test changes to expect "=a" from it.
+ * A chunk name holding '\0' is cut there, as upstream reads it as a C string: lua.exe's load("x=1", "=a\0b") has
+ * source "=a". luaY_parser keeps a name whole (it comes in as a Hemera string, with its length); lua_load, where
+ * upstream's C string comes in, cuts it.
  */
-keeps_a_nul_in_the_chunk_name #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+cuts_the_chunk_name_at_a_nul #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     counted := open_counted(0)
     L := testing.require_some(t, counted.L, "a state")?
     defer close_counted(t, counted)
-    testing.require_eq(t, parse_chunk(L, "x=1", "=a\u{0}b"), LUA_OK, "the chunk parses")?
+    chunk := runtime.new(ChunkText)
+    defer runtime.free(chunk)
+    chunk.text = "x=1"
+    status := test_ok(lua_load(L, read_chunk, cast[rawptr](chunk), "=a\u{0}b", null))
+    testing.require_eq(t, status, LUA_OK, "the chunk loads")?
     f := parsed_proto(L)
-    testing.expect_eq(t, getstring(bit_cast[ptr[mut TString]](f.source)), "=a\u{0}b", "the source, '\\0' and all")
+    testing.expect_eq(t, getstring(bit_cast[ptr[mut TString]](f.source)), "=a", "the source, up to the '\\0'")
     return .Ok
 }
 
