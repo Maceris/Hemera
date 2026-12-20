@@ -199,7 +199,7 @@ findvararg :: fn(ci : ptr[mut CallInfo], n : i32, pos : ptr[mut StkId]) -> strin
     not_ported("ldebug.c's findvararg isn't ported")
 }
 
-luaG_findlocal :: fn(L : ptr[mut lua_State], ci : ptr[mut CallInfo], n : i32, pos : ptr[mut StkId]) -> string {
+luaG_findlocal :: fn(L : ptr[mut lua_State], ci : ptr[mut CallInfo], n : i32, pos : ptr[mut StkId]?) -> string? {
     not_ported("ldebug.c's luaG_findlocal isn't ported")
 }
 

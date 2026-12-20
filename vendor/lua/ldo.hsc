@@ -56,14 +56,39 @@ LUAI_MAXCCALLS :: 200
  * 	if (l_unlikely(L->stack_last.p - L->top.p <= (n))) \
  * 	  { pre; luaD_growstack(L, n, 1); pos; } \
  * 	else { condmovestack(L,pre,pos); }
- * #define luaD_checkstack(L,n) luaD_checkstackaux(L,n,(void)0,(void)0)
- * #define savestack(L,pt) (cast_charp(pt) - cast_charp(L->stack.p))
- * #define restorestack(L,n) cast(StkId, cast_charp(L->stack.p) + (n))
- * #define checkstackp(L,n,p) \
- *   luaD_checkstackaux(L, n, \
- *     ptrdiff_t t__ = savestack(L, p),  / * save 'p' * / \
- *     p = restorestack(L, t__))  / * 'pos' part: restore 'p' * /
  */
+
+/**
+ * Makes room for n more slots above L.top, growing the stack when fewer than n + 1 are left (luaD_checkstack).
+ *
+ * @return Raises a stack overflow or memory error.
+ */
+luaD_checkstack :: fn(L : ptr[mut lua_State], n : i32) -> Result[void, Thrown] {
+    if cast[i64](L.stack_last.p) - cast[i64](L.top.p) <= cast[i64](n) {
+        luaD_growstack(L, n, 1)?
+    }
+    return .Ok
+}
+
+/** Stack slot pt as an offset that survives a reallocation of the stack: pt itself, an index already (savestack). */
+savestack :: fn(L : ptr[lua_State], pt : StkId) -> StkId {
+    return pt
+}
+
+/** The stack slot savestack gave n for: n itself (restorestack). */
+restorestack :: fn(L : ptr[lua_State], n : StkId) -> StkId {
+    return n
+}
+
+/**
+ * luaD_checkstack, keeping stack slot p valid across the growth (checkstackp). An index needs no saving and
+ * restoring, so p is only there to read as upstream.
+ *
+ * @return Raises a stack overflow or memory error.
+ */
+checkstackp :: fn(L : ptr[mut lua_State], n : i32, p : StkId) -> Result[void, Thrown] {
+    return luaD_checkstack(L, n)
+}
 
 luaD_seterrorobj :: fn(L : ptr[mut lua_State], errcode : TStatus, oldtop : StkId) {
     not_ported("ldo.c's luaD_seterrorobj isn't ported")

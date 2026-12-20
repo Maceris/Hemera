@@ -10,13 +10,6 @@ import testing from "std:testing"
  * expectation. Every state is made through a FailingAllocator, whose live count says whether closing freed every block.
  */
 
-/**
- * The tag of the tests that need a whole state. lua_newstate reaches lobject's luaO_codeparam and ltm's luaT_init, and
- * closing a thread lfunc's luaF_closeupval, which other agents port in L1: till they're in, a stub would end the whole
- * run, so these are left out by default. Run them with --test-tags=+state_needs_l1, and drop the tag once those are in.
- */
-STATE_NEEDS_L1 :: testing.Tag.{name = "state_needs_l1", by_default = .Excluded}
-
 /** The seed the tests' states hash strings with. */
 TEST_SEED :: 0x5EED_1234
 
@@ -65,7 +58,7 @@ close_counted :: fn(t : ptr[mut testing.T], counted : CountedState, location := 
     memory.free_failing(counted.failing)
 }
 
-opens_and_closes_freeing_every_block #test #tags(STATE_NEEDS_L1) :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+opens_and_closes_freeing_every_block #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     counted := open_counted(0)
     L := testing.require_some(t, counted.L, "a state with all the memory it wants")?
     g := G(L)
@@ -89,7 +82,7 @@ opens_and_closes_freeing_every_block #test #tags(STATE_NEEDS_L1) :: fn(t : ptr[m
     return .Ok
 }
 
-opens_and_closes_through_base_allocators #test #tags(STATE_NEEDS_L1) :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+opens_and_closes_through_base_allocators #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     // the context's allocator, with nothing counting in between
     L := testing.require_some(t, lua_newstate(context.allocator, 0), "a state from the context's allocator")?
     testing.expect(t, completestate(G(L)), "a complete state")
@@ -101,7 +94,7 @@ opens_and_closes_through_base_allocators #test #tags(STATE_NEEDS_L1) :: fn(t : p
  * Upstream: every allocation lua_newstate makes can fail, and it then frees what it took and gives NULL. The first is
  * the global_State's own block; each after it is raised as LUA_ERRMEM in f_luaopen and caught by luaD_rawrunprotected.
  */
-fails_cleanly_at_each_allocation #test #tags(STATE_NEEDS_L1) :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+fails_cleanly_at_each_allocation #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     counted := open_counted(0)
     testing.require(t, counted.L is_some, "a state with all the memory it wants")?
     total := counted.failing.allocations // before closing, which allocates nothing
@@ -116,7 +109,7 @@ fails_cleanly_at_each_allocation #test #tags(STATE_NEEDS_L1) :: fn(t : ptr[mut t
     return .Ok
 }
 
-makes_a_thread_with_its_own_stack #test #tags(STATE_NEEDS_L1) :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+makes_a_thread_with_its_own_stack #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     counted := open_counted(0)
     L := testing.require_some(t, counted.L, "a state")?
     fromstate(L).extra_[0] = 0x5A // the main thread's extra space, which a new thread copies
@@ -147,7 +140,7 @@ makes_a_thread_with_its_own_stack #test #tags(STATE_NEEDS_L1) :: fn(t : ptr[mut 
     return .Ok
 }
 
-extends_and_shrinks_the_callinfo_list #test #tags(STATE_NEEDS_L1) :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+extends_and_shrinks_the_callinfo_list #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     counted := open_counted(0)
     L := testing.require_some(t, counted.L, "a state")?
     base := &L.base_ci
@@ -174,7 +167,7 @@ extends_and_shrinks_the_callinfo_list #test #tags(STATE_NEEDS_L1) :: fn(t : ptr[
 }
 
 /* Upstream: luaE_extendCI with err 0 reports a failed allocation as NULL, without raising. */
-extendci_reports_no_memory #test #tags(STATE_NEEDS_L1) :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+extendci_reports_no_memory #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     counted := open_counted(0)
     L := testing.require_some(t, counted.L, "a state")?
     counted.failing.fail_at = counted.failing.allocations + 1
@@ -185,7 +178,7 @@ extendci_reports_no_memory #test #tags(STATE_NEEDS_L1) :: fn(t : ptr[mut testing
     return .Ok
 }
 
-counts_c_calls #test #tags(STATE_NEEDS_L1) :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+counts_c_calls #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     counted := open_counted(0)
     L := testing.require_some(t, counted.L, "a state")?
     L1 := test_ok(lua_newthread(L))
@@ -200,7 +193,7 @@ counts_c_calls #test #tags(STATE_NEEDS_L1) :: fn(t : ptr[mut testing.T]) -> test
     return .Ok
 }
 
-sets_and_caps_the_debt #test #tags(STATE_NEEDS_L1) :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+sets_and_caps_the_debt #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     counted := open_counted(0)
     L := testing.require_some(t, counted.L, "a state")?
     g := G(L)
@@ -237,7 +230,7 @@ record_warning :: fn(ud : rawptr, msg : string, tocont : i32) {
     warnings.last_tocont = tocont
 }
 
-warns_an_error_in_pieces #test #tags(STATE_NEEDS_L1) :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+warns_an_error_in_pieces #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     counted := open_counted(0)
     L := testing.require_some(t, counted.L, "a state")?
     warnings := runtime.new(Warnings)

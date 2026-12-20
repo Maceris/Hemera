@@ -6,13 +6,7 @@ import testing from "std:testing"
 /*
  * lobject.c's functions that need a lua_State (and ldebug.c's luaG_runerror, luaG_addinfo, lvm.c's luaV_idiv and
  * luaV_mod, which raise through it), against upstream's behavior.
- *
- * They're tagged LOBJECT_NEEDS_STATE, left out by default till lua_newstate runs (it needs ltm's luaT_init too): a stub
- * ends the whole run. Run them with --test-tags=+lobject_needs_state, and drop the tag once they pass.
  */
-
-/** The tag of the tests that need lua_newstate. */
-LOBJECT_NEEDS_STATE :: testing.Tag.{name = "lobject_needs_state", by_default = .Excluded}
 
 /** A new state over the context's allocator, or null when there's no memory. */
 open_lobject_state :: fn() -> ptr[mut lua_State]? {
@@ -51,7 +45,7 @@ expect_pushed :: fn(
     }
 }
 
-formats_with_upstreams_conversions #test #tags(LOBJECT_NEEDS_STATE) :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+formats_with_upstreams_conversions #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     L := testing.require_some(t, open_lobject_state(), "a state")?
     expect_pushed(t, L, luaO_pushfstring(L, "plain"), "plain", "no conversions")
     expect_pushed(t, L, luaO_pushfstring(L, ""), "", "empty")
@@ -71,7 +65,7 @@ formats_with_upstreams_conversions #test #tags(LOBJECT_NEEDS_STATE) :: fn(t : pt
     return .Ok
 }
 
-grows_past_its_space #test #tags(LOBJECT_NEEDS_STATE) :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+grows_past_its_space #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     L := testing.require_some(t, open_lobject_state(), "a state")?
     storage : u8[600]
     for i in 0..<storage.count {
@@ -94,7 +88,7 @@ grows_past_its_space #test #tags(LOBJECT_NEEDS_STATE) :: fn(t : ptr[mut testing.
     return .Ok
 }
 
-writes_numbers_as_strings #test #tags(LOBJECT_NEEDS_STATE) :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+writes_numbers_as_strings #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     L := testing.require_some(t, open_lobject_state(), "a state")?
     o : TValue
     setfltvalue(&o, 1e15)
@@ -131,7 +125,7 @@ raise_mod_by_zero :: fn(L : ptr[mut lua_State], ud : rawptr) -> Result[void, Thr
     return .Ok
 }
 
-raises_runtime_errors #test #tags(LOBJECT_NEEDS_STATE) :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+raises_runtime_errors #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     L := testing.require_some(t, open_lobject_state(), "a state")?
     top := L.top.p
     // No Lua function is running, so no "source:line: " is added
@@ -148,7 +142,7 @@ raises_runtime_errors #test #tags(LOBJECT_NEEDS_STATE) :: fn(t : ptr[mut testing
     return .Ok
 }
 
-adds_source_and_line #test #tags(LOBJECT_NEEDS_STATE) :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+adds_source_and_line #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     L := testing.require_some(t, open_lobject_state(), "a state")?
     expect_pushed(t, L, luaG_addinfo(L, "oops", null, 3), "?:?: oops", "no source: ?:?:")
     match luaS_newlstr(L, "=stdin", 6) {

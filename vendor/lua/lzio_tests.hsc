@@ -36,7 +36,7 @@ new_pieces :: fn() -> ptr[mut Pieces] {
     return state
 }
 
-reads_bytes_across_pieces #test #tags(STATE_NEEDS_L1) :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+reads_bytes_across_pieces #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     counted := open_counted(0)
     L := testing.require_some(t, counted.L, "a state")?
     state := new_pieces()
@@ -62,7 +62,7 @@ reads_bytes_across_pieces #test #tags(STATE_NEEDS_L1) :: fn(t : ptr[mut testing.
     return .Ok
 }
 
-reads_blocks_across_pieces #test #tags(STATE_NEEDS_L1) :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+reads_blocks_across_pieces #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     counted := open_counted(0)
     L := testing.require_some(t, counted.L, "a state")?
     state := new_pieces()
@@ -86,7 +86,7 @@ reads_blocks_across_pieces #test #tags(STATE_NEEDS_L1) :: fn(t : ptr[mut testing
 }
 
 /* Upstream: luaZ_getaddr gives NULL when the bytes asked for aren't all in the current block. */
-getaddr_needs_a_whole_block #test #tags(STATE_NEEDS_L1) :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+getaddr_needs_a_whole_block #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     counted := open_counted(0)
     L := testing.require_some(t, counted.L, "a state")?
     state := new_pieces()
@@ -105,7 +105,7 @@ getaddr_needs_a_whole_block #test #tags(STATE_NEEDS_L1) :: fn(t : ptr[mut testin
     return .Ok
 }
 
-resizes_a_buffer #test #tags(STATE_NEEDS_L1) :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+resizes_a_buffer #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     counted := open_counted(0)
     L := testing.require_some(t, counted.L, "a state")?
     buff : Mbuffer

@@ -155,14 +155,20 @@ Proto :: struct {
 }
 
 UpVal_v :: struct #union {
-    // An open upvalue's slot in its thread's stack, or a closed one's own u.value; never null once made
+    /*
+     * An open upvalue's slot in its thread's stack, or a closed one's own u.value; never null once made. An open one's
+     * moves with the stack: luaD_reallocstack sets it again from u.open.level (lfunc.hsc, uplevel)
+     */
     p : ptr[mut TValue]?,
+    // Upstream: where relstack keeps p while the stack moves; unused here, u.open.level being kept always
     offset : int,
 }
 
 UpVal_u_open :: struct {
     next : ptr[mut UpVal]?,
     previous : ptr[mut Optional[ptr[mut UpVal]]]?,
+    // Upstream: an addition, the stack slot v.p points to while open, which upstream computes from v.p (uplevel)
+    level : StkId,
 }
 
 UpVal_u :: struct #union {

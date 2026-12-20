@@ -26,7 +26,7 @@ hashes_as_upstream #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     return .Ok
 }
 
-interns_short_strings #test #tags(STATE_NEEDS_L1) :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+interns_short_strings #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     counted := open_counted(0)
     L := testing.require_some(t, counted.L, "a state")?
     nuse := G(L).strt.nuse
@@ -52,7 +52,7 @@ interns_short_strings #test #tags(STATE_NEEDS_L1) :: fn(t : ptr[mut testing.T]) 
 /*
  * Upstream: a string of up to LUAI_MAXSHORTLEN bytes is short and interned; one longer is a new long string each time.
  */
-splits_short_and_long_at_the_limit #test #tags(STATE_NEEDS_L1) :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+splits_short_and_long_at_the_limit #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     counted := open_counted(0)
     L := testing.require_some(t, counted.L, "a state")?
     text := "0123456789012345678901234567890123456789XY" // 42 bytes
@@ -85,7 +85,7 @@ splits_short_and_long_at_the_limit #test #tags(STATE_NEEDS_L1) :: fn(t : ptr[mut
 }
 
 /* Upstream: the table doubles when a new string would make nuse pass size, and every string stays findable. */
-grows_the_string_table #test #tags(STATE_NEEDS_L1) :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+grows_the_string_table #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     counted := open_counted(0)
     L := testing.require_some(t, counted.L, "a state")?
     tb := &G(L).strt
@@ -124,7 +124,7 @@ grows_the_string_table #test #tags(STATE_NEEDS_L1) :: fn(t : ptr[mut testing.T])
 }
 
 /* Upstream: luaS_resize keeps the table as it was when the reallocation fails. */
-keeps_the_table_when_resizing_fails #test #tags(STATE_NEEDS_L1) :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+keeps_the_table_when_resizing_fails #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     counted := open_counted(0)
     L := testing.require_some(t, counted.L, "a state")?
     tb := &G(L).strt
@@ -142,7 +142,7 @@ keeps_the_table_when_resizing_fails #test #tags(STATE_NEEDS_L1) :: fn(t : ptr[mu
 }
 
 /* The API string cache: keyed by the text's address, with a hit giving the cached string. */
-caches_by_address #test #tags(STATE_NEEDS_L1) :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+caches_by_address #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     counted := open_counted(0)
     L := testing.require_some(t, counted.L, "a state")?
     text := "cached text, long enough to be a long string here"
@@ -157,7 +157,7 @@ caches_by_address #test #tags(STATE_NEEDS_L1) :: fn(t : ptr[mut testing.T]) -> t
     return .Ok
 }
 
-fills_the_cache_and_names_at_open #test #tags(STATE_NEEDS_L1) :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+fills_the_cache_and_names_at_open #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     counted := open_counted(0)
     L := testing.require_some(t, counted.L, "a state")?
     g := G(L)
@@ -178,7 +178,7 @@ fills_the_cache_and_names_at_open #test #tags(STATE_NEEDS_L1) :: fn(t : ptr[mut 
 }
 
 /* Upstream: a userdata's memory follows its user values, each nil to start, and its size is sizeudata's. */
-makes_userdata_of_upstreams_sizes #test #tags(STATE_NEEDS_L1) :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+makes_userdata_of_upstreams_sizes #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     counted := open_counted(0)
     L := testing.require_some(t, counted.L, "a state")?
     before := gettotalbytes(G(L))
@@ -229,7 +229,7 @@ record_free :: fn(ud : rawptr, ptr_ : rawptr, osize : usize, nsize : usize) -> r
     return null
 }
 
-makes_external_strings #test #tags(STATE_NEEDS_L1) :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+makes_external_strings #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     counted := open_counted(0)
     L := testing.require_some(t, counted.L, "a state")?
     frees := runtime.new(ExternalFrees)
@@ -263,7 +263,7 @@ new_string_protected :: fn(L : ptr[mut lua_State], ud : rawptr) -> Result[void, 
 }
 
 /* Upstream: making a string with no memory raises LUA_ERRMEM, which a protected call returns. */
-raises_errmem_on_no_memory #test #tags(STATE_NEEDS_L1) :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+raises_errmem_on_no_memory #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     counted := open_counted(0)
     L := testing.require_some(t, counted.L, "a state")?
     nuse := G(L).strt.nuse

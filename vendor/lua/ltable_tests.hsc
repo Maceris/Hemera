@@ -201,6 +201,29 @@ new_table :: fn(t : ptr[mut testing.T], L : ptr[mut lua_State]) -> ptr[mut Table
     }
 }
 
+/**
+ * Frees table h as the collector would: unlinked from allgc first, where luaC_newobj put it, so that a real state's
+ * lua_close doesn't free it again. On a fake state, whose allgc the tables are on too, the same.
+ */
+free_table :: fn(L : ptr[mut lua_State], h : ptr[mut Table]) {
+    g := G(L)
+    o := obj2gco(h)
+    if g.allgc == o {
+        g.allgc = o.next
+    } else {
+        p := g.allgc
+        loop {
+            current := p or_break
+            if current.next == o {
+                current.next = o.next
+                break
+            }
+            p = current.next
+        }
+    }
+    luaH_free(L, h)
+}
+
 /** Sets h[key] = value, an integer, through luaH_setint. */
 set_int :: fn(
     t : ptr[mut testing.T],
@@ -328,7 +351,7 @@ check_empty_table :: fn(t : ptr[mut testing.T], L : ptr[mut lua_State]) -> testi
     one := int_key(1)
     remove_key(t, L, h, &one)
     testing.expect(t, isdummy(h), "t[1] = nil on an empty table inserts nothing")
-    luaH_free(L, h)
+    free_table(L, h)
     testing.expect_eq(t, G(L).GCdebt, debt, "every byte is given back")
     return .Ok
 }
@@ -351,7 +374,7 @@ check_sequence :: fn(t : ptr[mut testing.T], L : ptr[mut lua_State]) -> testing.
     testing.expect_eq(t, luaH_getn(L, h), 100, "again, from the hint")
     testing.expect_eq(t, count_entries(t, L, h), 100, "next goes over all 100")
     testing.expect_eq(t, luaH_size(h), size_of(Table) + concretesize(128), "the header and 128 array slots")
-    luaH_free(L, h)
+    free_table(L, h)
     testing.expect_eq(t, G(L).GCdebt, debt, "every byte is given back")
     return .Ok
 }
@@ -409,7 +432,7 @@ check_hash_keys :: fn(t : ptr[mut testing.T], L : ptr[mut lua_State]) -> testing
     remove_key(t, L, h, &yes)
     testing.expect_eq(t, get_key(h, &yes), null, "a removed key is absent")
     testing.expect_eq(t, count_entries(t, L, h), 10, "and next skips it")
-    luaH_free(L, h)
+    free_table(L, h)
     testing.expect_eq(t, G(L).GCdebt, debt, "every byte is given back")
     return .Ok
 }
@@ -465,7 +488,7 @@ check_float_keys :: fn(t : ptr[mut testing.T], L : ptr[mut lua_State]) -> testin
     }
     testing.expect_eq(t, integers, 3, "2, 3 and 0 are integer keys")
     testing.expect_eq(t, floats, 2, "2.5 and 2^63 are float keys")
-    luaH_free(L, h)
+    free_table(L, h)
     testing.expect_eq(t, G(L).GCdebt, debt, "every byte is given back")
     return .Ok
 }
@@ -493,7 +516,7 @@ check_borders :: fn(t : ptr[mut testing.T], L : ptr[mut lua_State]) -> testing.O
         remove_key(t, L, h, &key)
     }
     testing.expect_eq(t, luaH_getn(L, h), 0, "an emptied array part has border 0")
-    luaH_free(L, h)
+    free_table(L, h)
 
     // keys 1 to 10 in the hash part, made big enough first so that no rehash moves them to the array part
     g :: new_table(t, L) or_return .Ok
@@ -513,8 +536,8 @@ check_borders :: fn(t : ptr[mut testing.T], L : ptr[mut lua_State]) -> testing.O
     testing.expect_eq(t, a.asize, 4, "the array part is still 4")
     testing.expect_eq(t, luaH_getn(L, a), 8, "the border goes on into the hash part: 8")
     testing.expect_eq(t, count_entries(t, L, a), 8, "next finds 4 in the array part and 4 in the hash part")
-    luaH_free(L, a)
-    luaH_free(L, g)
+    free_table(L, a)
+    free_table(L, g)
     testing.expect_eq(t, G(L).GCdebt, debt, "every byte is given back")
     return .Ok
 }
@@ -552,7 +575,7 @@ check_resize :: fn(t : ptr[mut testing.T], L : ptr[mut lua_State]) -> testing.Ou
     for i in 1..=64 {
         testing.expect_eq(t, get_int(h, cast[lua_Integer](i)), cast[lua_Integer](i), "every key is kept a third time")
     }
-    luaH_free(L, h)
+    free_table(L, h)
     testing.expect_eq(t, G(L).GCdebt, debt, "every byte is given back")
     return .Ok
 }
@@ -591,7 +614,7 @@ check_hash_churn :: fn(t : ptr[mut testing.T], L : ptr[mut lua_State]) -> testin
         )
     }
     testing.expect_eq(t, count_entries(t, L, h), 300, "300 in all")
-    luaH_free(L, h)
+    free_table(L, h)
     testing.expect_eq(t, G(L).GCdebt, debt, "every byte is given back")
     return .Ok
 }
@@ -619,7 +642,7 @@ check_pset :: fn(t : ptr[mut testing.T], L : ptr[mut lua_State]) -> testing.Outc
     testing.expect_eq(t, luaH_fastgeti(h, 3, &res), LUA_VNUMINT, "luaH_fastgeti reads it from the array part")
     testing.expect_eq(t, luaH_fastgeti(h, 4, &res), LUA_VEMPTY, "an empty array slot gives the empty tag")
     testing.expect_eq(t, luaH_fastgeti(h, 9, &res), LUA_VABSTKEY, "a key past it goes to the hash part: absent")
-    luaH_free(L, h)
+    free_table(L, h)
     testing.expect_eq(t, G(L).GCdebt, debt, "every byte is given back")
     return .Ok
 }
@@ -710,7 +733,7 @@ colliding_short_strings_are_chained #test :: fn(t : ptr[mut testing.T]) -> testi
     testing.expect_eq(t, luaH_psetshortstr(h, strings[3], &v), HOK, "an update")
     testing.expect_eq(t, luaH_psetshortstr(h, absent, &v), HOK, "an insert into a free node, with no metatable")
     testing.expect_eq(t, luaH_getshortstr(h, absent, &res), LUA_VNUMINT, "found after")
-    luaH_free(L, h)
+    free_table(L, h)
     testing.expect_eq(t, G(L).GCdebt, debt, "every byte is given back")
     for s in strings {
         free(s)
