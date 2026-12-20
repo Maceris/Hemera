@@ -6,7 +6,7 @@ package lua
  */
 
 /** Whether all of lvm.c is ported. */
-LVM_PORTED :: false
+LVM_PORTED :: true
 
 F2Imod :: enum #backed_by(u8) {
     F2Ieq,
@@ -166,6 +166,31 @@ luaV_shiftr :: fn(x : lua_Integer, y : lua_Integer) -> lua_Integer {
     return luaV_shiftl(x, l_castU2S(0 - l_castS2U(y)))
 }
 
+// limit for table tag-method chains (to avoid infinite loops)
+MAXTAGLOOP :: 2000
+
+/*
+ ** 'l_intfitsf' checks whether a given integer is in the range that
+ ** can be converted to a float without rounding. Used in comparisons.
+ */
+
+// number of bits in the mantissa of a float
+NBM :: 53
+
+/*
+ * Upstream checks under #if whether some integers may not fit in a float; with 64-bit integers and doubles they
+ * don't, so the first branch is the one kept.
+ */
+
+// limit for integers that fit in a float
+MAXINTFITSF : lua_Unsigned : cast[lua_Unsigned](1) << NBM
+
+/** Whether integer i converts to a float without rounding: it's in [-MAXINTFITSF, MAXINTFITSF] (l_intfitsf). */
+l_intfitsf :: fn(i : lua_Integer) -> bool {
+    // check whether 'i' is in the interval [-MAXINTFITSF, MAXINTFITSF]
+    return (MAXINTFITSF + l_castS2U(i)) <= (2 * MAXINTFITSF)
+}
+
 /*
  ** Try to convert a value from string to a number value.
  ** If the value is not a string or is a string not representing
@@ -315,7 +340,31 @@ forlimit :: fn(
     p : ptr[mut lua_Integer],
     step : lua_Integer
 ) -> Result[i32, Thrown] {
-    not_ported("lvm.c's forlimit isn't ported")
+    if luaV_tointeger(lim, p, if step < 0 { F2Imod.F2Iceil } else { F2Imod.F2Ifloor }) == 0 {
+        // not coercible to in integer
+        flim : lua_Number // try to convert to float
+        if !tonumber(lim, &flim) {
+            // cannot convert to float?
+            return .Error(luaG_forerror(L, lim, "limit"))
+        }
+        // else 'flim' is a float out of integer bounds
+        if 0 < flim {
+            // if it is positive, it is too large
+            if step < 0 {
+                return .Ok(1) // initial value must be less than it
+            }
+            p^ = LUA_MAXINTEGER // truncate
+        }
+        else {
+            // it is less than min integer
+            if step > 0 {
+                return .Ok(1) // initial value must be greater than it
+            }
+            p^ = LUA_MININTEGER // truncate
+        }
+    }
+    // not to run?
+    return .Ok(if (if step > 0 { init > p^ } else { init < p^ }) { 1 } else { 0 })
 }
 
 /*
@@ -330,8 +379,80 @@ forlimit :: fn(
  **   ra + 1 : step
  **   ra + 2 : control variable
  */
+/**
+ * Prepares a numerical for loop at ra (OP_FORPREP): initial value, limit and step become the integer loop's count,
+ * step and control variable, or the float loop's limit, step and control variable, all floats.
+ *
+ * @param ra The loop's first register; ra + 2 must be inside the frame.
+ * @return 1 to skip the loop, 0 to run it. Raises "'for' step is zero", or "'for' initial value must be a number"
+ *     and its kin (luaG_forerror) for a value that isn't a number.
+ */
 forprep :: fn(L : ptr[mut lua_State], ra : StkId) -> Result[i32, Thrown] {
-    not_ported("lvm.c's forprep isn't ported")
+    pinit := s2v(L, ra)
+    plimit := s2v(L, ra + 1)
+    pstep := s2v(L, ra + 2)
+    if ttisinteger(pinit) && ttisinteger(pstep) {
+        // integer loop?
+        init := ivalue(pinit)
+        step := ivalue(pstep)
+        limit : lua_Integer
+        if step == 0 {
+            return .Error(luaG_runerror(L, "'for' step is zero"))
+        }
+        if forlimit(L, init, plimit, &limit, step)? != 0 {
+            return .Ok(1) // skip the loop
+        }
+        else {
+            // prepare loop counter
+            count : lua_Unsigned
+            if step > 0 {
+                // ascending loop?
+                count = l_castS2U(limit) - l_castS2U(init)
+                if step != 1 {
+                    // avoid division in the too common case
+                    count /= l_castS2U(step)
+                }
+            }
+            else {
+                // step < 0; descending loop
+                count = l_castS2U(init) - l_castS2U(limit)
+                // 'step+1' avoids negating 'mininteger'
+                count /= l_castS2U(-(step + 1)) + 1
+            }
+            // use 'chgivalue' for places that for sure had integers
+            chgivalue(s2v(L, ra), l_castU2S(count)) // change init to count
+            setivalue(s2v(L, ra + 1), step) // change limit to step
+            chgivalue(s2v(L, ra + 2), init) // change step to init
+        }
+    }
+    else {
+        // try making all values floats
+        init : lua_Number
+        limit : lua_Number
+        step : lua_Number
+        if !tonumber(plimit, &limit) {
+            return .Error(luaG_forerror(L, plimit, "limit"))
+        }
+        if !tonumber(pstep, &step) {
+            return .Error(luaG_forerror(L, pstep, "step"))
+        }
+        if !tonumber(pinit, &init) {
+            return .Error(luaG_forerror(L, pinit, "initial value"))
+        }
+        if step == 0 {
+            return .Error(luaG_runerror(L, "'for' step is zero"))
+        }
+        if (if 0 < step { limit < init } else { init < limit }) {
+            return .Ok(1) // skip the loop
+        }
+        else {
+            // make sure all values are floats
+            setfltvalue(s2v(L, ra), limit)
+            setfltvalue(s2v(L, ra + 1), step)
+            setfltvalue(s2v(L, ra + 2), init) // control variable
+        }
+    }
+    return .Ok(0)
 }
 
 /*
@@ -339,8 +460,24 @@ forprep :: fn(L : ptr[mut lua_State], ra : StkId) -> Result[i32, Thrown] {
  ** true iff the loop must continue. (The integer case is
  ** written inline with opcode OP_FORLOOP, for performance.)
  */
+/**
+ * Steps the float loop forprep prepared at ra: adds the step to the control variable at ra + 2 while it stays within
+ * the limit.
+ *
+ * @return 1 to run the body again (the control variable updated), 0 to leave the loop (left as it was).
+ */
 floatforloop :: fn(L : ptr[mut lua_State], ra : StkId) -> i32 {
-    not_ported("lvm.c's floatforloop isn't ported")
+    step := fltvalue(s2v(L, ra + 1))
+    limit := fltvalue(s2v(L, ra))
+    idx := fltvalue(s2v(L, ra + 2)) // control variable
+    idx = luai_numadd(L, idx, step) // increment index
+    if (if 0 < step { idx <= limit } else { limit <= idx }) {
+        chgfltvalue(s2v(L, ra + 2), idx) // update control variable
+        return 1 // jump back
+    }
+    else {
+        return 0 // finish the loop
+    }
 }
 
 /*
@@ -353,7 +490,43 @@ luaV_finishget :: fn(
     val : StkId,
     tag : lu_byte
 ) -> Result[lu_byte, Thrown] {
-    not_ported("lvm.c's luaV_finishget isn't ported")
+    tm : ptr[TValue] // metamethod
+    tag_ := tag
+    t_ := t
+    for loop_ in 0..<MAXTAGLOOP {
+        // counter to avoid infinite loops
+        if tag_ == LUA_VNOTABLE {
+            // 't' is not a table?
+            lua_assert(!ttistable(t_))
+            tm = luaT_gettmbyobj(L, t_, .TM_INDEX)
+            if notm(tm) {
+                return .Error(luaG_typeerror(L, t_, "index")) // no metamethod
+            }
+            // else will try the metamethod
+        }
+        else {
+            // 't' is a table
+            mm := fasttm(L, hvalue(t_).metatable, .TM_INDEX) // table's metamethod
+            if mm is_none {
+                // no metamethod?
+                setnilvalue2s(L, val) // result is nil
+                return .Ok(LUA_VNIL)
+            }
+            tm = bit_cast[ptr[TValue]](mm)
+            // else will try the metamethod
+        }
+        if ttisfunction(tm) {
+            // is metamethod a function?
+            return .Ok(luaT_callTMres(L, tm, t_, key, val)?) // call it; return tag of the result
+        }
+        t_ = tm // else try to access 'tm[key]'
+        tag_ = luaV_fastget(t_, key, s2v(L, val), luaH_get)
+        if !tagisempty(tag_) {
+            return .Ok(tag_) // done
+        }
+        // else repeat (tail call 'luaV_finishget')
+    }
+    return .Error(luaG_runerror(L, "'__index' chain too long; possible loop"))
 }
 
 /*
@@ -371,7 +544,56 @@ luaV_finishset :: fn(
     val : ptr[mut TValue],
     hres : i32
 ) -> Result[void, Thrown] {
-    not_ported("lvm.c's luaV_finishset isn't ported")
+    t_ := t
+    hres_ := hres
+    for loop_ in 0..<MAXTAGLOOP {
+        // counter to avoid infinite loops
+        tm : ptr[TValue] // '__newindex' metamethod
+        if hres_ != HNOTATABLE {
+            // is 't' a table?
+            h := hvalue(t_) // save 't' table
+            mm := fasttm(L, h.metatable, .TM_NEWINDEX) // get metamethod
+            if mm is_none {
+                // no metamethod?
+                sethvalue2s(L, L.top.p, h) // anchor 't'
+                L.top.p += 1 // assume EXTRA_STACK
+                luaH_finishset(L, h, key, val, hres_)? // set new value
+                L.top.p -= 1
+                invalidateTMcache(h)
+                luaC_barrierback(L, obj2gco(h), val)
+                return .Ok
+            }
+            tm = bit_cast[ptr[TValue]](mm)
+            // else will try the metamethod
+        }
+        else {
+            // not a table; check metamethod
+            tm = luaT_gettmbyobj(L, t_, .TM_NEWINDEX)
+            if notm(tm) {
+                return .Error(luaG_typeerror(L, t_, "index"))
+            }
+        }
+        // try the metamethod
+        if ttisfunction(tm) {
+            luaT_callTM(L, tm, t_, key, val)?
+            return .Ok
+        }
+        t_ = tm // else must repeat assignment over 'tm'
+        // do the equivalent to 'luaV_fastset', but saving 'h'
+        if !ttistable(t_) {
+            hres_ = HNOTATABLE
+        }
+        else {
+            h := hvalue(t_) // next call can change the value at 't'
+            hres_ = luaH_pset(h, key, val)
+            if hres_ == HOK {
+                luaC_barrierback(L, obj2gco(h), val) // luaV_finishfastset
+                return .Ok // done
+            }
+        }
+        // else 'return luaV_finishset(L, t, key, val, hres)' (loop)
+    }
+    return .Error(luaG_runerror(L, "'__newindex' chain too long; possible loop"))
 }
 
 /*
@@ -382,8 +604,73 @@ luaV_finishset :: fn(
  ** of the strings. Note that segments can compare equal but still
  ** have different lengths.
  */
+/**
+ * ts1 compared with ts2 byte by byte, '\0's included: negative, zero or positive as ts1 is less than, equal to or
+ * greater than ts2. A string that's a prefix of the other is the lesser.
+ */
 l_strcmp :: fn(ts1 : ptr[TString], ts2 : ptr[TString]) -> i32 {
-    not_ported("lvm.c's l_strcmp isn't ported")
+    rl1 : usize // real length
+    s1 := getlstr(ts1, &rl1)
+    rl2 : usize
+    s2 := getlstr(ts2, &rl2)
+    /*
+     * Upstream: s1 and s2 are pointers moved past each segment; views here, cut after each segment, rl1 and rl2 their
+     * counts
+     */
+    loop {
+        // for each segment
+        temp := l_strcoll(s1, s2)
+        if temp != 0 {
+            // not equal?
+            return temp // done
+        }
+        else {
+            // strings are equal up to a '\0'
+            zl1 := cstr_len(bytes_string(s1)) // index of first '\0' in 's1'
+            zl2 := cstr_len(bytes_string(s2)) // index of first '\0' in 's2'
+            if zl2 == rl2 {
+                // 's2' is finished?
+                return if zl1 == rl1 { 0 } else { 1 } // check 's1'
+            }
+            else if zl1 == rl1 {
+                // 's1' is finished?
+                return -1 // 's1' is less than 's2' ('s2' is not finished)
+            }
+            // both strings longer than 'zl'; go on comparing after the '\0'
+            zl1 += 1
+            zl2 += 1
+            if zl1 > s1.count || zl2 > s2.count {
+                // Bounds: each '\0' found is inside its view, so the byte after it is at most its count
+                abort_state("l_strcmp: a segment past its string")
+            }
+            s1 = s1[zl1..]
+            rl1 -= zl1
+            s2 = s2[zl2..]
+            rl2 -= zl2
+        }
+    }
+}
+
+/**
+ * The '\0'-terminated texts at the start of s1 and s2 compared (l_strcoll): negative, zero or positive as s1's is
+ * less than, equal to or greater than s2's. Each text ends at its first '\0' or its view's end.
+ *
+ * Upstream: strcoll, which follows the C library's locale; the port has none, so this is the "C" locale's order,
+ * strcmp's: bytes compared as unsigned.
+ */
+l_strcoll :: fn(s1 : u8[], s2 : u8[]) -> i32 {
+    i : usize = 0
+    loop {
+        c1 : i32 = if i < s1.count { cast[i32](s1[i]) } else { 0 }
+        c2 : i32 = if i < s2.count { cast[i32](s2[i]) } else { 0 }
+        if c1 != c2 {
+            return c1 - c2
+        }
+        if c1 == 0 {
+            return 0
+        }
+        i += 1
+    }
 }
 
 /*
@@ -397,74 +684,222 @@ l_strcmp :: fn(ts1 : ptr[TString], ts2 : ptr[TString]) -> i32 {
  ** from float to int.)
  ** When 'f' is NaN, comparisons must result in false.
  */
+/** Whether i < f, exactly: 1 or 0; 0 for f NaN. */
 LTintfloat :: fn(i : lua_Integer, f : lua_Number) -> i32 {
-    not_ported("lvm.c's LTintfloat isn't ported")
+    if l_intfitsf(i) {
+        return if cast[lua_Number](i) < f { 1 } else { 0 } // compare them as floats
+    }
+    else {
+        // i < f <=> i < ceil(f)
+        fi : lua_Integer
+        if luaV_flttointeger(f, &fi, .F2Iceil) != 0 {
+            // fi = ceil(f)
+            return if i < fi { 1 } else { 0 } // compare them as integers
+        }
+        else {
+            // 'f' is either greater or less than all integers
+            return if f > 0 { 1 } else { 0 } // greater?
+        }
+    }
 }
 
 /*
  ** Check whether integer 'i' is less than or equal to float 'f'.
  ** See comments on previous function.
  */
+/** Whether i <= f, exactly: 1 or 0; 0 for f NaN. */
 LEintfloat :: fn(i : lua_Integer, f : lua_Number) -> i32 {
-    not_ported("lvm.c's LEintfloat isn't ported")
+    if l_intfitsf(i) {
+        return if cast[lua_Number](i) <= f { 1 } else { 0 } // compare them as floats
+    }
+    else {
+        // i <= f <=> i <= floor(f)
+        fi : lua_Integer
+        if luaV_flttointeger(f, &fi, .F2Ifloor) != 0 {
+            // fi = floor(f)
+            return if i <= fi { 1 } else { 0 } // compare them as integers
+        }
+        else {
+            // 'f' is either greater or less than all integers
+            return if f > 0 { 1 } else { 0 } // greater?
+        }
+    }
 }
 
 /*
  ** Check whether float 'f' is less than integer 'i'.
  ** See comments on previous function.
  */
+/** Whether f < i, exactly: 1 or 0; 0 for f NaN. */
 LTfloatint :: fn(f : lua_Number, i : lua_Integer) -> i32 {
-    not_ported("lvm.c's LTfloatint isn't ported")
+    if l_intfitsf(i) {
+        return if f < cast[lua_Number](i) { 1 } else { 0 } // compare them as floats
+    }
+    else {
+        // f < i <=> floor(f) < i
+        fi : lua_Integer
+        if luaV_flttointeger(f, &fi, .F2Ifloor) != 0 {
+            // fi = floor(f)
+            return if fi < i { 1 } else { 0 } // compare them as integers
+        }
+        else {
+            // 'f' is either greater or less than all integers
+            return if f < 0 { 1 } else { 0 } // less?
+        }
+    }
 }
 
 /*
  ** Check whether float 'f' is less than or equal to integer 'i'.
  ** See comments on previous function.
  */
+/** Whether f <= i, exactly: 1 or 0; 0 for f NaN. */
 LEfloatint :: fn(f : lua_Number, i : lua_Integer) -> i32 {
-    not_ported("lvm.c's LEfloatint isn't ported")
+    if l_intfitsf(i) {
+        return if f <= cast[lua_Number](i) { 1 } else { 0 } // compare them as floats
+    }
+    else {
+        // f <= i <=> ceil(f) <= i
+        fi : lua_Integer
+        if luaV_flttointeger(f, &fi, .F2Iceil) != 0 {
+            // fi = ceil(f)
+            return if fi <= i { 1 } else { 0 } // compare them as integers
+        }
+        else {
+            // 'f' is either greater or less than all integers
+            return if f < 0 { 1 } else { 0 } // less?
+        }
+    }
 }
 
 /*
  ** Return 'l < r', for numbers.
  */
+/** Whether number l < number r, integers and floats compared exactly: 1 or 0. */
 LTnum :: fn(l : ptr[TValue], r : ptr[TValue]) -> i32 {
-    not_ported("lvm.c's LTnum isn't ported")
+    lua_assert(ttisnumber(l) && ttisnumber(r))
+    if ttisinteger(l) {
+        li := ivalue(l)
+        if ttisinteger(r) {
+            return if li < ivalue(r) { 1 } else { 0 } // both are integers
+        }
+        else {
+            // 'l' is int and 'r' is float
+            return LTintfloat(li, fltvalue(r)) // l < r ?
+        }
+    }
+    else {
+        lf := fltvalue(l) // 'l' must be float
+        if ttisfloat(r) {
+            return if lf < fltvalue(r) { 1 } else { 0 } // both are float
+        }
+        else {
+            // 'l' is float and 'r' is int
+            return LTfloatint(lf, ivalue(r))
+        }
+    }
 }
 
 /*
  ** Return 'l <= r', for numbers.
  */
+/** Whether number l <= number r, integers and floats compared exactly: 1 or 0. */
 LEnum :: fn(l : ptr[TValue], r : ptr[TValue]) -> i32 {
-    not_ported("lvm.c's LEnum isn't ported")
+    lua_assert(ttisnumber(l) && ttisnumber(r))
+    if ttisinteger(l) {
+        li := ivalue(l)
+        if ttisinteger(r) {
+            return if li <= ivalue(r) { 1 } else { 0 } // both are integers
+        }
+        else {
+            // 'l' is int and 'r' is float
+            return LEintfloat(li, fltvalue(r)) // l <= r ?
+        }
+    }
+    else {
+        lf := fltvalue(l) // 'l' must be float
+        if ttisfloat(r) {
+            return if lf <= fltvalue(r) { 1 } else { 0 } // both are float
+        }
+        else {
+            // 'l' is float and 'r' is int
+            return LEfloatint(lf, ivalue(r))
+        }
+    }
 }
 
 /*
  ** return 'l < r' for non-numbers.
  */
+/**
+ * Whether l < r when they aren't both numbers: strings by l_strcmp, anything else by __lt.
+ *
+ * @return 1 or 0; raises an order error when there's no __lt, or what __lt raises.
+ */
 lessthanothers :: fn(L : ptr[mut lua_State], l : ptr[TValue], r : ptr[TValue]) -> Result[i32, Thrown] {
-    not_ported("lvm.c's lessthanothers isn't ported")
+    lua_assert(!ttisnumber(l) || !ttisnumber(r))
+    if ttisstring(l) && ttisstring(r) {
+        // both are strings?
+        return .Ok(if l_strcmp(tsvalue(l), tsvalue(r)) < 0 { 1 } else { 0 })
+    }
+    else {
+        return luaT_callorderTM(L, l, r, .TM_LT)
+    }
 }
 
 /*
  ** Main operation less than; return 'l < r'.
  */
+/**
+ * Lua's l < r: numbers exactly (LTnum), strings by their bytes, anything else by __lt.
+ *
+ * @return 1 or 0; raises an order error when there's no __lt, or what __lt raises.
+ */
 luaV_lessthan :: fn(L : ptr[mut lua_State], l : ptr[TValue], r : ptr[TValue]) -> Result[i32, Thrown] {
-    not_ported("lvm.c's luaV_lessthan isn't ported")
+    if ttisnumber(l) && ttisnumber(r) {
+        // both operands are numbers?
+        return .Ok(LTnum(l, r))
+    }
+    else {
+        return lessthanothers(L, l, r)
+    }
 }
 
 /*
  ** return 'l <= r' for non-numbers.
  */
+/**
+ * Whether l <= r when they aren't both numbers: strings by l_strcmp, anything else by __le.
+ *
+ * @return 1 or 0; raises an order error when there's no __le, or what __le raises.
+ */
 lessequalothers :: fn(L : ptr[mut lua_State], l : ptr[TValue], r : ptr[TValue]) -> Result[i32, Thrown] {
-    not_ported("lvm.c's lessequalothers isn't ported")
+    lua_assert(!ttisnumber(l) || !ttisnumber(r))
+    if ttisstring(l) && ttisstring(r) {
+        // both are strings?
+        return .Ok(if l_strcmp(tsvalue(l), tsvalue(r)) <= 0 { 1 } else { 0 })
+    }
+    else {
+        return luaT_callorderTM(L, l, r, .TM_LE)
+    }
 }
 
 /*
  ** Main operation less than or equal to; return 'l <= r'.
  */
+/**
+ * Lua's l <= r: numbers exactly (LEnum), strings by their bytes, anything else by __le.
+ *
+ * @return 1 or 0; raises an order error when there's no __le, or what __le raises.
+ */
 luaV_lessequal :: fn(L : ptr[mut lua_State], l : ptr[TValue], r : ptr[TValue]) -> Result[i32, Thrown] {
-    not_ported("lvm.c's luaV_lessequal isn't ported")
+    if ttisnumber(l) && ttisnumber(r) {
+        // both operands are numbers?
+        return .Ok(LEnum(l, r))
+    }
+    else {
+        return lessequalothers(L, l, r)
+    }
 }
 
 /*
@@ -600,24 +1035,167 @@ luaV_rawequalobj :: fn(t1 : ptr[TValue], t2 : ptr[TValue]) -> i32 {
     }
 }
 
+/**
+ * Makes the value at o a string if it's a number (tostring): luaO_tostring converts it in place.
+ *
+ * Upstream: a macro.
+ *
+ * @return Whether o is a string now; raises a memory error.
+ */
+tostring :: fn(L : ptr[mut lua_State], o : ptr[mut TValue]) -> Result[bool, Thrown] {
+    if ttisstring(o) {
+        return .Ok(true)
+    }
+    if cvt2str(o) {
+        luaO_tostring(L, o)?
+        return .Ok(true)
+    }
+    return .Ok(false)
+}
+
+/*
+ ** Check whether object is a short empty string to optimize concatenation.
+ ** (External strings can be empty too; they will be concatenated like
+ ** non-empty ones.)
+ */
+
+/** Whether o is a short string of no bytes (isemptystr). */
+isemptystr :: fn(o : ptr[TValue]) -> bool {
+    return ttisshrstring(o) && tsvalue(o).shrlen == 0
+}
+
 /* copy strings in stack from top - n up to top - 1 to buffer */
-copy2buff :: fn(top : StkId, n : i32, buff : mut u8[]) {
-    not_ported("lvm.c's copy2buff isn't ported")
+/**
+ * Copies the strings in L's slots top - n up to top - 1, in order, to the start of buff.
+ *
+ * Upstream: takes no L; s2v needs it here.
+ *
+ * @param n At least 1.
+ * @param buff Room for the strings' bytes together (ends the program otherwise).
+ */
+copy2buff :: fn(L : ptr[mut lua_State], top : StkId, n : i32, buff : mut u8[]) {
+    tl : usize = 0 // size already copied
+    left := n
+    loop #at_least_once {
+        st := tsvalue(s2v(L, top - cast[StkId](left)))
+        l : usize // length of string being copied
+        s := getlstr(st, &l)
+        copybytes(buff, tl, s, l)
+        tl += l
+        left -= 1
+    }
+    while left > 0
 }
 
 /*
  ** Main operation for concatenation: concat 'total' values in the stack,
  ** from 'L->top.p - total' up to 'L->top.p - 1'.
  */
+/**
+ * Concatenates L's top total values into one, left at top - total, and pops the rest; numbers become strings, and a
+ * pair that isn't two strings goes to __concat, right to left as upstream pairs them.
+ *
+ * @param total At least 1; 1 does nothing.
+ * @return Raises "string length overflow", a concatenation error when there's no __concat, or what it raises; a
+ *     yield in __concat leaves the work for luaV_finishOp.
+ */
 luaV_concat :: fn(L : ptr[mut lua_State], total : i32) -> Result[void, Thrown] {
-    not_ported("lvm.c's luaV_concat isn't ported")
+    if total == 1 {
+        return .Ok // "all" values already concatenated
+    }
+    left := total
+    loop #at_least_once {
+        top := L.top.p
+        n : i32 = 2 // number of elements handled in this pass (at least 2)
+        if !(ttisstring(s2v(L, top - 2)) || cvt2str(s2v(L, top - 2))) || !tostring(L, s2v(L, top - 1))? {
+            luaT_tryconcatTM(L)? // may invalidate 'top'
+        }
+        else if isemptystr(s2v(L, top - 1)) {
+            // second operand is empty?
+            tostring(L, s2v(L, top - 2))? // result is first operand
+        }
+        else if isemptystr(s2v(L, top - 2)) {
+            // first operand is empty string?
+            setobjs2s(L, top - 2, top - 1) // result is second op.
+        }
+        else {
+            // at least two string values; get as many as possible
+            tl := tsslen(tsvalue(s2v(L, top - 1))) // total length
+            ts : ptr[mut TString]
+            // collect total length and number of strings
+            n = 1
+            loop {
+                if !(n < left && tostring(L, s2v(L, top - cast[StkId](n) - 1))?) {
+                    break
+                }
+                l := tsslen(tsvalue(s2v(L, top - cast[StkId](n) - 1)))
+                if l >= MAX_SIZE - size_of(TString) - tl {
+                    L.top.p = top - cast[StkId](left) // pop strings to avoid wasting stack
+                    return .Error(luaG_runerror(L, "string length overflow"))
+                }
+                tl += l
+                n += 1
+            }
+            if tl <= LUAI_MAXSHORTLEN {
+                // is result a short string?
+                buff : u8[LUAI_MAXSHORTLEN]
+                copy2buff(L, top, n, buff[..]) // copy strings to buffer
+                ts = luaS_newlstr(L, bytes_string(buff[..<tl]), tl)?
+            }
+            else {
+                // long string; copy strings directly to final result
+                ts = luaS_createlngstrobj(L, tl)?
+                copy2buff(L, top, n, getstr(ts))
+            }
+            setsvalue2s(L, top - cast[StkId](n), ts) // create result
+        }
+        left -= n - 1 // got 'n' strings to create one new
+        L.top.p -= cast[StkId](n - 1) // popped 'n' strings and pushed one
+    }
+    while left > 1 // repeat until only 1 result left
+    return .Ok
 }
 
 /*
  ** Main operation 'ra = #rb'.
  */
+/**
+ * Sets slot ra to #rb: a string's length, a table's border (luaH_getn) unless its metatable has __len, else what
+ * __len gives.
+ *
+ * @return Raises "attempt to get length of" for a value with no length and no __len, or what __len raises.
+ */
 luaV_objlen :: fn(L : ptr[mut lua_State], ra : StkId, rb : ptr[TValue]) -> Result[void, Thrown] {
-    not_ported("lvm.c's luaV_objlen isn't ported")
+    tm : ptr[TValue]
+    // Upstream: a switch on ttypetag(rb), whose cases are constants
+    tag := ttypetag(rb)
+    if tag == cast[i32](LUA_VTABLE) {
+        h := hvalue(rb)
+        mm := fasttm(L, h.metatable, .TM_LEN)
+        if mm is_none {
+            setivalue(s2v(L, ra), l_castU2S(luaH_getn(L, h))) // else primitive len
+            return .Ok
+        }
+        tm = bit_cast[ptr[TValue]](mm) // metamethod? break switch to call it
+    }
+    else if tag == cast[i32](LUA_VSHRSTR) {
+        setivalue(s2v(L, ra), cast[lua_Integer](tsvalue(rb).shrlen))
+        return .Ok
+    }
+    else if tag == cast[i32](LUA_VLNGSTR) {
+        setivalue(s2v(L, ra), cast[lua_Integer](tsvalue(rb).u.lnglen))
+        return .Ok
+    }
+    else {
+        // try metamethod
+        tm = luaT_gettmbyobj(L, rb, .TM_LEN)
+        if notm(tm) {
+            // no metamethod?
+            return .Error(luaG_typeerror(L, rb, "get length of"))
+        }
+    }
+    luaT_callTMres(L, tm, rb, rb, ra)?
+    return .Ok
 }
 
 /*
@@ -722,23 +1300,1483 @@ luaV_shiftl :: fn(x : lua_Integer, y : lua_Integer) -> lua_Integer {
  ** create a new Lua closure, push it in the stack, and initialize
  ** its upvalues.
  */
+/**
+ * Makes a closure of p in slot ra, its upvalues the enclosing function's locals (found or made by luaF_findupval) or
+ * its own upvalues, as p's upvalue descriptions say.
+ *
+ * Upstream: encup is the enclosing closure's UpVal ** array; its view here.
+ *
+ * @param encup The enclosing closure's upvalues.
+ * @param base The enclosing function's first register.
+ * @return Raises a memory error.
+ */
 pushclosure :: fn(
     L : ptr[mut lua_State],
-    p : ptr[mut Proto],
-    encup : ptr[mut ptr[mut UpVal]],
+    p #escaping : ptr[mut Proto],
+    encup : mut Optional[ptr[mut UpVal]][],
     base : StkId,
     ra : StkId
 ) -> Result[void, Thrown] {
-    not_ported("lvm.c's pushclosure isn't ported")
+    nup := p.sizeupvalues
+    uv := p.upvalues
+    ncl := luaF_newLclosure(L, nup)?
+    ncl.p = p
+    setclLvalue2s(L, ra, ncl) // anchor new closure in stack
+    upvals := lclosure_upvals(ncl)
+    for i in 0..<upvals.count {
+        // fill in its upvalues
+        if i >= uv.count {
+            // Bounds: sizeupvalues is the descriptions' count
+            abort_state("pushclosure: an upvalue with no description")
+        }
+        if uv[i].instack != 0 {
+            // upvalue refers to local variable?
+            upvals[i] = luaF_findupval(L, base + cast[StkId](uv[i].idx))?
+        }
+        else {
+            // get upvalue from enclosing function
+            idx := cast[usize](uv[i].idx)
+            if idx >= encup.count {
+                // Bounds: the parser numbers upvalues within the enclosing function's
+                abort_state("pushclosure: an upvalue past the enclosing function's")
+            }
+            upvals[i] = encup[idx]
+        }
+        luaC_objbarrier(L, obj2gco(ncl), obj2gco(bit_cast[ptr[mut UpVal]](upvals[i])))
+    }
+    return .Ok
 }
 
 /*
  ** finish execution of an opcode interrupted by a yield
  */
+/**
+ * Finishes the opcode L's running Lua function was in when it yielded (in a metamethod or a __close), as its results
+ * say: moves a metamethod's result where the opcode puts it, takes a comparison's jump, goes on concatenating, or sets
+ * savedpc so the opcode runs again.
+ *
+ * @return Raises what the rest of a concatenation raises; it may yield again.
+ */
 luaV_finishOp :: fn(L : ptr[mut lua_State]) -> Result[void, Thrown] {
-    not_ported("lvm.c's luaV_finishOp isn't ported")
+    ci := bit_cast[ptr[mut CallInfo]](L.ci)
+    base := ci.func.p + 1
+    code := protoof(L, ci).code
+    inst := instat(code, ci.u.l.savedpc - 1) // interrupted instruction
+    op := GET_OPCODE(inst)
+    switch op {
+        // finish its execution
+        case .OP_MMBIN, .OP_MMBINI, .OP_MMBINK:
+            L.top.p -= 1
+            setobjs2s(L, base + cast[StkId](GETARG_A(instat(code, ci.u.l.savedpc - 2))), L.top.p)
+        case .OP_UNM, .OP_BNOT, .OP_LEN, .OP_GETTABUP, .OP_GETTABLE, .OP_GETI, .OP_GETFIELD, .OP_SELF:
+            L.top.p -= 1
+            setobjs2s(L, base + cast[StkId](GETARG_A(inst)), L.top.p)
+        case .OP_LT, .OP_LE, .OP_LTI, .OP_LEI, .OP_GTI, .OP_GEI, .OP_EQ:
+            // note that 'OP_EQI'/'OP_EQK' cannot yield
+            res : i32 = if !l_isfalse(s2v(L, L.top.p - 1)) { 1 } else { 0 }
+            L.top.p -= 1
+            lua_assert(GET_OPCODE(instat(code, ci.u.l.savedpc)) == .OP_JMP)
+            if res != GETARG_k(inst) {
+                // condition failed?
+                ci.u.l.savedpc += 1 // skip jump instruction
+            }
+        case .OP_CONCAT:
+            top := L.top.p - 1 // top when 'luaT_tryconcatTM' was called
+            a := GETARG_A(inst) // first element to concatenate
+            total := cast[i32](top - 1 - (base + cast[StkId](a))) // yet to concatenate
+            setobjs2s(L, top - 2, top) // put TM result in proper position
+            L.top.p = top - 1 // top is one after last element (at top-2)
+            luaV_concat(L, total)? // concat them (may yield again)
+        case .OP_CLOSE:
+            // yielded closing variables
+            ci.u.l.savedpc -= 1 // repeat instruction to close other vars.
+        case .OP_RETURN:
+            // yielded closing variables
+            ra := base + cast[StkId](GETARG_A(inst))
+            /*
+             * adjust top to signal correct number of returns, in case the
+             * return is "up to top" ('isIT')
+             */
+            L.top.p = ra + cast[StkId](ci.u2.nres)
+            // repeat instruction to close other vars. and complete the return
+            ci.u.l.savedpc -= 1
+        case _:
+            // only these other opcodes can yield
+            lua_assert(
+                op == .OP_TFORCALL
+                    || op == .OP_CALL
+                    || op == .OP_TAILCALL
+                    || op == .OP_SETTABUP
+                    || op == .OP_SETTABLE
+                    || op == .OP_SETI
+                    || op == .OP_SETFIELD
+            )
+    }
+    return .Ok
 }
 
-luaV_execute :: fn(L : ptr[mut lua_State], ci : ptr[mut CallInfo]) -> Result[void, Thrown] {
-    not_ported("lvm.c's luaV_execute isn't ported")
+/*
+ ** {==================================================================
+ ** Function 'luaV_execute': main interpreter loop
+ ** ===================================================================
+ */
+
+/*
+ * Upstream's macros for luaV_execute (RA, vRA, RB, KB, RC, KC, RKC, updatetrap, updatebase, updatestack, dojump,
+ * donextjump, docondjump, savepc, savestate, Protect, ProtectNT, halfProtect, checkGC, vmfetch, and the op_ macros
+ * above them) read and set its locals, so they're written out where they're used, each marked with its name. A
+ * register is read through the frame view R (frameregs); a constant, an instruction, an upvalue and a nested proto
+ * through the helpers below, each with its bounds check.
+ */
+
+/**
+ * The 256 slots from base (FRAME_SLACK, MAXARG_A + 1), as an array an 8-bit register field indexes with no check at
+ * run time (plan.md 2.3): upstream's updatebase, and where the frame view is made.
+ *
+ * The pointer lives as long as the stack does: anything that may reallocate it sets the frames' trap
+ * (luaD_reallocstack), and luaV_execute makes the view again where it refreshes base.
+ *
+ * @param base A Lua frame's first register; every stack keeps FRAME_SLACK slots past stack_last + EXTRA_STACK, so
+ *     base + 256 is within it (ends the program otherwise).
+ */
+frameregs :: fn(L : ptr[mut lua_State], base : StkId) -> ptr[mut StackValue[FRAME_SLACK]] {
+    if cast[usize](base) + FRAME_SLACK > L.stack.count {
+        // Bounds: every stack keeps FRAME_SLACK slots past its last frame's registers (README)
+        stack_overrun()
+    }
+    return cast[ptr[mut StackValue[FRAME_SLACK]]](cast[rawptr](&L.stack[base]))
 }
+
+/**
+ * Constant idx of k: upstream's k + idx (KB, KC, LOADK's Bx).
+ *
+ * @param idx Below k's count, which the code generator and the loader keep to (ends the program otherwise).
+ */
+kvalue :: fn(k : mut TValue[], idx : i32) -> ptr[mut TValue] {
+    if idx < 0 || cast[usize](idx) >= k.count {
+        // Bounds: the code generator keeps a constant's index below sizek (plan.md 2.3, option a)
+        abort_state("a constant past the function's constants")
+    }
+    return &k[idx]
+}
+
+/**
+ * Instruction pc of code: upstream's *pc.
+ *
+ * @param pc Below code's count: every function ends in a return, and jumps stay within it (ends the program
+ *     otherwise).
+ */
+instat :: fn(code : Instruction[], pc : u32) -> Instruction {
+    if cast[usize](pc) >= code.count {
+        // Bounds: the code generator ends every function in a return and keeps jumps inside it (plan.md 2.3)
+        abort_state("an instruction past the function's code")
+    }
+    return code[pc]
+}
+
+/**
+ * Upvalue idx of Lua closure cl: upstream's cl->upvals[idx].
+ *
+ * @param idx Below cl's nupvalues, which the code generator keeps to (ends the program otherwise).
+ */
+upvalat :: fn(cl : ptr[mut LClosure], idx : i32) -> ptr[mut UpVal] {
+    upvals := lclosure_upvals(cl)
+    if idx < 0 || cast[usize](idx) >= upvals.count {
+        // Bounds: the code generator keeps an upvalue's index below the closure's count
+        abort_state("an upvalue past the closure's upvalues")
+    }
+    return bit_cast[ptr[mut UpVal]](upvals[idx])
+}
+
+/** The value of upvalue idx of Lua closure cl: upstream's cl->upvals[idx]->v.p. */
+upvalue :: fn(cl : ptr[mut LClosure], idx : i32) -> ptr[mut TValue] {
+    return bit_cast[ptr[mut TValue]](upvalat(cl, idx).v.p)
+}
+
+/**
+ * Nested proto idx of p: upstream's p->p[idx].
+ *
+ * @param idx Below p's sizep, which the code generator keeps to (ends the program otherwise).
+ */
+protoat :: fn(p : ptr[mut Proto], idx : i32) -> ptr[mut Proto] {
+    if idx < 0 || cast[usize](idx) >= p.p.count {
+        // Bounds: OP_CLOSURE's Bx is below sizep
+        abort_state("a proto past the function's protos")
+    }
+    return bit_cast[ptr[mut Proto]](p.p[idx])
+}
+
+/** The proto of the Lua function ci runs: upstream's ci_func(ci)->p. */
+protoof :: fn(L : ptr[mut lua_State], ci : ptr[CallInfo]) -> ptr[mut Proto] {
+    return bit_cast[ptr[mut Proto]](ci_func(L, ci).p)
+}
+
+/**
+ * Runs the Lua function ci calls, and every Lua function it calls in turn, in this one Hemera frame, till it returns
+ * from ci (marked CIST_FRESH by its caller): upstream's main interpreter loop.
+ *
+ * Upstream's gotos are nested loops (README, goto): the outer loop is startfunc, entered with a new frame's ci; the
+ * one inside it returning, entered with the caller's ci after a return; the dispatch loop inside that runs
+ * instructions. `break 3` (the switch, the dispatch loop, returning) is goto startfunc, and `break 2` goto ret, the
+ * code after the dispatch loop.
+ *
+ * @param ci_ A Lua function's call, its savedpc where to start (0 for a new call; a yielded one's after luaV_finishOp).
+ * @return When ci's function returns, its results moved by luaD_poscall. Raises what the code raises; a yield is a
+ *     raise of LUA_YIELD, which leaves no Hemera frame to resume (plan.md 2.1).
+ */
+luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[void, Thrown] {
+    ci := ci_
+    trap : i32
+    pc : u32
+    loop {
+        // Upstream: the label startfunc
+        trap = L.hookmask
+        loop {
+            // Upstream: the label returning; trap already set
+            cl := ci_func(L, ci)
+            p := bit_cast[ptr[mut Proto]](cl.p)
+            k := p.k
+            code := p.code // Upstream: pc points into it
+            pc = ci.u.l.savedpc
+            if trap != 0 {
+                trap = luaG_tracecall(L)?
+            }
+            base := ci.func.p + 1
+            R := frameregs(L, base) // the frame view (plan.md 2.3)
+            // main loop of interpreter
+            loop {
+                i : Instruction // instruction being executed
+                // vmfetch
+                if trap != 0 {
+                    // stack reallocation or hooks?
+                    trap = luaG_traceexec(L, pc)? // handle hooks
+                    base = ci.func.p + 1 // updatebase: correct stack
+                    R = frameregs(L, base)
+                }
+                i = instat(code, pc)
+                pc += 1
+                lua_assert(base == ci.func.p + 1)
+                lua_assert(base <= L.top.p && L.top.p <= L.stack_last.p)
+                // for tests, invalidate top for instructions not expecting it
+                if LUAI_ASSERT && !luaP_isIT(i) {
+                    L.top.p = base
+                }
+                switch GET_OPCODE(i) {
+                    case .OP_MOVE:
+                        // Upstream: setobjs2s(L, ra, RB(i)), through the frame view
+                        setobj(L, &R[GETARG_A(i)].val, &R[GETARG_B(i)].val)
+                    case .OP_LOADI:
+                        b := cast[lua_Integer](GETARG_sBx(i))
+                        setivalue(&R[GETARG_A(i)].val, b)
+                    case .OP_LOADF:
+                        b := GETARG_sBx(i)
+                        setfltvalue(&R[GETARG_A(i)].val, cast[lua_Number](b))
+                    case .OP_LOADK:
+                        rb := kvalue(k, GETARG_Bx(i))
+                        setobj(L, &R[GETARG_A(i)].val, rb)
+                    case .OP_LOADKX:
+                        rb := kvalue(k, GETARG_Ax(instat(code, pc)))
+                        pc += 1
+                        setobj(L, &R[GETARG_A(i)].val, rb)
+                    case .OP_LOADFALSE: setbfvalue(&R[GETARG_A(i)].val)
+                    case .OP_LFALSESKIP:
+                        setbfvalue(&R[GETARG_A(i)].val)
+                        pc += 1 // skip next instruction
+                    case .OP_LOADTRUE: setbtvalue(&R[GETARG_A(i)].val)
+                    case .OP_LOADNIL:
+                        ra := base + cast[StkId](GETARG_A(i))
+                        b := GETARG_B(i)
+                        loop #at_least_once {
+                            setnilvalue(s2v(L, ra))
+                            ra += 1
+                            b -= 1
+                        }
+                        while b >= 0 // Upstream: do ... while (b--)
+                    case .OP_GETUPVAL:
+                        b := GETARG_B(i)
+                        setobj(L, &R[GETARG_A(i)].val, upvalue(cl, b))
+                    case .OP_SETUPVAL:
+                        vra := &R[GETARG_A(i)].val
+                        uv := upvalat(cl, GETARG_B(i))
+                        setobj(L, bit_cast[ptr[mut TValue]](uv.v.p), vra)
+                        luaC_barrier(L, obj2gco(uv), vra)
+                    case .OP_GETTABUP:
+                        ra := base + cast[StkId](GETARG_A(i))
+                        upval := upvalue(cl, GETARG_B(i))
+                        rc := kvalue(k, GETARG_C(i))
+                        key := tsvalue(rc) // key must be a short string
+                        tag := luaV_fastget(upval, key, &R[GETARG_A(i)].val, luaH_getshortstr)
+                        if tagisempty(tag) {
+                            // Protect
+                            ci.u.l.savedpc = pc // savestate
+                            L.top.p = ci.top.p
+                            luaV_finishget(L, upval, rc, ra, tag)?
+                            trap = ci.u.l.trap // updatetrap
+                        }
+                    case .OP_GETTABLE:
+                        ra := base + cast[StkId](GETARG_A(i))
+                        rb := &R[GETARG_B(i)].val
+                        rc := &R[GETARG_C(i)].val
+                        tag : lu_byte
+                        if ttisinteger(rc) {
+                            // fast track for integers?
+                            tag = luaV_fastgeti(rb, ivalue(rc), &R[GETARG_A(i)].val)
+                        }
+                        else {
+                            tag = luaV_fastget(rb, rc, &R[GETARG_A(i)].val, luaH_get)
+                        }
+                        if tagisempty(tag) {
+                            // Protect
+                            ci.u.l.savedpc = pc // savestate
+                            L.top.p = ci.top.p
+                            luaV_finishget(L, rb, rc, ra, tag)?
+                            trap = ci.u.l.trap // updatetrap
+                        }
+                    case .OP_GETI:
+                        ra := base + cast[StkId](GETARG_A(i))
+                        rb := &R[GETARG_B(i)].val
+                        c := GETARG_C(i)
+                        tag := luaV_fastgeti(rb, cast[lua_Integer](c), &R[GETARG_A(i)].val)
+                        if tagisempty(tag) {
+                            key : TValue
+                            setivalue(&key, cast[lua_Integer](c))
+                            // Protect
+                            ci.u.l.savedpc = pc // savestate
+                            L.top.p = ci.top.p
+                            luaV_finishget(L, rb, &key, ra, tag)?
+                            trap = ci.u.l.trap // updatetrap
+                        }
+                    case .OP_GETFIELD:
+                        ra := base + cast[StkId](GETARG_A(i))
+                        rb := &R[GETARG_B(i)].val
+                        rc := kvalue(k, GETARG_C(i))
+                        key := tsvalue(rc) // key must be a short string
+                        tag := luaV_fastget(rb, key, &R[GETARG_A(i)].val, luaH_getshortstr)
+                        if tagisempty(tag) {
+                            // Protect
+                            ci.u.l.savedpc = pc // savestate
+                            L.top.p = ci.top.p
+                            luaV_finishget(L, rb, rc, ra, tag)?
+                            trap = ci.u.l.trap // updatetrap
+                        }
+                    case .OP_SETTABUP:
+                        upval := upvalue(cl, GETARG_A(i))
+                        rb := kvalue(k, GETARG_B(i))
+                        rc := if TESTARG_k(i) != 0 { kvalue(k, GETARG_C(i)) } else { &R[GETARG_C(i)].val } // RKC(i)
+                        key := tsvalue(rb) // key must be a short string
+                        hres := luaV_fastset(upval, key, rc, luaH_psetshortstr)
+                        if hres == HOK {
+                            luaV_finishfastset(L, upval, rc)
+                        }
+                        else {
+                            // Protect
+                            ci.u.l.savedpc = pc // savestate
+                            L.top.p = ci.top.p
+                            luaV_finishset(L, upval, rb, rc, hres)?
+                            trap = ci.u.l.trap // updatetrap
+                        }
+                    case .OP_SETTABLE:
+                        vra := &R[GETARG_A(i)].val
+                        hres : i32
+                        rb := &R[GETARG_B(i)].val // key (table is in 'ra')
+                        rc := if TESTARG_k(i) != 0 { kvalue(k, GETARG_C(i)) } else { &R[GETARG_C(i)].val } // value
+                        if ttisinteger(rb) {
+                            // fast track for integers?
+                            hres = luaV_fastseti(vra, ivalue(rb), rc)
+                        }
+                        else {
+                            hres = luaV_fastset(vra, rb, rc, luaH_pset)
+                        }
+                        if hres == HOK {
+                            luaV_finishfastset(L, vra, rc)
+                        }
+                        else {
+                            // Protect
+                            ci.u.l.savedpc = pc // savestate
+                            L.top.p = ci.top.p
+                            luaV_finishset(L, vra, rb, rc, hres)?
+                            trap = ci.u.l.trap // updatetrap
+                        }
+                    case .OP_SETI:
+                        vra := &R[GETARG_A(i)].val
+                        b := GETARG_B(i)
+                        rc := if TESTARG_k(i) != 0 { kvalue(k, GETARG_C(i)) } else { &R[GETARG_C(i)].val } // RKC(i)
+                        hres := luaV_fastseti(vra, cast[lua_Integer](b), rc)
+                        if hres == HOK {
+                            luaV_finishfastset(L, vra, rc)
+                        }
+                        else {
+                            key : TValue
+                            setivalue(&key, cast[lua_Integer](b))
+                            // Protect
+                            ci.u.l.savedpc = pc // savestate
+                            L.top.p = ci.top.p
+                            luaV_finishset(L, vra, &key, rc, hres)?
+                            trap = ci.u.l.trap // updatetrap
+                        }
+                    case .OP_SETFIELD:
+                        vra := &R[GETARG_A(i)].val
+                        rb := kvalue(k, GETARG_B(i))
+                        rc := if TESTARG_k(i) != 0 { kvalue(k, GETARG_C(i)) } else { &R[GETARG_C(i)].val } // RKC(i)
+                        key := tsvalue(rb) // key must be a short string
+                        hres := luaV_fastset(vra, key, rc, luaH_psetshortstr)
+                        if hres == HOK {
+                            luaV_finishfastset(L, vra, rc)
+                        }
+                        else {
+                            // Protect
+                            ci.u.l.savedpc = pc // savestate
+                            L.top.p = ci.top.p
+                            luaV_finishset(L, vra, rb, rc, hres)?
+                            trap = ci.u.l.trap // updatetrap
+                        }
+                    case .OP_NEWTABLE:
+                        ra := base + cast[StkId](GETARG_A(i))
+                        b := cast[u32](GETARG_vB(i)) // log2(hash size) + 1
+                        c := cast[u32](GETARG_vC(i)) // array size
+                        if b > 0 {
+                            b = cast[u32](1) << (b - 1) // hash size is 2^(b - 1)
+                        }
+                        if TESTARG_k(i) != 0 {
+                            // non-zero extra argument?
+                            lua_assert(GETARG_Ax(instat(code, pc)) != 0)
+                            // add it to array size
+                            c += cast[u32](GETARG_Ax(instat(code, pc))) * (MAXARG_vC + 1)
+                        }
+                        pc += 1 // skip extra argument
+                        L.top.p = ra + 1 // correct top in case of emergency GC
+                        t := luaH_new(L)? // memory allocation
+                        sethvalue2s(L, ra, t)
+                        if b != 0 || c != 0 {
+                            luaH_resize(L, t, c, b)? // idem
+                        }
+                        if LGC_PORTED && G(L).GCdebt <= 0 {
+                            /*
+                             * checkGC(L, ra + 1): luaC_condGC; Upstream: no collector before L4 (plan.md), as
+                             * luaC_checkGC
+                             */
+                            ci.u.l.savedpc = pc
+                            L.top.p = ra + 1
+                            luaC_step(L)?
+                            trap = ci.u.l.trap // updatetrap
+                        }
+                    case .OP_SELF:
+                        ra := base + cast[StkId](GETARG_A(i))
+                        rb := &R[GETARG_B(i)].val
+                        rc := kvalue(k, GETARG_C(i))
+                        key := tsvalue(rc) // key must be a short string
+                        setobj2s(L, ra + 1, rb)
+                        tag := luaV_fastget(rb, key, &R[GETARG_A(i)].val, luaH_getshortstr)
+                        if tagisempty(tag) {
+                            // Protect
+                            ci.u.l.savedpc = pc // savestate
+                            L.top.p = ci.top.p
+                            luaV_finishget(L, rb, rc, ra, tag)?
+                            trap = ci.u.l.trap // updatetrap
+                        }
+                    case .OP_ADDI:
+                        // op_arithI(L, l_addi, luai_numadd)
+                        v1 := &R[GETARG_B(i)].val
+                        imm := GETARG_sC(i)
+                        if ttisinteger(v1) {
+                            iv1 := ivalue(v1)
+                            pc += 1
+                            setivalue(
+                                &R[GETARG_A(i)].val,
+                                l_castU2S(l_castS2U(iv1) + l_castS2U(cast[lua_Integer](imm)))
+                            )
+                        }
+                        else if ttisfloat(v1) {
+                            nb := fltvalue(v1)
+                            fimm := cast[lua_Number](imm)
+                            pc += 1
+                            setfltvalue(&R[GETARG_A(i)].val, luai_numadd(L, nb, fimm))
+                        }
+                    case .OP_ADDK:
+                        // op_arithK(L, l_addi, luai_numadd)
+                        v1 := &R[GETARG_B(i)].val
+                        v2 := kvalue(k, GETARG_C(i))
+                        lua_assert(ttisnumber(v2))
+                        if ttisinteger(v1) && ttisinteger(v2) {
+                            pc += 1
+                            setivalue(&R[GETARG_A(i)].val, l_castU2S(l_castS2U(ivalue(v1)) + l_castS2U(ivalue(v2))))
+                        }
+                        else {
+                            n1 : lua_Number
+                            n2 : lua_Number
+                            if tonumberns(v1, &n1) && tonumberns(v2, &n2) {
+                                pc += 1
+                                setfltvalue(&R[GETARG_A(i)].val, luai_numadd(L, n1, n2))
+                            }
+                        }
+                    case .OP_SUBK:
+                        // op_arithK(L, l_subi, luai_numsub)
+                        v1 := &R[GETARG_B(i)].val
+                        v2 := kvalue(k, GETARG_C(i))
+                        lua_assert(ttisnumber(v2))
+                        if ttisinteger(v1) && ttisinteger(v2) {
+                            pc += 1
+                            setivalue(&R[GETARG_A(i)].val, l_castU2S(l_castS2U(ivalue(v1)) - l_castS2U(ivalue(v2))))
+                        }
+                        else {
+                            n1 : lua_Number
+                            n2 : lua_Number
+                            if tonumberns(v1, &n1) && tonumberns(v2, &n2) {
+                                pc += 1
+                                setfltvalue(&R[GETARG_A(i)].val, luai_numsub(L, n1, n2))
+                            }
+                        }
+                    case .OP_MULK:
+                        // op_arithK(L, l_muli, luai_nummul)
+                        v1 := &R[GETARG_B(i)].val
+                        v2 := kvalue(k, GETARG_C(i))
+                        lua_assert(ttisnumber(v2))
+                        if ttisinteger(v1) && ttisinteger(v2) {
+                            pc += 1
+                            setivalue(&R[GETARG_A(i)].val, l_castU2S(l_castS2U(ivalue(v1)) * l_castS2U(ivalue(v2))))
+                        }
+                        else {
+                            n1 : lua_Number
+                            n2 : lua_Number
+                            if tonumberns(v1, &n1) && tonumberns(v2, &n2) {
+                                pc += 1
+                                setfltvalue(&R[GETARG_A(i)].val, luai_nummul(L, n1, n2))
+                            }
+                        }
+                    case .OP_MODK:
+                        // op_arithK(L, luaV_mod, luaV_modf)
+                        ci.u.l.savedpc = pc // savestate
+                        L.top.p = ci.top.p // in case of division by 0
+                        v1 := &R[GETARG_B(i)].val
+                        v2 := kvalue(k, GETARG_C(i))
+                        lua_assert(ttisnumber(v2))
+                        if ttisinteger(v1) && ttisinteger(v2) {
+                            pc += 1
+                            setivalue(&R[GETARG_A(i)].val, luaV_mod(L, ivalue(v1), ivalue(v2))?)
+                        }
+                        else {
+                            n1 : lua_Number
+                            n2 : lua_Number
+                            if tonumberns(v1, &n1) && tonumberns(v2, &n2) {
+                                pc += 1
+                                setfltvalue(&R[GETARG_A(i)].val, luaV_modf(L, n1, n2))
+                            }
+                        }
+                    case .OP_POWK:
+                        // op_arithfK(L, luai_numpow)
+                        v1 := &R[GETARG_B(i)].val
+                        v2 := kvalue(k, GETARG_C(i))
+                        lua_assert(ttisnumber(v2))
+                        n1 : lua_Number
+                        n2 : lua_Number
+                        if tonumberns(v1, &n1) && tonumberns(v2, &n2) {
+                            pc += 1
+                            setfltvalue(&R[GETARG_A(i)].val, luai_numpow(L, n1, n2))
+                        }
+                    case .OP_DIVK:
+                        // op_arithfK(L, luai_numdiv)
+                        v1 := &R[GETARG_B(i)].val
+                        v2 := kvalue(k, GETARG_C(i))
+                        lua_assert(ttisnumber(v2))
+                        n1 : lua_Number
+                        n2 : lua_Number
+                        if tonumberns(v1, &n1) && tonumberns(v2, &n2) {
+                            pc += 1
+                            setfltvalue(&R[GETARG_A(i)].val, luai_numdiv(L, n1, n2))
+                        }
+                    case .OP_IDIVK:
+                        // op_arithK(L, luaV_idiv, luai_numidiv)
+                        ci.u.l.savedpc = pc // savestate
+                        L.top.p = ci.top.p // in case of division by 0
+                        v1 := &R[GETARG_B(i)].val
+                        v2 := kvalue(k, GETARG_C(i))
+                        lua_assert(ttisnumber(v2))
+                        if ttisinteger(v1) && ttisinteger(v2) {
+                            pc += 1
+                            setivalue(&R[GETARG_A(i)].val, luaV_idiv(L, ivalue(v1), ivalue(v2))?)
+                        }
+                        else {
+                            n1 : lua_Number
+                            n2 : lua_Number
+                            if tonumberns(v1, &n1) && tonumberns(v2, &n2) {
+                                pc += 1
+                                setfltvalue(&R[GETARG_A(i)].val, luai_numidiv(L, n1, n2))
+                            }
+                        }
+                    case .OP_BANDK:
+                        // op_bitwiseK(L, l_band)
+                        v1 := &R[GETARG_B(i)].val
+                        v2 := kvalue(k, GETARG_C(i))
+                        i1 : lua_Integer
+                        i2 := ivalue(v2)
+                        if tointegerns(v1, &i1) {
+                            pc += 1
+                            setivalue(&R[GETARG_A(i)].val, l_castU2S(l_castS2U(i1) & l_castS2U(i2)))
+                        }
+                    case .OP_BORK:
+                        // op_bitwiseK(L, l_bor)
+                        v1 := &R[GETARG_B(i)].val
+                        v2 := kvalue(k, GETARG_C(i))
+                        i1 : lua_Integer
+                        i2 := ivalue(v2)
+                        if tointegerns(v1, &i1) {
+                            pc += 1
+                            setivalue(&R[GETARG_A(i)].val, l_castU2S(l_castS2U(i1) | l_castS2U(i2)))
+                        }
+                    case .OP_BXORK:
+                        // op_bitwiseK(L, l_bxor)
+                        v1 := &R[GETARG_B(i)].val
+                        v2 := kvalue(k, GETARG_C(i))
+                        i1 : lua_Integer
+                        i2 := ivalue(v2)
+                        if tointegerns(v1, &i1) {
+                            pc += 1
+                            setivalue(&R[GETARG_A(i)].val, l_castU2S(l_castS2U(i1) ~ l_castS2U(i2)))
+                        }
+                    case .OP_SHLI:
+                        rb := &R[GETARG_B(i)].val
+                        ic := GETARG_sC(i)
+                        ib : lua_Integer
+                        if tointegerns(rb, &ib) {
+                            pc += 1
+                            setivalue(&R[GETARG_A(i)].val, luaV_shiftl(cast[lua_Integer](ic), ib))
+                        }
+                    case .OP_SHRI:
+                        rb := &R[GETARG_B(i)].val
+                        ic := GETARG_sC(i)
+                        ib : lua_Integer
+                        if tointegerns(rb, &ib) {
+                            pc += 1
+                            setivalue(&R[GETARG_A(i)].val, luaV_shiftl(ib, -cast[lua_Integer](ic)))
+                        }
+                    case .OP_ADD:
+                        // op_arith(L, l_addi, luai_numadd)
+                        v1 := &R[GETARG_B(i)].val
+                        v2 := &R[GETARG_C(i)].val
+                        if ttisinteger(v1) && ttisinteger(v2) {
+                            pc += 1
+                            setivalue(&R[GETARG_A(i)].val, l_castU2S(l_castS2U(ivalue(v1)) + l_castS2U(ivalue(v2))))
+                        }
+                        else {
+                            n1 : lua_Number
+                            n2 : lua_Number
+                            if tonumberns(v1, &n1) && tonumberns(v2, &n2) {
+                                pc += 1
+                                setfltvalue(&R[GETARG_A(i)].val, luai_numadd(L, n1, n2))
+                            }
+                        }
+                    case .OP_SUB:
+                        // op_arith(L, l_subi, luai_numsub)
+                        v1 := &R[GETARG_B(i)].val
+                        v2 := &R[GETARG_C(i)].val
+                        if ttisinteger(v1) && ttisinteger(v2) {
+                            pc += 1
+                            setivalue(&R[GETARG_A(i)].val, l_castU2S(l_castS2U(ivalue(v1)) - l_castS2U(ivalue(v2))))
+                        }
+                        else {
+                            n1 : lua_Number
+                            n2 : lua_Number
+                            if tonumberns(v1, &n1) && tonumberns(v2, &n2) {
+                                pc += 1
+                                setfltvalue(&R[GETARG_A(i)].val, luai_numsub(L, n1, n2))
+                            }
+                        }
+                    case .OP_MUL:
+                        // op_arith(L, l_muli, luai_nummul)
+                        v1 := &R[GETARG_B(i)].val
+                        v2 := &R[GETARG_C(i)].val
+                        if ttisinteger(v1) && ttisinteger(v2) {
+                            pc += 1
+                            setivalue(&R[GETARG_A(i)].val, l_castU2S(l_castS2U(ivalue(v1)) * l_castS2U(ivalue(v2))))
+                        }
+                        else {
+                            n1 : lua_Number
+                            n2 : lua_Number
+                            if tonumberns(v1, &n1) && tonumberns(v2, &n2) {
+                                pc += 1
+                                setfltvalue(&R[GETARG_A(i)].val, luai_nummul(L, n1, n2))
+                            }
+                        }
+                    case .OP_MOD:
+                        // op_arith(L, luaV_mod, luaV_modf)
+                        ci.u.l.savedpc = pc // savestate
+                        L.top.p = ci.top.p // in case of division by 0
+                        v1 := &R[GETARG_B(i)].val
+                        v2 := &R[GETARG_C(i)].val
+                        if ttisinteger(v1) && ttisinteger(v2) {
+                            pc += 1
+                            setivalue(&R[GETARG_A(i)].val, luaV_mod(L, ivalue(v1), ivalue(v2))?)
+                        }
+                        else {
+                            n1 : lua_Number
+                            n2 : lua_Number
+                            if tonumberns(v1, &n1) && tonumberns(v2, &n2) {
+                                pc += 1
+                                setfltvalue(&R[GETARG_A(i)].val, luaV_modf(L, n1, n2))
+                            }
+                        }
+                    case .OP_POW:
+                        // op_arithf(L, luai_numpow)
+                        v1 := &R[GETARG_B(i)].val
+                        v2 := &R[GETARG_C(i)].val
+                        n1 : lua_Number
+                        n2 : lua_Number
+                        if tonumberns(v1, &n1) && tonumberns(v2, &n2) {
+                            pc += 1
+                            setfltvalue(&R[GETARG_A(i)].val, luai_numpow(L, n1, n2))
+                        }
+                    case .OP_DIV:
+                        // float division (always with floats): op_arithf(L, luai_numdiv)
+                        v1 := &R[GETARG_B(i)].val
+                        v2 := &R[GETARG_C(i)].val
+                        n1 : lua_Number
+                        n2 : lua_Number
+                        if tonumberns(v1, &n1) && tonumberns(v2, &n2) {
+                            pc += 1
+                            setfltvalue(&R[GETARG_A(i)].val, luai_numdiv(L, n1, n2))
+                        }
+                    case .OP_IDIV:
+                        // floor division: op_arith(L, luaV_idiv, luai_numidiv)
+                        ci.u.l.savedpc = pc // savestate
+                        L.top.p = ci.top.p // in case of division by 0
+                        v1 := &R[GETARG_B(i)].val
+                        v2 := &R[GETARG_C(i)].val
+                        if ttisinteger(v1) && ttisinteger(v2) {
+                            pc += 1
+                            setivalue(&R[GETARG_A(i)].val, luaV_idiv(L, ivalue(v1), ivalue(v2))?)
+                        }
+                        else {
+                            n1 : lua_Number
+                            n2 : lua_Number
+                            if tonumberns(v1, &n1) && tonumberns(v2, &n2) {
+                                pc += 1
+                                setfltvalue(&R[GETARG_A(i)].val, luai_numidiv(L, n1, n2))
+                            }
+                        }
+                    case .OP_BAND:
+                        // op_bitwise(L, l_band)
+                        v1 := &R[GETARG_B(i)].val
+                        v2 := &R[GETARG_C(i)].val
+                        i1 : lua_Integer
+                        i2 : lua_Integer
+                        if tointegerns(v1, &i1) && tointegerns(v2, &i2) {
+                            pc += 1
+                            setivalue(&R[GETARG_A(i)].val, l_castU2S(l_castS2U(i1) & l_castS2U(i2)))
+                        }
+                    case .OP_BOR:
+                        // op_bitwise(L, l_bor)
+                        v1 := &R[GETARG_B(i)].val
+                        v2 := &R[GETARG_C(i)].val
+                        i1 : lua_Integer
+                        i2 : lua_Integer
+                        if tointegerns(v1, &i1) && tointegerns(v2, &i2) {
+                            pc += 1
+                            setivalue(&R[GETARG_A(i)].val, l_castU2S(l_castS2U(i1) | l_castS2U(i2)))
+                        }
+                    case .OP_BXOR:
+                        // op_bitwise(L, l_bxor)
+                        v1 := &R[GETARG_B(i)].val
+                        v2 := &R[GETARG_C(i)].val
+                        i1 : lua_Integer
+                        i2 : lua_Integer
+                        if tointegerns(v1, &i1) && tointegerns(v2, &i2) {
+                            pc += 1
+                            setivalue(&R[GETARG_A(i)].val, l_castU2S(l_castS2U(i1) ~ l_castS2U(i2)))
+                        }
+                    case .OP_SHL:
+                        // op_bitwise(L, luaV_shiftl)
+                        v1 := &R[GETARG_B(i)].val
+                        v2 := &R[GETARG_C(i)].val
+                        i1 : lua_Integer
+                        i2 : lua_Integer
+                        if tointegerns(v1, &i1) && tointegerns(v2, &i2) {
+                            pc += 1
+                            setivalue(&R[GETARG_A(i)].val, luaV_shiftl(i1, i2))
+                        }
+                    case .OP_SHR:
+                        // op_bitwise(L, luaV_shiftr)
+                        v1 := &R[GETARG_B(i)].val
+                        v2 := &R[GETARG_C(i)].val
+                        i1 : lua_Integer
+                        i2 : lua_Integer
+                        if tointegerns(v1, &i1) && tointegerns(v2, &i2) {
+                            pc += 1
+                            setivalue(&R[GETARG_A(i)].val, luaV_shiftr(i1, i2))
+                        }
+                    case .OP_MMBIN:
+                        vra := &R[GETARG_A(i)].val
+                        pi := instat(code, pc - 2) // original arith. expression
+                        rb := &R[GETARG_B(i)].val
+                        tm := cast[TMS](cast[u8](GETARG_C(i)))
+                        result := base + cast[StkId](GETARG_A(pi))
+                        lua_assert(OpCode.OP_ADD <= GET_OPCODE(pi) && GET_OPCODE(pi) <= OpCode.OP_SHR)
+                        ci.u.l.savedpc = pc // savestate
+                        L.top.p = ci.top.p
+                        luaT_trybinTM(L, vra, rb, result, tm)?
+                        trap = ci.u.l.trap // updatetrap
+                    case .OP_MMBINI:
+                        vra := &R[GETARG_A(i)].val
+                        pi := instat(code, pc - 2) // original arith. expression
+                        imm := GETARG_sB(i)
+                        tm := cast[TMS](cast[u8](GETARG_C(i)))
+                        flip := GETARG_k(i)
+                        result := base + cast[StkId](GETARG_A(pi))
+                        ci.u.l.savedpc = pc // savestate
+                        L.top.p = ci.top.p
+                        luaT_trybiniTM(L, vra, cast[lua_Integer](imm), flip, result, tm)?
+                        trap = ci.u.l.trap // updatetrap
+                    case .OP_MMBINK:
+                        vra := &R[GETARG_A(i)].val
+                        pi := instat(code, pc - 2) // original arith. expression
+                        imm := kvalue(k, GETARG_B(i))
+                        tm := cast[TMS](cast[u8](GETARG_C(i)))
+                        flip := GETARG_k(i)
+                        result := base + cast[StkId](GETARG_A(pi))
+                        ci.u.l.savedpc = pc // savestate
+                        L.top.p = ci.top.p
+                        luaT_trybinassocTM(L, vra, imm, flip, result, tm)?
+                        trap = ci.u.l.trap // updatetrap
+                    case .OP_UNM:
+                        ra := base + cast[StkId](GETARG_A(i))
+                        rb := &R[GETARG_B(i)].val
+                        nb : lua_Number
+                        if ttisinteger(rb) {
+                            ib := ivalue(rb)
+                            setivalue(&R[GETARG_A(i)].val, l_castU2S(l_castS2U(0) - l_castS2U(ib)))
+                        }
+                        else if tonumberns(rb, &nb) {
+                            setfltvalue(&R[GETARG_A(i)].val, luai_numunm(L, nb))
+                        }
+                        else {
+                            ci.u.l.savedpc = pc // savestate
+                            L.top.p = ci.top.p
+                            luaT_trybinTM(L, rb, rb, ra, .TM_UNM)?
+                            trap = ci.u.l.trap // updatetrap
+                        }
+                    case .OP_BNOT:
+                        ra := base + cast[StkId](GETARG_A(i))
+                        rb := &R[GETARG_B(i)].val
+                        ib : lua_Integer
+                        if tointegerns(rb, &ib) {
+                            setivalue(&R[GETARG_A(i)].val, l_castU2S(~l_castS2U(0) ~ l_castS2U(ib)))
+                        }
+                        else {
+                            ci.u.l.savedpc = pc // savestate
+                            L.top.p = ci.top.p
+                            luaT_trybinTM(L, rb, rb, ra, .TM_BNOT)?
+                            trap = ci.u.l.trap // updatetrap
+                        }
+                    case .OP_NOT:
+                        rb := &R[GETARG_B(i)].val
+                        if l_isfalse(rb) {
+                            setbtvalue(&R[GETARG_A(i)].val)
+                        }
+                        else {
+                            setbfvalue(&R[GETARG_A(i)].val)
+                        }
+                    case .OP_LEN:
+                        ra := base + cast[StkId](GETARG_A(i))
+                        ci.u.l.savedpc = pc // savestate
+                        L.top.p = ci.top.p
+                        luaV_objlen(L, ra, &R[GETARG_B(i)].val)?
+                        trap = ci.u.l.trap // updatetrap
+                    case .OP_CONCAT:
+                        ra := base + cast[StkId](GETARG_A(i))
+                        n := GETARG_B(i) // number of elements to concatenate
+                        L.top.p = ra + cast[StkId](n) // mark the end of concat operands
+                        ci.u.l.savedpc = pc // ProtectNT
+                        luaV_concat(L, n)?
+                        trap = ci.u.l.trap
+                        if LGC_PORTED && G(L).GCdebt <= 0 {
+                            /*
+                             * checkGC(L, L.top.p): luaC_condGC; Upstream: no collector before L4 (plan.md), as
+                             * luaC_checkGC
+                             */
+                            ci.u.l.savedpc = pc
+                            L.top.p = L.top.p
+                            luaC_step(L)?
+                            trap = ci.u.l.trap // updatetrap
+                        } // 'luaV_concat' ensures correct top
+                    case .OP_CLOSE:
+                        ra := base + cast[StkId](GETARG_A(i))
+                        lua_assert(GETARG_B(i) == 0) // 'close must be alive
+                        ci.u.l.savedpc = pc // savestate
+                        L.top.p = ci.top.p
+                        luaF_close(L, ra, LUA_OK, 1)?
+                        trap = ci.u.l.trap // updatetrap
+                    case .OP_TBC:
+                        ra := base + cast[StkId](GETARG_A(i))
+                        // create new to-be-closed upvalue
+                        ci.u.l.savedpc = pc // halfProtect
+                        L.top.p = ci.top.p
+                        luaF_newtbcupval(L, ra)?
+                    case .OP_JMP:
+                        pc = cast[u32](cast[i32](pc) + GETARG_sJ(i)) // dojump(ci, i, 0)
+                        trap = ci.u.l.trap // updatetrap
+                    case .OP_EQ:
+                        vra := &R[GETARG_A(i)].val
+                        rb := &R[GETARG_B(i)].val
+                        ci.u.l.savedpc = pc // savestate
+                        L.top.p = ci.top.p // Protect
+                        cond := luaV_equalobj(L, vra, rb)?
+                        trap = ci.u.l.trap // updatetrap
+                        if cond != GETARG_k(i) {
+                            pc += 1
+                        }
+                        else {
+                            // donextjump
+                            ni := instat(code, pc)
+                            pc = cast[u32](cast[i32](pc) + GETARG_sJ(ni) + 1) // dojump
+                            trap = ci.u.l.trap // updatetrap
+                        }
+                    case .OP_LT:
+                        // op_order(L, l_lti, LTnum, lessthanothers)
+                        vra := &R[GETARG_A(i)].val
+                        cond : i32
+                        rb := &R[GETARG_B(i)].val
+                        if ttisinteger(vra) && ttisinteger(rb) {
+                            ia := ivalue(vra)
+                            ib := ivalue(rb)
+                            cond = if ia < ib { 1 } else { 0 }
+                        }
+                        else if ttisnumber(vra) && ttisnumber(rb) {
+                            cond = LTnum(vra, rb)
+                        }
+                        else {
+                            ci.u.l.savedpc = pc // savestate
+                            L.top.p = ci.top.p
+                            cond = lessthanothers(L, vra, rb)?
+                            trap = ci.u.l.trap // updatetrap
+                        }
+                        if cond != GETARG_k(i) {
+                            pc += 1
+                        }
+                        else {
+                            // donextjump
+                            ni := instat(code, pc)
+                            pc = cast[u32](cast[i32](pc) + GETARG_sJ(ni) + 1) // dojump
+                            trap = ci.u.l.trap // updatetrap
+                        }
+                    case .OP_LE:
+                        // op_order(L, l_lei, LEnum, lessequalothers)
+                        vra := &R[GETARG_A(i)].val
+                        cond : i32
+                        rb := &R[GETARG_B(i)].val
+                        if ttisinteger(vra) && ttisinteger(rb) {
+                            ia := ivalue(vra)
+                            ib := ivalue(rb)
+                            cond = if ia <= ib { 1 } else { 0 }
+                        }
+                        else if ttisnumber(vra) && ttisnumber(rb) {
+                            cond = LEnum(vra, rb)
+                        }
+                        else {
+                            ci.u.l.savedpc = pc // savestate
+                            L.top.p = ci.top.p
+                            cond = lessequalothers(L, vra, rb)?
+                            trap = ci.u.l.trap // updatetrap
+                        }
+                        if cond != GETARG_k(i) {
+                            pc += 1
+                        }
+                        else {
+                            // donextjump
+                            ni := instat(code, pc)
+                            pc = cast[u32](cast[i32](pc) + GETARG_sJ(ni) + 1) // dojump
+                            trap = ci.u.l.trap // updatetrap
+                        }
+                    case .OP_EQK:
+                        vra := &R[GETARG_A(i)].val
+                        rb := kvalue(k, GETARG_B(i))
+                        // basic types do not use '__eq'; we can use raw equality
+                        cond := luaV_rawequalobj(vra, rb)
+                        if cond != GETARG_k(i) {
+                            pc += 1
+                        }
+                        else {
+                            // donextjump
+                            ni := instat(code, pc)
+                            pc = cast[u32](cast[i32](pc) + GETARG_sJ(ni) + 1) // dojump
+                            trap = ci.u.l.trap // updatetrap
+                        }
+                    case .OP_EQI:
+                        vra := &R[GETARG_A(i)].val
+                        cond : i32
+                        im := GETARG_sB(i)
+                        if ttisinteger(vra) {
+                            cond = if ivalue(vra) == cast[lua_Integer](im) { 1 } else { 0 }
+                        }
+                        else if ttisfloat(vra) {
+                            cond = if fltvalue(vra) == cast[lua_Number](im) { 1 } else { 0 }
+                        }
+                        else {
+                            cond = 0 // other types cannot be equal to a number
+                        }
+                        if cond != GETARG_k(i) {
+                            pc += 1
+                        }
+                        else {
+                            // donextjump
+                            ni := instat(code, pc)
+                            pc = cast[u32](cast[i32](pc) + GETARG_sJ(ni) + 1) // dojump
+                            trap = ci.u.l.trap // updatetrap
+                        }
+                    case .OP_LTI:
+                        // op_orderI(L, l_lti, luai_numlt, 0, TM_LT)
+                        vra := &R[GETARG_A(i)].val
+                        cond : i32
+                        im := GETARG_sB(i)
+                        if ttisinteger(vra) {
+                            cond = if ivalue(vra) < cast[lua_Integer](im) { 1 } else { 0 }
+                        }
+                        else if ttisfloat(vra) {
+                            fa := fltvalue(vra)
+                            fim := cast[lua_Number](im)
+                            cond = if fa < fim { 1 } else { 0 }
+                        }
+                        else {
+                            isf := GETARG_C(i)
+                            ci.u.l.savedpc = pc // savestate
+                            L.top.p = ci.top.p
+                            cond = luaT_callorderiTM(L, vra, im, 0, isf, .TM_LT)?
+                            trap = ci.u.l.trap // updatetrap
+                        }
+                        if cond != GETARG_k(i) {
+                            pc += 1
+                        }
+                        else {
+                            // donextjump
+                            ni := instat(code, pc)
+                            pc = cast[u32](cast[i32](pc) + GETARG_sJ(ni) + 1) // dojump
+                            trap = ci.u.l.trap // updatetrap
+                        }
+                    case .OP_LEI:
+                        // op_orderI(L, l_lei, luai_numle, 0, TM_LE)
+                        vra := &R[GETARG_A(i)].val
+                        cond : i32
+                        im := GETARG_sB(i)
+                        if ttisinteger(vra) {
+                            cond = if ivalue(vra) <= cast[lua_Integer](im) { 1 } else { 0 }
+                        }
+                        else if ttisfloat(vra) {
+                            fa := fltvalue(vra)
+                            fim := cast[lua_Number](im)
+                            cond = if fa <= fim { 1 } else { 0 }
+                        }
+                        else {
+                            isf := GETARG_C(i)
+                            ci.u.l.savedpc = pc // savestate
+                            L.top.p = ci.top.p
+                            cond = luaT_callorderiTM(L, vra, im, 0, isf, .TM_LE)?
+                            trap = ci.u.l.trap // updatetrap
+                        }
+                        if cond != GETARG_k(i) {
+                            pc += 1
+                        }
+                        else {
+                            // donextjump
+                            ni := instat(code, pc)
+                            pc = cast[u32](cast[i32](pc) + GETARG_sJ(ni) + 1) // dojump
+                            trap = ci.u.l.trap // updatetrap
+                        }
+                    case .OP_GTI:
+                        // op_orderI(L, l_gti, luai_numgt, 1, TM_LT)
+                        vra := &R[GETARG_A(i)].val
+                        cond : i32
+                        im := GETARG_sB(i)
+                        if ttisinteger(vra) {
+                            cond = if ivalue(vra) > cast[lua_Integer](im) { 1 } else { 0 }
+                        }
+                        else if ttisfloat(vra) {
+                            fa := fltvalue(vra)
+                            fim := cast[lua_Number](im)
+                            cond = if fa > fim { 1 } else { 0 }
+                        }
+                        else {
+                            isf := GETARG_C(i)
+                            ci.u.l.savedpc = pc // savestate
+                            L.top.p = ci.top.p
+                            cond = luaT_callorderiTM(L, vra, im, 1, isf, .TM_LT)?
+                            trap = ci.u.l.trap // updatetrap
+                        }
+                        if cond != GETARG_k(i) {
+                            pc += 1
+                        }
+                        else {
+                            // donextjump
+                            ni := instat(code, pc)
+                            pc = cast[u32](cast[i32](pc) + GETARG_sJ(ni) + 1) // dojump
+                            trap = ci.u.l.trap // updatetrap
+                        }
+                    case .OP_GEI:
+                        // op_orderI(L, l_gei, luai_numge, 1, TM_LE)
+                        vra := &R[GETARG_A(i)].val
+                        cond : i32
+                        im := GETARG_sB(i)
+                        if ttisinteger(vra) {
+                            cond = if ivalue(vra) >= cast[lua_Integer](im) { 1 } else { 0 }
+                        }
+                        else if ttisfloat(vra) {
+                            fa := fltvalue(vra)
+                            fim := cast[lua_Number](im)
+                            cond = if fa >= fim { 1 } else { 0 }
+                        }
+                        else {
+                            isf := GETARG_C(i)
+                            ci.u.l.savedpc = pc // savestate
+                            L.top.p = ci.top.p
+                            cond = luaT_callorderiTM(L, vra, im, 1, isf, .TM_LE)?
+                            trap = ci.u.l.trap // updatetrap
+                        }
+                        if cond != GETARG_k(i) {
+                            pc += 1
+                        }
+                        else {
+                            // donextjump
+                            ni := instat(code, pc)
+                            pc = cast[u32](cast[i32](pc) + GETARG_sJ(ni) + 1) // dojump
+                            trap = ci.u.l.trap // updatetrap
+                        }
+                    case .OP_TEST:
+                        cond : i32 = if !l_isfalse(&R[GETARG_A(i)].val) { 1 } else { 0 }
+                        if cond != GETARG_k(i) {
+                            pc += 1
+                        }
+                        else {
+                            // donextjump
+                            ni := instat(code, pc)
+                            pc = cast[u32](cast[i32](pc) + GETARG_sJ(ni) + 1) // dojump
+                            trap = ci.u.l.trap // updatetrap
+                        }
+                    case .OP_TESTSET:
+                        rb := &R[GETARG_B(i)].val
+                        if (if l_isfalse(rb) { 1 } else { 0 }) == GETARG_k(i) {
+                            pc += 1
+                        }
+                        else {
+                            setobj(L, &R[GETARG_A(i)].val, rb)
+                            // donextjump
+                            ni := instat(code, pc)
+                            pc = cast[u32](cast[i32](pc) + GETARG_sJ(ni) + 1) // dojump
+                            trap = ci.u.l.trap // updatetrap
+                        }
+                    case .OP_CALL:
+                        ra := base + cast[StkId](GETARG_A(i))
+                        b := GETARG_B(i)
+                        nresults := GETARG_C(i) - 1
+                        if b != 0 {
+                            // fixed number of arguments?
+                            L.top.p = ra + cast[StkId](b) // top signals number of arguments
+                        }
+                        // else previous instruction set top
+                        ci.u.l.savedpc = pc // in case of errors
+                        newci := luaD_precall(L, ra, nresults)?
+                        if newci is_none {
+                            trap = ci.u.l.trap // C call; nothing else to be done
+                        }
+                        else {
+                            // Lua call: run function in this same C frame
+                            ci = bit_cast[ptr[mut CallInfo]](newci)
+                            break 3 // Upstream: goto startfunc
+                        }
+                    case .OP_TAILCALL:
+                        ra := base + cast[StkId](GETARG_A(i))
+                        b := GETARG_B(i) // number of arguments + 1 (function)
+                        nparams1 := GETARG_C(i)
+                        // delta is virtual 'func' - real 'func' (vararg functions)
+                        delta := if nparams1 != 0 { ci.u.l.nextraargs + nparams1 } else { 0 }
+                        if b != 0 {
+                            L.top.p = ra + cast[StkId](b)
+                        }
+                        else {
+                            // previous instruction set top
+                            b = cast[i32](L.top.p - ra)
+                        }
+                        ci.u.l.savedpc = pc // several calls here can raise errors
+                        if TESTARG_k(i) != 0 {
+                            luaF_closeupval(L, base) // close upvalues from current call
+                            lua_assert(L.tbclist.p < base) // no pending tbc variables
+                            lua_assert(base == ci.func.p + 1)
+                        }
+                        n := luaD_pretailcall(L, ci, ra, b, delta)? // number of results when calling a C function
+                        if n < 0 {
+                            // Lua function?
+                            break 3 // Upstream: goto startfunc; execute the callee
+                        }
+                        else {
+                            // C function?
+                            ci.func.p -= cast[StkId](delta) // restore 'func' (if vararg)
+                            luaD_poscall(L, ci, n)? // finish caller
+                            trap = ci.u.l.trap // 'luaD_poscall' can change hooks
+                            break 2 // Upstream: goto ret; caller returns after the tail call
+                        }
+                    case .OP_RETURN:
+                        ra := base + cast[StkId](GETARG_A(i))
+                        n := GETARG_B(i) - 1 // number of results
+                        nparams1 := GETARG_C(i)
+                        if n < 0 {
+                            // not fixed?
+                            n = cast[i32](L.top.p - ra) // get what is available
+                        }
+                        ci.u.l.savedpc = pc
+                        if TESTARG_k(i) != 0 {
+                            // may there be open upvalues?
+                            ci.u2.nres = n // save number of returns
+                            if L.top.p < ci.top.p {
+                                L.top.p = ci.top.p
+                            }
+                            luaF_close(L, base, CLOSEKTOP, 1)?
+                            trap = ci.u.l.trap // updatetrap
+                            if trap != 0 {
+                                // updatestack
+                                base = ci.func.p + 1 // updatebase
+                                R = frameregs(L, base)
+                                ra = base + cast[StkId](GETARG_A(i))
+                            }
+                        }
+                        if nparams1 != 0 {
+                            // vararg function?
+                            ci.func.p -= cast[StkId](ci.u.l.nextraargs + nparams1)
+                        }
+                        L.top.p = ra + cast[StkId](n) // set call for 'luaD_poscall'
+                        luaD_poscall(L, ci, n)?
+                        trap = ci.u.l.trap // 'luaD_poscall' can change hooks
+                        break 2 // Upstream: goto ret
+                    case .OP_RETURN0:
+                        if L.hookmask != 0 {
+                            ra := base + cast[StkId](GETARG_A(i))
+                            L.top.p = ra
+                            ci.u.l.savedpc = pc
+                            luaD_poscall(L, ci, 0)? // no hurry...
+                            trap = 1
+                        }
+                        else {
+                            // do the 'poscall' here
+                            nres := get_nresults(ci.callstatus)
+                            L.ci = ci.previous // back to caller
+                            L.top.p = base - 1
+                            loop {
+                                if !(nres > 0) {
+                                    break
+                                }
+                                setnilvalue(s2v(L, L.top.p)) // all results are nil
+                                L.top.p += 1
+                                nres -= 1
+                            }
+                        }
+                        break 2 // Upstream: goto ret
+                    case .OP_RETURN1:
+                        if L.hookmask != 0 {
+                            ra := base + cast[StkId](GETARG_A(i))
+                            L.top.p = ra + 1
+                            ci.u.l.savedpc = pc
+                            luaD_poscall(L, ci, 1)? // no hurry...
+                            trap = 1
+                        }
+                        else {
+                            // do the 'poscall' here
+                            nres := get_nresults(ci.callstatus)
+                            L.ci = ci.previous // back to caller
+                            if nres == 0 {
+                                L.top.p = base - 1 // asked for no results
+                            }
+                            else {
+                                setobj2s(L, base - 1, &R[GETARG_A(i)].val) // at least this result
+                                L.top.p = base
+                                loop {
+                                    if !(nres > 1) {
+                                        break
+                                    }
+                                    setnilvalue(s2v(L, L.top.p)) // complete missing results
+                                    L.top.p += 1
+                                    nres -= 1
+                                }
+                            }
+                        }
+                        break 2 // Upstream: the label ret follows, after the dispatch loop here
+                    case .OP_FORLOOP:
+                        ra := base + cast[StkId](GETARG_A(i))
+                        if ttisinteger(s2v(L, ra + 1)) {
+                            // integer loop?
+                            count := l_castS2U(ivalue(s2v(L, ra)))
+                            if count > 0 {
+                                // still more iterations?
+                                step := ivalue(s2v(L, ra + 1))
+                                idx := ivalue(s2v(L, ra + 2)) // control variable
+                                chgivalue(s2v(L, ra), l_castU2S(count - 1)) // update counter
+                                idx = l_castU2S(l_castS2U(idx) + l_castS2U(step)) // add step to index
+                                chgivalue(s2v(L, ra + 2), idx) // update control variable
+                                pc -= cast[u32](GETARG_Bx(i)) // jump back
+                            }
+                        }
+                        else if floatforloop(L, ra) != 0 {
+                            // float loop
+                            pc -= cast[u32](GETARG_Bx(i)) // jump back
+                        }
+                        trap = ci.u.l.trap // allows a signal to break the loop
+                    case .OP_FORPREP:
+                        ra := base + cast[StkId](GETARG_A(i))
+                        ci.u.l.savedpc = pc // savestate
+                        L.top.p = ci.top.p // in case of errors
+                        if forprep(L, ra)? != 0 {
+                            pc += cast[u32](GETARG_Bx(i)) + 1 // skip the loop
+                        }
+                    case .OP_TFORPREP, .OP_TFORCALL, .OP_TFORLOOP:
+                        /*
+                         * Upstream: three cases, OP_TFORPREP going to l_tforcall and OP_TFORCALL to l_tforloop, each
+                         * after fetching the next instruction itself, without vmfetch's hook check. One case here, the
+                         * opcode tested within it.
+                         */
+                        op := GET_OPCODE(i)
+                        if op == .OP_TFORPREP {
+                            /*
+                             * before: 'ra' has the iterator function, 'ra + 1' has the state,
+                             * 'ra + 2' has the initial value for the control variable, and
+                             * 'ra + 3' has the closing variable. This opcode then swaps the
+                             * control and the closing variables and marks the closing variable
+                             * as to-be-closed.
+                             */
+                            ra := base + cast[StkId](GETARG_A(i))
+                            temp : TValue // to swap control and closing variables
+                            setobj(L, &temp, s2v(L, ra + 3))
+                            setobjs2s(L, ra + 3, ra + 2)
+                            setobj2s(L, ra + 2, &temp)
+                            // create to-be-closed upvalue (if closing var. is not nil)
+                            ci.u.l.savedpc = pc // halfProtect
+                            L.top.p = ci.top.p
+                            luaF_newtbcupval(L, ra + 2)?
+                            pc += cast[u32](GETARG_Bx(i)) // go to end of the loop
+                            i = instat(code, pc) // fetch next instruction
+                            pc += 1
+                            lua_assert(GET_OPCODE(i) == .OP_TFORCALL && ra == base + cast[StkId](GETARG_A(i)))
+                            op = .OP_TFORCALL // Upstream: goto l_tforcall
+                        }
+                        if op == .OP_TFORCALL {
+                            /*
+                             * 'ra' has the iterator function, 'ra + 1' has the state,
+                             * 'ra + 2' has the closing variable, and 'ra + 3' has the control
+                             * variable. The call will use the stack starting at 'ra + 3',
+                             * so that it preserves the first three values, and the first
+                             * return will be the new value for the control variable.
+                             */
+                            ra := base + cast[StkId](GETARG_A(i))
+                            setobjs2s(L, ra + 5, ra + 3) // copy the control variable
+                            setobjs2s(L, ra + 4, ra + 1) // copy state
+                            setobjs2s(L, ra + 3, ra) // copy function
+                            L.top.p = ra + 3 + 3
+                            ci.u.l.savedpc = pc // ProtectNT
+                            luaD_call(L, ra + 3, GETARG_C(i))? // do the call
+                            trap = ci.u.l.trap
+                            if trap != 0 {
+                                // updatestack: stack may have changed
+                                base = ci.func.p + 1 // updatebase
+                                R = frameregs(L, base)
+                                ra = base + cast[StkId](GETARG_A(i))
+                            }
+                            i = instat(code, pc) // go to next instruction
+                            pc += 1
+                            lua_assert(GET_OPCODE(i) == .OP_TFORLOOP && ra == base + cast[StkId](GETARG_A(i)))
+                            // Upstream: goto l_tforloop
+                        }
+                        ra := base + cast[StkId](GETARG_A(i))
+                        if !ttisnil(s2v(L, ra + 3)) {
+                            // continue loop?
+                            pc -= cast[u32](GETARG_Bx(i)) // jump back
+                        }
+                    case .OP_SETLIST:
+                        ra := base + cast[StkId](GETARG_A(i))
+                        n := cast[u32](GETARG_vB(i))
+                        last := cast[u32](GETARG_vC(i))
+                        h := hvalue(&R[GETARG_A(i)].val)
+                        if n == 0 {
+                            n = cast[u32](L.top.p - ra) - 1 // get up to the top
+                        }
+                        else {
+                            L.top.p = ci.top.p // correct top in case of emergency GC
+                        }
+                        last += n
+                        if TESTARG_k(i) != 0 {
+                            last += cast[u32](GETARG_Ax(instat(code, pc))) * (MAXARG_vC + 1)
+                            pc += 1
+                        }
+                        // when 'n' is known, table should have proper size
+                        if last > h.asize {
+                            /*
+                             * needs more space?
+                             * fixed-size sets should have space preallocated
+                             */
+                            lua_assert(GETARG_vB(i) == 0)
+                            luaH_resizearray(L, h, last)? // preallocate it at once
+                        }
+                        loop {
+                            if !(n > 0) {
+                                break
+                            }
+                            val := s2v(L, ra + n)
+                            obj2arr(h, last - 1, val)
+                            last -= 1
+                            luaC_barrierback(L, obj2gco(h), val)
+                            n -= 1
+                        }
+                    case .OP_CLOSURE:
+                        ra := base + cast[StkId](GETARG_A(i))
+                        np := protoat(p, GETARG_Bx(i))
+                        ci.u.l.savedpc = pc // halfProtect
+                        L.top.p = ci.top.p
+                        pushclosure(L, np, lclosure_upvals(cl), base, ra)?
+                        if LGC_PORTED && G(L).GCdebt <= 0 {
+                            /*
+                             * checkGC(L, ra + 1): luaC_condGC; Upstream: no collector before L4 (plan.md), as
+                             * luaC_checkGC
+                             */
+                            ci.u.l.savedpc = pc
+                            L.top.p = ra + 1
+                            luaC_step(L)?
+                            trap = ci.u.l.trap // updatetrap
+                        }
+                    case .OP_VARARG:
+                        ra := base + cast[StkId](GETARG_A(i))
+                        n := GETARG_C(i) - 1 // required results (-1 means all)
+                        vatab := if GETARG_k(i) != 0 { GETARG_B(i) } else { -1 }
+                        ci.u.l.savedpc = pc // savestate
+                        L.top.p = ci.top.p
+                        luaT_getvarargs(L, ci, ra, n, vatab)?
+                        trap = ci.u.l.trap // updatetrap
+                    case .OP_GETVARG:
+                        ra := base + cast[StkId](GETARG_A(i))
+                        rc := &R[GETARG_C(i)].val
+                        luaT_getvararg(L, ci, ra, rc)
+                    case .OP_ERRNNIL:
+                        vra := &R[GETARG_A(i)].val
+                        if !ttisnil(vra) {
+                            ci.u.l.savedpc = pc // halfProtect
+                            L.top.p = ci.top.p
+                            return .Error(luaG_errnnil(L, cl, GETARG_Bx(i)))
+                        }
+                    case .OP_VARARGPREP:
+                        ci.u.l.savedpc = pc // ProtectNT
+                        luaT_adjustvarargs(L, ci, p)?
+                        trap = ci.u.l.trap
+                        if trap != 0 {
+                            // previous "Protect" updated trap
+                            luaD_hookcall(L, ci)?
+                            L.oldpc = 1 // next opcode will be seen as a "new" line
+                        }
+                        base = ci.func.p + 1 // updatebase: function has new base after adjustment
+                        R = frameregs(L, base)
+                    case .OP_EXTRAARG: lua_assert(false)
+                }
+            }
+            // Upstream: the label ret, return from a Lua function
+            if (ci.callstatus & CIST_FRESH) != 0 {
+                return .Ok // end this frame
+            }
+            else {
+                ci = bit_cast[ptr[mut CallInfo]](ci.previous)
+                // Upstream: goto returning; continue running caller in this frame
+            }
+        }
+    }
+}
+
+/* }================================================================== */
