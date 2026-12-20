@@ -8,8 +8,9 @@ also checked for writing exactly that to standard output or error. Exits 0 if ev
 
 HEMERA_LINUX_KEY is the SSH key to log in with (default ~/.ssh/hemera_linux_vm), HEMERA the
 compiler (default the Release build if there is one, otherwise Debug), and HEMERA_LINUX_SYSROOT a folder with the Linux machine's
-libc.so (a copy of libc.so.6), libm.so and ld-linux-x86-64.so.2, for the tests that link C. The
-programs go in ~/hemera-tests on the Linux machine.
+libc.so (a copy of libc.so.6), libm.so and ld-linux-x86-64.so.2, for the tests that link C. A test calling C of its
+own (C_LIBRARIES) builds it with clang and llvm-ar, from the PATH. The programs go in ~/hemera-tests on the Linux
+machine.
 
 HEMERA_LINUX_ARCH=aarch64 or riscv64 builds them for AArch64 or RISC-V instead, run on an x86-64 Linux
 machine through user-mode QEMU (qemu-user-static and binfmt), with the C library from QEMU_LD_PREFIX
@@ -160,6 +161,8 @@ TESTS = [
     ("libc", ["--test", "--stack-check=morestack", "SYSROOT"], 0),
     # C's variadic arguments, to snprintf, in registers and on the stack; links C too
     ("foreign_variadic", ["--test", "SYSROOT"], 0),
+    # Structs to and from C by value, against C built for the target (C_LIBRARIES); links C too
+    ("foreign_struct_by_value", ["SYSROOT", "CLIBRARY"], 42),
 ]
 
 # How a test is run, in its folder on the Linux machine, where it isn't just the program: its
@@ -217,6 +220,9 @@ ARCHITECTURE_REPORTS = {
 # Tests of what only x86-64 does so far, left out through QEMU
 NATIVE_ONLY: set[str] = set()
 
+# Tests of what an architecture doesn't do yet, left out on it: structs by value to C on RISC-V
+NOT_ON_ARCHITECTURE = {"riscv64": {"foreign_struct_by_value"}}
+
 
 # The architectures run through user-mode QEMU: each one's C library folder on the Linux machine, and the variable
 # and default folder for the sysroot it's linked against here
@@ -228,6 +234,36 @@ EMULATED = {
 
 def run(command: list[str]) -> subprocess.CompletedProcess:
     return subprocess.run(command, capture_output=True, text=True)
+
+
+# Scenarios with C of their own: the library their .c files are built into for the target, by clang and llvm-ar from
+# the PATH, which a test's CLIBRARY argument links, as --library-path to its folder
+C_LIBRARIES = {"foreign_struct_by_value": "hemera_test_structs"}
+
+
+def c_library(name: str, triple: str, folder: Path) -> tuple[str, str]:
+    """
+    Scenario name's C library, built for triple (like x86_64-linux-gnu) into folder, made if it isn't there: the
+    --library-path argument that links it, and what went wrong, or "" if nothing did.
+    """
+    folder.mkdir(parents=True, exist_ok=True)
+    objects = []
+    try:
+        for source in sorted((SCENARIOS / name).glob("*.c")):
+            built = folder / f"{source.stem}.o"
+            compiled = run(["clang", f"--target={triple}", "-O2", "-fPIC", "-fno-stack-protector", "-c", str(source), "-o",
+                            str(built)])
+            if compiled.returncode != 0:
+                return "", f"{source.name} doesn't compile\n{compiled.stderr}"
+            objects.append(str(built))
+        library = folder / f"lib{C_LIBRARIES[name]}.a"
+        library.unlink(missing_ok=True)
+        archived = run(["llvm-ar", "rcs", str(library), *objects])
+    except FileNotFoundError as missing:
+        return "", f"needs clang and llvm-ar on the PATH: {missing}"
+    if archived.returncode != 0:
+        return "", f"its C library isn't archived\n{archived.stderr}"
+    return f"--library-path={folder}", ""
 
 
 def emulation(architecture: str) -> tuple[list[str], str]:
@@ -310,7 +346,8 @@ def main() -> int:
     architecture, prefix = emulation(machine)
     only = [name for name in os.environ.get("HEMERA_LINUX_TESTS", "").split(",") if name]
     tests = [test for test in TESTS if (not only or test[0] in only)
-             and not (emulated and (test[0] in UNDER_VALGRIND or test[0] in NATIVE_ONLY))]
+             and not (emulated and (test[0] in UNDER_VALGRIND or test[0] in NATIVE_ONLY))
+             and test[0] not in NOT_ON_ARCHITECTURE.get(machine, set())]
     ssh = ["ssh", "-i", key, "-o", "BatchMode=yes", host]
     if run(ssh + [f"mkdir -p ~/{folder}"]).returncode != 0:
         print(f"can't reach {host}")
@@ -320,6 +357,13 @@ def main() -> int:
         for name, arguments, exit_code in tests:
             output = Path(temporary) / name
             arguments = [f"--sysroot={sysroot}" if argument == "SYSROOT" else argument for argument in arguments]
+            if "CLIBRARY" in arguments:
+                library, problem = c_library(SCENARIO_OF.get(name, name), f"{machine}-linux-gnu", Path(temporary) / f"{name}_c")
+                if problem:
+                    print(f"FAILED: {name} {problem}")
+                    failures += 1
+                    continue
+                arguments = [library if argument == "CLIBRARY" else argument for argument in arguments]
             arguments = [*architecture, *arguments]
             scenario = SCENARIOS / SCENARIO_OF.get(name, name)
             built = run([compiler, "--os=linux", f"--output={output}", *arguments, str(scenario)])

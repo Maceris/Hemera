@@ -337,6 +337,17 @@ TARGET_COMPILE_DEFINITIONS(HemeraTest PRIVATE ${HEMERA_DEFINITIONS} HEMERA_TEST_
   HEMERA_COMPILER="$<TARGET_FILE:Hemera>")
 # The compiler itself, for the tests that run it as a program
 ADD_DEPENDENCIES(HemeraTest Hemera)
+# C a scenario calls, built by the C compiler the tests are, so it's passed as C's own convention passes it: a static
+# library, without the C library's default libraries or its security checks, which programs that call it don't link
+ADD_LIBRARY(HemeraTestStructs STATIC ${TEST_DIR}/back_end/scenarios/foreign_struct_by_value/structs.c)
+SET_TARGET_PROPERTIES(HemeraTestStructs PROPERTIES OUTPUT_NAME hemera_test_structs)
+IF(MSVC)
+  TARGET_COMPILE_OPTIONS(HemeraTestStructs PRIVATE /Zl /GS-)
+ELSE()
+  TARGET_COMPILE_OPTIONS(HemeraTestStructs PRIVATE -fno-stack-protector)
+ENDIF()
+ADD_DEPENDENCIES(HemeraTest HemeraTestStructs)
+TARGET_COMPILE_DEFINITIONS(HemeraTest PRIVATE HEMERA_TEST_C_LIBRARIES="$<TARGET_FILE_DIR:HemeraTestStructs>")
 TARGET_INCLUDE_DIRECTORIES(HemeraTest SYSTEM PRIVATE
   ${THIRD_PARTY_DIR}/googletest/googletest/include
 )

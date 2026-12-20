@@ -71,8 +71,9 @@ they are created, including on fibers, so it's through plain pointers:
   its parameter, so nothing it does to it changes the caller's value.
 
 That's Hemera's own convention. A function with a `#calling_convention`, like `.c`, follows that convention instead,
-and `#foreign` functions only take and give values that fit a register so far
-(see [directives.md](directives.md#foreign-library-and-link_name)).
+and `#foreign` functions take and give values as the platform's C convention does: scalars that fit a register, and
+on x86-64 and AArch64 structs by value too (see [directives.md](directives.md#foreign-library-and-link_name) and
+[Calls to Foreign Code](#calls-to-foreign-code)).
 
 #### Concrete Example
 
@@ -409,6 +410,18 @@ on RISC-V a floating-point one where an integer would go; on System V x86-64 wit
 used; on Windows x64 with a floating-point one in the integer register too. Its shim copies the stack arguments where
 the convention puts them, and is the declaration's own, `hemera.foreign_variadic.<package>.<name>`, since another
 declaration of the same function may pass other variadic arguments.
+
+A function that takes or gives a struct by value has a shim of its own too,
+`hemera.foreign_by_value.<package>.<name>`, called with the struct lowered as C's convention lowers it (see
+[directives.md](directives.md#foreign-library-and-link_name)): its bytes loaded as the integers, floating-point values
+or arrays of them it's passed in, a pointer to a copy, or a copy among the stack arguments. A function of the
+declaration's own type, `hemera.foreign_by_value.<package>.<name>.call`, inlined into each call, does the lowering in
+the caller's frame: it copies each struct into a buffer rounded up to whole 8-byte pieces, so the last piece doesn't
+read past it, and the result back out of one. The shim copies the stack arguments as one block of 8-byte slots,
+whatever they are: one for each scalar the registers' running out leaves on the stack, and as many as each struct
+there takes, rounded up. On Apple's AArch64, which packs stack arguments tighter, that's a few bytes of the caller's
+frame above them too, which the function doesn't read. A copy on the stack, or the result a pointer says where to
+write, stays in the caller's frame, which the foreign function reads and writes in place, since frames never move.
 
 A thread on a segment moves below `native_sp` instead, where `morestack` took it off its native stack. Only the
 outermost foreign call moves: one made while `foreign_depth` is already above zero (from foreign code, or from

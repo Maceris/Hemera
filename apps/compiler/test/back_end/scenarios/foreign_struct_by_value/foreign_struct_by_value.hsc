@@ -1,0 +1,284 @@
+/*
+ * #foreign functions taking and giving structs by value, from structs.c beside this, built by a C compiler into the
+ * library hemera_test_structs, which the program is linked with: each struct is passed as C's own convention passes
+ * it. main gives 42 when C gets and gives every value, or the number of the first check that fails.
+ */
+
+package foreign_struct_by_value
+
+STRUCTS :: #library("hemera_test_structs")
+
+Point :: struct {
+    x : i32,
+    y : i32,
+}
+
+Bytes3 :: struct {
+    a : u8,
+    b : u8,
+    c : u8,
+}
+
+Vec2 :: struct {
+    x : f32,
+    y : f32,
+}
+
+Vec3 :: struct {
+    x : f32,
+    y : f32,
+    z : f32,
+}
+
+Double2 :: struct {
+    x : f64,
+    y : f64,
+}
+
+Double4 :: struct {
+    x : f64,
+    y : f64,
+    z : f64,
+    w : f64,
+}
+
+Mixed :: struct {
+    a : i64,
+    b : f64,
+}
+
+Int3 :: struct {
+    a : i32,
+    b : i32,
+    c : i32,
+}
+
+Long3 :: struct {
+    a : i64,
+    b : i64,
+    c : i64,
+}
+
+Arrayed :: struct {
+    f : f32[2],
+    i : i32,
+}
+
+Nested :: struct {
+    p : Point,
+    w : f32,
+}
+
+Text :: struct {
+    text : cstring,
+    count : i64,
+}
+
+Flags :: struct {
+    on : bool,
+    level : u8,
+    delta : i16,
+}
+
+hs_point #foreign(STRUCTS)   : fn(p : Point) -> i64   : ---
+hs_bytes3 #foreign(STRUCTS)  : fn(b : Bytes3) -> i64  : ---
+hs_vec2 #foreign(STRUCTS)    : fn(v : Vec2) -> f64    : ---
+hs_vec3 #foreign(STRUCTS)    : fn(v : Vec3) -> f64    : ---
+hs_double2 #foreign(STRUCTS) : fn(v : Double2) -> f64 : ---
+hs_double4 #foreign(STRUCTS) : fn(v : Double4) -> f64 : ---
+hs_mixed #foreign(STRUCTS)   : fn(m : Mixed) -> f64   : ---
+hs_int3 #foreign(STRUCTS)    : fn(v : Int3) -> i64    : ---
+hs_long3 #foreign(STRUCTS)   : fn(v : Long3) -> i64   : ---
+hs_arrayed #foreign(STRUCTS) : fn(v : Arrayed) -> f64 : ---
+hs_nested #foreign(STRUCTS)  : fn(n : Nested) -> f64  : ---
+hs_text #foreign(STRUCTS)    : fn(t : Text) -> i64    : ---
+hs_flags #foreign(STRUCTS)   : fn(f : Flags) -> i64   : ---
+
+hs_make_point #foreign(STRUCTS)   : fn(x : i32, y : i32) -> Point                   : ---
+hs_make_bytes3 #foreign(STRUCTS)  : fn(a : u8) -> Bytes3                            : ---
+hs_make_vec2 #foreign(STRUCTS)    : fn(x : f32) -> Vec2                             : ---
+hs_make_vec3 #foreign(STRUCTS)    : fn(x : f32) -> Vec3                             : ---
+hs_make_double2 #foreign(STRUCTS) : fn(x : f64) -> Double2                          : ---
+hs_make_double4 #foreign(STRUCTS) : fn(x : f64) -> Double4                          : ---
+hs_make_mixed #foreign(STRUCTS)   : fn(a : i64, b : f64) -> Mixed                   : ---
+hs_make_int3 #foreign(STRUCTS)    : fn(a : i32) -> Int3                             : ---
+hs_make_long3 #foreign(STRUCTS)   : fn(a : i64) -> Long3                            : ---
+hs_make_arrayed #foreign(STRUCTS) : fn(x : f32, i : i32) -> Arrayed                 : ---
+hs_make_nested #foreign(STRUCTS)  : fn(x : i32, w : f32) -> Nested                  : ---
+hs_make_flags #foreign(STRUCTS)   : fn(on : bool, level : u8, delta : i16) -> Flags : ---
+
+hs_add_long3 #foreign(STRUCTS) : fn(a : Long3, b : Long3, k : i64) -> Long3 : ---
+hs_add_vec3 #foreign(STRUCTS) : fn(a : Vec3, b : Vec3) -> Vec3 : ---
+
+hs_integers_spill #foreign(STRUCTS) : fn(
+    a : i64,
+    b : i64,
+    c : i64,
+    d : i64,
+    e : i64,
+    f : i64,
+    g : i64,
+    s : Int3,
+    h : i64,
+    m : Mixed,
+    p : Point
+) -> i64 : ---
+hs_floats_spill #foreign(STRUCTS) : fn(a : Double4, b : Double4, c : Double2, d : f64, e : Vec2, f : f32) -> f64 : ---
+hs_everything #foreign(STRUCTS) : fn(
+    p : Point,
+    d : Double4,
+    l : Long3,
+    v : Vec3,
+    b : Bytes3,
+    i : Int3,
+    e : Double2,
+    n : i64,
+    f : f32
+) -> f64 : ---
+
+main :: fn() -> int {
+    // Taken
+    if hs_point(Point.{x = 12, y = -3}) != 11997 {
+        return 1
+    }
+    if hs_bytes3(Bytes3.{a = 1, b = 2, c = 3}) != 10203 {
+        return 2
+    }
+    if hs_vec2(Vec2.{x = 1, y = 2}) != 12.0 {
+        return 3
+    }
+    if hs_vec3(Vec3.{x = 1, y = 2, z = 3}) != 123.0 {
+        return 4
+    }
+    if hs_double2(Double2.{x = 4, y = 5}) != 45.0 {
+        return 5
+    }
+    if hs_double4(Double4.{x = 1, y = 2, z = 3, w = 4}) != 1234.0 {
+        return 6
+    }
+    if hs_mixed(Mixed.{a = 7, b = 0.5}) != 70.5 {
+        return 7
+    }
+    if hs_int3(Int3.{a = 4, b = 5, c = 6}) != 40506 {
+        return 8
+    }
+    if hs_long3(Long3.{a = 7, b = 8, c = 9}) != 70809 {
+        return 9
+    }
+    if hs_arrayed(Arrayed.{f = f32.[1, 2], i = 3}) != 123.0 {
+        return 10
+    }
+    if hs_nested(Nested.{p = Point.{x = 1, y = 2}, w = 3}) != 123.0 {
+        return 11
+    }
+    if hs_text(Text.{text = "abc", count = 3}) != 3097099 {
+        return 12
+    }
+    if hs_flags(Flags.{on = true, level = 2, delta = -5}) != 101995 {
+        return 13
+    }
+
+    // Given
+    point :: hs_make_point(3, 4)
+    if point.x != 3 || point.y != 4 {
+        return 20
+    }
+    bytes :: hs_make_bytes3(7)
+    if bytes.a != 7 || bytes.b != 8 || bytes.c != 9 {
+        return 21
+    }
+    vec2 :: hs_make_vec2(1.5)
+    if vec2.x != 1.5 || vec2.y != 2.5 {
+        return 22
+    }
+    vec3 :: hs_make_vec3(1.5)
+    if vec3.x != 1.5 || vec3.y != 2.5 || vec3.z != 3.5 {
+        return 23
+    }
+    double2 :: hs_make_double2(0.25)
+    if double2.x != 0.25 || double2.y != 1.25 {
+        return 24
+    }
+    double4 :: hs_make_double4(0.25)
+    if double4.x != 0.25 || double4.y != 1.25 || double4.z != 2.25 || double4.w != 3.25 {
+        return 25
+    }
+    mixed :: hs_make_mixed(-9, 0.75)
+    if mixed.a != -9 || mixed.b != 0.75 {
+        return 26
+    }
+    int3 :: hs_make_int3(-1)
+    if int3.a != -1 || int3.b != 0 || int3.c != 1 {
+        return 27
+    }
+    long3 :: hs_make_long3(1 << 40)
+    if long3.a != 1 << 40 || long3.b != (1 << 40) + 1 || long3.c != (1 << 40) + 2 {
+        return 28
+    }
+    arrayed :: hs_make_arrayed(0.5, 6)
+    if arrayed.f[0] != 0.5 || arrayed.f[1] != 1.5 || arrayed.i != 6 {
+        return 29
+    }
+    nested :: hs_make_nested(5, 0.5)
+    if nested.p.x != 5 || nested.p.y != 6 || nested.w != 0.5 {
+        return 30
+    }
+    flags :: hs_make_flags(true, 200, -300)
+    if !flags.on || flags.level != 200 || flags.delta != -300 {
+        return 31
+    }
+
+    // Given with others taken
+    sum :: hs_add_long3(Long3.{a = 1, b = 2, c = 3}, Long3.{a = 10, b = 20, c = 30}, 100)
+    if sum.a != 111 || sum.b != 122 || sum.c != 133 {
+        return 40
+    }
+    added :: hs_add_vec3(Vec3.{x = 1, y = 2, z = 3}, Vec3.{x = 0.5, y = 0.25, z = 0.125})
+    if added.x != 1.5 || added.y != 2.25 || added.z != 3.125 {
+        return 41
+    }
+
+    // Past the registers
+    integers :: hs_integers_spill(
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        Int3.{a = 1, b = 2, c = 3},
+        8,
+        Mixed.{a = 3, b = 0.5},
+        Point.{x = 2, y = 1}
+    )
+    if integers != 1 + 4 + 9 + 16 + 25 + 36 + 49 + 10203 * 8 + 72 + 30 * 10 + 2001 * 11 {
+        return 50
+    }
+    floats :: hs_floats_spill(
+        Double4.{x = 1, y = 2, z = 3, w = 4},
+        Double4.{x = 5, y = 6, z = 7, w = 8},
+        Double2.{x = 1, y = 2},
+        0.5,
+        Vec2.{x = 3, y = 4},
+        0.25
+    )
+    if floats != 1234.0 + 5678.0 * 2 + 12.0 * 3 + 2.0 + 34.0 * 5 + 1.5 {
+        return 51
+    }
+    everything :: hs_everything(
+        Point.{x = 1, y = 2},
+        Double4.{x = 1, y = 1, z = 1, w = 1},
+        Long3.{a = 1, b = 1, c = 1},
+        Vec3.{x = 1, y = 1, z = 1},
+        Bytes3.{a = 1, b = 1, c = 1},
+        Int3.{a = 1, b = 1, c = 1},
+        Double2.{x = 1, y = 1},
+        5,
+        0.5
+    )
+    if everything != 1002.0 + 1111.0 + 10101.0 + 111.0 + 10101.0 + 10101.0 + 11.0 + 5.0 + 0.5 {
+        return 52
+    }
+    return 42
+}

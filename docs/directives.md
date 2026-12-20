@@ -342,9 +342,29 @@ multi_byte_to_wide_char #foreign(KERNEL32) #link_name("MultiByteToWideChar") : f
   would be entered as if it were one.
 * Calls go through a shim that runs the function on the thread's own stack, see
   [calling_convention.md](calling_convention.md#calls-to-foreign-code). So do calls through a `.c` function value
-  without a context, like one a library hands out by name. For now each parameter and the result have
-  to fit a register (integers, floating-point values, booleans, enums, and pointers: `cstring`s, function values and
-  optional pointers included, null for None), and only x86-64, AArch64 and RISC-V are supported.
+  without a context, like one a library hands out by name. Only x86-64, AArch64 and RISC-V are supported.
+* Each parameter and the result is a scalar that fits a register: an integer, a floating-point value, a boolean, an
+  enum, or a pointer (`cstring`s, function values and optional pointers included, null for None). On x86-64 and
+  AArch64 one can also be a struct, taken or given by value as the platform's C convention passes the same C struct
+  (see below).
+* A struct passed by value can hold only those scalars, with `f32` and `f64` the only floating-point ones, and structs
+  and fixed arrays of them, `#packed` and `#union` ones included; it has at least one scalar. C's convention for the
+  target decides where it goes, from its size and what's in it:
+  * Windows x64 and x86-64 UEFI (Microsoft's convention): a struct of 1, 2, 4 or 8 bytes is in one integer register,
+    whatever's in it. Any other is copied by the caller, which passes a pointer to the copy. A result of another size
+    is written where the caller says, a pointer it passes before the parameters.
+  * System V x86-64 (Linux, macOS, others): a struct of up to 16 bytes, every member at a multiple of its size, is
+    split into 8-byte halves, each in an integer register if anything in it is an integer or a pointer, else in a
+    vector register; when there aren't registers left for all of it, it's copied onto the stack, as is any larger
+    or misaligned struct. A result is given back the same way in `rax`, `rdx`, `xmm0` and `xmm1`, or, when it would be
+    copied, written where the caller says, a pointer it passes before the parameters.
+  * AArch64 (AAPCS64, on Linux and Apple's systems): one to four floating-point values of one size, and nothing else,
+    are in as many consecutive vector registers; any other struct of up to 16 bytes is in one or two integer
+    registers. When there aren't enough left for all of it, it's copied onto the stack, and the rest of that kind of
+    register goes unused. A larger struct is copied by the caller, which passes a pointer to the copy; a larger
+    result is written where the caller says, in `x8`.
+* A struct by value is an error for now (E5002) on RISC-V, among a `#variadic_after` function's parameters, in a call
+  through a `.c` function value, and when it holds anything else, like a `string`, a view or a vector.
 * A variadic C function is declared with `#variadic_after`, below.
 * One the bounds proof can trust to write no memory the program holds values in is marked `#writes_nothing`, below.
 

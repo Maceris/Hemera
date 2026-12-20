@@ -424,6 +424,20 @@ TEST(Hosted, PassesVariadicArgumentsToForeignFunctions)
 	run_hosted("foreign_variadic", hemera::TargetStackCheck::Off, 0, "", false, false, false, {}, true);
 }
 
+/*
+ * #foreign functions taking and giving structs by value, from C built by the C compiler the tests are, into a static
+ * library (HEMERA_TEST_C_LIBRARIES): in integer registers, floating-point ones and both, through pointers to copies,
+ * written where the caller says, and on the stack once the registers are used (docs/directives.md, #foreign). Built
+ * unoptimized too, where the calls aren't folded into their callers.
+ */
+TEST(Hosted, PassesStructsByValueToForeignFunctions)
+{
+	const std::vector<std::filesystem::path> libraries{ HEMERA_TEST_C_LIBRARIES };
+	run_hosted("foreign_struct_by_value", hemera::TargetStackCheck::Off, 42, "", false, false, false, libraries);
+	run_hosted("foreign_struct_by_value", hemera::TargetStackCheck::Morestack, 42, "", true, false, false, libraries, false, "", "",
+		false, "", true);
+}
+
 // The hosted context's allocator, from several threads at once.
 TEST(Hosted, AllocatesFromThreads)
 {
@@ -2809,8 +2823,8 @@ TEST(Build, BuildsTheSameAtOnce)
 }
 
 /*
- * A #foreign function that can't be generated yet, generated apart from any body (--generate-all): its error names the
- * file it's declared in.
+ * A #foreign function that can't be generated, taking a struct with something in it C doesn't have, generated apart from
+ * any body (--generate-all): its error names the file it's declared in, and why.
  */
 TEST(Hosted, ReportsForeignFunctionsInTheirOwnFile)
 {
@@ -2837,7 +2851,8 @@ TEST(Hosted, ReportsForeignFunctionsInTheirOwnFile)
 	EXPECT_FALSE(hemera::generate_program(program_info.get(), options, module));
 	hemera::set_report_scope(nullptr);
 	const std::string reported = scope.output + scope.errors_output;
-	EXPECT_NE(reported.find("foreign_by_value.hsc(14,30): error hemera:E5002"), std::string::npos) << reported;
+	EXPECT_NE(reported.find("foreign_by_value.hsc(15,30): error hemera:E5002"), std::string::npos) << reported;
+	EXPECT_NE(reported.find("can only take and give C's values"), std::string::npos) << reported;
 
 	module.erase();
 }

@@ -9,7 +9,8 @@ passed.
 HEMERA_MAC_KEY is the SSH key to log in with (default ~/.ssh/hemera_mac), HEMERA the compiler (default the Release
 build if there is one, otherwise Debug), HEMERA_MAC_SYSROOT the macOS SDK, or a copy of its usr/lib folder's parent,
 which programs link libSystem's stubs from (default ~/hemera-mac-sysroot), and HEMERA_MAC_ARCH the Mac's architecture,
-aarch64 (the default) or x86_64. HEMERA_MAC_TESTS, names separated by commas, runs only those. The programs go in
+aarch64 (the default) or x86_64. A test calling C of its own builds it with clang and llvm-ar from the PATH, as in
+linux_tests.py. HEMERA_MAC_TESTS, names separated by commas, runs only those. The programs go in
 ~/hemera-tests on the Mac, which needs nothing but its own system: a test's time limit is kept with Perl's alarm.
 """
 
@@ -97,6 +98,14 @@ def main() -> int:
             scenario = SCENARIOS / SCENARIO_OF.get(name, name)
             # SYSROOT, a Linux test's for linking C, is target's --sysroot here
             arguments = [argument for argument in arguments if argument != "SYSROOT"]
+            if "CLIBRARY" in arguments:
+                triple = f"{'arm64' if machine == 'aarch64' else 'x86_64'}-apple-macos11"
+                library, problem = linux_tests.c_library(SCENARIO_OF.get(name, name), triple, Path(temporary) / f"{name}_c")
+                if problem:
+                    print(f"FAILED: {name} {problem}")
+                    failures += 1
+                    continue
+                arguments = [library if argument == "CLIBRARY" else argument for argument in arguments]
             built = run([compiler, *target, f"--output={output}", *arguments, str(scenario)])
             if built.returncode != 0 or not output.exists():
                 print(f"FAILED: {name} doesn't build\n{built.stdout}{built.stderr}")

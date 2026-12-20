@@ -209,11 +209,7 @@ package window
     SetFocus #foreign(USER32) : fn(window : rawptr) -> rawptr : ---
     SetLayeredWindowAttributes #foreign(USER32) : fn(window : rawptr, key : u32, alpha : u8, flags : u32) -> i32 : ---
     GetCursorPos #foreign(USER32) : fn(point : ptr[mut Point]) -> i32 : ---
-    /*
-     * Hemera: a #foreign function can't take a struct by value yet (E5002), even one that fits a register, so POINT is
-     * passed as Windows x64 passes it: its 8 bytes in one register, x in the low half and y in the high.
-     */
-    WindowFromPoint #foreign(USER32) : fn(point : u64) -> rawptr : ---
+    WindowFromPoint #foreign(USER32) : fn(point : Point) -> rawptr : ---
     GetWindowThreadProcessId #foreign(USER32) : fn(window : rawptr, process : rawptr) -> u32 : ---
     GetCurrentThreadId #foreign(KERNEL32) : fn() -> u32 : ---
     GetClassNameW #foreign(USER32) : fn(window : rawptr, name : ptr[mut u16], count : i32) -> i32 : ---
@@ -1482,8 +1478,7 @@ package window
      * @return Its Window; None when the window there isn't one.
      */
     system_window_at :: fn(point : Point) -> ptr[mut Window]? {
-        packed :: (cast[u64](cast[u32](point.y)) << 32) | cast[u64](cast[u32](point.x))
-        handle :: WindowFromPoint(packed)
+        handle :: WindowFromPoint(point)
         if handle == null || GetWindowThreadProcessId(handle, null) != GetCurrentThreadId() {
             return null
         }

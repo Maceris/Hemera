@@ -2600,6 +2600,17 @@ namespace hemera {
 		return text;
 	}
 
+	// Whether a value is a scalar C passes in one register: an integer, a float, a pointer, a boolean or an enum.
+	static bool in_register(TypeInfo const* value) {
+		TypeInfo const* held = base(value);
+		// Pointers of every kind are one register: cstrings, function values, and optional pointers, null for None
+		const bool pointer = held != nullptr && (TypeInfoVariant::POINTER == held->variant || TypeInfoVariant::FUNCTION == held->variant
+			|| (TypeInfoVariant::STRING == held->variant && static_cast<TypeInfoString const*>(held)->is_raw)
+			|| (TypeInfoVariant::UNION == held->variant && static_cast<TypeInfoUnion const*>(held)->null_is_none));
+		return value != nullptr && value->size <= 8 && (is_float(value) || is_variant(value, TypeInfoVariant::INTEGER) || pointer
+			|| is_variant(value, TypeInfoVariant::BOOLEAN) || is_variant(value, TypeInfoVariant::ENUM));
+	}
+
 	/*
 	 * Whether a function C's convention calls can go through a shim: on x86-64, AArch64 and RISC-V, with parameters and a result
 	 * that each fit a register, which the shim leaves where they are.
@@ -2607,20 +2618,423 @@ namespace hemera {
 	static bool foreign_fits(Generator& generator, TypeInfoFunction const* type) {
 		const ArchType architecture = generator.options->architecture;
 		bool fits = (ArchType::x86_64 == architecture || ArchType::aarch64 == architecture || ArchType::riscv64 == architecture)
-			&& type->output.size() <= 1;
-		const auto in_register = [](TypeInfo const* value) {
-			TypeInfo const* held = base(value);
-			// Pointers of every kind are one register: cstrings, function values, and optional pointers, null for None
-			const bool pointer = held != nullptr && (TypeInfoVariant::POINTER == held->variant || TypeInfoVariant::FUNCTION == held->variant
-				|| (TypeInfoVariant::STRING == held->variant && static_cast<TypeInfoString const*>(held)->is_raw)
-				|| (TypeInfoVariant::UNION == held->variant && static_cast<TypeInfoUnion const*>(held)->null_is_none));
-			return value != nullptr && value->size <= 8 && (is_float(value) || is_variant(value, TypeInfoVariant::INTEGER) || pointer
-				|| is_variant(value, TypeInfoVariant::BOOLEAN) || is_variant(value, TypeInfoVariant::ENUM));
-		};
+			&& type->output.size() <= 1 && (type->output.empty() || !is_variant(type->output[0].type, TypeInfoVariant::STRUCT));
 		for (const FunctionInput& input : type->input) {
 			fits = fits && !input.is_varargs && in_register(input.type);
 		}
 		return fits;
+	}
+
+	/*
+	 * Structs to and from C by value (docs/directives.md, #foreign): a struct is lowered as the target's C convention
+	 * lowers it, into the scalars it's passed in, a pointer to a copy, or a copy among the stack arguments, which the
+	 * shim then leaves where they are or copies as it copies any other stack argument.
+	 */
+
+	// A scalar in a struct C is given or gives by value, at its offset from the struct's start.
+	struct CScalar {
+		size_t offset = 0;
+		size_t size = 0;
+		bool is_float = false;
+	};
+
+	/*
+	 * Each scalar in a struct, at its offset from offset, through nested structs and fixed arrays, members of a
+	 * #union overlapping. False if something in it isn't a scalar C has: what in_register takes, a float only of 4 or 8
+	 * bytes, or a struct or fixed array of them.
+	 */
+	static bool c_scalars(TypeInfo const* type, size_t offset, std::vector<CScalar>& scalars) {
+		TypeInfo const* held = base(type);
+		if (held == nullptr) {
+			return false;
+		}
+		if (TypeInfoVariant::STRUCT == held->variant) {
+			for (const StructMember& member : static_cast<TypeInfoStruct const*>(held)->members) {
+				if (!c_scalars(member.member_type, offset + member.offset, scalars)) {
+					return false;
+				}
+			}
+			return true;
+		}
+		if (TypeInfoVariant::ARRAY == held->variant) {
+			auto array = static_cast<TypeInfoArray const*>(held);
+			if (ArrayType::STATIC != array->array_type || array->element_type == nullptr) {
+				return false;
+			}
+			for (size_t i = 0; i < array->count; ++i) {
+				if (!c_scalars(array->element_type, offset + i * array->element_type->size, scalars)) {
+					return false;
+				}
+			}
+			return true;
+		}
+		if (!in_register(type) || (is_float(type) && type->size != 4 && type->size != 8)) {
+			return false;
+		}
+		scalars.push_back(CScalar{ offset, type->size, is_float(type) });
+		return true;
+	}
+
+	// How a value goes to or from C: as it is, as pieces of its bytes, through a pointer, or copied to the stack.
+	enum class CPassing : uint8_t {
+		// A scalar, in a register of its own, or a stack slot once they're used
+		DIRECT,
+		/*
+		 * A struct, its bytes loaded as pieces, each at its offset as its type: a parameter's each in its own register,
+		 * or one array filling consecutive ones; a result's in the registers C gives a struct of the pieces in
+		 */
+		PIECES,
+		// A struct, a pointer to a copy: for a result, where the function writes it (sret)
+		INDIRECT,
+		// A struct, a copy among the stack arguments (byval)
+		STACK,
+	};
+
+	struct CValue {
+		CPassing passing = CPassing::DIRECT;
+		std::vector<std::pair<size_t, mlir::Type>> pieces;
+	};
+
+	/*
+	 * A #foreign function's parameters and result as the target's C convention passes them, and how many 8-byte slots
+	 * its stack arguments take, at most, which the shim copies.
+	 */
+	struct ForeignSignature {
+		std::vector<CValue> inputs;
+		CValue output;
+		size_t stack_slots = 0;
+	};
+
+	static bool is_struct_value(TypeInfo const* type) {
+		return is_variant(type, TypeInfoVariant::STRUCT);
+	}
+
+	/*
+	 * A struct's pieces for System V x86-64: each eightbyte an integer if anything in it is, else a float, or two
+	 * floats as a double, which a vector register holds the same. False for its class MEMORY: more than 16 bytes, or a
+	 * member not at a multiple of its size.
+	 */
+	static bool system_v_pieces(Generator& generator, TypeInfo const* type, const std::vector<CScalar>& scalars,
+		std::vector<std::pair<size_t, mlir::Type>>& pieces, size_t& integers, size_t& floats) {
+
+		if (type->size > 16) {
+			return false;
+		}
+		enum class Class : uint8_t { NONE, SSE, INTEGER };
+		Class classes[2] = { Class::NONE, Class::NONE };
+		size_t ends[2] = { 0, 0 };
+		bool doubles[2] = { false, false };
+		for (const CScalar& scalar : scalars) {
+			if (scalar.offset % scalar.size != 0) {
+				return false;
+			}
+			const size_t eightbyte = scalar.offset / 8;
+			if (!scalar.is_float) {
+				classes[eightbyte] = Class::INTEGER;
+			}
+			else if (Class::NONE == classes[eightbyte]) {
+				classes[eightbyte] = Class::SSE;
+			}
+			ends[eightbyte] = std::max(ends[eightbyte], scalar.offset + scalar.size - eightbyte * 8);
+			doubles[eightbyte] = doubles[eightbyte] || scalar.size == 8;
+		}
+		integers = 0;
+		floats = 0;
+		for (size_t eightbyte = 0; eightbyte * 8 < type->size; ++eightbyte) {
+			if (Class::INTEGER == classes[eightbyte]) {
+				pieces.emplace_back(eightbyte * 8, integer_type(generator, 8));
+				++integers;
+			}
+			else if (Class::SSE == classes[eightbyte]) {
+				const bool single = !doubles[eightbyte] && ends[eightbyte] <= 4;
+				pieces.emplace_back(eightbyte * 8, single ? mlir::Type(generator.builder.getF32Type()) : mlir::Type(generator.builder.getF64Type()));
+				++floats;
+			}
+		}
+		return !pieces.empty();
+	}
+
+	/*
+	 * A function's parameters and result as the target's C convention passes them: Microsoft's x64 one on Windows and
+	 * UEFI, System V's on other x86-64 systems, and AAPCS64 on AArch64. Empty, with why, for what isn't supported: a
+	 * struct for another architecture, or with something in it C doesn't have, or a variadic function's.
+	 */
+	static std::string foreign_signature(Generator& generator, TypeInfoFunction const* type, ForeignSignature& signature) {
+		const ArchType architecture = generator.options->architecture;
+		const bool windows = OSType::Win32 == generator.options->os || OSType::UEFI == generator.options->os;
+		if (ArchType::x86_64 != architecture && ArchType::aarch64 != architecture) {
+			return "a #foreign function can only take and give structs by value on x86-64 and AArch64, so far";
+		}
+		if (type->output.size() > 1) {
+			return "a #foreign function gives at most one value, as C's do";
+		}
+		const std::string not_c = "a #foreign function can only take and give C's values: integers, floats, pointers, booleans, "
+			"enums, and structs of them, with fixed arrays";
+		// Registers used: integers and floats, or for Windows, positions
+		size_t integers = 0;
+		size_t floats = 0;
+		const size_t most_integers = ArchType::aarch64 == architecture ? 8 : windows ? 4 : 6;
+		const size_t most_floats = ArchType::aarch64 == architecture ? 8 : windows ? 4 : 8;
+		const auto scalar_slot = [&](bool is_float) {
+			if (windows) {
+				signature.stack_slots += integers++ < 4 ? 0 : 1;
+			}
+			else if (is_float) {
+				signature.stack_slots += floats++ < most_floats ? 0 : 1;
+			}
+			else {
+				signature.stack_slots += integers++ < most_integers ? 0 : 1;
+			}
+		};
+		const auto hfa = [](TypeInfo const* value, const std::vector<CScalar>& scalars, size_t& size) {
+			size = scalars.empty() ? 0 : scalars[0].size;
+			for (const CScalar& scalar : scalars) {
+				if (!scalar.is_float || scalar.size != size) {
+					return false;
+				}
+			}
+			return size != 0 && value->size % size == 0 && value->size / size >= 1 && value->size / size <= 4;
+		};
+		const auto floats_of = [&](size_t size, size_t count) {
+			mlir::Type element = size == 4 ? mlir::Type(generator.builder.getF32Type()) : mlir::Type(generator.builder.getF64Type());
+			return std::vector<mlir::Type>(count, element);
+		};
+		// The result first: a pointer to where it's written takes the first integer register, but on AArch64
+		if (!type->output.empty() && is_struct_value(type->output[0].type)) {
+			TypeInfo const* output = type->output[0].type;
+			std::vector<CScalar> scalars;
+			if (!c_scalars(output, 0, scalars) || scalars.empty()) {
+				return not_c;
+			}
+			CValue& result = signature.output;
+			size_t element = 0;
+			size_t unused_integers = 0;
+			size_t unused_floats = 0;
+			if (windows) {
+				const size_t size = output->size;
+				if (size == 1 || size == 2 || size == 4 || size == 8) {
+					result.passing = CPassing::PIECES;
+					result.pieces.emplace_back(0, integer_type(generator, size));
+				}
+			}
+			else if (ArchType::aarch64 == architecture) {
+				if (hfa(output, scalars, element)) {
+					result.passing = CPassing::PIECES;
+					for (size_t i = 0; i < output->size / element; ++i) {
+						result.pieces.emplace_back(i * element, floats_of(element, 1)[0]);
+					}
+				}
+				else if (output->size <= 16) {
+					result.passing = CPassing::PIECES;
+					for (size_t offset = 0; offset < output->size; offset += 8) {
+						result.pieces.emplace_back(offset, integer_type(generator, 8));
+					}
+				}
+			}
+			else if (system_v_pieces(generator, output, scalars, result.pieces, unused_integers, unused_floats)) {
+				result.passing = CPassing::PIECES;
+			}
+			if (CPassing::PIECES != result.passing) {
+				result.pieces.clear();
+				result.passing = CPassing::INDIRECT;
+				if (ArchType::aarch64 != architecture) {
+					scalar_slot(false);
+				}
+			}
+		}
+		for (const FunctionInput& input : type->input) {
+			CValue value;
+			if (input.is_varargs) {
+				return "a #foreign function can't take Hemera's varargs; #variadic_after passes C's";
+			}
+			if (!is_struct_value(input.type)) {
+				if (!in_register(input.type)) {
+					return not_c;
+				}
+				scalar_slot(is_float(input.type));
+				signature.inputs.push_back(value);
+				continue;
+			}
+			std::vector<CScalar> scalars;
+			if (!c_scalars(input.type, 0, scalars) || scalars.empty()) {
+				return not_c;
+			}
+			const size_t size = input.type->size;
+			size_t element = 0;
+			if (windows) {
+				// 1, 2, 4 or 8 bytes in an integer register, whatever's in it; anything else through a pointer to a copy
+				if (size == 1 || size == 2 || size == 4 || size == 8) {
+					value.passing = CPassing::PIECES;
+					value.pieces.emplace_back(0, integer_type(generator, size));
+				}
+				else {
+					value.passing = CPassing::INDIRECT;
+				}
+				scalar_slot(false);
+			}
+			else if (ArchType::aarch64 == architecture) {
+				/*
+				 * One to four floats of one size in as many consecutive vector registers, up to 16 bytes in one or two
+				 * integer ones, or all on the stack once they don't fit, which uses up the rest; more through a pointer
+				 */
+				if (hfa(input.type, scalars, element)) {
+					const size_t count = size / element;
+					value.passing = CPassing::PIECES;
+					value.pieces.emplace_back(0, LLVM::LLVMArrayType::get(floats_of(element, 1)[0], static_cast<unsigned>(count)));
+					if (floats + count <= most_floats) {
+						floats += count;
+					}
+					else {
+						floats = most_floats;
+						signature.stack_slots += (size + 7) / 8;
+					}
+				}
+				else if (size <= 16) {
+					const size_t count = (size + 7) / 8;
+					value.passing = CPassing::PIECES;
+					value.pieces.emplace_back(0, count == 1 ? integer_type(generator, 8)
+						: mlir::Type(LLVM::LLVMArrayType::get(integer_type(generator, 8), static_cast<unsigned>(count))));
+					if (integers + count <= most_integers) {
+						integers += count;
+					}
+					else {
+						integers = most_integers;
+						signature.stack_slots += count;
+					}
+				}
+				else {
+					value.passing = CPassing::INDIRECT;
+					scalar_slot(false);
+				}
+			}
+			else {
+				// Its eightbytes in registers if they all fit, else it's copied to the stack, as are larger ones
+				size_t needs_integers = 0;
+				size_t needs_floats = 0;
+				if (system_v_pieces(generator, input.type, scalars, value.pieces, needs_integers, needs_floats)
+					&& integers + needs_integers <= most_integers && floats + needs_floats <= most_floats) {
+					value.passing = CPassing::PIECES;
+					integers += needs_integers;
+					floats += needs_floats;
+				}
+				else {
+					value.pieces.clear();
+					value.passing = CPassing::STACK;
+					signature.stack_slots += (size + 7) / 8;
+				}
+			}
+			signature.inputs.push_back(value);
+		}
+		return std::string();
+	}
+
+	/*
+	 * The type the shim of a function with a struct by value is called with, as C's convention lowers it: where its
+	 * result is written first, if it's written; the pieces each struct is passed as, or a pointer to it.
+	 */
+	static LLVM::LLVMFunctionType lowered_foreign_type(Generator& generator, TypeInfoFunction const* type, const ForeignSignature& signature) {
+		std::vector<mlir::Type> parameters;
+		if (CPassing::INDIRECT == signature.output.passing) {
+			parameters.push_back(pointer_type(generator));
+		}
+		for (size_t i = 0; i < type->input.size(); ++i) {
+			const CValue& value = signature.inputs[i];
+			if (CPassing::DIRECT == value.passing) {
+				parameters.push_back(llvm_type(generator, type->input[i].type));
+			}
+			else if (CPassing::PIECES == value.passing) {
+				for (const auto& [offset, piece] : value.pieces) {
+					parameters.push_back(piece);
+				}
+			}
+			else {
+				parameters.push_back(pointer_type(generator));
+			}
+		}
+		mlir::Type result = LLVM::LLVMVoidType::get(generator.context);
+		if (CPassing::PIECES == signature.output.passing) {
+			std::vector<mlir::Type> pieces;
+			for (const auto& [offset, piece] : signature.output.pieces) {
+				pieces.push_back(piece);
+			}
+			result = pieces.size() == 1 ? pieces[0] : LLVM::LLVMStructType::getLiteral(generator.context, pieces);
+		}
+		else if (CPassing::DIRECT == signature.output.passing && !type->output.empty()) {
+			result = llvm_type(generator, type->output[0].type);
+		}
+		return LLVM::LLVMFunctionType::get(result, parameters);
+	}
+
+	/*
+	 * The function Hemera code calls for a #foreign function with a struct by value, of the function's own type: it
+	 * lowers each struct as signature says, calls the shim, and raises the result back into a struct. Inlined into
+	 * each call, so the copies are in the caller's frame.
+	 */
+	static LLVM::LLVMFuncOp foreign_by_value_call(Generator& generator, const std::string& name, TypeInfoFunction const* type,
+		const ForeignSignature& signature, LLVM::LLVMFuncOp shim) {
+
+		mlir::OpBuilder& b = generator.builder;
+		const mlir::Location l = generator.loc;
+		mlir::OpBuilder::InsertionGuard guard(b);
+		b.setInsertionPointToEnd(generator.module.getBody());
+		auto function = LLVM::LLVMFuncOp::create(b, l, name, function_type(generator, type, false), LLVM::Linkage::Internal);
+		function.setCConv(LLVM::cconv::CConv::C);
+		function.setPassthroughAttr(b.getArrayAttr({ b.getStringAttr("alwaysinline") }));
+		mlir::Block* body = function.addEntryBlock(b);
+		b.setInsertionPointToEnd(body);
+		// Each struct's copy, rounded up to whole 8-byte pieces, so a last piece doesn't read past it
+		const auto copy_of = [&](TypeInfo const* value) {
+			const size_t size = (value->size + 7) / 8 * 8;
+			mlir::Value one = constant_int(generator, usize_type(generator), 1);
+			return LLVM::AllocaOp::create(b, l, pointer_type(generator), LLVM::LLVMArrayType::get(integer_type(generator, 8),
+				static_cast<unsigned>(size / 8)), one, static_cast<unsigned>(std::max<size_t>(value->alignment, 8))).getResult();
+		};
+		std::vector<mlir::Value> operands;
+		mlir::Value result_copy;
+		if (!type->output.empty() && CPassing::DIRECT != signature.output.passing) {
+			result_copy = copy_of(type->output[0].type);
+			if (CPassing::INDIRECT == signature.output.passing) {
+				operands.push_back(result_copy);
+			}
+		}
+		for (size_t i = 0; i < type->input.size(); ++i) {
+			const CValue& value = signature.inputs[i];
+			mlir::Value argument = body->getArgument(static_cast<unsigned>(i));
+			if (CPassing::DIRECT == value.passing) {
+				operands.push_back(argument);
+				continue;
+			}
+			mlir::Value copy = copy_of(type->input[i].type);
+			LLVM::StoreOp::create(b, l, argument, copy);
+			if (CPassing::PIECES == value.passing) {
+				for (const auto& [offset, piece] : value.pieces) {
+					operands.push_back(LLVM::LoadOp::create(b, l, piece, offset_address(generator, copy, offset)));
+				}
+			}
+			else {
+				operands.push_back(copy);
+			}
+		}
+		auto call = LLVM::CallOp::create(b, l, shim, operands);
+		call.setCConv(LLVM::cconv::CConv::C);
+		if (type->output.empty()) {
+			LLVM::ReturnOp::create(b, l, mlir::ValueRange{});
+			return function;
+		}
+		if (CPassing::DIRECT == signature.output.passing) {
+			LLVM::ReturnOp::create(b, l, call.getResult());
+			return function;
+		}
+		if (CPassing::PIECES == signature.output.passing) {
+			const auto& pieces = signature.output.pieces;
+			for (size_t i = 0; i < pieces.size(); ++i) {
+				mlir::Value piece = pieces.size() == 1 ? call.getResult()
+					: LLVM::ExtractValueOp::create(b, l, call.getResult(), llvm::ArrayRef<int64_t>{ static_cast<int64_t>(i) }).getResult();
+				LLVM::StoreOp::create(b, l, piece, offset_address(generator, result_copy, pieces[i].first));
+			}
+		}
+		LLVM::ReturnOp::create(b, l, LLVM::LoadOp::create(b, l, llvm_type(generator, type->output[0].type), result_copy).getResult());
+		return function;
 	}
 
 	// Where the shims find what they use in the carrier block, false if base/runtime's isn't what the compiler expects.
@@ -2687,8 +3101,61 @@ namespace hemera {
 	}
 
 	/*
+	 * A #foreign function that takes or gives a struct by value: its shim, of the lowered type, copying stack_slots
+	 * 8-byte slots of stack arguments, and the function Hemera code calls, which lowers and raises the structs. Both
+	 * the declaration's own, since another declaration of the same function may lower differently.
+	 */
+	static LLVM::LLVMFuncOp foreign_by_value_for(Generator& generator, Declaration* declaration, TypeInfoFunction const* type,
+		const ForeignSignature& signature) {
+
+		const std::string shim = std::format("hemera.foreign_by_value.{}", symbol_for(generator, declaration));
+		if (!generator.module.lookupSymbol<LLVM::LLVMFuncOp>(shim)) {
+			ForeignOffsets offsets;
+			if (!foreign_offsets(generator, offsets)) {
+				unsupported(generator, declaration->node, "base/runtime's carrier block isn't what the compiler expects");
+			}
+			else {
+				// The stack arguments as a whole, slot by slot, from above the shim's frame to its callee's
+				const bool aarch64 = ArchType::aarch64 == generator.options->architecture;
+				const bool windows = OSType::Win32 == generator.options->os || OSType::UEFI == generator.options->os;
+				const int64_t shadow = windows ? 32 : 0;
+				std::vector<std::pair<int64_t, int64_t>> stack_arguments;
+				for (size_t i = 0; i < signature.stack_slots; ++i) {
+					const int64_t slot = static_cast<int64_t>(i) * 8;
+					stack_arguments.emplace_back(aarch64 ? 32 + slot : 16 + shadow + slot, aarch64 ? slot : shadow + slot);
+				}
+				const std::string symbol = text_of(declaration->link_name);
+				const bool cfi = control_flow_integrity(*generator.options);
+				generator.module_assembly.push_back(aarch64 ? foreign_shim_assembly_aarch64(shim, symbol, offsets, stack_arguments, cfi)
+					: foreign_shim_assembly(shim, symbol, offsets, stack_arguments, windows, cfi));
+			}
+		}
+		LLVM::LLVMFuncOp lowered = assembly_function(generator, shim, lowered_foreign_type(generator, type, signature));
+		lowered.setCConv(LLVM::cconv::CConv::C);
+		// Where the result is written, and the copies on the stack, as C's convention marks them
+		unsigned position = 0;
+		if (CPassing::INDIRECT == signature.output.passing) {
+			lowered.setArgAttr(position++, LLVM::LLVMDialect::getStructRetAttrName(),
+				mlir::TypeAttr::get(llvm_type(generator, type->output[0].type)));
+		}
+		for (size_t i = 0; i < type->input.size(); ++i) {
+			const CValue& value = signature.inputs[i];
+			if (CPassing::STACK == value.passing) {
+				lowered.setArgAttr(position, LLVM::LLVMDialect::getByValAttrName(), mlir::TypeAttr::get(llvm_type(generator, type->input[i].type)));
+				lowered.setArgAttr(position, LLVM::LLVMDialect::getAlignAttrName(),
+					generator.builder.getI64IntegerAttr(static_cast<int64_t>(std::max<size_t>(type->input[i].type->alignment, 8))));
+			}
+			position += CPassing::PIECES == value.passing ? static_cast<unsigned>(value.pieces.size()) : 1;
+		}
+		LLVM::LLVMFuncOp function = foreign_by_value_call(generator, shim + ".call", type, signature, lowered);
+		generator.functions[declaration] = function;
+		return function;
+	}
+
+	/*
 	 * A #foreign function: its shim, which is what Hemera code calls, made once, and its library,
-	 * for the linker. For now on x86-64, AArch64 and RISC-V, with parameters and a result that each fit a register.
+	 * for the linker. On x86-64, AArch64 and RISC-V with parameters and a result that each fit a register, and on x86-64
+	 * and AArch64 with structs by value too, through foreign_by_value_for.
 	 */
 	static LLVM::LLVMFuncOp foreign_function_for(Generator& generator, Declaration* declaration, TypeInfoFunction const* type) {
 		const std::string symbol = text_of(declaration->link_name);
@@ -2728,9 +3195,15 @@ namespace hemera {
 		ast::Node* where = declaration->node;
 		const bool fits = foreign_fits(generator, type);
 		if (!fits) {
+			// A struct by value: lowered as C's convention lowers it, then through a shim of its own
+			ForeignSignature signature;
+			std::string why = variadic_after >= 0 ? "a variadic #foreign function can only take and give values that fit a register"
+				: foreign_signature(generator, type, signature);
+			if (why.empty()) {
+				return foreign_by_value_for(generator, declaration, type, signature);
+			}
 			// At the declaration, in its own file, which needn't be the one being generated, or any (--generate-all)
-			unsupported_in(generator, file_path_of(declaration->package_path, declaration->file_name), where,
-				"a #foreign function can only take and give values that fit a register, on x86-64, AArch64 and RISC-V, so far");
+			unsupported_in(generator, file_path_of(declaration->package_path, declaration->file_name), where, why);
 		}
 		ForeignOffsets offsets;
 		if (!generator.module.lookupSymbol<LLVM::LLVMFuncOp>(shim)) {
