@@ -401,7 +401,7 @@ TEST(Hosted, PassesPointersToForeignFunctions)
 TEST(Hosted, OpensWindows)
 {
 	const HostedOutput checked = run_hosted("window", hemera::TargetStackCheck::Off, 0, "", false, false, false, {}, true);
-	EXPECT_NE(checked.output.find("5 tests: 5 passed, 0 failed"), std::string::npos) << checked.output;
+	EXPECT_NE(checked.output.find("16 tests: 16 passed, 0 failed"), std::string::npos) << checked.output;
 }
 
 /*
@@ -1500,6 +1500,7 @@ static bool build_with_permissions(bool allow_run, size_t& warnings) {
 	options.input = std::filesystem::canonical(scenario("build_permissions") / "build");
 	options.output_name = (output_folder / "build").string();
 	options.allow_run = allow_run;
+	options.builtin_paths[hemera::BuiltinPackage::STD] = std::filesystem::canonical(std_folder());
 	hemera::kick_off_processing(program_info.get(), &options);
 	hemera::Allocator<> alloc;
 	const bool built = hemera::error_count() == 0 && hemera::build_targets(program_info.get(), options, alloc)
