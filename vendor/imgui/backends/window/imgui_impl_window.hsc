@@ -22,6 +22,11 @@ import imgui from "vendor:imgui"
  * - The non-client area's mouse moves.
  * Upstream's workarounds for a Shift or Windows key let go of without a WM_KEYUP are std/window's: it gives the KeyUp.
  *
+ * Input that isn't the user's, from a test or a script, takes the same path: events posted to the windows
+ * (window.post_event) are read as theirs, and with a window.SimulatedPointer in the context, the mouse's place and the
+ * viewport it's over come from it and the program's own windows, hidden ones included (viewports_tests.hsc drags
+ * windows out, back in and into dock nodes that way).
+ *
  *     bd :: imgui_impl_window.init(&g.io, win)
  *     defer imgui_impl_window.shutdown(&g.io, bd)
  *     loop {

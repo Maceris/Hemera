@@ -2,7 +2,8 @@ package window
 
 /*
  * Systems without a backend yet: opening a window fails with Unsupported, so nothing taking a window is reached; the
- * rest find no displays, pointer or window.
+ * rest find no displays, pointer or window. Events posted to a Window made otherwise are its own, in std's queue, so
+ * its poll_events gives them, and a SimulatedPointer's position is given as on any system.
  */
 #if OS != .Windows {
     import runtime from "base:runtime"
@@ -222,6 +223,17 @@ package window
      * @return Always None.
      */
     system_window_at :: fn(point : Point) -> ptr[mut Window]? {
+        _ = point
+        return null
+    }
+
+    /**
+     * Find no window for a SimulatedPointer, as none opened.
+     *
+     * @param point The place, which isn't looked at.
+     * @return Always None.
+     */
+    system_simulated_window_at :: fn(point : Point) -> ptr[mut Window]? {
         _ = point
         return null
     }

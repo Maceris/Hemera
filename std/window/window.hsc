@@ -3,7 +3,7 @@ package window
 /*
  * The window's API, the same on every system: each system's file gives system_open, system_close, system_pump,
  * system_wait, system_present, system_set_pointer_shape, system_set_pointer_position, system_pass_pointer_capture, and
- * the system_ functions of a program's own windows below (system_screen_position to system_window_at), and
+ * the system_ functions of a program's own windows below (system_screen_position to system_simulated_window_at), and
  * unsupported.hsc gives them where there's no backend yet.
  *
  *     win := window.open(window.Options.{title = "Hello"})?
@@ -320,6 +320,34 @@ Point :: struct {
     y : i32,
 }
 
+/**
+ * A pointer the program moves itself, in place of the system's: with post_event, it gives the program's windows input
+ * in the background, without the user's pointer, the foreground, or the windows being shown, as a test or a script
+ * driving the program does. It's a context extension (docs/multitasking.md), so it's in effect in the scope it's pushed
+ * for, and in the threads and fibers started there, and nowhere else:
+ *
+ *     pointer :: runtime.new(window.SimulatedPointer) // a context's data can't point into the stack
+ *     defer runtime.free(pointer)
+ *     node := runtime.extension_node(pointer)
+ *     push_context simulated (extensions = &node) {
+ *         pointer.position = window.Point.{x = 300, y = 200}
+ *         window.post_event(win, .PointerMoved(window.Point.{x = 300 - origin.x, y = 200 - origin.y}))
+ *         // poll_events(win) gives the PointerMoved, and window_at(300, 200) answers from the program's windows
+ *     }
+ *
+ * While it's in effect, screen_pointer_position gives its position, set_pointer_position moves it and not the
+ * system's, and window_at answers from the program's own windows, not the system's (see each). It's moved only by the
+ * program setting position or calling set_pointer_position: the windows' events, posted or real, don't move it, and
+ * setting it adds no event, so the program posts what its windows should hear of it.
+ */
+SimulatedPointer :: struct {
+    /**
+     * Where it is, in the desktop's pixels (see screen_position), anywhere, on a display or not; None for nowhere, as
+     * when the system won't say where its pointer is.
+     */
+    position : Point?,
+}
+
 /** The pointer's shape while it's over a window's drawing area, as the system draws it. */
 PointerShape :: enum #backed_by(u8) {
     /** The usual arrow. */
@@ -415,7 +443,7 @@ Window :: struct {
     allocator : runtime.Allocator,
     /**
      * Its events, oldest first, growing with its allocator: the first returned of them those the last poll_events or
-     * wait_events gave, and the rest those since, which the system's callbacks may add outside either.
+     * wait_events gave, and the rest those since, which the system's callbacks and post_event may add outside either.
      */
     events : Event[..],
     /** How many of events the last poll_events or wait_events gave, which the next drops. */
@@ -533,6 +561,30 @@ wait_events :: fn(window : ptr[mut Window]) -> Event[] {
 }
 
 /**
+ * Add an event to a window's, as if it had happened to it: the next poll_events or wait_events gives it, after the
+ * events already waiting and before those the system adds after, so whatever the program does with its events runs
+ * on it as on a real one. With a SimulatedPointer, it's how a test or a script gives a program input in the
+ * background.
+ *
+ * It's given as it is: nothing std/window keeps of the window changes for it, which stays what the system says. A
+ * posted Resized doesn't resize the window (size gives its own), a Moved doesn't move it, Minimized, Restored and
+ * ScaleChanged don't change is_minimized or scale, FocusGained doesn't give it the keys (is_focused stays as the
+ * system has it), a ButtonDown doesn't capture the pointer (pass_pointer_capture has none to pass), a KeyDown of a
+ * Shift or Windows key gets no KeyUp made for it, and a PointerMoved or PointerLeft doesn't move the pointer, the
+ * system's or a SimulatedPointer. To change those, call what changes them (set_size, set_screen_position, focus,
+ * a SimulatedPointer's position) and post what the program should hear of it.
+ *
+ * @param window The window, from the thread that opened it, as always; on a system std/window has no backend on, a
+ *     Window made otherwise (none opens there), whose poll_events gives what's posted.
+ * @param event The event, copied: any Event, even one the system wouldn't give, like a PointerMoved far outside the
+ *     window while no button's held. The window's events grow from its allocator, as for the system's; running out of
+ *     memory ends the program, as it does for theirs.
+ */
+post_event :: fn(window : ptr[mut Window], event : Event) {
+    add_event(window, event)
+}
+
+/**
  * Drop the events the last poll_events or wait_events gave, keeping those since.
  *
  * @param window The window.
@@ -602,14 +654,25 @@ set_pointer_shape :: fn(window : ptr[mut Window], shape : PointerShape) {
  * moved to. Nothing's added to the window's events for the move itself, but the system may say it moved, as a
  * PointerMoved, like any other.
  *
+ * With a SimulatedPointer in effect, it's moved instead, and the system's stays where it is: to the window's
+ * screen_position plus point, wherever that is, even off every display; no event comes of it.
+ *
  * @param window The window, from open.
  * @param point Where, in pixels from the drawing area's top left; outside it, the pointer goes there, outside the
  *     window, as far as the displays reach, and no further.
  * @return Whether it moved: false on a system std/window has no backend on, or when the system refuses, as Windows
- *     does while another desktop, like the lock screen, has the input.
+ *     does while another desktop, like the lock screen, has the input; always true for a SimulatedPointer.
  */
 set_pointer_position :: fn(window : ptr[mut Window], point : Point) -> bool {
-    return system_set_pointer_position(window, point)
+    match runtime.get_extension(SimulatedPointer) {
+        case Some(simulated) => {
+            origin :: screen_position(window)
+            moved :: cast[ptr[mut SimulatedPointer]](simulated)
+            moved.position = Point.{x = origin.x + point.x, y = origin.y + point.y}
+            return true
+        }
+        case None => return system_set_pointer_position(window, point)
+    }
 }
 
 /**
@@ -804,10 +867,14 @@ monitors :: fn(allocator := context.allocator) -> Monitor[..] {
  * Give where the pointer is on the desktop, wherever it is, over the program's windows or not.
  *
  * @return Its place, in the desktop's pixels; None on a system std/window has no backend on, or when the system won't
- *     say, as Windows won't while another desktop, like the lock screen, has the input.
+ *     say, as Windows won't while another desktop, like the lock screen, has the input. With a SimulatedPointer in
+ *     effect, its position instead, on any system, None included.
  */
 screen_pointer_position :: fn() -> Point? {
-    return system_screen_pointer_position()
+    match runtime.get_extension(SimulatedPointer) {
+        case Some(simulated) => return simulated.position
+        case None => return system_screen_pointer_position()
+    }
 }
 
 /**
@@ -815,11 +882,22 @@ screen_pointer_position :: fn() -> Point? {
  * topmost there, past any whose style is pass_through. Hidden windows, and invisible ones (alpha 0), are passed over
  * too.
  *
+ * With a SimulatedPointer in effect, the answer is from the program's own windows instead of what the system's
+ * pointer would hit, so windows that aren't shown, or are covered by another program's, still take input: the topmost
+ * of this thread's open windows whose drawing area (not its frame), as screen_position and size give them, holds the
+ * place, by their order on the desktop as the system keeps it (a window opened, shown or focused goes above the
+ * program's others but the topmost, and an owned window is above its owner), past those that are pass_through,
+ * invisible (alpha 0) or minimized. Hidden windows count, so a test's windows can stay hidden.
+ *
  * @param point The place, in the desktop's pixels.
  * @return The window, opened by this thread; None when the place is over another program's window (or another
- *     thread's), the desktop, or nothing, and on a system std/window has no backend on.
+ *     thread's), the desktop, or nothing (with a SimulatedPointer, over none of this thread's windows), and on a
+ *     system std/window has no backend on.
  */
 window_at :: fn(point : Point) -> ptr[mut Window]? {
+    if runtime.get_extension(SimulatedPointer) is_some {
+        return system_simulated_window_at(point)
+    }
     return system_window_at(point)
 }
 

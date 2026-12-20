@@ -214,6 +214,14 @@ package window
     GetWindowThreadProcessId #foreign(USER32) : fn(window : rawptr, process : rawptr) -> u32 : ---
     GetCurrentThreadId #foreign(KERNEL32) : fn() -> u32 : ---
     GetClassNameW #foreign(USER32) : fn(window : rawptr, name : ptr[mut u16], count : i32) -> i32 : ---
+    GetTopWindow #foreign(USER32) : fn(window : rawptr) -> rawptr : ---
+    GetWindow #foreign(USER32) : fn(window : rawptr, command : u32) -> rawptr : ---
+    GetLayeredWindowAttributes #foreign(USER32) : fn(
+        window : rawptr,
+        key : ptr[mut u32],
+        alpha : ptr[mut u8],
+        flags : ptr[mut u32]
+    ) -> i32 : ---
     EnumDisplayMonitors #foreign(USER32) : fn(
         dc : rawptr,
         clip : rawptr,
@@ -287,6 +295,13 @@ package window
     WS_EX_LAYERED : u32 : 0x00080000
     /** SetLayeredWindowAttributes's flag for its alpha. */
     LWA_ALPHA : u32 : 0x00000002
+    /** GetWindow's command for the window below one in the order. */
+    GW_HWNDNEXT : u32 : 2
+    /**
+     * How many top-level windows system_simulated_window_at looks at, at most: more than a desktop has (Windows gives a
+     * session 10,000 of its objects by default), so a walk the order changing under can't go on forever.
+     */
+    MOST_WINDOWS_WALKED :: 65536
     /** SetWindowPos's place in the order: the top, the topmost windows' band, and out of it. */
     HWND_TOP       : int : 0
     HWND_TOPMOST   : int : -1
@@ -1479,8 +1494,77 @@ package window
      * @return Its Window; None when the window there isn't one.
      */
     system_window_at :: fn(point : Point) -> ptr[mut Window]? {
-        handle :: WindowFromPoint(point)
-        if handle == null || GetWindowThreadProcessId(handle, null) != GetCurrentThreadId() {
+        return own_window(WindowFromPoint(point), GetCurrentThreadId())
+    }
+
+    /**
+     * Find the program's window under a place as a SimulatedPointer has it: walk the top-level windows from the top of
+     * the order down (GetTopWindow, GetWindow's GW_HWNDNEXT), hidden ones among them, and give the first that's this
+     * thread's Window, not pass_through, minimized or invisible, with its drawing area at screen_position and size
+     * holding the place.
+     *
+     * @param point The place, in the desktop's pixels.
+     * @return Its Window; None when none of this thread's holds it, or none does within MOST_WINDOWS_WALKED windows.
+     */
+    system_simulated_window_at :: fn(point : Point) -> ptr[mut Window]? {
+        thread :: GetCurrentThreadId()
+        handle := GetTopWindow(null)
+        walked := 0
+        loop {
+            match own_window(handle, thread) {
+                case Some(found) => {
+                    if takes_simulated_pointer(found, handle, point) {
+                        return found
+                    }
+                }
+                case None => {}
+            }
+            handle = GetWindow(handle, GW_HWNDNEXT)
+            walked += 1
+        }
+        while handle != null && walked < MOST_WINDOWS_WALKED
+        return null
+    }
+
+    /**
+     * Tell whether a Window takes a SimulatedPointer at a place: its drawing area holds it, and it isn't pass_through,
+     * minimized, or layered with an alpha of 0.
+     *
+     * @param window The Window.
+     * @param handle Its native window.
+     * @param point The place, in the desktop's pixels.
+     * @return Whether it does.
+     */
+    takes_simulated_pointer :: fn(window : ptr[Window], handle : rawptr, point : Point) -> bool {
+        if window.style.pass_through || IsIconic(handle) != 0 {
+            return false
+        }
+        extended :: cast[u32](GetWindowLongPtrW(handle, GWL_EXSTYLE))
+        if (extended & WS_EX_LAYERED) != 0 {
+            key : u32 = 0
+            alpha : u8 = 255
+            flags : u32 = 0
+            if GetLayeredWindowAttributes(handle, &key, &alpha, &flags) != 0 && (flags & LWA_ALPHA) != 0 && alpha == 0 {
+                return false
+            }
+        }
+        origin :: system_screen_position(window)
+        // In i64, so a window at the desktop's far edge doesn't overflow
+        x :: cast[i64](point.x) - cast[i64](origin.x)
+        y :: cast[i64](point.y) - cast[i64](origin.y)
+        return x >= 0 && y >= 0 && x < cast[i64](window.size.width) && y < cast[i64](window.size.height)
+    }
+
+    /**
+     * Find the Window of a native window, if it's one of this package's opened by a thread.
+     *
+     * @param handle The native window; null for none.
+     * @param thread The thread's ID, as GetCurrentThreadId gives it.
+     * @return Its Window; None when handle is null, another thread's, of another class, or not yet (or no longer) one
+     *     with a Window.
+     */
+    own_window :: fn(handle : rawptr, thread : u32) -> ptr[mut Window]? {
+        if handle == null || GetWindowThreadProcessId(handle, null) != thread {
             return null
         }
         name : u16[CLASS_NAME_ROOM]

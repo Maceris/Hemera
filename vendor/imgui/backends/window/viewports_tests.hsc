@@ -1,5 +1,6 @@
 package imgui_impl_window
 
+import intrinsics from "base:intrinsics"
 import runtime from "base:runtime"
 import testing from "std:testing"
 import time from "std:time"
@@ -25,9 +26,10 @@ import imgui from "vendor:imgui"
         alpha : ptr[mut u8],
         flags : ptr[mut u32]
     ) -> i32 : ---
-    SetCapture #foreign(USER32) : fn(handle : rawptr) -> rawptr : ---
-    ReleaseCapture #foreign(USER32) : fn() -> i32 : ---
-    GetCapture #foreign(USER32) : fn() -> rawptr : ---
+    SetCapture #foreign(USER32)      : fn(handle : rawptr) -> rawptr : ---
+    ReleaseCapture #foreign(USER32)  : fn() -> i32                   : ---
+    GetCapture #foreign(USER32)      : fn() -> rawptr                : ---
+    IsWindowVisible #foreign(USER32) : fn(handle : rawptr) -> i32    : ---
 }
 
 /** How long a test waits for a frame to show what it expects, in nanoseconds: 5 seconds. */
@@ -57,6 +59,20 @@ ViewportsFixture :: struct {
  * @return The fixture, which free_viewports_fixture frees; Skipped when there's no window here.
  */
 new_viewports_fixture :: fn(t : ptr[mut testing.T]) -> Result[ptr[mut ViewportsFixture], testing.Stopped] {
+    return new_viewports_fixture_sized(t, window.Size.{width = 400, height = 300})
+}
+
+/**
+ * Open the main window hidden at a place in the primary display's work area, at a size, and a context over it with
+ * viewports on, the backend started; or skip when there's no window or display.
+ *
+ * @param size The main window's drawing area, in the display's own pixels.
+ * @return The fixture, which free_viewports_fixture frees; Skipped when there's no window here.
+ */
+new_viewports_fixture_sized :: fn(
+    t : ptr[mut testing.T],
+    size : window.Size
+) -> Result[ptr[mut ViewportsFixture], testing.Stopped] {
     monitors := window.monitors()
     if monitors.count == 0 {
         runtime.array_free(&monitors)
@@ -67,15 +83,15 @@ new_viewports_fixture :: fn(t : ptr[mut testing.T]) -> Result[ptr[mut ViewportsF
     runtime.array_free(&monitors)
     options :: window.Options.{
         title = "imgui_impl_window viewports test",
-        width = 400,
-        height = 300,
+        width = size.width,
+        height = size.height,
         visible = false,
         position = window.Point.{x = home.x + 40, y = home.y + 40},
     }
     match window.open(options) {
         case Ok(win) => {
             // Options' size is at 100% scale: the display's own pixels by set_size
-            window.set_size(win, window.Size.{width = 400, height = 300})
+            window.set_size(win, size)
             f :: new(ViewportsFixture)
             f.win = win
             f.g = imgui.create_context()
@@ -502,6 +518,17 @@ native_capture :: fn() -> rawptr {
     }
 }
 
+/** Whether a native window is shown, by IsWindowVisible; false off Windows. */
+native_visible :: fn(handle : rawptr) -> bool {
+    #if OS == .Windows {
+        return IsWindowVisible(handle) != 0
+    }
+    #else {
+        _ = handle
+        return false
+    }
+}
+
 /** Whether Dear ImGui's input queue has the mouse leaving (a position of -FLT_MAX), and a focus lost. */
 queued_leave_and_focus_lost :: fn(g : ptr[mut imgui.ImGuiContext]) -> bool {
     left := false
@@ -543,5 +570,478 @@ a_destroyed_platform_window_passes_on_the_mouse_and_keys #test :: fn(t : ptr[mut
     // Dear ImGui reads them at the next frame
     testing.expect(t, queued_leave_and_focus_lost(g), "the mouse left and the keys were lost")
     testing.expect(t, native_capture() == native_window(f.win), "the main window has the capture")
+    return .Ok
+}
+
+/*
+ * Drags, as a user's mouse makes them, given headless: every window hidden (the platform windows are never shown), the
+ * pointer a window.SimulatedPointer, and its events posted to the window the system would send them to. Dear ImGui
+ * sees them as it would a real mouse's, through the backend's events, update_mouse_data and window_at.
+ */
+
+/** A drag test's Dear ImGui windows and where its simulated pointer is, as the system would route its events. */
+DragFixture :: struct {
+    /** The context, its hidden main window and the backend. */
+    f : ptr[mut ViewportsFixture],
+    /** The simulated pointer, in the context while the test runs. */
+    pointer : ptr[mut window.SimulatedPointer],
+    /** The Dear ImGui windows each frame submits: the first count of them. */
+    windows : DragWindow[2],
+    /** How many of windows are submitted, 0 to 2. */
+    count : usize,
+    /**
+     * The window the pointer's last events went to, which gets a PointerLeft when they go to another; null when they
+     * went to none.
+     */
+    hovered : ptr[mut window.Window]?,
+    /**
+     * The window a held button went down in, which gets the pointer's events wherever it is, as the system's capture
+     * gives them; null while no button's held.
+     */
+    captured : ptr[mut window.Window]?,
+}
+
+/** A Dear ImGui window a drag test submits each frame. */
+DragWindow :: struct {
+    name : string,
+    /** Where it first appears, on the desktop, and its size: given once, so it can be dragged and resized. */
+    first_pos : imgui.ImVec2,
+    first_size : imgui.ImVec2,
+}
+
+/** platform_io.platform_show_window for the drag tests: the platform windows stay hidden. */
+keep_hidden :: fn(g : ptr[mut imgui.ImGuiContext], viewport : ptr[mut imgui.ImGuiViewport]) {
+    _ = g
+    _ = viewport
+}
+
+/**
+ * Start a drag test: a 640 by 480 main window, its platform windows kept hidden, and a pointer in the main window's
+ * top left.
+ *
+ * @param pointer The simulated pointer the test pushed on the context.
+ * @return The fixture, which free_drag_fixture frees; Skipped when there's no window here.
+ */
+new_drag_fixture :: fn(
+    t : ptr[mut testing.T],
+    pointer #escaping : ptr[mut window.SimulatedPointer]
+) -> Result[ptr[mut DragFixture], testing.Stopped] {
+    f :: new_viewports_fixture_sized(t, window.Size.{width = 640, height = 480})?
+    f.g.platform_io.platform_show_window = keep_hidden
+    d :: new(DragFixture)
+    d.f = f
+    d.pointer = pointer
+    origin :: window.screen_position(f.win)
+    pointer.position = window.Point.{x = origin.x + 2, y = origin.y + 2}
+    return .Ok(d)
+}
+
+/** Free a drag test's fixture, and its viewports fixture. */
+free_drag_fixture :: fn(d : ptr[mut DragFixture]) {
+    free_viewports_fixture(d.f)
+    free(d)
+}
+
+/** Add a Dear ImGui window for each frame to submit, at a place from the main window's top left, and a size. */
+add_drag_window :: fn(d : ptr[mut DragFixture], name #escaping : string, offset : imgui.ImVec2, size : imgui.ImVec2) {
+    added :: DragWindow.{name = name, first_pos = main_pos(d.f) + offset, first_size = size}
+    if d.count < d.windows.count {
+        d.windows[d.count] = added
+        d.count += 1
+    }
+}
+
+/** A drag test's frame: the main window's events, the backend's and Dear ImGui's new frame, its windows, render. */
+drag_frame :: fn(d : ptr[mut DragFixture]) {
+    g :: d.f.g
+    for event in window.poll_events(d.f.win) {
+        process_event(&g.io, event)
+    }
+    new_frame(&g.io, d.f.bd)
+    imgui.new_frame(g)
+    for submitted, i in d.windows {
+        if i >= d.count {
+            break
+        }
+        imgui.set_next_window_pos(g, submitted.first_pos, .FirstUseEver)
+        imgui.set_next_window_size(g, submitted.first_size, .FirstUseEver)
+        _ = imgui.begin(g, submitted.name, null, imgui.ImGuiWindowFlags_NoSavedSettings)
+        imgui.text_unformatted(g, "drag me")
+        imgui.end(g)
+    }
+    imgui.render(g)
+    imgui.update_platform_windows(g)
+    imgui.render_platform_windows_default(g)
+}
+
+/** Whether a window is the main one or a platform window the backend has open. */
+is_open :: fn(d : ptr[DragFixture], win : ptr[window.Window]) -> bool {
+    if win == d.f.win {
+        return true
+    }
+    for viewport in d.f.g.viewports {
+        match viewport_data(cast[ptr[imgui.ImGuiViewport]](viewport)) {
+            case Some(vd) => {
+                match vd.win {
+                    case Some(open) => {
+                        if open == win {
+                            return true
+                        }
+                    }
+                    case None => {}
+                }
+            }
+            case None => {}
+        }
+    }
+    return false
+}
+
+/**
+ * The window the system would send the pointer's events to: the one that has it captured, or the main window once
+ * that one's closed (the backend passes the capture to it); otherwise the one under it, as window_at finds it.
+ */
+pointer_target :: fn(d : ptr[mut DragFixture]) -> ptr[mut window.Window]? {
+    match d.captured {
+        case Some(win) => {
+            if !is_open(d, win) {
+                d.captured = d.f.win
+            }
+            return d.captured
+        }
+        case None => {}
+    }
+    at :: d.pointer.position or_return null
+    return window.window_at(at)
+}
+
+/** Move the pointer to a place on the desktop in one step, post what its windows hear of it, and run a frame. */
+move_pointer :: fn(d : ptr[mut DragFixture], point : window.Point) {
+    d.pointer.position = point
+    target :: pointer_target(d)
+    match d.hovered {
+        case Some(was) => {
+            moved_on :: match target {
+                case Some(now) => now != was
+                case None => true
+            }
+            if moved_on && is_open(d, was) {
+                window.post_event(was, .PointerLeft)
+            }
+        }
+        case None => {}
+    }
+    d.hovered = target
+    match target {
+        case Some(win) => {
+            origin :: window.screen_position(win)
+            window.post_event(win, .PointerMoved(window.Point.{x = point.x - origin.x, y = point.y - origin.y}))
+        }
+        case None => {}
+    }
+    drag_frame(d)
+}
+
+/** Move the pointer to a place 10 pixels a frame at most along each axis, as the suite's driver does, then rest. */
+walk_pointer :: fn(d : ptr[mut DragFixture], to : window.Point) {
+    loop {
+        at :: d.pointer.position or_else to
+        if at == to {
+            break
+        }
+        step :: window.Point.{x = at.x + clamp(to.x - at.x, -10, 10), y = at.y + clamp(to.y - at.y, -10, 10)}
+        move_pointer(d, step)
+    }
+    drag_frame(d)
+}
+
+/** Press or let go of the left button where the pointer is, post it, and run two frames. */
+press_left :: fn(d : ptr[mut DragFixture], down : bool) {
+    target :: pointer_target(d)
+    match target {
+        case Some(win) => window.post_event(win, if down { window.Event.ButtonDown(.Left) } else { .ButtonUp(.Left) })
+        case None => {}
+    }
+    d.captured = if down { target } else { null }
+    drag_frame(d)
+    drag_frame(d)
+}
+
+/** A place on a Dear ImGui window, as a desktop point, cut to whole pixels. */
+point_at :: fn(pos : imgui.ImVec2) -> window.Point {
+    return window.Point.{x = cast[i32](pos.x), y = cast[i32](pos.y)}
+}
+
+/** The middle of a Dear ImGui window's title bar, on the desktop. */
+title_bar_point :: fn(w : ptr[imgui.ImGuiWindow]) -> window.Point {
+    return point_at(w.pos + f32.[w.size.x / 2, w.title_bar_height / 2])
+}
+
+/** A Dear ImGui window by name, once it's been submitted, shown and not hidden for a frame to fit. */
+frames_until_window :: fn(d : ptr[mut DragFixture], name : string) -> ptr[mut imgui.ImGuiWindow]? {
+    start :: time.monotonic()
+    loop {
+        drag_frame(d)
+        match imgui.find_window_by_name(d.f.g, name) {
+            case Some(w) => {
+                if w.was_active && w.hidden_frames_can_skip_items == 0 && w.viewport is_some {
+                    return w
+                }
+            }
+            case None => {}
+        }
+        if timed_out(start) {
+            return null
+        }
+    }
+}
+
+/** A Dear ImGui window's own viewport's platform window, when it owns one with a window the backend opened. */
+own_platform_window :: fn(w : ptr[imgui.ImGuiWindow]) -> ptr[mut window.Window]? {
+    if !w.viewport_owned {
+        return null
+    }
+    viewport :: w.viewport or_return null
+    if !viewport.platform_window_created {
+        return null
+    }
+    return window_from_viewport(cast[ptr[imgui.ImGuiViewport]](viewport))
+}
+
+/** Frames until a window has a platform window of its own at its place and size, at most WAIT_NANOSECONDS. */
+frames_until_own_platform_window :: fn(
+    d : ptr[mut DragFixture],
+    w : ptr[imgui.ImGuiWindow]
+) -> ptr[mut window.Window]? {
+    start :: time.monotonic()
+    loop {
+        match own_platform_window(w) {
+            case Some(win) => {
+                if window_matches(win, w.pos, w.size) {
+                    return win
+                }
+            }
+            case None => {}
+        }
+        if timed_out(start) {
+            return null
+        }
+        drag_frame(d)
+    }
+}
+
+/** Frames until no viewport has a platform window the backend opened, at most WAIT_NANOSECONDS. */
+frames_until_no_drag_platform_windows :: fn(d : ptr[mut DragFixture]) -> bool {
+    start :: time.monotonic()
+    loop {
+        if owned_platform_windows(d.f.g) == 0 {
+            return true
+        }
+        if timed_out(start) {
+            return false
+        }
+        drag_frame(d)
+    }
+}
+
+/**
+ * Walk the pointer to a place, a frame each step, checking at each that once the window has a platform window it
+ * follows the pointer: the window kept where it was from the pointer, and the platform window on it, hidden.
+ *
+ * @return How many steps the window had a platform window of its own; 0 when it never did, or when it didn't follow.
+ */
+walk_dragging :: fn(
+    t : ptr[mut testing.T],
+    d : ptr[mut DragFixture],
+    w : ptr[imgui.ImGuiWindow],
+    to : window.Point
+) -> i32 {
+    start_pointer :: d.pointer.position or_else to
+    grab :: f32.[cast[f32](start_pointer.x), cast[f32](start_pointer.y)] - w.pos
+    followed : i32 = 0
+    loop {
+        at :: d.pointer.position or_else to
+        if at == to {
+            break
+        }
+        step :: window.Point.{x = at.x + clamp(to.x - at.x, -10, 10), y = at.y + clamp(to.y - at.y, -10, 10)}
+        move_pointer(d, step)
+        match own_platform_window(w) {
+            case Some(win) => {
+                held :: f32.[cast[f32](step.x), cast[f32](step.y)] - w.pos
+                if held.x != grab.x || held.y != grab.y || !window_matches(win, w.pos, w.size) {
+                    testing.note(
+                        t,
+                        "at % the window was at %, its platform window at %",
+                        step,
+                        w.pos,
+                        window.screen_position(win)
+                    )
+                    testing.expect(t, false, "the window and its platform window follow the pointer")
+                    testing.end_note(t)
+                    return 0
+                }
+                testing.expect(t, !native_visible(native_window(win)), "its platform window hidden")
+                followed += 1
+            }
+            case None => {}
+        }
+    }
+    drag_frame(d)
+    return followed
+}
+
+drags_a_window_out_resizes_it_and_back_in #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    // A context's data can't point into the stack
+    pointer :: runtime.new(window.SimulatedPointer)
+    defer runtime.free(pointer)
+    node := runtime.extension_node(pointer)
+    outcome := testing.Outcome.Ok
+    push_context simulated (extensions = &node) {
+        outcome = drag_out_resize_and_back_in(t, pointer)
+    }
+    return outcome
+}
+
+/** drags_a_window_out_resizes_it_and_back_in, with the simulated pointer in the context. */
+drag_out_resize_and_back_in :: fn(
+    t : ptr[mut testing.T],
+    pointer #escaping : ptr[mut window.SimulatedPointer]
+) -> testing.Outcome {
+    d :: new_drag_fixture(t, pointer)?
+    defer free_drag_fixture(d)
+    g :: d.f.g
+    add_drag_window(d, "Drag Me", f32.[40, 60], f32.[200, 150])
+    w :: frames_until_window(d, "Drag Me") or_else compute[ptr[mut imgui.ImGuiWindow]] {
+            return testing.require(t, false, "the window appears")
+        }
+    testing.require(t, !w.viewport_owned, "first in the main viewport")?
+    main_viewport :: imgui.get_main_viewport(g)
+
+    // Grabbed by its title bar: Dear ImGui moves it from the press on
+    title :: title_bar_point(w)
+    walk_pointer(d, title)
+    testing.expect_eq(t, g.io.mouse_hovered_viewport, main_viewport.id, "the pointer over the main viewport")
+    press_left(d, true)
+    testing.require(t, g.moving_window == w, "the press on its title bar moves it")?
+
+    // Dragged out of the main window, past its right edge: a platform window appears and follows the pointer
+    out :: window.Point.{x = title.x + 640, y = title.y + 20}
+    followed :: walk_dragging(t, d, w, out)
+    testing.expect(t, followed > 0, "a platform window of its own once it's out, following the pointer")
+    win :: own_platform_window(w) or_else compute[ptr[mut window.Window]] {
+            return testing.require(t, false, "its platform window while it's dragged")
+        }
+    vd :: viewport_data(cast[ptr[imgui.ImGuiViewport]](w.viewport or_else intrinsics.trap())) or_else intrinsics.trap()
+    testing.expect(t, vd.style.pass_through, "which the pointer passes through while it's moved (NoInputs)")
+    testing.expect(t, window.window_at(out) != win, "so it isn't the window at the pointer")
+
+    // Let go of: the window stays where it was dropped, with its platform window, which takes the pointer again
+    press_left(d, false)
+    testing.expect(t, g.moving_window == null, "no longer moved")
+    dropped :: frames_until_own_platform_window(d, w) or_else compute[ptr[mut window.Window]] {
+            return testing.require(t, false, "its platform window stays at its place and size")
+        }
+    testing.expect(t, dropped == win, "the same platform window")
+    testing.expect_eq(t, title_bar_point(w), out, "the title bar where it was let go")
+    start :: time.monotonic()
+    loop {
+        drag_frame(d)
+    }
+    while vd.style.pass_through && !timed_out(start)
+    testing.expect(t, !vd.style.pass_through, "the pointer no longer passes through")
+    testing.expect(t, window.window_at(out) == win, "the window at the pointer is its platform window")
+    move_pointer(d, window.Point.{x = out.x + 1, y = out.y + 1})
+    drag_frame(d)
+    testing.expect_eq(
+        t,
+        g.io.mouse_hovered_viewport,
+        (w.viewport or_else intrinsics.trap()).id,
+        "the pointer over its viewport"
+    )
+
+    // Resized by its lower right grip, as Dear ImGui draws it: the platform window resized with it
+    size_before :: w.size
+    grip :: point_at(w.pos + w.size - f32.[4, 4])
+    walk_pointer(d, grip)
+    grip_id :: imgui.get_window_resize_handle_id(w, 7)
+    press_left(d, true)
+    testing.expect_eq(t, g.active_id, grip_id, "the press is on the resize grip")
+    walk_pointer(d, window.Point.{x = grip.x + 60, y = grip.y + 40})
+    press_left(d, false)
+    testing.expect(t, w.size.x == size_before.x + 60 && w.size.y == size_before.y + 40, "resized by the drag")
+    resized :: frames_until_own_platform_window(d, w)
+    testing.expect(t, resized == win, "and its platform window with it")
+
+    // Dragged back into the main window: merged into the main viewport, and its platform window closed
+    walk_pointer(d, title_bar_point(w))
+    press_left(d, true)
+    testing.require(t, g.moving_window == w, "grabbed by its title bar again")?
+    walk_pointer(d, window.Point.{x = title.x + 20, y = title.y + 20})
+    press_left(d, false)
+    testing.expect(t, frames_until_no_drag_platform_windows(d), "its platform window closes")
+    testing.expect(t, !w.viewport_owned, "back in the main viewport")
+    testing.expect(t, w.viewport == cast[ptr[mut imgui.ImGuiViewportP]](main_viewport), "the main one")
+    return .Ok
+}
+
+docks_a_window_and_drags_its_tab_out #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    pointer :: runtime.new(window.SimulatedPointer)
+    defer runtime.free(pointer)
+    node := runtime.extension_node(pointer)
+    outcome := testing.Outcome.Ok
+    push_context simulated (extensions = &node) {
+        outcome = dock_and_undock(t, pointer)
+    }
+    return outcome
+}
+
+/** docks_a_window_and_drags_its_tab_out, with the simulated pointer in the context. */
+dock_and_undock :: fn(t : ptr[mut testing.T], pointer #escaping : ptr[mut window.SimulatedPointer]) -> testing.Outcome {
+    d :: new_drag_fixture(t, pointer)?
+    defer free_drag_fixture(d)
+    g :: d.f.g
+    g.io.config_flags |= imgui.ImGuiConfigFlags_DockingEnable
+    add_drag_window(d, "Dock A", f32.[30, 40], f32.[180, 120])
+    add_drag_window(d, "Dock B", f32.[300, 150], f32.[260, 220])
+    a :: frames_until_window(d, "Dock A") or_else compute[ptr[mut imgui.ImGuiWindow]] {
+            return testing.require(t, false, "the first window appears")
+        }
+    b :: frames_until_window(d, "Dock B") or_else compute[ptr[mut imgui.ImGuiWindow]] {
+            return testing.require(t, false, "the second window appears")
+        }
+
+    // A dragged by its title bar onto the middle of B, its dock target for a tab, and let go of there
+    walk_pointer(d, title_bar_point(a))
+    press_left(d, true)
+    testing.require(t, g.moving_window == a, "the press on its title bar moves it")?
+    walk_pointer(d, point_at(b.pos + b.size * 0.5))
+    press_left(d, false)
+    start :: time.monotonic()
+    loop {
+        drag_frame(d)
+    }
+    while (a.dock_node is_none || a.dock_node != b.dock_node) && !timed_out(start)
+    testing.require(t, a.dock_node is_some && a.dock_node == b.dock_node, "docked together, in one node")?
+    testing.expect(t, a.dock_is_active && b.dock_is_active, "as tabs")
+    testing.expect_eq(t, owned_platform_windows(g), 0, "in the main window still")
+
+    // A's tab dragged out of the main window: undocked, it moves with the pointer into a platform window of its own
+    tab_rect :: a.dc.dock_tab_item_rect
+    tab :: point_at((tab_rect.min + tab_rect.max) * 0.5)
+    walk_pointer(d, tab)
+    press_left(d, true)
+    out :: window.Point.{x = tab.x + 700, y = tab.y + 30}
+    walk_pointer(d, out)
+    testing.expect(t, g.moving_window == a, "undocked and moved by its tab")
+    testing.expect(t, own_platform_window(a) is_some, "in a platform window of its own")
+    press_left(d, false)
+    win :: frames_until_own_platform_window(d, a) or_else compute[ptr[mut window.Window]] {
+            return testing.require(t, false, "its platform window stays at its place and size")
+        }
+    testing.expect(t, a.dock_node is_none || !a.dock_is_active, "no longer docked")
+    testing.expect(t, !b.viewport_owned, "the other still in the main window")
+    testing.expect(t, !native_visible(native_window(win)), "its platform window hidden")
+    testing.expect_eq(t, owned_platform_windows(g), 1, "the one platform window")
     return .Ok
 }
