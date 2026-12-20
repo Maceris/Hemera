@@ -486,6 +486,9 @@ global_State :: struct {
     strcache   : Optional[ptr[mut TString]][STRCACHE_N][STRCACHE_M], // cache for strings in API
     warnf      : lua_WarnFunction?, // warning function
     ud_warn    : rawptr, // auxiliary data to 'warnf'
+    // Upstream: none; lua_writestring and its kin write through this, where upstream writes to stdout and stderr
+    writef   : lua_WriteFunction?,
+    ud_write : rawptr, // auxiliary data to 'writef'
     // Upstream: ltable.c's static dummynode_, the node array of every table with no hash part
     dummynode : Node[1],
     mainth : LX, // main thread of this state
@@ -577,6 +580,36 @@ MAX_SIZE : usize : 0x7FFF_FFFF_FFFF_FFFF
 /** Whether x is a power of two, or 0. */
 ispow2 :: fn(x : usize) -> bool {
     return (x & (x - 1)) == 0
+}
+
+/*
+ * llimits.h's lua_writestring, lua_writeline and lua_writestringerror write to C's stdout and stderr. The package
+ * reaches no files (it is at the Allocating tier), so they write through the state's lua_WriteFunction, which
+ * lua_setwritef sets: the standalone interpreter and os_lib give one writing to the process's streams, tests one
+ * that keeps what's written. With none set, what's written is dropped.
+ */
+
+/** Writes s where print's output goes (lua_writestring): the state's write function, toerror false. */
+lua_writestring :: fn(L : ptr[lua_State], s : string) {
+    g := G(L)
+    wf := g.writef or_return void
+    wf(g.ud_write, s, false)
+}
+
+/** Ends a line of print's output (lua_writeline); the write function flushes as it sees fit. */
+lua_writeline :: fn(L : ptr[lua_State]) {
+    lua_writestring(L, "\n")
+}
+
+/**
+ * Writes s where error messages go (lua_writestringerror): the state's write function, toerror true.
+ *
+ * Upstream: takes a printf format and one argument; callers here write the pieces in turn.
+ */
+lua_writestringerror :: fn(L : ptr[lua_State], s : string) {
+    g := G(L)
+    wf := g.writef or_return void
+    wf(g.ud_write, s, true)
 }
 
 /** The low 32 bits of an address, for hashing pointers (llimits.h's point2uint). */
@@ -1434,6 +1467,22 @@ BASIC_STACK_SIZE :: 2 * LUA_MINSTACK
 /** How many slots th's stack has, not counting EXTRA_STACK. */
 stacksize :: fn(th : ptr[lua_State]) -> i32 {
     return cast[i32](th.stack_last.p)
+}
+
+/**
+ * Slots every stack has past stack_last + EXTRA_STACK, unused by upstream's code, so that a Lua frame's registers,
+ * base up to base + 255 (8-bit register fields), are always inside the stack: luaV_execute indexes them through a
+ * view of 256 slots with no check at run time (plan 2.3). The stack's sizes (stacksize, stack_last, MAXSTACK) stay
+ * upstream's, so "stack overflow" comes where it does upstream.
+ *
+ * Upstream: none.
+ */
+FRAME_SLACK :: 256
+
+/** The slots a stack of size slots (stacksize) is allocated with: size, then EXTRA_STACK, then FRAME_SLACK. */
+stackslots :: fn(size : i32) -> usize {
+    lua_assert(size >= 0)
+    return cast[usize](cast[u32](size)) + EXTRA_STACK + FRAME_SLACK
 }
 
 MAX_CCMT       : l_uint32 : 0xF << CIST_CCMT

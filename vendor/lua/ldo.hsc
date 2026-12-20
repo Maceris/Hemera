@@ -51,6 +51,24 @@ Pfunc :: alias fn(L : ptr[mut lua_State], ud : rawptr) -> Result[void, Thrown]
 LUAI_MAXCCALLS :: 200
 
 /*
+ ** {==================================================================
+ ** Stack reallocation
+ ** ===================================================================
+ */
+
+/* some stack space for error handling */
+STACKERRSPACE :: 200
+
+/*
+ * Upstream: MAXSTACK is the smaller of LUAI_MAXSTACK and what size_t can count (MAXSTACK_BYSIZET), always
+ * LUAI_MAXSTACK on 64-bit targets.
+ */
+MAXSTACK :: LUAI_MAXSTACK
+
+/* stack size with extra space for error handling */
+ERRORSTACKSIZE :: MAXSTACK + STACKERRSPACE
+
+/*
  * ldo.h's macros, to port as functions or constants (README, Names):
  *
  * #define condmovestack(L,pre,pos) ((void)0)  (defined more than once, under #if)
@@ -205,57 +223,165 @@ luaD_rawrunprotected :: fn(L : ptr[mut lua_State], f : Pfunc, ud : rawptr) -> TS
 
 /* raise a stack error while running the message handler */
 luaD_errerr :: fn(L : ptr[mut lua_State]) -> Thrown {
-    not_ported("ldo.c's luaD_errerr isn't ported")
+    made := luaS_newliteral(L, "error in error handling")
+    msg : ptr[mut TString]
+    match compiler.take(&made) {
+        case Ok(s) => msg = s
+        case Error(thrown) => return thrown
+    }
+    setsvalue2s(L, L.top.p, msg)
+    L.top.p += 1 // assume EXTRA_STACK
+    return luaD_throw(L, LUA_ERRERR)
 }
-
 /*
  ** Check whether stacks have enough space to run a simple function (such
  ** as a finalizer): At least BASIC_STACK_SIZE in the Lua stack, two
  ** available CallInfos, and two "slots" in the C stack.
  */
 luaD_checkminstack :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
-    not_ported("ldo.c's luaD_checkminstack isn't ported")
+    if getCcalls(L) >= LUAI_MAXCCALLS - 2 {
+        return .Ok(0) // not enough C-stack slots
+    }
+    ci := bit_cast[ptr[mut CallInfo]](L.ci)
+    if ci.next is_none && luaE_extendCI(L, 0)? is_none {
+        return .Ok(0) // unable to allocate first ci
+    }
+    next := bit_cast[ptr[mut CallInfo]](ci.next)
+    if next.next is_none && luaE_extendCI(L, 0)? is_none {
+        return .Ok(0) // unable to allocate second ci
+    }
+    if cast[i64](L.stack_last.p) - cast[i64](L.top.p) >= BASIC_STACK_SIZE {
+        return .Ok(1) // enough (BASIC_STACK_SIZE) free slots in the Lua stack
+    }
+    // try to grow stack to a size with enough free slots
+    return luaD_growstack(L, BASIC_STACK_SIZE, 0)
 }
-
 /*
  ** Change all pointers to the stack into offsets.
  */
 relstack :: fn(L : ptr[mut lua_State]) {
-    not_ported("ldo.c's relstack isn't ported")
+    // Upstream: changes pointers into offsets; the port's are indexes already
 }
-
 /*
  ** Change back all offsets into pointers.
  */
 correctstack :: fn(L : ptr[mut lua_State], oldstack : StkId) {
-    not_ported("ldo.c's correctstack isn't ported")
+    // Upstream: L->top, L->tbclist, ci->top and ci->func back to pointers; indexes here, which needn't change
+    up := L.openupval
+    loop {
+        uv := up or_break
+        uv.v.p = s2v(L, uplevel(uv)) // the value moved with the stack
+        up = uv.u.open.next
+    }
+    ci := L.ci
+    loop {
+        c := ci or_break
+        if isLua(c) {
+            c.u.l.trap = 1 // signal to update 'trap' in 'luaV_execute'
+        }
+        ci = c.previous
+    }
 }
-
 /*
  ** Reallocate the stack to a new size, correcting all pointers into it.
  ** In case of allocation error, raise an error or return false according
  ** to 'raiseerror'.
  */
 luaD_reallocstack :: fn(L : ptr[mut lua_State], newsize : i32, raiseerror : i32) -> Result[i32, Thrown] {
-    not_ported("ldo.c's luaD_reallocstack isn't ported")
+    oldsize := stacksize(L)
+    g := G(L)
+    oldgcstop := g.gcstopem
+    lua_assert(newsize <= MAXSTACK || newsize == ERRORSTACKSIZE)
+    relstack(L) // change pointers to offsets
+    g.gcstopem = 1 // stop emergency collection
+    oldstack := L.stack
+    /*
+     * Upstream: luaM_reallocvector, which gives NULL on failure; luaM_realloc_ here, the port's equivalent. Slots are
+     * copied whole (a to-be-closed variable's delta lives in its slot), and FRAME_SLACK comes with every size.
+     */
+    oldbytes := oldstack.count * size_of(StackValue)
+    made := luaM_realloc_(L, view_block(oldstack), oldbytes, stackslots(newsize) * size_of(StackValue))
+    g.gcstopem = oldgcstop // restore emergency collection
+    newblock := made?
+    if newblock == null {
+        // reallocation failed?
+        correctstack(L, 0) // change offsets back to pointers
+        if raiseerror != 0 {
+            return .Error(luaM_error(L))
+        }
+        return .Ok(0) // do not raise an error
+    }
+    onheap(L).stack = lua_view[StackValue](newblock, stackslots(newsize))
+    correctstack(L, 0) // change offsets back to pointers
+    L.stack_last.p = cast[StkId](newsize)
+    // erase new segment; Upstream: the new FRAME_SLACK slots too
+    for i in oldstack.count..<L.stack.count {
+        setnilvalue2s(L, cast[StkId](i))
+    }
+    return .Ok(1)
 }
-
 /*
  ** Try to grow the stack by at least 'n' elements. When 'raiseerror'
  ** is true, raises any error; otherwise, return 0 in case of errors.
  */
 luaD_growstack :: fn(L : ptr[mut lua_State], n : i32, raiseerror : i32) -> Result[i32, Thrown] {
-    not_ported("ldo.c's luaD_growstack isn't ported")
+    size := stacksize(L)
+    if size > MAXSTACK {
+        /*
+         * if stack is larger than maximum, thread is already using the
+         * extra space reserved for errors, that is, thread is handling
+         * a stack error; cannot grow further than that.
+         */
+        lua_assert(stacksize(L) == ERRORSTACKSIZE)
+        if raiseerror != 0 {
+            return .Error(luaD_errerr(L)) // stack error inside message handler
+        }
+        return .Ok(0) // if not 'raiseerror', just signal it
+    } else if n < MAXSTACK {
+        // avoids arithmetic overflows
+        newsize := size + (size >> 1) // tentative new size (size * 1.5)
+        needed := cast[i32](L.top.p) + n
+        if newsize > MAXSTACK {
+            // cannot cross the limit
+            newsize = MAXSTACK
+        }
+        if newsize < needed {
+            // but must respect what was asked for
+            newsize = needed
+        }
+        if newsize <= MAXSTACK {
+            return luaD_reallocstack(L, newsize, raiseerror)
+        }
+    }
+    // else stack overflow
+    // add extra size to be able to handle the error message
+    _ = luaD_reallocstack(L, ERRORSTACKSIZE, raiseerror)?
+    if raiseerror != 0 {
+        return .Error(luaG_runerror(L, "stack overflow"))
+    }
+    return .Ok(0)
 }
-
 /*
  ** Compute how much of the stack is being used, by computing the
  ** maximum top of all call frames in the stack and the current top.
  */
 stackinuse :: fn(L : ptr[mut lua_State]) -> i32 {
-    not_ported("ldo.c's stackinuse isn't ported")
+    lim := L.top.p
+    ci := L.ci
+    loop {
+        c := ci or_break
+        if lim < c.top.p {
+            lim = c.top.p
+        }
+        ci = c.previous
+    }
+    lua_assert(cast[i64](lim) <= cast[i64](L.stack_last.p) + EXTRA_STACK)
+    res := cast[i32](lim) + 1 // part of stack in use
+    if res < LUA_MINSTACK {
+        res = LUA_MINSTACK // ensure a minimum size
+    }
+    return res
 }
-
 /*
  ** If stack size is more than 3 times the current use, reduce that size
  ** to twice the current use. (So, the final stack size is at most 2/3 the
@@ -266,9 +392,20 @@ stackinuse :: fn(L : ptr[mut lua_State]) -> i32 {
  ** will be reduced to a "regular" size.
  */
 luaD_shrinkstack :: fn(L : ptr[mut lua_State]) -> Result[void, Thrown] {
-    not_ported("ldo.c's luaD_shrinkstack isn't ported")
+    inuse := stackinuse(L)
+    max := if inuse > MAXSTACK / 3 { MAXSTACK } else { inuse * 3 }
+    /*
+     * if thread is currently not handling a stack overflow and its
+     * size is larger than maximum "reasonable" size, shrink it
+     */
+    if inuse <= MAXSTACK && stacksize(L) > max {
+        nsize := if inuse > MAXSTACK / 2 { MAXSTACK } else { inuse * 2 }
+        _ = luaD_reallocstack(L, nsize, 0)? // ok if that fails
+    }
+    // Upstream: else condmovestack, which moves the stack only in a debugging build
+    luaE_shrinkCI(L) // shrink CI list
+    return .Ok
 }
-
 /*
  ** Call a hook for the given event. Make sure there is a hook to be
  ** called. (Both 'L->hook' and 'L->hookmask', which trigger this

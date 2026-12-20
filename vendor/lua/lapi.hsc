@@ -60,6 +60,14 @@ lua_WarnFunction :: alias fn(ud : rawptr, msg : string, tocont : i32)
 
 lua_Hook :: alias fn(L : ptr[mut lua_State], ar : ptr[mut lua_Debug]) -> Result[void, Thrown]
 
+/**
+ * Where lua_writestring and its kin write (Upstream: none; stdout and stderr): s to the program's output, or to its
+ * error output when toerror is true. It owns nothing it's given; s is valid only during the call.
+ *
+ * @param ud What lua_setwritef was given with it.
+ */
+lua_WriteFunction :: alias fn(ud : rawptr, s : string, toerror : bool)
+
 // lua.h's constants
 LUA_VERSION_MAJOR_N   :: 5
 LUA_VERSION_MINOR_N   :: 5
@@ -642,6 +650,16 @@ lua_getallocf :: fn(L : ptr[mut lua_State], ud : ptr[mut rawptr]) -> lua_Alloc {
 
 lua_setallocf :: fn(L : ptr[mut lua_State], f : lua_Alloc, ud : rawptr) {
     not_ported("lapi.c's lua_setallocf isn't ported")
+}
+
+/**
+ * Sets where print, warnings and error reports are written (Upstream: none; they go to stdout and stderr), with ud
+ * passed to f on every call; null f drops them, as a new state does.
+ */
+lua_setwritef :: fn(L : ptr[mut lua_State], f : lua_WriteFunction?, ud #escaping : rawptr) {
+    g := G(L)
+    g.writef = f
+    g.ud_write = ud
 }
 
 lua_setwarnf :: fn(L : ptr[mut lua_State], f : lua_WarnFunction, ud : rawptr) {

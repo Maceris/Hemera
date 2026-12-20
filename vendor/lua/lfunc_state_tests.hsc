@@ -4,9 +4,8 @@ import testing from "std:testing"
 
 /*
  * Tests of lfunc.hsc that need a running state: to-be-closed variables, whose values must have a __close (a table
- * lookup), and open upvalues across the stack's growth (ldo's luaD_reallocstack). The two
- * that grow the stack skip until ldo is ported; lfunc_tests.hsc has the rest, on a fake
- * state.
+ * lookup), and open upvalues across the stack's growth (ldo's luaD_reallocstack); lfunc_tests.hsc has the
+ * rest, on a fake state.
  */
 
 /** A new state for a test, from the context's allocator, or null when there isn't the memory; lua_close it after. */
@@ -57,12 +56,9 @@ tbc_list_links_variables #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome 
 
 /**
  * Variables further apart than MAXDELTA get dummy nodes between them, every MAXDELTA slots, which poptbclist skips.
- * Needs a stack of more than MAXDELTA slots, so ldo's stack growth.
+ * Needs a stack of more than MAXDELTA slots, so the stack grows first.
  */
 tbc_list_bridges_long_gaps #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    if !LDO_PORTED {
-        return testing.skip(t, "needs ldo's stack growth")
-    }
     L := state_for_tests() or_return testing.require(t, false, "a state")
     defer lua_close(L)
     far := 2 * MAXDELTA + 10
@@ -86,9 +82,6 @@ tbc_list_bridges_long_gaps #test :: fn(t : ptr[mut testing.T]) -> testing.Outcom
  * through it still reach its slot (plan.md 2.3: luaD_reallocstack sets each open upvalue's v.p again from its level).
  */
 upvalues_follow_the_stack_when_it_grows #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    if !LDO_PORTED {
-        return testing.skip(t, "needs ldo's stack growth")
-    }
     L := state_for_tests() or_return testing.require(t, false, "a state")
     defer lua_close(L)
     for i in 1..<10 {

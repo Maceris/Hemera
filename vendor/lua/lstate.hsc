@@ -179,16 +179,17 @@ resetCI :: fn(L : ptr[mut lua_State]) {
 }
 
 /**
- * Gives L1 its first stack, BASIC_STACK_SIZE slots and EXTRA_STACK more, all nil, allocated through L, and its base
+ * Gives L1 its first stack, BASIC_STACK_SIZE slots and EXTRA_STACK and FRAME_SLACK more, all nil, allocated
+ * through L, and its base
  * CallInfo; its top is past the function slot.
  *
  * @return Raises a memory error.
  */
 stack_init :: fn(L1 : ptr[mut lua_State], L : ptr[mut lua_State]) -> Result[void, Thrown] {
     // initialize stack array
-    L1.stack = luaM_newvector(L, BASIC_STACK_SIZE + EXTRA_STACK, StackValue)?
+    L1.stack = luaM_newvector(L, stackslots(BASIC_STACK_SIZE), StackValue)? // Upstream: no FRAME_SLACK
     L1.tbclist.p = 0 // Upstream: L1->stack.p
-    for i in 0..<BASIC_STACK_SIZE + EXTRA_STACK {
+    for i in 0..<L1.stack.count {
         setnilvalue2s(L1, cast[StkId](i)) // erase new stack
     }
     L1.stack_last.p = BASIC_STACK_SIZE
@@ -207,7 +208,7 @@ freestack :: fn(L : ptr[mut lua_State]) {
     freeCI(L)
     lua_assert(L.nci == 0)
     // free stack
-    lua_assert(L.stack.count == cast[usize](stacksize(L) + EXTRA_STACK))
+    lua_assert(L.stack.count == stackslots(stacksize(L)))
     luaM_freearray(L, L.stack)
 }
 
@@ -297,7 +298,7 @@ preinit_thread :: fn(L #escaping : ptr[mut lua_State], g #escaping : ptr[mut glo
 luaE_threadsize :: fn(L : ptr[mut lua_State]) -> lu_mem {
     sz : lu_mem = size_of(LX) + cast[usize](cast[u32](L.nci)) * size_of(CallInfo)
     if L.stack.count != 0 {
-        sz += cast[usize](cast[u32](stacksize(L) + EXTRA_STACK)) * size_of(StackValue)
+        sz += stackslots(stacksize(L)) * size_of(StackValue) // Upstream: no FRAME_SLACK
     }
     return sz
 }
@@ -476,6 +477,8 @@ lua_newstate :: fn(allocator : runtime.Allocator, seed : u32) -> ptr[mut lua_Sta
     g.memlimit = 0 // Upstream: an addition, no limit
     g.warnf = null
     g.ud_warn = null
+    g.writef = null // Upstream: none (lua_writestring)
+    g.ud_write = null
     g.seed = seed
     g.gcstp = GCSTPGC // no GC while building state
     g.strt.size = 0

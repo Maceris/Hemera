@@ -108,6 +108,14 @@ panicking`.
   `luaM_growvector(L, &v, n, &size, limit, "what")?`, `luaM_new(L, T)?`, `luaM_free(L, p)`. A new block is zeroed.
 * **A thread is stored as a handle**: `onheap(L)` (lstate.hsc) gives `L` as an `#unrestricted` `lua_StateHandle`, since
   `L` is passed through every raiser and `#escaping` would spread through them all.
+* **Every stack has FRAME_SLACK (256) slots past `stack_last + EXTRA_STACK`** (`stackslots(size)`, types.hsc), so a
+  Lua frame's 8-bit registers, `base` to `base + 255`, are always inside it and `luaV_execute` reads them through a
+  256-slot view with no check at run time. `stacksize`, `stack_last` and `MAXSTACK` keep upstream's values, so
+  "stack overflow" comes where it does upstream. Every reallocation keeps the slack (`luaD_reallocstack`).
+* **Output goes through the state's write function.** The package reaches no files, so `lua_writestring`,
+  `lua_writeline` and `lua_writestringerror` (types.hsc) write through the `lua_WriteFunction` that
+  `lua_setwritef` sets; with none, output is dropped. `lua_writestringerror` takes a string, not a format: write the
+  pieces in turn.
 * **Parser frames are on the heap.** Upstream keeps the parser's state on the C stack, each frame linked from the one
   before it: `ls->fs = fs` in `open_func`, `fs->bl = bl` in `enterblock`. Hemera can't let a frame that's older
   point at a newer one on the stack, so:
