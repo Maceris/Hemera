@@ -213,7 +213,7 @@ setup_vulkan :: fn(app : ptr[mut App], instance_extensions : ptr[mut cstring[..]
     }
 
     // Select Physical Device (GPU)
-    app.physical_device = imgui_impl_vulkan.h_select_physical_device(app.instance)
+    app.physical_device = imgui_impl_vulkan.h_select_physical_device(null, app.instance)
     if cast[rawptr](app.physical_device) == null {
         eprintln("No Vulkan device supports the requested configuration.")
         os.exit(1)
@@ -360,6 +360,7 @@ setup_vulkan_window :: fn(
     // Create SwapChain, RenderPass, Framebuffer, etc.
     assert(app.min_image_count >= 2, "a swap chain needs 2 images")
     imgui_impl_vulkan.h_create_or_resize_window(
+        null,
         app.instance,
         app.physical_device,
         app.device,
@@ -935,6 +936,7 @@ resize_swap_chain :: fn(app : ptr[mut App], g : ptr[mut imgui.ImGuiContext], win
     if fb_width > 0 && fb_height > 0 && (app.swap_chain_rebuild || wd.Width != fb_width || wd.Height != fb_height) {
         imgui_impl_vulkan.set_min_image_count(g, app.min_image_count)
         imgui_impl_vulkan.h_create_or_resize_window(
+            g,
             app.instance,
             app.physical_device,
             app.device,

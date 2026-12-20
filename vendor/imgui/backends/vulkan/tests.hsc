@@ -1488,6 +1488,7 @@ present_to_a_window :: fn(
     testing.expect_eq(t, wd.PresentMode, vk.VkPresentModeKHR.VK_PRESENT_MODE_FIFO_KHR, "FIFO, which every surface has")
     min_image_count :: cast[u32](2)
     h_create_or_resize_window(
+        null,
         device.instance,
         device.physical_device,
         device.device,
@@ -1540,6 +1541,7 @@ present_to_a_window :: fn(
                 drawn :: window.size(opened)
                 set_min_image_count(g, min_image_count)
                 h_create_or_resize_window(
+                    g,
                     device.instance,
                     device.physical_device,
                     device.device,

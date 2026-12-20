@@ -95,21 +95,20 @@ HWindow :: struct {
 }
 
 /*
- * Upstream's helpers report a failed call through check_vk_result, which hands it to the current context's
- * InitInfo.CheckVkResultFn and does nothing without one. The h_* functions take no context, as their signatures
- * upstream don't, and the example calls them before it makes one; so here a call that fails asserts, which is what
- * upstream's examples' CheckVkResultFn does (it aborts on a negative VkResult).
+ * Upstream: the helpers' check_vk_result reads the current context, so the h_* functions that report a call's result
+ * take the context as an optional first parameter.
  */
 /**
- * Assert that a Vulkan call the helpers made didn't fail: a negative VkResult; a positive one (VK_SUBOPTIMAL_KHR) is
- * let through.
+ * Hand a Vulkan call's result to g's backend's InitInfo.CheckVkResultFn, as check_vk_result does; nothing happens
+ * without a context, a backend or a function, as upstream's.
  *
- * @param err The call's result.
- * @param location Where the call is, which the assert reports; the caller's own by default.
+ * @param g The context, or None.
+ * @param err The call's result, every one of them (the function decides what's a failure).
  */
-h_check_vk_result :: fn(err : vk.VkResult, location := #caller_location) {
-    if cast[i32](cast[u32](err)) < 0 {
-        assert(false, "a Vulkan call failed", location)
+h_check_vk_result :: fn(g : ptr[mut imgui.ImGuiContext]?, err : vk.VkResult) {
+    match g {
+        case Some(context) => check_vk_result(context, err)
+        case None => {}
     }
 }
 
@@ -207,13 +206,15 @@ h_select_present_mode :: fn(
  * Pick a physical device: the instance's first discrete GPU, else its first device. Upstream's require_descriptor_heap
  * parameter isn't ported, with descriptor heap mode.
  *
+ * @param g The context whose backend's InitInfo.CheckVkResultFn hears of a call that fails, as upstream's current
+ *     context; None (as before the context is made) or a context with no backend, and a failure goes unheard.
  * @param instance The instance; one with no devices asserts, as upstream's.
  * @return The device, a handle the instance owns (not destroyed by the caller).
  */
-h_select_physical_device :: fn(instance : vk.VkInstance) -> vk.VkPhysicalDevice {
+h_select_physical_device :: fn(g : ptr[mut imgui.ImGuiContext]?, instance : vk.VkInstance) -> vk.VkPhysicalDevice {
     gpu_count : u32 = 0
     err := vk.vkEnumeratePhysicalDevices(instance, &gpu_count, null)
-    h_check_vk_result(err)
+    h_check_vk_result(g, err)
     assert(gpu_count > 0, "the instance has no physical devices")
 
     gpus, _ :: runtime.new_array(vk.VkPhysicalDevice, cast[usize](gpu_count))
@@ -221,7 +222,7 @@ h_select_physical_device :: fn(instance : vk.VkInstance) -> vk.VkPhysicalDevice 
     // Bounds: gpu_count > 0 above, but the array's count is what's proven
     assert(gpus.count > 0, "the instance has no physical devices")
     err = vk.vkEnumeratePhysicalDevices(instance, &gpu_count, &gpus[0])
-    h_check_vk_result(err)
+    h_check_vk_result(g, err)
 
     /*
      * If a number >1 of GPUs got reported, find discrete GPU if present, or use first one available. This covers most
@@ -269,9 +270,10 @@ h_select_queue_family_index :: fn(physical_device : vk.VkPhysicalDevice) -> u32 
 
 /**
  * Make each of wd's frames its command pool, primary command buffer and fence (made signaled), and each of its frame
- * semaphores its two semaphores. Called after h_create_window_swap_chain, which sized Frames and FrameSemaphores; a
- * call that fails asserts.
+ * semaphores its two semaphores. Called after h_create_window_swap_chain, which sized Frames and FrameSemaphores.
  *
+ * @param g The context whose backend's InitInfo.CheckVkResultFn hears of a call that fails, as upstream's current
+ *     context; None (as before the context is made) or a context with no backend, and a failure goes unheard.
  * @param physical_device Not VK_NULL_HANDLE (asserts); otherwise unused.
  * @param device The device to make them on; not VK_NULL_HANDLE (asserts).
  * @param wd The window, whose Frames (ImageCount of them) and FrameSemaphores (SemaphoreCount) are filled.
@@ -279,6 +281,7 @@ h_select_queue_family_index :: fn(physical_device : vk.VkPhysicalDevice) -> u32 
  * @param allocator Vulkan's allocation callbacks, or None for its own.
  */
 h_create_window_command_buffers :: fn(
+    g : ptr[mut imgui.ImGuiContext]?,
     physical_device : vk.VkPhysicalDevice,
     device : vk.VkDevice,
     wd : ptr[mut HWindow],
@@ -298,7 +301,7 @@ h_create_window_command_buffers :: fn(
         {
             info := vk.VkCommandPoolCreateInfo.{flags = 0, queueFamilyIndex = queue_family}
             err = vk.vkCreateCommandPool(device, &info, allocator, &fd.CommandPool)
-            h_check_vk_result(err)
+            h_check_vk_result(g, err)
         }
         {
             info := vk.VkCommandBufferAllocateInfo.{
@@ -307,12 +310,12 @@ h_create_window_command_buffers :: fn(
                 commandBufferCount = 1,
             }
             err = vk.vkAllocateCommandBuffers(device, &info, &fd.CommandBuffer)
-            h_check_vk_result(err)
+            h_check_vk_result(g, err)
         }
         {
             info := vk.VkFenceCreateInfo.{flags = vk.VK_FENCE_CREATE_SIGNALED_BIT}
             err = vk.vkCreateFence(device, &info, allocator, &fd.Fence)
-            h_check_vk_result(err)
+            h_check_vk_result(g, err)
         }
     }
 
@@ -325,9 +328,9 @@ h_create_window_command_buffers :: fn(
         {
             info := vk.VkSemaphoreCreateInfo.{}
             err = vk.vkCreateSemaphore(device, &info, allocator, &fsd.ImageAcquiredSemaphore)
-            h_check_vk_result(err)
+            h_check_vk_result(g, err)
             err = vk.vkCreateSemaphore(device, &info, allocator, &fsd.RenderCompleteSemaphore)
-            h_check_vk_result(err)
+            h_check_vk_result(g, err)
         }
     }
 }
@@ -356,8 +359,10 @@ h_get_min_image_count_from_present_mode :: fn(present_mode : vk.VkPresentModeKHR
  * Make wd's swap chain anew, with its images' views, and unless UseDynamicRendering its render pass and framebuffers.
  * Also destroy old swap chain and in-flight frames data, if any: it waits for the device to be idle first, and the old
  * swap chain is passed to the new one as its oldSwapchain before it's destroyed. The frames' command buffers aren't
- * made: h_create_window_command_buffers does that (h_create_or_resize_window calls both). A call that fails asserts.
+ * made: h_create_window_command_buffers does that (h_create_or_resize_window calls both).
  *
+ * @param g The context whose backend's InitInfo.CheckVkResultFn hears of a call that fails, as upstream's current
+ *     context; None (as before the context is made) or a context with no backend, and a failure goes unheard.
  * @param physical_device The device the surface is presented from.
  * @param device The device to make them on.
  * @param wd The window: its Surface, SurfaceFormat and PresentMode set (a PresentMode of None asserts when
@@ -374,6 +379,7 @@ h_get_min_image_count_from_present_mode :: fn(present_mode : vk.VkPresentModeKHR
  *     VK_IMAGE_USAGE_TRANSFER_SRC_BIT to read them back; usually 0.
  */
 h_create_window_swap_chain :: fn(
+    g : ptr[mut imgui.ImGuiContext]?,
     physical_device : vk.VkPhysicalDevice,
     device : vk.VkDevice,
     wd : ptr[mut HWindow],
@@ -392,7 +398,7 @@ h_create_window_swap_chain :: fn(
     old_swapchain :: wd.Swapchain
     wd.Swapchain = cast[vk.VkSwapchainKHR](0)
     err = vk.vkDeviceWaitIdle(device)
-    h_check_vk_result(err)
+    h_check_vk_result(g, err)
 
     /*
      * We don't use h_destroy_window() because we want to preserve the old swapchain to create the new one.
@@ -425,7 +431,7 @@ h_create_window_swap_chain :: fn(
     {
         cap : vk.VkSurfaceCapabilitiesKHR
         err = vk.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical_device, wd.Surface, &cap)
-        h_check_vk_result(err)
+        h_check_vk_result(g, err)
 
         info := vk.VkSwapchainCreateInfoKHR.{}
         info.surface = wd.Surface
@@ -477,14 +483,14 @@ h_create_window_swap_chain :: fn(
             info.imageExtent.height = cap.currentExtent.height
         }
         err = vk.vkCreateSwapchainKHR(device, &info, allocator, &wd.Swapchain)
-        h_check_vk_result(err)
+        h_check_vk_result(g, err)
         err = vk.vkGetSwapchainImagesKHR(device, wd.Swapchain, &wd.ImageCount, null)
-        h_check_vk_result(err)
+        h_check_vk_result(g, err)
         backbuffers : vk.VkImage[16]
         assert(wd.ImageCount >= image_count_wanted, "fewer swap chain images than asked for")
         assert(cast[usize](wd.ImageCount) < backbuffers.count, "more swap chain images than the helpers keep")
         err = vk.vkGetSwapchainImagesKHR(device, wd.Swapchain, &wd.ImageCount, &backbuffers[0])
-        h_check_vk_result(err)
+        h_check_vk_result(g, err)
 
         wd.SemaphoreCount = wd.ImageCount + 1
         runtime.array_resize(&wd.Frames, cast[usize](wd.ImageCount))
@@ -542,7 +548,7 @@ h_create_window_swap_chain :: fn(
             pDependencies = dependency,
         }
         err = vk.vkCreateRenderPass(device, &info, allocator, &wd.RenderPass)
-        h_check_vk_result(err)
+        h_check_vk_result(g, err)
 
         /*
          * We do not create a pipeline by default as this is also used by examples' main.cpp,
@@ -574,7 +580,7 @@ h_create_window_swap_chain :: fn(
         for &fd in wd.Frames {
             info.image = fd.Backbuffer
             err = vk.vkCreateImageView(device, &info, allocator, &fd.BackbufferView)
-            h_check_vk_result(err)
+            h_check_vk_result(g, err)
         }
     }
 
@@ -591,7 +597,7 @@ h_create_window_swap_chain :: fn(
         for &fd in wd.Frames {
             attachment[0] = fd.BackbufferView
             err = vk.vkCreateFramebuffer(device, &info, allocator, &fd.Framebuffer)
-            h_check_vk_result(err)
+            h_check_vk_result(g, err)
         }
     }
 }
@@ -605,8 +611,10 @@ h_create_window_swap_chain :: fn(
  */
 /**
  * Make wd's swap chain and everything that goes with it, or make them anew at a new size: h_create_window_swap_chain,
- * then h_create_window_command_buffers. A call that fails asserts.
+ * then h_create_window_command_buffers.
  *
+ * @param g The context whose backend's InitInfo.CheckVkResultFn hears of a call that fails, as upstream's current
+ *     context; None (as before the context is made) or a context with no backend, and a failure goes unheard.
  * @param instance Unused, as upstream's.
  * @param physical_device The device the surface is presented from.
  * @param device The device to make them on.
@@ -620,6 +628,7 @@ h_create_window_swap_chain :: fn(
  * @param image_usage Usage the images get beside VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT; usually 0.
  */
 h_create_or_resize_window :: fn(
+    g : ptr[mut imgui.ImGuiContext]?,
     instance : vk.VkInstance,
     physical_device : vk.VkPhysicalDevice,
     device : vk.VkDevice,
@@ -634,8 +643,8 @@ h_create_or_resize_window :: fn(
     // Upstream asserts g_FunctionsLoaded, which is always true here: vendor:vulkan links the loader
     assert(cast[u64](wd.Surface) != 0, "HWindow.Surface isn't set")
 
-    h_create_window_swap_chain(physical_device, device, wd, allocator, width, height, min_image_count, image_usage)
-    h_create_window_command_buffers(physical_device, device, wd, queue_family, allocator)
+    h_create_window_swap_chain(g, physical_device, device, wd, allocator, width, height, min_image_count, image_usage)
+    h_create_window_command_buffers(g, physical_device, device, wd, queue_family, allocator)
 }
 
 /**

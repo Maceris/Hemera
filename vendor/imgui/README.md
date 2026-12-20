@@ -471,9 +471,9 @@ viewports, ported from `shared/imgui_app.cpp` (MIT).
   caller's `Functions`, which `load_functions` fills and `init` is given.
 * **Left out**: descriptor heap mode (`VK_EXT_descriptor_heap` is newer than `vendor:vulkan`'s registry) and
   `IMGUI_IMPL_VULKAN_USE_LOADER` or Volk (`vendor:vulkan` links the loader). Dynamic rendering is always there.
-* **The `h_*` helpers report a failed call by asserting**: upstream's hand it to the current context's
-  `CheckVkResultFn`, but the helpers take no context (the example calls them before it makes one), so a negative
-  `VkResult` asserts, as upstream's examples' `CheckVkResultFn` aborts.
+* **The `h_*` helpers that check a call's result take an optional context first**: upstream's hand the result to the
+  current context's `CheckVkResultFn`, so the port's take `g : ptr[mut ImGuiContext]?`. Without one (the example
+  calls them before it makes its context), a failure goes unheard, as upstream's.
 * **Optional where upstream checks sType**: `vendor:vulkan`'s structs start with their `sType` set, so
   `PipelineRenderingCreateInfo` and the custom shaders' create infos are optionals, used when given.
 * **What a create info points at comes from an arena** (`std:memory`'s `new_value`): the create info can be a local,
