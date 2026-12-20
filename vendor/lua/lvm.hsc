@@ -24,7 +24,6 @@ F2Imod :: enum #backed_by(u8) {
  * #define tointeger(o,i) \
  *   (l_likely(ttisinteger(o)) ? (*(i) = ivalue(o), 1) \
  *                           : luaV_tointeger(o,i,LUA_FLOORN2I))
- * #define luaV_rawequalobj(t1,t2) luaV_equalobj(NULL,t1,t2)
  * #define luaV_fastget(t,k,res,f, tag) \
  *   (tag = (!ttistable(t) ? LUA_VNOTABLE : f(hvalue(t), k, res)))
  * #define luaV_fastgeti(t,k,res,tag) \
@@ -338,8 +337,133 @@ luaV_lessequal :: fn(L : ptr[mut lua_State], l : ptr[TValue], r : ptr[TValue]) -
  ** Main operation for equality of Lua values; return 't1 == t2'.
  ** L == NULL means raw equality (no metamethods)
  */
-luaV_equalobj :: fn(L : ptr[mut lua_State], t1 : ptr[TValue], t2 : ptr[TValue]) -> Result[i32, Thrown] {
-    not_ported("lvm.c's luaV_equalobj isn't ported")
+/**
+ * Whether t1 == t2: an integer and a float equal when the float has the integer's value, strings by their bytes,
+ * tables and full userdata by identity or else, when L is given, by their __eq metamethod.
+ *
+ * @param L The thread to call __eq on; null for raw equality, which never raises.
+ * @return 1 if equal, 0 if not; raises what __eq raises.
+ */
+luaV_equalobj :: fn(L : ptr[mut lua_State]?, t1 : ptr[TValue], t2 : ptr[TValue]) -> Result[i32, Thrown] {
+    tm : ptr[TValue]? = null
+    if ttype(t1) != ttype(t2) {
+        // not the same type?
+        return .Ok(0)
+    }
+    else if ttypetag(t1) != ttypetag(t2) {
+        // Upstream: a switch on LUA_V constants
+        tag := ttypetag(t1)
+        if tag == cast[i32](LUA_VNUMINT) {
+            // integer == float?
+            /*
+             * integer and float can only be equal if float has an integer
+             * value equal to the integer
+             */
+            i2 : lua_Integer
+            return .Ok(if luaV_flttointeger(fltvalue(t2), &i2, .F2Ieq) != 0 && ivalue(t1) == i2 { 1 } else { 0 })
+        }
+        else if tag == cast[i32](LUA_VNUMFLT) {
+            // float == integer?
+            i1 : lua_Integer // see comment in previous case
+            return .Ok(if luaV_flttointeger(fltvalue(t1), &i1, .F2Ieq) != 0 && i1 == ivalue(t2) { 1 } else { 0 })
+        }
+        else if tag == cast[i32](LUA_VSHRSTR) || tag == cast[i32](LUA_VLNGSTR) {
+            /*
+             * compare two strings with different variants: they can be
+             * equal when one string is a short string and the other is
+             * an external string
+             */
+            return .Ok(luaS_eqstr(tsvalue(t1), tsvalue(t2)))
+        }
+        else {
+            /*
+             * only numbers (integer/float) and strings (long/short) can have
+             * equal values with different variants
+             */
+            return .Ok(0)
+        }
+    }
+    else {
+        /*
+         * equal variants
+         * Upstream: a switch on LUA_V constants
+         */
+        tag := ttypetag(t1)
+        if tag == cast[i32](LUA_VNIL) || tag == cast[i32](LUA_VFALSE) || tag == cast[i32](LUA_VTRUE) {
+            return .Ok(1)
+        }
+        else if tag == cast[i32](LUA_VNUMINT) {
+            return .Ok(if ivalue(t1) == ivalue(t2) { 1 } else { 0 })
+        }
+        else if tag == cast[i32](LUA_VNUMFLT) {
+            return .Ok(if fltvalue(t1) == fltvalue(t2) { 1 } else { 0 })
+        }
+        else if tag == cast[i32](LUA_VLIGHTUSERDATA) {
+            return .Ok(if pvalue(t1) == pvalue(t2) { 1 } else { 0 })
+        }
+        else if tag == cast[i32](LUA_VSHRSTR) {
+            return .Ok(if eqshrstr(tsvalue(t1), tsvalue(t2)) { 1 } else { 0 })
+        }
+        else if tag == cast[i32](LUA_VLNGSTR) {
+            return .Ok(luaS_eqstr(tsvalue(t1), tsvalue(t2)))
+        }
+        else if tag == cast[i32](LUA_VUSERDATA) {
+            if uvalue(t1) == uvalue(t2) {
+                return .Ok(1)
+            }
+            else if L is_none {
+                return .Ok(0)
+            }
+            tm = fasttm(bit_cast[ptr[mut lua_State]](L), uvalue(t1).metatable, .TM_EQ)
+            if tm is_none {
+                tm = fasttm(bit_cast[ptr[mut lua_State]](L), uvalue(t2).metatable, .TM_EQ)
+            } // will try TM
+        }
+        else if tag == cast[i32](LUA_VTABLE) {
+            if hvalue(t1) == hvalue(t2) {
+                return .Ok(1)
+            }
+            else if L is_none {
+                return .Ok(0)
+            }
+            tm = fasttm(bit_cast[ptr[mut lua_State]](L), hvalue(t1).metatable, .TM_EQ)
+            if tm is_none {
+                tm = fasttm(bit_cast[ptr[mut lua_State]](L), hvalue(t2).metatable, .TM_EQ)
+            } // will try TM
+        }
+        else if tag == cast[i32](LUA_VLCF) {
+            return .Ok(if fvalue(t1) == fvalue(t2) { 1 } else { 0 })
+        }
+        else {
+            // functions and threads
+            return .Ok(if gcvalue(t1) == gcvalue(t2) { 1 } else { 0 })
+        }
+        if tm is_none {
+            // no TM?
+            return .Ok(0) // objects are different
+        }
+        else {
+            l := bit_cast[ptr[mut lua_State]](L)
+            tag := luaT_callTMres(l, bit_cast[ptr[TValue]](tm), t1, t2, l.top.p)? // call TM
+            return .Ok(if tagisfalse(tag) { 0 } else { 1 })
+        }
+    }
+}
+
+/**
+ * Whether t1 and t2 are raw equal: luaV_equalobj without metamethods.
+ *
+ * @return 1 if equal, 0 if not.
+ */
+// Upstream: lvm.h's macro, luaV_equalobj(NULL,t1,t2), which can't raise
+luaV_rawequalobj :: fn(t1 : ptr[TValue], t2 : ptr[TValue]) -> i32 {
+    match luaV_equalobj(null, t1, t2) {
+        case Ok(eq) => return eq
+        case Error(thrown) => {
+            Thrown_release(thrown)
+            abort_state("a raw comparison raised")
+        }
+    }
 }
 
 /* copy strings in stack from top - n up to top - 1 to buffer */
