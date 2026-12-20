@@ -10,6 +10,12 @@ The LOADKX chunk is too big to keep: it's written to a scratch folder as loadkx_
 only the excerpt loadkx_excerpt takes, then the whole listing's FNV-1a hash and size. hand.lst is written by hand (it
 lists a Proto built by the test, which luac can't make) and isn't touched.
 
+The error corpus, errors.txt, holds chunks that fail to compile, each after a line "==== <name>" and running to the
+next such line. Each is written to a scratch folder as <name>.lua and given to `luac -p` there, and errors.msg gets a
+line "<name>\t<message>" for it, in errors.txt's order: luac's standard error without its "<luac>: " prefix (luac
+prints argv[0] there) and its newline, so the message is lua_load's, as "<name>.lua:<line>: ...". A chunk that
+compiles, or a message with a newline or a tab in it, stops the tool.
+
 It also prints which opcodes the corpus's listings cover, of the 85.
 
 Usage: python -I luac_listings.py <luac> <testdata/luac folder>
@@ -85,6 +91,40 @@ def listing_of(luac, folder, name):
     return normalize(run.stdout.decode("latin-1"))
 
 
+def error_chunks(path):
+    """errors.txt's chunks, as (name, text) in order; the text before the first "==== " line is left out."""
+    with open(path, "r", newline="", encoding="latin-1") as corpus:
+        text = corpus.read()
+    chunks = []
+    for line in text.splitlines(keepends=True):
+        if line.startswith("==== "):
+            chunks.append([line[5:].rstrip("\n"), ""])
+        elif chunks:
+            chunks[-1][1] += line
+    return chunks
+
+
+def error_messages(luac, folder):
+    """errors.msg's text: each chunk of folder's errors.txt with the message luac -p gives for it."""
+    out = []
+    with tempfile.TemporaryDirectory() as scratch:
+        for name, text in error_chunks(os.path.join(folder, "errors.txt")):
+            with open(os.path.join(scratch, name + ".lua"), "w", newline="\n", encoding="latin-1") as chunk:
+                chunk.write(text)
+            run = subprocess.run([luac, "-p", name + ".lua"], cwd=scratch, capture_output=True)
+            if run.returncode == 0:
+                sys.exit("errors.txt's %s compiles" % name)
+            message = run.stderr.decode("latin-1").replace("\r\n", "\n")
+            prefix = luac + ": "
+            if not message.startswith(prefix) or not message.endswith("\n"):
+                sys.exit("luac's message for %s isn't '<luac>: <message>\\n': %r" % (name, message))
+            message = message[len(prefix):-1]
+            if "\n" in message or "\t" in message:
+                sys.exit("luac's message for %s has a newline or a tab: %r" % (name, message))
+            out.append("%s\t%s\n" % (name, message))
+    return "".join(out)
+
+
 def opcodes_of(listing, into):
     for line in listing.split("\n"):
         fields = line.split("\t")
@@ -111,7 +151,11 @@ def main():
     text = excerpt(listing) + "fnv1a64 %016x bytes %d\n" % (fnv1a64(data), len(data))
     with open(os.path.join(folder, "loadkx.lst"), "w", newline="\n", encoding="latin-1") as out:
         out.write(text)
+    messages = error_messages(luac, folder)
+    with open(os.path.join(folder, "errors.msg"), "w", newline="\n", encoding="latin-1") as out:
+        out.write(messages)
     print("%d opcodes: %s" % (len(opcodes), " ".join(sorted(opcodes))))
+    print("%d error messages" % messages.count("\n"))
 
 
 if __name__ == "__main__":

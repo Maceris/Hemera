@@ -1,5 +1,6 @@
 package lua
 
+import compiler from "base:compiler"
 import math from "std:math"
 import testing from "std:testing"
 
@@ -217,6 +218,77 @@ doesnt_fold_what_could_raise_or_lose_a_sign #test :: fn(t : ptr[mut testing.T]) 
     jumpy.t = 4
     testing.expect_eq(t, test_ok(constfolding(fx.fs, LUA_OPADD, &jumpy, &two)), 0, "a numeral with jumps isn't one")
     testing.expect_eq(t, fx.fs.pc, 0, "nothing was emitted")
+    close_code(t, &fx)
+    return .Ok
+}
+
+/** Expects posfix(opr) on a and b to fold to a float whose bits, as an i64, are want. */
+folds_to_bits :: fn(
+    t : ptr[mut testing.T],
+    fx : ptr[CodeFixture],
+    opr : BinOpr,
+    a : Num,
+    b : Num,
+    want : i64,
+    why : string
+) {
+    r := posfix_nums(fx, opr, a, b)
+    testing.expect(t, r.k == .VKFLT, why)
+    testing.expect_eq(t, bit_cast[i64](r.u.nval), want, why)
+}
+
+/**
+ * Folded floats are the C build's, bit for bit: a listing prints floats with "%.14g" only, so it can't show a last
+ * bit gone astray in pow, fmod or floor. Each expected value is what the C build's lua.exe gives for the same
+ * expression, as string.unpack("i8", string.pack("d", x)); infinities, the smallest subnormal and fmod's sign rule
+ * included.
+ */
+folds_floats_bit_for_bit #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    fx := open_code()
+    folds_to_bits(t, &fx, .OPR_POW, numi(2), numf(0.5), 4609047870845172685, "2^0.5")
+    folds_to_bits(t, &fx, .OPR_POW, numi(10), numi(-2), 4576918229304087675, "10^-2")
+    folds_to_bits(t, &fx, .OPR_POW, numi(3), numf(1.5), 4617536365956053376, "3^1.5")
+    folds_to_bits(t, &fx, .OPR_POW, numf(1.1), numi(100), 4668801586081217429, "1.1^100")
+    folds_to_bits(t, &fx, .OPR_POW, numi(0), numi(-1), 9218868437227405312, "0^-1 is inf")
+    folds_to_bits(t, &fx, .OPR_POW, numi(7), numf(0.3333), 4611293336547217462, "7^0.3333")
+    folds_to_bits(t, &fx, .OPR_POW, numi(2), numi(-1074), 1, "2^-1074, the smallest subnormal")
+    folds_to_bits(t, &fx, .OPR_POW, numf(1.0000001), numf(1e9), 5256625748023871378, "1.0000001^1e9")
+    folds_to_bits(t, &fx, .OPR_POW, numi(-2), numi(3), -4602678819172646912, "(-2)^3")
+    folds_to_bits(t, &fx, .OPR_POW, numi(9), numf(0.5), 4613937818241073152, "9^0.5 is sqrt's 3.0")
+    folds_to_bits(t, &fx, .OPR_MOD, numi(-5), numf(math.infinity_64()), 9218868437227405312, "-5 % inf is inf")
+    folds_to_bits(t, &fx, .OPR_MOD, numf(5.5), numi(-2), -4620693217682128896, "5.5 % -2 takes the divisor's sign")
+    folds_to_bits(t, &fx, .OPR_MOD, numf(-5.5), numi(2), 4602678819172646912, "-5.5 % 2 too")
+    folds_to_bits(t, &fx, .OPR_MOD, numf(5.3), numf(0.1), 4591870180066957688, "5.3 % 0.1, fmod's exact remainder")
+    folds_to_bits(t, &fx, .OPR_IDIV, numf(7.5), numi(2), 4613937818241073152, "7.5 // 2 is floor's 3.0")
+    folds_to_bits(t, &fx, .OPR_IDIV, numf(-7.5), numi(2), -4607182418800017408, "-7.5 // 2 is -4.0")
+    folds_to_bits(t, &fx, .OPR_DIV, numi(1), numi(3), 4599676419421066581, "1 / 3")
+    folds_to_bits(t, &fx, .OPR_MUL, numf(0.1), numi(3), 4599075939470750516, "0.1 * 3")
+    folds_to_bits(t, &fx, .OPR_MUL, numf(1e308), numi(10), 9218868437227405312, "1e308 * 10 overflows to inf")
+    close_code(t, &fx)
+    return .Ok
+}
+
+/**
+ * Integer folding at its edges, as lvm.c's luaV_idiv, luaV_mod and luaV_shiftl compute them: minint // -1 and
+ * minint % -1 (which C would trap on), shifts by 64 or more either way, wrapping, and the floats that do and don't
+ * have an integer value for a bitwise operator.
+ */
+folds_integer_edges #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    fx := open_code()
+    folds_to_int(t, &fx, .OPR_IDIV, numi(LUA_MININTEGER), numi(-1), LUA_MININTEGER, "minint // -1 wraps")
+    folds_to_int(t, &fx, .OPR_MOD, numi(LUA_MININTEGER), numi(-1), 0, "minint % -1 is 0")
+    folds_to_int(t, &fx, .OPR_SHL, numi(1), numi(64), 0, "1 << 64 shifts everything out")
+    folds_to_int(t, &fx, .OPR_SHR, numi(1), numi(64), 0, "1 >> 64 too")
+    folds_to_int(t, &fx, .OPR_SHL, numi(1), numi(-1), 0, "1 << -1 is 1 >> 1")
+    folds_to_int(t, &fx, .OPR_SHL, numi(1), numi(63), LUA_MININTEGER, "1 << 63 is minint")
+    folds_to_int(t, &fx, .OPR_SHR, numi(1), numi(LUA_MININTEGER), 0, "1 >> minint, a shift whose negation wraps")
+    folds_to_int(t, &fx, .OPR_SHL, numi(1), numi(LUA_MININTEGER), 0, "1 << minint")
+    folds_to_int(t, &fx, .OPR_BOR, numf(-9223372036854775808.0), numi(0), LUA_MININTEGER, "-2^63 | 0 converts")
+    folds_to_int(t, &fx, .OPR_MUL, numi(LUA_MININTEGER), numi(-1), LUA_MININTEGER, "minint * -1 wraps")
+    folds_to_int(t, &fx, .OPR_SUB, numi(LUA_MININTEGER), numi(1), LUA_MAXINTEGER, "minint - 1 wraps")
+    refuses_to_fold(t, &fx, LUA_OPBOR, numf(9223372036854775808.0), numi(0), "2^63 | 0: 2^63 has no integer")
+    refuses_to_fold(t, &fx, LUA_OPMOD, numf(1.0), numf(0.0), "1.0 % 0.0 is NaN")
+    refuses_to_fold(t, &fx, LUA_OPPOW, numf(-8.0), numf(0.5), "(-8)^0.5 is NaN")
     close_code(t, &fx)
     return .Ok
 }
@@ -667,6 +739,80 @@ raw_equality #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     return .Ok
 }
 
+/**
+ * Raw equality across variants: a short string and an external one (a long variant) with the same bytes are equal,
+ * either way round, since luaV_equalobj compares strings by bytes when their variants differ; light userdata by
+ * pointer; integers and floats by exact value, with no rounding of a big integer to a float.
+ */
+raw_equality_across_variants #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    fx := open_code()
+    text := "an external string"
+    a : TValue
+    b : TValue
+    setsvalue(fx.L, &a, test_ok(luaS_newlstr(fx.L, "an ex", 5)))
+    setsvalue(fx.L, &b, test_ok(luaS_newextlstr(fx.L, text, 5, null, null)))
+    testing.expect(t, ttypetag(&a) != ttypetag(&b), "a short and a long variant")
+    testing.expect_eq(t, luaV_rawequalobj(&a, &b), 1, "equal by bytes")
+    testing.expect_eq(t, luaV_rawequalobj(&b, &a), 1, "either way")
+    setsvalue(fx.L, &a, test_ok(luaS_newlstr(fx.L, "an ey", 5)))
+    testing.expect_eq(t, luaV_rawequalobj(&a, &b), 0, "different bytes")
+    setpvalue(&a, cast[rawptr](fx.f))
+    setpvalue(&b, cast[rawptr](fx.f))
+    testing.expect_eq(t, luaV_rawequalobj(&a, &b), 1, "the same light userdata")
+    setpvalue(&b, cast[rawptr](fx.fs))
+    testing.expect_eq(t, luaV_rawequalobj(&a, &b), 0, "different light userdata")
+    setivalue(&a, 0)
+    setfltvalue(&b, -0.0)
+    testing.expect_eq(t, luaV_rawequalobj(&a, &b), 1, "0 == -0.0")
+    setivalue(&a, LUA_MININTEGER)
+    setfltvalue(&b, -9223372036854775808.0)
+    testing.expect_eq(t, luaV_rawequalobj(&a, &b), 1, "minint == -2^63")
+    setivalue(&a, 9007199254740993)
+    setfltvalue(&b, 9007199254740992.0)
+    testing.expect_eq(t, luaV_rawequalobj(&a, &b), 0, "2^53 + 1 ~= 2^53 (no float rounding of the integer)")
+    close_code(t, &fx)
+    return .Ok
+}
+
+/** Expects result to be a raise whose message, on L's top, is message; pops it. */
+expect_raised :: fn(
+    t : ptr[mut testing.T],
+    L : ptr[mut lua_State],
+    result #escaping : Result[void, Thrown],
+    message : string,
+    location := #caller_location
+) {
+    held := result
+    match compiler.take(&held) {
+        case Ok => testing.fail(t, "no raise", location)
+        case Error(thrown) => {
+            Thrown_release(thrown)
+            testing.expect_eq(t, lobject_top_text(L), message, "the message", location)
+            L.top.p -= 1
+        }
+    }
+}
+
+/**
+ * fixjump takes every offset sJ holds, -OFFSET_sJ to OFFSET_sJ + 1, and raises "control structure too long" one past
+ * either end, rather than writing an offset that wraps. With no source, the message's position is "?:?:".
+ */
+fixjump_range_and_sJ_extremes #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    fx := open_code()
+    fs := fx.fs
+    j := test_ok(luaK_jump(fs))
+    test_done(fixjump(fs, j, OFFSET_sJ + 2))
+    testing.expect_eq(t, GETARG_sJ(inst(&fx, j)), OFFSET_sJ + 1, "the largest offset")
+    test_done(fixjump(fs, j, -OFFSET_sJ + 1))
+    testing.expect_eq(t, GETARG_sJ(inst(&fx, j)), -OFFSET_sJ, "the smallest offset")
+    fx.L.nerrorJmp += 1 // as if in a protected call: luaD_throw only records the status
+    expect_raised(t, fx.L, fixjump(fs, j, OFFSET_sJ + 3), "?:?: control structure too long")
+    expect_raised(t, fx.L, fixjump(fs, j, -OFFSET_sJ), "?:?: control structure too long")
+    fx.L.nerrorJmp -= 1
+    close_code(t, &fx)
+    return .Ok
+}
+
 /*
  * Code generation over registers, which frees them through lparser's luaY_nvarstack: these wait for LPARSER_PORTED.
  * Register 0 holds 'x', a temporary (nactvar is 0).
@@ -908,6 +1054,27 @@ codes_stores #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     testing.expect(t, is_op(&fx, 1, .OP_SETFIELD), "x.f = true is SETFIELD")
     testing.expect_eq(t, GETARG_k(inst(&fx, 1)), 1, "true as a constant")
     testing.expect(t, ttistrue(kat(fs, GETARG_C(inst(&fx, 1)))), "true's constant")
+    close_code(t, &fx)
+    return .Ok
+}
+
+/**
+ * luaK_codecheckglobal's k is the name's constant index: below MAXARG_Bx, ERRNNIL's Bx is k + 1; from MAXARG_Bx up, k
+ * + 1 can't be held, and Bx is 0, so the error names the global '?'.
+ */
+codecheckglobal_names_by_constant_index #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    if !LPARSER_PORTED {
+        return testing.skip(t, "needs lparser's luaY_nvarstack")
+    }
+    fx := open_with_x()
+    fs := fx.fs
+    v := exp_of(.VUPVAL, 0)
+    test_done(luaK_codecheckglobal(fs, &v, MAXARG_Bx - 1, 7))
+    testing.expect(t, is_op(&fx, 1, .OP_ERRNNIL) && GETARG_Bx(inst(&fx, 1)) == MAXARG_Bx, "k + 1 fits")
+    test_done(luaK_reserveregs(fs, 1))
+    v = exp_of(.VUPVAL, 0)
+    test_done(luaK_codecheckglobal(fs, &v, MAXARG_Bx, 7))
+    testing.expect(t, is_op(&fx, 3, .OP_ERRNNIL) && GETARG_Bx(inst(&fx, 3)) == 0, "k past Bx: 0, for '?'")
     close_code(t, &fx)
     return .Ok
 }

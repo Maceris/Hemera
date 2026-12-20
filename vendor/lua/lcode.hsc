@@ -498,7 +498,10 @@ luaK_patchtohere :: fn(fs : ptr[mut FuncState], list : i32) -> Result[void, Thro
 /* limit for difference between lines in relative line info. */
 LIMLINEDIFF :: 0x80
 
-/** C's INT_MAX: the most elements luaM_growvector lets the code and line arrays have. */
+/**
+ * C's INT_MAX, the port's one copy of it (llex uses it too): here, the most elements luaM_growvector lets the code and
+ * line arrays have.
+ */
 INT_MAX : i32 : 0x7FFF_FFFF
 
 /*
@@ -686,7 +689,9 @@ luaK_codek :: fn(fs : ptr[mut FuncState], reg : i32, k : i32) -> Result[i32, Thr
 /**
  * Makes fs.f's maxstacksize at least fs.freereg + n.
  *
- * @return Raises "function or expression needs too many registers" past MAX_FSTACK.
+ * @param n How many registers past fs.freereg are about to be used; 0 or more.
+ * @return Raises luaY_checklimit's syntax error "too many registers (limit is 255) in <function>" when fs.freereg + n
+ *     passes MAX_FSTACK; nothing changes then.
  */
 luaK_checkstack :: fn(fs : ptr[mut FuncState], n : i32) -> Result[void, Thrown] {
     newstack := cast[i32](fs.freereg) + n
@@ -965,7 +970,17 @@ luaK_float :: fn(fs : ptr[mut FuncState], reg : i32, f : lua_Number) -> Result[v
  ** in the list of constants. If its value cannot be encoded in Bx, a 0
  ** will use '?' for the name.
  */
-/** Emits var into a register and an OP_ERRNNIL on it, both on line line; frees the register. */
+/**
+ * Emits var into a register and an OP_ERRNNIL on it, both on line line; frees the register.
+ *
+ * Precondition: putting var in a register emits an instruction (a global's access does), since luaK_fixline moves the
+ * last instruction emitted to line.
+ *
+ * @param k The global's name's index in fs.f's constants, 0 or more; from MAXARG_Bx up, ERRNNIL's Bx is 0, which names
+ *     the global '?' in the error. Below it, Bx is k + 1.
+ * @param line The line the error is reported at.
+ * @return Raises what emitting raises: LUA_ERRMEM, or a limit's syntax error.
+ */
 luaK_codecheckglobal :: fn(
     fs : ptr[mut FuncState],
     var : ptr[mut expdesc],

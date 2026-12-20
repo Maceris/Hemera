@@ -1,0 +1,368 @@
+
+main <edges.lua:0,0> (316 instructions at ADDR1)
+0+ params, 10 slots, 1 upvalue, 8 locals, 37 constants, 0 functions
+	1	[1]	VARARGPREP	0
+	2	[2]	VARARG   	0 0 7	; 6 out
+	3	[3]	LOADNIL  	6 0	; 1 out
+	4	[4]	LOADK    	7 0	; "a_long_field_name_that_is_not_short_at_all_x"
+	5	[4]	SETTABLE 	1 7 1k	; 1
+	6	[5]	LOADK    	7 0	; "a_long_field_name_that_is_not_short_at_all_x"
+	7	[5]	GETTABLE 	6 1 7
+	8	[6]	LOADK    	9 2	; "a_long_method_name_that_is_not_short_at_all_x"
+	9	[6]	MOVE     	8 2
+	10	[6]	GETTABLE 	7 2 9
+	11	[6]	LOADI    	9 1
+	12	[6]	CALL     	7 3 2	; 2 in 1 out
+	13	[6]	MOVE     	6 7
+	14	[7]	LOADF    	7 1
+	15	[7]	GETTABLE 	6 1 7
+	16	[7]	LOADI    	7 -1
+	17	[7]	GETTABLE 	6 1 7
+	18	[7]	GETI     	6 1 255
+	19	[7]	LOADI    	7 256
+	20	[7]	GETTABLE 	6 1 7
+	21	[7]	GETI     	6 1 0
+	22	[7]	LOADTRUE 	7
+	23	[7]	GETTABLE 	6 1 7
+	24	[7]	LOADNIL  	7 0	; 1 out
+	25	[7]	GETTABLE 	6 1 7
+	26	[8]	ADDI     	6 0 127
+	27	[8]	MMBINI   	0 -127 7 0	; __sub
+	28	[8]	SUBK     	6 0 3	; -128
+	29	[8]	MMBINK   	0 3 7 0	; __sub -128
+	30	[8]	SUBK     	6 0 4	; 128
+	31	[8]	MMBINK   	0 4 7 0	; __sub 128
+	32	[8]	ADDI     	6 0 -127
+	33	[8]	MMBINI   	0 127 7 0	; __sub
+	34	[8]	ADDI     	6 0 -127
+	35	[8]	MMBINI   	0 -127 6 0	; __add
+	36	[8]	ADDK     	6 0 3	; -128
+	37	[8]	MMBINK   	0 3 6 0	; __add -128
+	38	[9]	SHRI     	6 0 127
+	39	[9]	MMBINI   	0 -127 16 0	; __shl
+	40	[9]	LOADI    	7 -128
+	41	[9]	SHL      	6 0 7
+	42	[9]	MMBIN    	0 7 16	; __shl
+	43	[9]	SHRI     	6 0 -127
+	44	[9]	MMBINI   	0 127 16 0	; __shl
+	45	[9]	LOADI    	7 128
+	46	[9]	SHL      	6 0 7
+	47	[9]	MMBIN    	0 7 16	; __shl
+	48	[9]	SHLI     	6 0 128
+	49	[9]	MMBINI   	0 128 16 1	; __shl flip
+	50	[9]	SHLI     	6 0 -127
+	51	[9]	MMBINI   	0 -127 16 1	; __shl flip
+	52	[9]	LOADI    	7 -128
+	53	[9]	SHL      	6 7 0
+	54	[9]	MMBIN    	7 0 16	; __shl
+	55	[10]	SHRI     	6 0 128
+	56	[10]	MMBINI   	0 128 17 0	; __shr
+	57	[10]	SHRI     	6 0 -127
+	58	[10]	MMBINI   	0 -127 17 0	; __shr
+	59	[10]	LOADI    	7 -128
+	60	[10]	SHR      	6 0 7
+	61	[10]	MMBIN    	0 7 17	; __shr
+	62	[11]	GTI      	0 3 1
+	63	[11]	JMP      	1	; to 65
+	64	[11]	LFALSESKIP	6
+	65	[11]	LOADTRUE 	6
+	66	[11]	LOADK    	7 5	; 3.5
+	67	[11]	LT       	7 0 1
+	68	[11]	JMP      	1	; to 70
+	69	[11]	LFALSESKIP	6
+	70	[11]	LOADTRUE 	6
+	71	[11]	EQK      	0 6 1	; 9.00719925474099e+15
+	72	[11]	JMP      	1	; to 74
+	73	[11]	LFALSESKIP	6
+	74	[11]	LOADTRUE 	6
+	75	[11]	EQI      	0 0 1
+	76	[11]	JMP      	1	; to 78
+	77	[11]	LFALSESKIP	6
+	78	[11]	LOADTRUE 	6
+	79	[11]	LTI      	0 128 1
+	80	[11]	JMP      	1	; to 82
+	81	[11]	LFALSESKIP	6
+	82	[11]	LOADTRUE 	6
+	83	[11]	LEI      	0 -127 1
+	84	[11]	JMP      	1	; to 86
+	85	[11]	LFALSESKIP	6
+	86	[11]	LOADTRUE 	6
+	87	[11]	LOADI    	7 129
+	88	[11]	LE       	7 0 1
+	89	[11]	JMP      	1	; to 91
+	90	[11]	LFALSESKIP	6
+	91	[11]	LOADTRUE 	6
+	92	[11]	LOADI    	7 200
+	93	[11]	LT       	7 0 1
+	94	[11]	JMP      	1	; to 96
+	95	[11]	LFALSESKIP	6
+	96	[11]	LOADTRUE 	6
+	97	[12]	EQI      	0 -127 1
+	98	[12]	JMP      	1	; to 100
+	99	[12]	LFALSESKIP	6
+	100	[12]	LOADTRUE 	6
+	101	[12]	EQI      	0 128 1
+	102	[12]	JMP      	1	; to 104
+	103	[12]	LFALSESKIP	6
+	104	[12]	LOADTRUE 	6
+	105	[12]	EQK      	0 7 1	; 129
+	106	[12]	JMP      	1	; to 108
+	107	[12]	LFALSESKIP	6
+	108	[12]	LOADTRUE 	6
+	109	[12]	EQI      	0 128 1
+	110	[12]	JMP      	1	; to 112
+	111	[12]	LFALSESKIP	6
+	112	[12]	LOADTRUE 	6
+	113	[12]	EQK      	0 8 1	; nil
+	114	[12]	JMP      	1	; to 116
+	115	[12]	LFALSESKIP	6
+	116	[12]	LOADTRUE 	6
+	117	[12]	EQK      	0 9 1	; "a"
+	118	[12]	JMP      	1	; to 120
+	119	[12]	LFALSESKIP	6
+	120	[12]	LOADTRUE 	6
+	121	[12]	EQK      	0 10 1	; true
+	122	[12]	JMP      	1	; to 124
+	123	[12]	LFALSESKIP	6
+	124	[12]	LOADTRUE 	6
+	125	[12]	EQK      	0 11 1	; 1.5
+	126	[12]	JMP      	1	; to 128
+	127	[12]	LFALSESKIP	6
+	128	[12]	LOADTRUE 	6
+	129	[13]	LOADI    	7 1
+	130	[13]	LTI      	7 2 1
+	131	[13]	JMP      	1	; to 133
+	132	[13]	LFALSESKIP	6
+	133	[13]	LOADTRUE 	6
+	134	[13]	LOADI    	7 1
+	135	[13]	EQI      	7 1 1
+	136	[13]	JMP      	1	; to 138
+	137	[13]	LFALSESKIP	6
+	138	[13]	LOADTRUE 	6
+	139	[13]	LOADK    	7 9	; "a"
+	140	[13]	LOADK    	8 12	; "b"
+	141	[13]	LT       	7 8 1
+	142	[13]	JMP      	1	; to 144
+	143	[13]	LFALSESKIP	6
+	144	[13]	LOADTRUE 	6
+	145	[13]	LOADK    	7 11	; 1.5
+	146	[13]	LOADK    	8 13	; 2.5
+	147	[13]	LE       	7 8 1
+	148	[13]	JMP      	1	; to 150
+	149	[13]	LFALSESKIP	6
+	150	[13]	LOADTRUE 	6
+	151	[14]	NOT      	7 0
+	152	[14]	NOT      	6 7
+	153	[14]	EQ       	3 4 0
+	154	[14]	JMP      	1	; to 156
+	155	[14]	LFALSESKIP	6
+	156	[14]	LOADTRUE 	6
+	157	[14]	TEST     	3 0
+	158	[14]	JMP      	2	; to 161
+	159	[14]	TESTSET  	6 4 1
+	160	[14]	JMP      	1	; to 162
+	161	[14]	MOVE     	6 5
+	162	[14]	EQ       	3 4 1
+	163	[14]	JMP      	1	; to 165
+	164	[14]	LFALSESKIP	6
+	165	[14]	LOADTRUE 	6
+	166	[14]	NOT      	6 3
+	167	[14]	TEST     	3 0
+	168	[14]	JMP      	3	; to 172
+	169	[14]	LOADI    	7 1
+	170	[14]	TESTSET  	6 7 1
+	171	[14]	JMP      	1	; to 173
+	172	[14]	LOADI    	6 2
+	173	[14]	TESTSET  	6 3 1
+	174	[14]	JMP      	1	; to 176
+	175	[14]	LOADNIL  	6 0	; 1 out
+	176	[15]	TESTSET  	6 3 0
+	177	[15]	JMP      	3	; to 181
+	178	[15]	TESTSET  	6 4 0
+	179	[15]	JMP      	1	; to 181
+	180	[15]	MOVE     	6 5
+	181	[15]	TESTSET  	6 3 1
+	182	[15]	JMP      	3	; to 186
+	183	[15]	TESTSET  	6 4 1
+	184	[15]	JMP      	1	; to 186
+	185	[15]	MOVE     	6 5
+	186	[15]	TEST     	3 0
+	187	[15]	JMP      	0	; to 188
+	188	[15]	LOADFALSE	6
+	189	[15]	LOADTRUE 	6
+	190	[15]	LOADFALSE	6
+	191	[15]	LOADFALSE	6
+	192	[16]	LOADK    	7 9	; "a"
+	193	[16]	LOADI    	8 1
+	194	[16]	LOADK    	9 13	; 2.5
+	195	[16]	CONCAT   	7 3
+	196	[16]	MOVE     	6 7
+	197	[16]	LOADK    	7 14	; "abc"
+	198	[16]	LEN      	6 7
+	199	[16]	LOADK    	7 15	; "2"
+	200	[16]	UNM      	6 7
+	201	[16]	NEWTABLE 	7 0 0	; 0
+	202	[16]	EXTRAARG 	0
+	203	[16]	UNM      	6 7
+	204	[16]	LOADK    	7 11	; 1.5
+	205	[16]	BNOT     	6 7
+	206	[16]	LOADI    	6 -3
+	207	[16]	LOADI    	7 1
+	208	[16]	IDIVK    	7 7 16	; 0
+	209	[16]	MMBINK   	7 16 12 0	; __idiv 0
+	210	[16]	UNM      	6 7
+	211	[16]	LOADK    	6 17	; inf
+	212	[16]	LOADK    	6 18	; -inf
+	213	[17]	LOADI    	7 -1
+	214	[17]	MULK     	6 7 19	; 0.0
+	215	[17]	MMBINK   	7 19 8 1	; __mul 0.0 flip
+	216	[17]	LOADK    	6 17	; inf
+	217	[17]	LOADI    	7 5
+	218	[17]	IDIVK    	6 7 19	; 0.0
+	219	[17]	MMBINK   	7 19 12 0	; __idiv 0.0
+	220	[17]	LOADI    	7 5
+	221	[17]	MODK     	6 7 19	; 0.0
+	222	[17]	MMBINK   	7 19 9 0	; __mod 0.0
+	223	[17]	LOADI    	7 0
+	224	[17]	DIVK     	6 7 16	; 0
+	225	[17]	MMBINK   	7 16 11 0	; __div 0
+	226	[17]	LOADI    	7 0
+	227	[17]	DIVK     	7 7 16	; 0
+	228	[17]	MMBINK   	7 16 11 0	; __div 0
+	229	[17]	UNM      	6 7
+	230	[18]	LOADK    	6 20	; -9223372036854775808
+	231	[18]	LOADK    	6 21	; -9.22337203685478e+18
+	232	[18]	LOADI    	6 -4
+	233	[18]	LOADI    	6 -1
+	234	[18]	LOADF    	6 -4
+	235	[18]	LOADF    	6 -2
+	236	[19]	LOADK    	6 20	; -9223372036854775808
+	237	[19]	LOADI    	6 3
+	238	[19]	LOADK    	7 22	; 9.22337203685478e+18
+	239	[19]	BANDK    	6 7 1	; 1
+	240	[19]	MMBINK   	7 1 13 0	; __band 1
+	241	[19]	LOADK    	6 23	; 1e+100
+	242	[19]	LOADK    	6 24	; 9223372036854775807
+	243	[19]	LOADI    	6 -1
+	244	[20]	LOADF    	6 65535
+	245	[20]	LOADF    	6 65536
+	246	[20]	LOADK    	6 25	; 65537.0
+	247	[20]	LOADF    	6 -65535
+	248	[20]	LOADK    	6 26	; -65536.0
+	249	[20]	LOADK    	6 27	; -65537.0
+	250	[21]	LOADI    	6 65535
+	251	[21]	LOADI    	6 65536
+	252	[21]	LOADK    	6 28	; 65537
+	253	[21]	LOADI    	6 -65535
+	254	[21]	LOADK    	6 29	; -65536
+	255	[21]	LOADK    	6 30	; -65537
+	256	[22]	LOADK    	6 31	; 1e+15
+	257	[22]	LOADF    	6 -1
+	258	[22]	LOADF    	6 6
+	259	[22]	LOADI    	6 -1
+	260	[22]	LOADI    	6 5
+	261	[22]	LOADK    	6 13	; 2.5
+	262	[23]	LOADK    	6 20	; -9223372036854775808
+	263	[23]	LOADI    	6 0
+	264	[23]	LOADK    	6 20	; -9223372036854775808
+	265	[24]	LOADK    	6 32	; 1.4142135623731
+	266	[24]	LOADK    	6 33	; 0.01
+	267	[24]	LOADF    	6 5
+	268	[24]	LOADK    	6 17	; inf
+	269	[24]	LOADK    	6 18	; -inf
+	270	[24]	LOADK    	7 17	; inf
+	271	[24]	MODK     	6 7 34	; 2
+	272	[24]	MMBINK   	7 34 9 0	; __mod 2
+	273	[30]	LOADI    	6 9
+	274	[30]	GETFIELD 	6 1 35	; "str"
+	275	[30]	LOADNIL  	7 0	; 1 out
+	276	[30]	GETTABLE 	6 1 7
+	277	[30]	LOADI    	6 1
+	278	[30]	LOADK    	6 36	; 5.5
+	279	[30]	LOADI    	6 -3
+	280	[30]	LOADFALSE	6
+	281	[30]	LOADK    	7 35	; "str"
+	282	[30]	LOADK    	8 35	; "str"
+	283	[30]	CONCAT   	7 2
+	284	[30]	MOVE     	6 7
+	285	[30]	GETI     	6 1 3
+	286	[30]	ADDI     	6 0 3
+	287	[30]	MMBINI   	0 3 6 0	; __add
+	288	[30]	LOADI    	7 3
+	289	[30]	SUB      	6 7 0
+	290	[30]	MMBIN    	7 0 7	; __sub
+	291	[31]	LOADK    	7 13	; 2.5
+	292	[31]	CALL     	7 1 2	; 0 in 1 out
+	293	[31]	MOVE     	6 7
+	294	[31]	VARARG   	6 0 2	; 1 out
+	295	[31]	EQI      	0 3 1
+	296	[31]	JMP      	1	; to 298
+	297	[31]	LFALSESKIP	6
+	298	[31]	LOADTRUE 	6
+	299	[31]	LOADK    	7 13	; 2.5
+	300	[31]	LT       	0 7 1
+	301	[31]	JMP      	1	; to 303
+	302	[31]	LFALSESKIP	6
+	303	[31]	LOADTRUE 	6
+	304	[32]	LOADI    	7 1
+	305	[32]	GTI      	0 1 1
+	306	[32]	JMP      	1	; to 308
+	307	[32]	LFALSESKIP	7
+	308	[32]	LOADTRUE 	7
+	309	[32]	TEST     	7 1
+	310	[32]	JMP      	1	; to 312
+	311	[32]	MOVE     	7 0
+	312	[32]	TESTSET  	7 3 0
+	313	[32]	JMP      	1	; to 315
+	314	[32]	MOVE     	7 4
+	315	[33]	RETURN   	6 2 1	; 1 out
+	316	[33]	RETURN   	8 1 1	; 0 out
+constants (37) for ADDR1:
+	0	S	"a_long_field_name_that_is_not_short_at_all_x"
+	1	I	1
+	2	S	"a_long_method_name_that_is_not_short_at_all_x"
+	3	I	-128
+	4	I	128
+	5	F	3.5
+	6	F	9.00719925474099e+15
+	7	I	129
+	8	N	nil
+	9	S	"a"
+	10	B	true
+	11	F	1.5
+	12	S	"b"
+	13	F	2.5
+	14	S	"abc"
+	15	S	"2"
+	16	I	0
+	17	F	inf
+	18	F	-inf
+	19	F	0.0
+	20	I	-9223372036854775808
+	21	F	-9.22337203685478e+18
+	22	F	9.22337203685478e+18
+	23	F	1e+100
+	24	I	9223372036854775807
+	25	F	65537.0
+	26	F	-65536.0
+	27	F	-65537.0
+	28	I	65537
+	29	I	-65536
+	30	I	-65537
+	31	F	1e+15
+	32	F	1.4142135623731
+	33	F	0.01
+	34	I	2
+	35	S	"str"
+	36	F	5.5
+locals (8) for ADDR1:
+	0	x	3	317
+	1	t	3	317
+	2	obj	3	317
+	3	a	3	317
+	4	b	3	317
+	5	c	3	317
+	6	r	4	317
+	7	l	305	317
+upvalues (1) for ADDR1:
+	0	_ENV	1	0

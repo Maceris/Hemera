@@ -1,0 +1,36 @@
+
+main <fixline.lua:0,0> (24 instructions at ADDR1)
+0+ params, 7 slots, 1 upvalue, 5 locals, 0 constants, 0 functions
+	1	[1]	VARARGPREP	0
+	2	[2]	VARARG   	0 0 5	; 4 out
+	3	[4]	ADD      	0 1 2
+	4	[4]	MMBIN    	1 2 6	; __add
+	5	[6]	MOVE     	4 3
+	6	[6]	MOVE     	5 1
+	7	[150]	MOVE     	6 2
+	8	[6]	CALL     	4 3 2	; 2 in 1 out
+	9	[150]	MOVE     	0 4
+	10	[151]	ADD      	0 1 2
+	11	[151]	MMBIN    	1 2 6	; __add
+	12	[296]	MOVE     	4 1
+	13	[440]	MOVE     	5 2
+	14	[440]	MOVE     	6 1
+	15	[440]	CONCAT   	4 3
+	16	[440]	MOVE     	0 4
+	17	[441]	UNM      	0 1
+	18	[587]	NEWTABLE 	4 0 2	; 2
+	19	[587]	EXTRAARG 	0
+	20	[588]	MOVE     	5 1
+	21	[732]	MOVE     	6 2
+	22	[732]	SETLIST  	4 2 0
+	23	[733]	RETURN   	0 2 1	; 1 out
+	24	[733]	RETURN   	5 1 1	; 0 out
+constants (0) for ADDR1:
+locals (5) for ADDR1:
+	0	x	3	25
+	1	a	3	25
+	2	b	3	25
+	3	f	3	25
+	4	t	23	25
+upvalues (1) for ADDR1:
+	0	_ENV	1	0

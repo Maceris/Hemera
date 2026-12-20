@@ -701,8 +701,10 @@ expect_same_listing :: fn(
         a :: strings.next_line(&actual_lines)
         e :: strings.next_line(&expected_lines)
         if a is_none && e is_none {
-            // the same lines, but for a "\r" or the last newline
-            testing.expect_eq(t, actual.count, expected.count, "the listings' sizes", location)
+            // the same lines, but for a "\r" or the last newline: a difference all the same
+            testing.note(t, "% differs only in a line's end or the last newline", name)
+            testing.fail(t, "the listing isn't the C build's, byte for byte", location)
+            testing.end_note(t)
             return false
         }
         a_line :: a or_else "(end of listing)"
@@ -823,6 +825,10 @@ HAND_LISTING :: #file_data("testdata/luac/hand.lst")
 /**
  * The printer on a Proto built by hand: every part of a listing, the constants' forms, line information walked from
  * linedefined and missing ("[-]"), EXTRAARG read for LOADKX, an event's name, and the addresses normalized.
+ *
+ * hand.lst, unlike the rest of testdata/luac, isn't luac's output: it's worked out by hand from luac.c's printing
+ * code, since luac can only list what the parser makes and this Proto is built by the test. Unavoidable; the corpus's
+ * listings check the printer against luac itself.
  */
 prints_a_hand_built_proto #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     L := state_for_tests() or_return testing.require(t, false, "a state")
@@ -1050,6 +1056,41 @@ lists_manyk #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     )
 }
 
+/**
+ * Past MAXINDEXRK: more than 255 constants, so that each operator's constant operand (arithmetic, comparisons,
+ * indexing, stores, SELF's key) no longer fits as RK and goes through a register or another form instead.
+ */
+lists_bigk #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    return expect_chunk_listing(t, "bigk", #file_data("testdata/luac/bigk.lua"), #file_data("testdata/luac/bigk.lst"))
+}
+
+/**
+ * Operand forms at their limits: long (not short) field and method names, sC's and sBx's ends either way (immediates
+ * of -127/-128/127/128, LOADI/LOADF at 65535 and 65536), constant keys of each type, folds that are and aren't done
+ * (overflow, inf, NaN, -0.0, minint), <const> locals of each kind as operands, and short-circuits on constants.
+ */
+lists_edges #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    return expect_chunk_listing(
+        t,
+        "edges",
+        #file_data("testdata/luac/edges.lua"),
+        #file_data("testdata/luac/edges.lst")
+    )
+}
+
+/**
+ * luaK_fixline moving an operator's or a call's instruction back to a line more than LIMLINEDIFF lines before the
+ * last one: the line information must take an absolute entry rather than a relative byte that can't hold the gap.
+ */
+lists_fixline #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    return expect_chunk_listing(
+        t,
+        "fixline",
+        #file_data("testdata/luac/fixline.lua"),
+        #file_data("testdata/luac/fixline.lst")
+    )
+}
+
 /** How many string constants loadkx_chunk's table holds: past MAXARG_Bx, so the last ones need LOADKX. */
 LOADKX_STRINGS :: 131080
 
@@ -1121,6 +1162,82 @@ lists_loadkx #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     excerpt := loadkx_excerpt(strings.builder_string(&listing))
     defer strings.free_builder(&excerpt)
     expect_same_listing(t, strings.builder_string(&excerpt), expected, "loadkx")
+    return .Ok
+}
+
+/*
+ * -------------------------------------------------------------------------------------------------
+ * The error corpus: chunks that fail to compile, against luac's messages
+ */
+
+/** Chunks that fail to compile, each after a line "==== <name>"; tools/luac_listings.py says how they're used. */
+ERROR_CHUNKS :: #file_data("testdata/luac/errors.txt")
+
+/** A line "<name>\t<message>" for each of ERROR_CHUNKS, in order: luac -p's message for it, the program's name cut. */
+ERROR_MESSAGES :: #file_data("testdata/luac/errors.msg")
+
+/**
+ * Takes the chunk at rest's start, which must be its "==== <name>" line, and leaves rest after it.
+ *
+ * @param name Set to the chunk's name, a view of rest.
+ * @param text Set to the chunk's text, a view of rest: its lines up to the next "==== " line, newlines included.
+ * @return False, setting nothing, when rest doesn't start with a chunk.
+ */
+take_error_chunk :: fn(rest : ptr[mut string], name : ptr[mut string], text : ptr[mut string]) -> bool {
+    if !strings.starts_with(rest^, "==== ") {
+        return false
+    }
+    newline :: strings.find(rest^, "\n") or_else rest.count
+    name^ = strings.slice(rest^, 5, newline)
+    body :: strings.slice(rest^, newline + 1, rest.count)
+    found :: strings.find(body, "\n==== ")
+    end :: if found is_some { (found or_else 0) + 1 } else { body.count }
+    text^ = strings.slice(body, 0, end)
+    rest^ = strings.slice(body, end, body.count)
+    return true
+}
+
+/**
+ * Every chunk of errors.txt fails to compile with the C build's message, byte for byte: lexer errors (the near
+ * token's text included), parser errors (expected tokens, the line a block opened on, gotos, labels, attributes,
+ * constants, globals, varargs), and the limits that are quick to reach (local variables, upvalues, registers, and the
+ * C stack through nesting). The message is parse_chunk's, as lua_load leaves it; luac's is the same with its
+ * program's name before it.
+ */
+compile_errors_match_luac #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    corpus :: text_of(ERROR_CHUNKS)
+    first :: strings.find(corpus, "\n==== ") or_return testing.require(t, false, "errors.txt has a chunk")
+    rest := strings.slice(corpus, first + 1, corpus.count)
+    messages := strings.lines(text_of(ERROR_MESSAGES))
+    compared : usize = 0
+    name : string
+    text : string
+    loop {
+        if !take_error_chunk(&rest, &name, &text) {
+            break
+        }
+        line :: strings.next_line(&messages) or_return testing.require(t, false, "errors.msg has a line per chunk")
+        tab :: strings.find(line, "\t") or_else line.count
+        testing.expect_eq(t, strings.slice(line, 0, tab), name, "errors.msg's line is for this chunk")
+        expected :: strings.slice(line, tab + 1, line.count)
+        L := state_for_tests() or_else abort_state("no memory for a state")
+        chunk_name :: strings.format("@%.lua", name) or_else abort_state("no memory")
+        // a copy on the heap for the parse, which keeps a view of it
+        chunk :: strings.clone(text) or_else abort_state("no memory")
+        status :: parse_chunk(L, chunk, chunk_name)
+        testing.note(t, "chunk %", name)
+        testing.expect(t, status != LUA_OK, "the chunk fails to compile")
+        if status != LUA_OK {
+            testing.expect_eq(t, parse_message(L), expected, "the C build's message")
+        }
+        testing.end_note(t)
+        lua_close(L)
+        strings.free_string(chunk)
+        strings.free_string(chunk_name)
+        compared += 1
+    }
+    testing.expect(t, strings.next_line(&messages) is_none, "no more messages than chunks")
+    testing.expect_gt(t, compared, 0, "errors.txt has chunks")
     return .Ok
 }
 
