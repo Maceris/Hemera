@@ -1,0 +1,142 @@
+# Lua
+
+A port of [Lua](https://www.lua.org) 5.5 to Hemera, imported as `vendor:lua`: the virtual machine, compiler, collector,
+C API and standard libraries, translated from upstream's C file by file, with no C anywhere. It follows upstream's code
+as closely as Hemera allows, so later releases can be brought over hunk by hunk, and so upstream's test suite tests it.
+This file says which release it matches, how to bring later ones over, and the rules for writing the port.
+
+Status: being started. The skeleton, every upstream function as a stub, comes first; files are ported in milestones
+after it.
+
+## Where the Port Is
+
+| Upstream | Version | Recorded in |
+| --- | --- | --- |
+| `lua-5.5.1.tar.gz` from lua.org, sha256 `1c4b4068d67061f2a2231ad2b5422e77acea1487ea9890f6320af614f4373dce` | 5.5.1 | `LUA_RELEASE` in `package_info.hsc` |
+| `lua-5.5.1-tests.tar.gz` from lua.org, sha256 `da07b543872dc0bb2ff12aabd0c248578d78df3eb6b67efdc537a46d455c7f31` | 5.5.1 | `test_suite/` |
+
+Update these together whenever a release is brought over, so the next one knows where to start.
+
+## Layout
+
+| Folder or file | Package | What it holds, from upstream |
+| --- | --- | --- |
+| `l*.hsc` | `lua` | One file for each of upstream's `.c` files, named as it is (`lvm.hsc` from `lvm.c`), with the types and macros of the matching header (`lobject.h` into `lobject.hsc`) |
+| `types.hsc` | `lua` | The core types every file uses: `lobject.h`'s `TValue`, `GCObject`, `TString`, `Table`, `Proto`, the closures and `UpVal`, `lstate.h`'s `lua_State`, `global_State` and `CallInfo`, and `llimits.h`'s |
+| `luaconf.hsc` | `lua` | `luaconf.h`'s choices (below) |
+| `port.hsc` | `lua` | The port's own helpers: `not_ported`, `LUAI_ASSERT` |
+| `package_info.hsc` | `lua` | The release followed |
+| `os_lib` | `lua_os`, imported from `vendor:lua/os_lib` | `loslib.c`, part of `liolib.c`, and the file loaders of `lauxlib.c`, at the Os tier |
+| `host` | `lua_host`, imported from `vendor:lua/host` | The port's own Hemera-styled layer over the C API: owned VM and reference handles, scripts that wait, budgets, reflection conversion |
+| `tools/lua` | | `lua.c`, the standalone interpreter, which runs the test suite |
+| `test_suite` | | Upstream's suite, its `.lua` files unchanged under its license, `ltests.c` ported, and the driver that runs it |
+| `tools` | | Scripts for the skeleton and for syncs |
+| `LICENSE.txt` | | Upstream's MIT license, which the port is under too |
+
+## Bringing Later Releases Over
+
+1. Download the release and its tests from lua.org and check their sums against lua.org's.
+2. Diff the new release's `src/` against the one recorded above, file by file.
+3. Apply each hunk to the file of the same name here, keeping the port's rules; where a hunk touches a line marked
+   `// Upstream`, check whether the note still holds.
+4. Replace `test_suite/testes` with the new suite, reapply the port's patches (`test_suite/patches`), and run it.
+5. Update the table above and `LUA_RELEASE`.
+
+## Names
+
+Upstream's C names are kept everywhere in `vendor:lua`, unlike vendor:imgui's snake case: `luaV_execute`, `luaH_get`,
+`lua_State`, `TValue`, `setobj2s`, `LUA_TNIL`, `OP_MOVE`. The port is read side by side with upstream, and a search
+for a name finds both. `lua_host` is the port's own and uses Hemera's names.
+
+| Upstream | Port |
+| --- | --- |
+| A function | A function of the same name |
+| A macro that's a value | A constant of the same name |
+| A macro that takes arguments | A function of the same name; one that takes an lvalue (`setobj`, `setnilvalue`) takes a pointer |
+| A `typedef` of a number (`lua_Integer`, `lu_byte`, `Instruction`) | An `alias` of Hemera's type, same name |
+| An `enum` (`OpCode`, `RESERVED`, `TMS`) | An enum of the same name, `#backed_by` the smallest unsigned type that holds it, its members upstream's names |
+| A name that's one of Hemera's keywords | With `_` after it, as vendor:imgui does |
+
+## Types
+
+| Upstream | Port | Notes |
+| --- | --- | --- |
+| `lua_Integer`, `lua_Unsigned`, `lua_Number` | `i64`, `u64`, `f64` | `luaconf.h`'s defaults |
+| `int`, `unsigned int`, `lu_byte`, `ls_byte`, `size_t` | `i32`, `u32`, `u8`, `i8`, `usize` | |
+| `Value` (a C `union`) | `struct #union`, upstream's members | `TValue` is `Value` plus a `u8` tag, 16 bytes, upstream's tag bits kept |
+| `StkId`, `StkIdRel` | `distinct alias u32`, an index into `L.stack` | `savestack`/`restorestack` are identities |
+| `const Instruction *pc` | `u32`, an index into the proto's code | |
+| `const char *` text Lua reads | `string` | |
+| `const char *` walked by pointer (`lstrlib`'s matcher, `llex`, `l_str2d`) | An index into a view; NULL for "no match" is `-1` | Hemera has no pointer arithmetic on typed pointers |
+| A struct ending in `x[1]` (`TString`, `Udata`, `CClosure`, `LClosure`) | A fixed header, allocated with room after it for the elements, read through a view over the room | Upstream's size formulas kept (`sizeCclosure`) |
+| `GCObject *` and its casts (`gco2t`, `obj2gco`) | `ptr[mut GCObject]`, cast through `rawptr` to and from the object's own type | Every GC object starts with upstream's `CommonHeader` fields, in order |
+| `lua_CFunction` | `alias fn(L : ptr[mut lua_State]) -> Result[i32, Thrown]` | A function value, stored in a `TValue` or a `CClosure` |
+| `lua_KFunction`, `lua_Hook`, `lua_Reader`, `lua_Writer`, `lua_WarnFunction` | Function values, their `void *ud` a `rawptr` marked `#escaping` | |
+| `lua_Alloc` | `runtime.Allocator` | Its function has the same shape |
+| A function's `...` (`lua_pushfstring`) | `args : any...` | |
+
+## Errors and Yields
+
+C Lua unwinds with `longjmp`. Hemera has neither that nor exceptions, so **every function that can raise returns
+`Result[T, Thrown]`, and each call passes a raise on with `?`**. `Thrown` carries nothing: the status is in the
+`lua_State` and the error object on its stack, where upstream keeps them. `luaD_throw` records the status and returns
+the `Thrown`; `luaD_rawrunprotected` is the one place a raise is caught. A yield is a raise of `LUA_YIELD`, caught by
+`lua_resume`, and finished on the next resume by upstream's own `unroll`/`luaV_finishOp`.
+
+`Thrown` is `#owned`, so a raise nothing passes on or catches is a compile error (E4035): no error can be lost.
+
+The public C API keeps this shape: a `lua_*`/`luaL_*` function that can raise returns `Result[..., Thrown]`, where
+upstream would call the panic function outside a protected call. `// Upstream: errors return to the host instead of
+panicking`.
+
+## Writing the Code
+
+* **One Hemera file per upstream `.c` file**, in upstream's order, keeping upstream's comments. A helper of the port's
+  own goes next to what uses it.
+* **No mutable globals.** Upstream has none but constant tables (`luaP_opmodes`, `luaT_typenames_`, `luai_ctype_`, the
+  libraries' `luaL_Reg` arrays): those are constant arrays, or built by `#run` where upstream computes them.
+* **`goto`.** Hemera has none. A backward `goto` to the top of a block (`retry` in `luaD_precall`, `init` in
+  `lstrlib`'s `match`) is a `loop` whose body ends in `break`, the `goto` a `continue`. A forward one to shared code
+  (`no_save` in `llex`, `dflt` in `match`) is a block left with `break`, or the shared code a small function.
+  `luaV_execute`'s `startfunc`, `returning` and `ret` are nested loops around the dispatch loop: `goto startfunc` is
+  `break 3` (the `switch`, the dispatch loop and the `returning` loop), and `goto ret` is `break 2`. Each is marked
+  `// Upstream: goto <label>`.
+* **`break` inside a `switch` leaves the `switch`**, as in C, and counts as a level for `break N`. Hemera's cases
+  don't fall through, so a `break` at a case's end can be left out; upstream's `vmbreak` is `break`.
+* **Registers are read through the frame view** `R`, 256 slots from `base`, made where upstream's `updatebase` re-reads
+  `base`: an 8-bit register field indexes it with no check at run time.
+* **A change in behavior has a comment starting `// Upstream`**, saying what upstream does and why this doesn't.
+* **A check that's only there for the bounds checks has a comment starting `// Bounds:`**, saying what it can't
+  prove without it.
+* **A workaround for a problem in Hemera itself has a comment starting `// Hemera:`**, with a minimal program showing
+  it, so it can go when Hemera is fixed.
+* **A function not ported yet has the body `not_ported("lvm.c's luaV_concat")`**, which ends the program saying so.
+* **`lua_assert` and `api_check`** are `assert`s under `LUAI_ASSERT`, a package constant on in the test builds.
+* **Number formats** are Hemera's: `"%.14g"` is `"%{.14g}"`; `%a` is the port's own writer, since Hemera has none.
+
+## luaconf.h
+
+The port fixes `luaconf.h`'s choices: `lua_Integer` is `i64`, `lua_Number` is `f64`, `LUAI_MAXCCALLS` 200,
+`LUA_IDSIZE` 60, `LUAI_MAXSTACK` 1000000, every `LUA_COMPAT_*` off, the decimal point always `'.'`.
+
+## Tools
+
+`tools/skeleton.py` wrote the skeleton: every upstream function as a stub with its Hemera signature, every type, and
+each header's simple constants, with upstream's tables and function-like macros as comments to port. It reads clang's
+JSON AST of each upstream file, so it sees upstream after the preprocessor, and it works out which functions can raise
+over the call graph (its docstring says how). It never overwrites a file that exists unless told to, so it can be run
+again for a new release into an empty folder and the result diffed against the port.
+
+```
+clang -std=c99 -DLUA_USE_JUMPTABLE=0 -Xclang -ast-dump=json -fsyntax-only lvm.c > <ast folder>/lvm.json  (each .c)
+python -I tools/skeleton.py <upstream src> <ast folder> <output folder>
+```
+
+## Licenses
+
+| What | From | License | Its notice |
+| --- | --- | --- | --- |
+| The library, the interpreter | Lua 5.5.1, Copyright (C) 1994-2026 Lua.org, PUC-Rio | MIT | `LICENSE.txt` |
+| `test_suite` | The Lua 5.5.1 test suite and its `ltests.c`, by the same authors under the same license | MIT | `test_suite/LICENSE.txt` |
+
+Each ported file's header names the upstream file it's translated from and says it's under `LICENSE.txt`.
