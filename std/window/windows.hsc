@@ -198,8 +198,61 @@ package window
     TrackMouseEvent #foreign(USER32)  : fn(track : ptr[mut TrackMouse]) -> i32 : ---
     SetCursor #foreign(USER32)        : fn(cursor : rawptr) -> rawptr          : ---
     SetCursorPos #foreign(USER32)     : fn(x : i32, y : i32) -> i32            : ---
-    ClientToScreen #foreign(USER32) : fn(window : rawptr, point : ptr[mut Point]) -> i32 : ---
-    MapVirtualKeyW #foreign(USER32) : fn(code : u32, map_type : u32) -> u32 : ---
+    ClientToScreen #foreign(USER32)      : fn(window : rawptr, point : ptr[mut Point]) -> i32 : ---
+    MapVirtualKeyW #foreign(USER32)      : fn(code : u32, map_type : u32) -> u32              : ---
+    IsIconic #foreign(USER32)            : fn(window : rawptr) -> i32                         : ---
+    IsWindowVisible #foreign(USER32)     : fn(window : rawptr) -> i32                         : ---
+    SetWindowTextW #foreign(USER32)      : fn(window : rawptr, text : rawptr) -> i32          : ---
+    BringWindowToTop #foreign(USER32)    : fn(window : rawptr) -> i32                         : ---
+    SetForegroundWindow #foreign(USER32) : fn(window : rawptr) -> i32                         : ---
+    GetForegroundWindow #foreign(USER32) : fn() -> rawptr : ---
+    SetFocus #foreign(USER32) : fn(window : rawptr) -> rawptr : ---
+    SetLayeredWindowAttributes #foreign(USER32) : fn(window : rawptr, key : u32, alpha : u8, flags : u32) -> i32 : ---
+    GetCursorPos #foreign(USER32) : fn(point : ptr[mut Point]) -> i32 : ---
+    /*
+     * Hemera: a #foreign function can't take a struct by value yet (E5002), even one that fits a register, so POINT is
+     * passed as Windows x64 passes it: its 8 bytes in one register, x in the low half and y in the high.
+     */
+    WindowFromPoint #foreign(USER32) : fn(point : u64) -> rawptr : ---
+    GetWindowThreadProcessId #foreign(USER32) : fn(window : rawptr, process : rawptr) -> u32 : ---
+    GetCurrentThreadId #foreign(KERNEL32) : fn() -> u32 : ---
+    GetClassNameW #foreign(USER32) : fn(window : rawptr, name : ptr[mut u16], count : i32) -> i32 : ---
+    EnumDisplayMonitors #foreign(USER32) : fn(
+        dc : rawptr,
+        clip : rawptr,
+        callback : MonitorProcedure,
+        data : int
+    ) -> i32 : ---
+    GetMonitorInfoW #foreign(USER32) : fn(monitor : rawptr, info : ptr[mut MonitorInfo]) -> i32 : ---
+
+    /** shcore.dll, for a display's scale. */
+    SHCORE :: #library("shcore")
+
+    GetDpiForMonitor #foreign(SHCORE) : fn(
+        monitor : rawptr,
+        kind : u32,
+        x : ptr[mut u32],
+        y : ptr[mut u32]
+    ) -> i32 : ---
+
+    // SPEC: https://learn.microsoft.com/en-us/windows/win32/api/winuser/nc-winuser-monitorenumproc
+    /** What EnumDisplayMonitors calls for each display (MONITORENUMPROC). */
+    MonitorProcedure :: alias fn(
+        monitor #escaping : rawptr,
+        dc : rawptr,
+        rect : rawptr,
+        data : int
+    ) -> i32 #calling_convention(.c)
+
+    // SPEC: https://learn.microsoft.com/en-us/windows/win32/api/winuser/ns-winuser-monitorinfo
+    /** A display's rectangles, as GetMonitorInfoW gives them (MONITORINFO). */
+    MonitorInfo :: struct {
+        size    : u32,
+        monitor : Rect,
+        work    : Rect,
+        flags   : u32,
+    }
+    #assert size_of(MonitorInfo) == 40
 
     /** The window class's name, "hemera.window", as UTF-16 with a terminator. */
     CLASS_NAME :: u16.[0x68, 0x65, 0x6D, 0x65, 0x72, 0x61, 0x2E, 0x77, 0x69, 0x6E, 0x64, 0x6F, 0x77, 0]
@@ -210,14 +263,49 @@ package window
     CS_OWNDC : u32 : 0x0020
     WS_OVERLAPPEDWINDOW : u32 : 0x00CF0000
     /** WS_OVERLAPPEDWINDOW without the sizing border and the maximize button. */
-    WS_FIXED       : u32 : 0x00CA0000
-    CW_USEDEFAULT  : i32 : -2147483648
-    SW_SHOW        : i32 : 5
-    SWP_NOMOVE     : u32 : 0x0002
-    SWP_NOZORDER   : u32 : 0x0004
-    SWP_NOACTIVATE : u32 : 0x0010
-    GWLP_USERDATA  : i32 : -21
-    PM_REMOVE      : u32 : 1
+    WS_FIXED          : u32 : 0x00CA0000
+    CW_USEDEFAULT     : i32 : -2147483648
+    SW_SHOW           : i32 : 5
+    SWP_NOMOVE        : u32 : 0x0002
+    SWP_NOZORDER      : u32 : 0x0004
+    SWP_NOACTIVATE    : u32 : 0x0010
+    SWP_NOSIZE        : u32 : 0x0001
+    SWP_FRAMECHANGED  : u32 : 0x0020
+    SWP_SHOWWINDOW    : u32 : 0x0040
+    SWP_NOOWNERZORDER : u32 : 0x0200
+    SW_HIDE           : i32 : 0
+    SW_SHOWNA         : i32 : 8
+    /** A window without a frame (WS_POPUP), for one that isn't decorated. */
+    WS_POPUP      : u32 : 0x80000000
+    WS_VISIBLE    : u32 : 0x10000000
+    WS_MINIMIZE   : u32 : 0x20000000
+    WS_DISABLED   : u32 : 0x08000000
+    WS_MAXIMIZE   : u32 : 0x01000000
+    WS_EX_TOPMOST : u32 : 0x00000008
+    /** Not on the taskbar, nor in Alt+Tab's list. */
+    WS_EX_TOOLWINDOW : u32 : 0x00000080
+    /** On the taskbar even when it's owned. */
+    WS_EX_APPWINDOW : u32 : 0x00040000
+    /** See-through by SetLayeredWindowAttributes. */
+    WS_EX_LAYERED : u32 : 0x00080000
+    /** SetLayeredWindowAttributes's flag for its alpha. */
+    LWA_ALPHA : u32 : 0x00000002
+    /** SetWindowPos's place in the order: the top, the topmost windows' band, and out of it. */
+    HWND_TOP       : int : 0
+    HWND_TOPMOST   : int : -1
+    HWND_NOTOPMOST : int : -2
+    GWL_STYLE      : i32 : -16
+    GWL_EXSTYLE    : i32 : -20
+    /** The owner of a window that isn't a child, as GetWindowLongPtrW and SetWindowLongPtrW know it. */
+    GWLP_HWNDPARENT : i32 : -8
+    GWLP_USERDATA : i32 : -21
+    /** MONITORINFO's flag for the primary display. */
+    MONITORINFOF_PRIMARY : u32 : 1
+    /** GetDpiForMonitor's kind for the scale the user chose (MDT_EFFECTIVE_DPI). */
+    MDT_EFFECTIVE_DPI : u32 : 0
+    /** How many UTF-16 units of a window's class name window_at reads: one more than CLASS_NAME has. */
+    CLASS_NAME_ROOM :: 16
+    PM_REMOVE : u32 : 1
     /** DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2: sizes in the display's own pixels, and WM_DPICHANGED. */
     PER_MONITOR_AWARE_V2 : int : -4
     /** The pixels per inch of a display at 100%. */
@@ -230,7 +318,18 @@ package window
     BLACKNESS : u32 : 0x00000042
 
     // SPEC: https://learn.microsoft.com/en-us/windows/win32/winmsg/about-messages-and-message-queues
-    WM_SIZE        : u32 : 0x0005
+    WM_MOVE          : u32 : 0x0003
+    WM_SIZE          : u32 : 0x0005
+    WM_SETTINGCHANGE : u32 : 0x001A
+    WM_MOUSEACTIVATE : u32 : 0x0021
+    WM_DISPLAYCHANGE : u32 : 0x007E
+    WM_NCHITTEST     : u32 : 0x0084
+    /** WM_SETTINGCHANGE's w when a display's work area changed (SPI_SETWORKAREA). */
+    SPI_SETWORKAREA : usize : 0x002F
+    /** WM_MOUSEACTIVATE's answer: don't activate the window, but give it the click (MA_NOACTIVATE). */
+    MA_NOACTIVATE : int : 3
+    /** WM_NCHITTEST's answer: the window isn't there, so what's under it is hit (HTTRANSPARENT). */
+    HTTRANSPARENT  : int : -1
     WM_SETFOCUS    : u32 : 0x0007
     WM_KILLFOCUS   : u32 : 0x0008
     WM_CLOSE       : u32 : 0x0010
@@ -461,59 +560,184 @@ package window
                 return .System(code)
             }
         }
-        title, error :: runtime.new_array(u16, options.title.count + 1, context.allocator)
-        if error != null || title.count == 0 {
+        title :: utf16_of(options.title)
+        if title.count == 0 {
             return .OutOfMemory
         }
         defer runtime.free_array(title, context.allocator)
-        converted :: runtime.utf8_to_utf16(options.title, title)
-        if converted < title.count {
-            title[converted] = 0
+        window.resizable = options.resizable
+        window.style = unowned(options.style)
+        // Its own moves while it opens aren't news
+        window.moving = true
+        styles :: win32_styles(options.resizable, options.style)
+        place := Point.{x = CW_USEDEFAULT, y = CW_USEDEFAULT}
+        match options.position {
+            case Some(asked) => place = asked
+            case None => {}
         }
-        style :: if options.resizable { WS_OVERLAPPEDWINDOW } else { WS_FIXED }
         handle :: CreateWindowExW(
-            0,
+            styles.extended,
             &CLASS_NAME[0],
             &title[0],
-            style,
-            CW_USEDEFAULT,
-            CW_USEDEFAULT,
+            styles.style,
+            place.x,
+            place.y,
             cast[i32](options.width),
             cast[i32](options.height),
-            null,
+            owner_handle(options.style.owner),
             null,
             instance,
             window
         )
         if handle == null {
+            window.moving = false
             return .System(GetLastError())
         }
         window.native = .Win32(Win32Handle.{instance = instance, window = handle})
         dpi :: GetDpiForWindow(handle)
         window.scale = cast[f32](dpi) / BASE_DPI
-        // The frame around a drawing area of the size asked for, at the display's scale
-        frame := Rect.{
-            right = cast[i32](cast[f32](options.width) * window.scale),
-            bottom = cast[i32](cast[f32](options.height) * window.scale),
+        // The frame around a drawing area of the size asked for, at the display's scale, and where it was asked to be
+        origin :: match options.position {
+            case Some(asked) => asked
+            case None => Point.{}
         }
-        _ = AdjustWindowRectExForDpi(&frame, style, 0, 0, dpi)
+        frame := Rect.{
+            left = origin.x,
+            top = origin.y,
+            right = origin.x + cast[i32](cast[f32](options.width) * window.scale),
+            bottom = origin.y + cast[i32](cast[f32](options.height) * window.scale),
+        }
+        _ = AdjustWindowRectExForDpi(&frame, styles.style, 0, styles.extended, dpi)
+        unmoved :: if options.position is_some { cast[u32](0) } else { SWP_NOMOVE }
         _ = SetWindowPos(
             handle,
             null,
-            0,
-            0,
+            frame.left,
+            frame.top,
             frame.right - frame.left,
             frame.bottom - frame.top,
-            SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE
+            unmoved | SWP_NOZORDER | SWP_NOACTIVATE
         )
         window.size = client_size(handle)
+        window.position = client_origin(handle)
         // What creating it and sizing it sent isn't news: the size is known
         runtime.array_reset(&window.events)
         window.returned = 0
+        window.moving = false
         if options.visible {
-            _ = ShowWindow(handle, SW_SHOW)
+            system_show(window, options.focus_on_show)
         }
         return null
+    }
+
+    /** A window's Win32 styles, as CreateWindowExW and GWL_STYLE and GWL_EXSTYLE take them. */
+    Win32Styles :: struct {
+        /** WS_ flags. */
+        style : u32,
+        /** WS_EX_ flags. */
+        extended : u32,
+    }
+
+    /**
+     * Give the Win32 styles for a Style, as upstream Dear ImGui's Win32 backend gives a viewport's: a title bar and
+     * border, or none (WS_POPUP); on the taskbar (WS_EX_APPWINDOW, so even an owned window is), or not
+     * (WS_EX_TOOLWINDOW); topmost or not. focus_on_click and pass_through are the window procedure's, and the owner
+     * CreateWindowExW's parent.
+     *
+     * @param resizable Whether a decorated window has a sizing border and a maximize button.
+     * @param style The style.
+     * @return The styles, without WS_VISIBLE and the other state flags Windows keeps.
+     */
+    win32_styles :: fn(resizable : bool, style : Style) -> Win32Styles {
+        decorated :: if resizable { WS_OVERLAPPEDWINDOW } else { WS_FIXED }
+        made := Win32Styles.{
+            style = if style.decorated { decorated } else { WS_POPUP },
+            extended = if style.taskbar { WS_EX_APPWINDOW } else { WS_EX_TOOLWINDOW },
+        }
+        if style.topmost {
+            made.extended |= WS_EX_TOPMOST
+        }
+        return made
+    }
+
+    /**
+     * Give a Window's native window.
+     *
+     * @param window The Window.
+     * @return Its HWND; null when it has none.
+     */
+    handle_of :: fn(window : ptr[Window]) -> rawptr {
+        match window.native {
+            case Win32(handles) => return handles.window
+            case _ => return null
+        }
+    }
+
+    /**
+     * Give an owner's native window, as CreateWindowExW's parent and GWLP_HWNDPARENT take it.
+     *
+     * @param owner The owner, or None.
+     * @return Its HWND; null for None.
+     */
+    owner_handle :: fn(owner : ptr[Window]?) -> rawptr {
+        match owner {
+            case Some(found) => return handle_of(found)
+            case None => return null
+        }
+    }
+
+    /**
+     * Convert text to UTF-16 with a terminator, from the context's allocator, which the caller frees it to.
+     *
+     * @param text UTF-8, only read; what isn't becomes U+FFFD.
+     * @return The units, the terminator last; empty, with no memory, when there wasn't the memory.
+     */
+    utf16_of :: fn(text : string) -> u16[] {
+        units, error :: runtime.new_array(u16, text.count + 1, context.allocator)
+        if error != null || units.count == 0 {
+            none : u16[]
+            return none
+        }
+        converted :: runtime.utf8_to_utf16(text, units)
+        if converted < units.count {
+            units[converted] = 0
+        }
+        return units
+    }
+
+    /**
+     * Give where a window's drawing area's top left is on the desktop.
+     *
+     * @param handle The window.
+     * @return Its place in the desktop's pixels; (0, 0) when Windows won't say.
+     */
+    client_origin :: fn(handle : rawptr) -> Point {
+        origin := Point.{}
+        if ClientToScreen(handle, &origin) == 0 {
+            return Point.{}
+        }
+        return origin
+    }
+
+    /**
+     * Give a frame's rectangle around a drawing area, for a window's styles at its display's scale.
+     *
+     * @param handle The window, whose styles and scale are read.
+     * @param origin The drawing area's top left, in the desktop's pixels.
+     * @param size The drawing area's size in pixels.
+     * @return The frame's rectangle, in the desktop's pixels.
+     */
+    frame_around :: fn(handle : rawptr, origin : Point, size : Size) -> Rect {
+        frame := Rect.{
+            left = origin.x,
+            top = origin.y,
+            right = origin.x + cast[i32](size.width),
+            bottom = origin.y + cast[i32](size.height),
+        }
+        style :: cast[u32](GetWindowLongPtrW(handle, GWL_STYLE))
+        extended :: cast[u32](GetWindowLongPtrW(handle, GWL_EXSTYLE))
+        _ = AdjustWindowRectExForDpi(&frame, style, 0, extended, GetDpiForWindow(handle))
+        return frame
     }
 
     /**
@@ -678,15 +902,31 @@ package window
             resized(window, w, l)
             return 0
         }
+        if message == WM_MOVE {
+            moved(window, handle)
+            return 0
+        }
         if message == WM_SETFOCUS {
+            window.focused = true
             add_event(window, .FocusGained)
             return 0
         }
         if message == WM_KILLFOCUS {
             // Keys held are let go of without a KeyUp, as FocusLost says, so none's given for them later
             window.modifiers_held = 0
+            window.focused = false
             add_event(window, .FocusLost)
             return 0
+        }
+        if message == WM_MOUSEACTIVATE && !window.style.focus_on_click {
+            return MA_NOACTIVATE
+        }
+        if message == WM_NCHITTEST && window.style.pass_through {
+            return HTTRANSPARENT
+        }
+        if message == WM_DISPLAYCHANGE || (message == WM_SETTINGCHANGE && w == SPI_SETWORKAREA) {
+            add_event(window, .DisplaysChanged)
+            return null
         }
         if message == WM_KEYDOWN || message == WM_SYSKEYDOWN {
             key :: key_of(w, l)
@@ -869,6 +1109,399 @@ package window
             suggested.bottom - suggested.top,
             SWP_NOZORDER | SWP_NOACTIVATE
         )
+        // A display's own scale may be what changed
+        add_event(window, .DisplaysChanged)
+    }
+
+    /**
+     * Handle WM_MOVE: keep where the drawing area is, and say it Moved when it did and the program didn't move it
+     * itself. A minimized window's place is Windows' parking spot for it, not where it is, so it's passed over.
+     *
+     * @param window The Window.
+     * @param handle Its native window.
+     */
+    moved :: fn(window : ptr[mut Window], handle : rawptr) {
+        if IsIconic(handle) != 0 {
+            return void
+        }
+        place :: client_origin(handle)
+        if place.x == window.position.x && place.y == window.position.y {
+            return void
+        }
+        window.position = place
+        if !window.moving {
+            add_event(window, .Moved(place))
+        }
+    }
+
+    /**
+     * Give where a Window's drawing area is on the desktop: where it is now, or where it was before it was minimized.
+     *
+     * @param window The Window.
+     * @return Its top left, in the desktop's pixels.
+     */
+    system_screen_position :: fn(window : ptr[Window]) -> Point {
+        handle :: handle_of(window)
+        if handle == null || IsIconic(handle) != 0 {
+            return window.position
+        }
+        return client_origin(handle)
+    }
+
+    /**
+     * Move a Window's frame so its drawing area's top left is at a place, without a Moved for it.
+     *
+     * @param window The Window.
+     * @param point Where, in the desktop's pixels.
+     */
+    system_set_screen_position :: fn(window : ptr[mut Window], point : Point) {
+        handle :: handle_of(window)
+        if handle == null {
+            return void
+        }
+        frame :: frame_around(handle, point, Size.{})
+        was_moving :: window.moving
+        window.moving = true
+        _ = SetWindowPos(handle, null, frame.left, frame.top, 0, 0, SWP_NOZORDER | SWP_NOSIZE | SWP_NOACTIVATE)
+        window.moving = was_moving
+    }
+
+    /**
+     * Resize a Window's frame around a drawing area of a size, keeping the frame's top left, and so the drawing area's.
+     *
+     * @param window The Window.
+     * @param size The drawing area's size, at least 1 by 1.
+     */
+    system_set_size :: fn(window : ptr[mut Window], size : Size) {
+        handle :: handle_of(window)
+        if handle == null {
+            return void
+        }
+        frame :: frame_around(handle, Point.{}, size)
+        was_moving :: window.moving
+        window.moving = true
+        _ = SetWindowPos(
+            handle,
+            null,
+            0,
+            0,
+            frame.right - frame.left,
+            frame.bottom - frame.top,
+            SWP_NOZORDER | SWP_NOMOVE | SWP_NOACTIVATE
+        )
+        window.moving = was_moving
+    }
+
+    /**
+     * Set a Window's title.
+     *
+     * @param window The Window.
+     * @param title UTF-8; when there's no memory to convert it, the title stays as it was.
+     */
+    system_set_title :: fn(window : ptr[mut Window], title : string) {
+        handle :: handle_of(window)
+        if handle == null {
+            return void
+        }
+        units :: utf16_of(title)
+        if units.count == 0 {
+            return void
+        }
+        _ = SetWindowTextW(handle, &units[0])
+        runtime.free_array(units, context.allocator)
+    }
+
+    /**
+     * Change a Window's Win32 styles and owner to a Style's, keeping Windows' own state flags (shown, minimized,
+     * maximized, disabled) and its alpha's WS_EX_LAYERED, and its drawing area where it is: the frame's sized again
+     * around it for the new styles, as upstream Dear ImGui's Win32 backend's UpdateWindow does. Topmost is set
+     * through the window's place in the order, as Windows wants; going on or off the taskbar hides a shown window
+     * for a moment, as the taskbar only looks again then, and gives it the keys back if it had them.
+     *
+     * @param window The Window, whose style is still the old one.
+     * @param style The new style.
+     */
+    system_set_style :: fn(window : ptr[mut Window], style : Style) {
+        handle :: handle_of(window)
+        if handle == null {
+            return void
+        }
+        was_moving :: window.moving
+        window.moving = true
+        defer window.moving = was_moving
+        owner :: owner_handle(style.owner)
+        if owner != cast[rawptr](GetWindowLongPtrW(handle, GWLP_HWNDPARENT)) {
+            _ = SetWindowLongPtrW(handle, GWLP_HWNDPARENT, cast[int](owner))
+        }
+        origin :: system_screen_position(window)
+        size :: client_size(handle)
+        old_style :: cast[u32](GetWindowLongPtrW(handle, GWL_STYLE))
+        old_extended :: cast[u32](GetWindowLongPtrW(handle, GWL_EXSTYLE))
+        styles :: win32_styles(window.resizable, style)
+        kept :: old_style & (WS_VISIBLE | WS_MINIMIZE | WS_MAXIMIZE | WS_DISABLED)
+        new_style :: styles.style | kept
+        new_extended :: (styles.extended & ~WS_EX_TOPMOST) | (old_extended & (WS_EX_LAYERED | WS_EX_TOPMOST))
+        reshow :: (kept & WS_VISIBLE) != 0 && style.taskbar != window.style.taskbar
+        had_focus :: window.focused
+        if reshow {
+            _ = ShowWindow(handle, SW_HIDE)
+        }
+        _ = SetWindowLongPtrW(handle, GWL_STYLE, cast[int](new_style))
+        _ = SetWindowLongPtrW(handle, GWL_EXSTYLE, cast[int](new_extended))
+        // From what Windows says, since it may have refused to make it topmost before
+        topmost_changed :: style.topmost != ((old_extended & WS_EX_TOPMOST) != 0)
+        after :: if style.topmost { HWND_TOPMOST } else { HWND_NOTOPMOST }
+        order :: if topmost_changed { cast[u32](0) } else { SWP_NOZORDER }
+        if (kept & WS_MINIMIZE) != 0 {
+            _ = SetWindowPos(
+                handle,
+                cast[rawptr](after),
+                0,
+                0,
+                0,
+                0,
+                order | SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED
+            )
+        }
+        else {
+            frame :: frame_around(handle, origin, size)
+            _ = SetWindowPos(
+                handle,
+                cast[rawptr](after),
+                frame.left,
+                frame.top,
+                frame.right - frame.left,
+                frame.bottom - frame.top,
+                order | SWP_NOACTIVATE | SWP_FRAMECHANGED
+            )
+        }
+        if reshow {
+            _ = ShowWindow(handle, SW_SHOWNA)
+            if had_focus {
+                _ = system_focus(window)
+            }
+        }
+    }
+
+    /**
+     * Show a Window above the others but the topmost, giving it the keys or not; one already shown stays as it is.
+     * Without the keys it's shown as upstream Dear ImGui's Win32 backend shows a viewport that mustn't take them: by
+     * SetWindowPos rather than ShowWindow, which would bring its owner to the front too.
+     *
+     * @param window The Window.
+     * @param focus Whether it's activated, and so given the keys.
+     */
+    system_show :: fn(window : ptr[mut Window], focus : bool) {
+        handle :: handle_of(window)
+        if handle == null || IsWindowVisible(handle) != 0 {
+            return void
+        }
+        if focus {
+            _ = ShowWindow(handle, SW_SHOW)
+            return void
+        }
+        _ = SetWindowPos(
+            handle,
+            cast[rawptr](HWND_TOP),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW | SWP_NOACTIVATE
+        )
+    }
+
+    /**
+     * Hide a Window.
+     *
+     * @param window The Window.
+     */
+    system_hide :: fn(window : ptr[mut Window]) {
+        handle :: handle_of(window)
+        if handle != null {
+            _ = ShowWindow(handle, SW_HIDE)
+        }
+    }
+
+    /**
+     * Bring a Window to the front and give it the keys, as upstream Dear ImGui's Win32 backend does: Windows lets a
+     * program take the foreground only when it's allowed to (the foreground's own, or the one the user last gave
+     * input to), and SetFocus is asked only once it has.
+     *
+     * @param window The Window.
+     * @return Whether it's the foreground window, with the keys.
+     */
+    system_focus :: fn(window : ptr[mut Window]) -> bool {
+        handle :: handle_of(window)
+        if handle == null || IsWindowVisible(handle) == 0 {
+            return false
+        }
+        _ = BringWindowToTop(handle)
+        if SetForegroundWindow(handle) == 0 {
+            return false
+        }
+        _ = SetFocus(handle)
+        return system_is_foreground(window) && window.focused
+    }
+
+    /**
+     * Tell whether a Window is the foreground window, the one Windows gives the keys to.
+     *
+     * @param window The Window.
+     * @return Whether GetForegroundWindow gives it; false when it has no native window.
+     */
+    system_is_foreground :: fn(window : ptr[Window]) -> bool {
+        handle :: handle_of(window)
+        return handle != null && GetForegroundWindow() == handle
+    }
+
+    /**
+     * Make a Window see-through: a layered window (WS_EX_LAYERED) with its alpha for less than 1, and not layered for
+     * 1, as upstream Dear ImGui's Win32 backend does.
+     *
+     * @param window The Window.
+     * @param alpha How opaque, 0 to 1.
+     */
+    system_set_alpha :: fn(window : ptr[mut Window], alpha : f32) {
+        handle :: handle_of(window)
+        if handle == null {
+            return void
+        }
+        extended :: cast[u32](GetWindowLongPtrW(handle, GWL_EXSTYLE))
+        if alpha < 1 {
+            _ = SetWindowLongPtrW(handle, GWL_EXSTYLE, cast[int](extended | WS_EX_LAYERED))
+            _ = SetLayeredWindowAttributes(handle, 0, cast[u8](alpha * 255 + 0.5), LWA_ALPHA)
+        }
+        else {
+            _ = SetWindowLongPtrW(handle, GWL_EXSTYLE, cast[int](extended & ~WS_EX_LAYERED))
+        }
+    }
+
+    /** What list_monitor adds the displays to. */
+    MonitorList :: struct {
+        /** The displays so far, from the allocator monitors was given. */
+        list : Monitor[..],
+        /** Whether adding one failed, for want of memory. */
+        failed : bool,
+    }
+
+    /**
+     * Add a display to a MonitorList, as EnumDisplayMonitors calls it for each; one without a scale is left out, as
+     * upstream Dear ImGui's Win32 backend leaves it out.
+     *
+     * @param monitor The display (HMONITOR).
+     * @param dc Unused: null, as no device context was given.
+     * @param rect Unused: the display's rectangle, which GetMonitorInfoW gives too.
+     * @param data The MonitorList's address.
+     * @return 1 to go on, 0 to stop once adding failed.
+     */
+    list_monitor #calling_convention(.c) :: fn(
+        monitor #escaping : rawptr,
+        dc : rawptr,
+        rect : rawptr,
+        data : int
+    ) -> i32 {
+        _ = dc
+        _ = rect
+        found :: cast[ptr[mut MonitorList]](cast[rawptr](data))
+        info := MonitorInfo.{size = cast[u32](size_of(MonitorInfo))}
+        if GetMonitorInfoW(monitor, &info) == 0 {
+            return 1
+        }
+        dpi_x : u32 = 0
+        dpi_y : u32 = 0
+        if GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &dpi_x, &dpi_y) < 0 || dpi_x == 0 {
+            return 1
+        }
+        made :: Monitor.{
+            position = Point.{x = info.monitor.left, y = info.monitor.top},
+            size = Size.{
+                width = cast[u32](info.monitor.right - info.monitor.left),
+                height = cast[u32](info.monitor.bottom - info.monitor.top),
+            },
+            work_position = Point.{x = info.work.left, y = info.work.top},
+            work_size = Size.{
+                width = cast[u32](info.work.right - info.work.left),
+                height = cast[u32](info.work.bottom - info.work.top),
+            },
+            scale = cast[f32](dpi_x) / BASE_DPI,
+            primary = (info.flags & MONITORINFOF_PRIMARY) != 0,
+            native = monitor,
+        }
+        if runtime.array_try_add(&found.list, made) != null {
+            found.failed = true
+            return 0
+        }
+        return 1
+    }
+
+    /**
+     * List the displays through EnumDisplayMonitors, the primary one moved first.
+     *
+     * @param allocator Where the list comes from.
+     * @return The displays; empty, with no memory, when allocating failed.
+     */
+    system_monitors :: fn(allocator : runtime.Allocator) -> Monitor[..] {
+        found : MonitorList
+        runtime.resizable(&found.list).allocator = allocator
+        _ = EnumDisplayMonitors(null, null, list_monitor, cast[int](cast[usize](cast[rawptr](&found))))
+        if found.failed {
+            runtime.array_free(&found.list)
+            none : Monitor[..]
+            return none
+        }
+        for display, i in found.list {
+            if display.primary && i > 0 {
+                runtime.array_remove_range(&found.list, i, i + 1)
+                runtime.array_insert(&found.list, 0, display)
+                break
+            }
+        }
+        return found.list
+    }
+
+    /**
+     * Give where the pointer is on the desktop.
+     *
+     * @return Its place, by GetCursorPos; None when that fails.
+     */
+    system_screen_pointer_position :: fn() -> Point? {
+        place := Point.{}
+        if GetCursorPos(&place) == 0 {
+            return null
+        }
+        return place
+    }
+
+    /**
+     * Find the program's window under a place: WindowFromPoint's, which asks this thread's windows' WM_NCHITTEST, so
+     * a pass_through one's HTTRANSPARENT sends it on to what's under it; then whether it's this thread's and of this
+     * package's class, to find its Window.
+     *
+     * @param point The place, in the desktop's pixels.
+     * @return Its Window; None when the window there isn't one.
+     */
+    system_window_at :: fn(point : Point) -> ptr[mut Window]? {
+        packed :: (cast[u64](cast[u32](point.y)) << 32) | cast[u64](cast[u32](point.x))
+        handle :: WindowFromPoint(packed)
+        if handle == null || GetWindowThreadProcessId(handle, null) != GetCurrentThreadId() {
+            return null
+        }
+        name : u16[CLASS_NAME_ROOM]
+        length :: GetClassNameW(handle, &name[0], CLASS_NAME_ROOM)
+        if length != cast[i32](CLASS_NAME.count - 1) {
+            return null
+        }
+        for unit, i in CLASS_NAME {
+            if i < cast[usize](length) && name[i] != unit {
+                return null
+            }
+        }
+        found :: GetWindowLongPtrW(handle, GWLP_USERDATA)
+        if found == 0 {
+            return null
+        }
+        return cast[ptr[mut Window]](cast[rawptr](found))
     }
 
     /**

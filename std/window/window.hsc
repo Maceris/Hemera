@@ -2,8 +2,9 @@ package window
 
 /*
  * The window's API, the same on every system: each system's file gives system_open, system_close, system_pump,
- * system_wait, system_present, system_set_pointer_shape and system_set_pointer_position, and unsupported.hsc gives
- * them where there's no backend yet.
+ * system_wait, system_present, system_set_pointer_shape, system_set_pointer_position, and the system_ functions of
+ * a program's own windows below (system_screen_position to system_window_at), and unsupported.hsc gives them where
+ * there's no backend yet.
  *
  *     win := window.open(window.Options.{title = "Hello"})?
  *     defer window.close(win)
@@ -34,7 +35,7 @@ Options :: struct {
     visible : bool = true,
     /**
      * Where its drawing area's top left goes on the desktop, in pixels (see screen_position); None for where the
-     * system puts a new window.
+     * system puts a new window, which on Windows is (0, 0) for one that isn't decorated.
      */
     position : Point? = null,
     /** How it looks, and where it stands among the other windows: set_style changes it later. */
@@ -388,11 +389,16 @@ Event :: union {
     /** The display's scale changed, as when the window moves to another display: 1 is 100%, 1.5 150%. */
     ScaleChanged(f32),
     /**
-     * The window moved, by the user or the system, not by set_position: its drawing area's new top left on the
-     * desktop, as screen_position gives it.
+     * The window moved, by the user or the system, not by the program (open, set_screen_position, set_size or
+     * set_style): its drawing area's new top left on the desktop, as screen_position gives it. Not while it's
+     * minimized: minimizing and restoring it don't move it.
      */
     Moved(Point),
-    /** The displays changed, one added, taken away, moved or rescaled: monitors gives them anew. */
+    /**
+     * The displays may have changed, one added, taken away, moved or rescaled, or its work area changed: monitors gives
+     * them anew. It also comes when the window's scale changes, with ScaleChanged, as it does when the window moves to
+     * a display of another scale, though no display changed.
+     */
     DisplaysChanged,
 }
 
@@ -434,12 +440,28 @@ Window :: struct {
      * numbers them, so a pump that finds one up gives its KeyUp.
      */
     modifiers_held : u8,
+    /** Whether the user can resize and maximize it, as Options said: set_style keeps it when decorations come back. */
+    resizable : bool,
+    /**
+     * How it looks, and where it stands, as Options or set_style last said; but its owner, which only the system
+     * keeps, is always None here.
+     */
+    style : Style,
+    /**
+     * Its drawing area's top left on the desktop, the last known while it wasn't minimized: what screen_position gives
+     * while it is, and what a Moved is told from.
+     */
+    position : Point,
+    /** Whether it had a FocusGained since its last FocusLost: is_focused asks the system too whether it's in front. */
+    focused : bool,
+    /** Whether the program is moving it itself, so its moves aren't Moved events. */
+    moving : bool,
 }
 
 /**
- * Open a window, focused, and shown unless options say not to.
+ * Open a window, shown unless options say not to, and focused if they say it's shown and focused on showing.
  *
- * @param options How: its title and size.
+ * @param options How: its title, size, place and style; an owner in its style must be open.
  * @param allocator Where the window and its events come from, until close.
  * @return The window, which close closes; or why it couldn't open.
  */
@@ -624,10 +646,8 @@ present :: fn(window : ptr[mut Window], pixels : u8[], width : u32, height : u32
 
 /*
  * A program's own windows, as a docking interface makes them: where they are on the desktop, their size, title, style
- * and focus, the displays they can go on, and which window's under the pointer.
- *
- * Not yet implemented: each stops the program, through assert, until std/window has them on every system it has a
- * backend for.
+ * and focus, the displays they can go on, and which window's under the pointer. On a system std/window has no backend
+ * on, no window opens, so those taking one aren't reached; the others give nothing.
  */
 
 /**
@@ -638,68 +658,77 @@ present :: fn(window : ptr[mut Window], pixels : u8[], width : u32, height : u32
  *     it. While it's minimized, where it was before.
  */
 screen_position :: fn(window : ptr[Window]) -> Point {
-    assert(false, "std/window: screen_position isn't implemented yet")
-    return Point.{}
+    return system_screen_position(window)
 }
 
 /**
- * Move a window, so its drawing area's top left is at a place on the desktop. No Moved event's added for it.
+ * Move a window, so its drawing area's top left is at a place on the desktop. No Moved event's added for it. Moved
+ * onto a display of another scale, it gets a ScaleChanged, and the system resizes it for that scale (a Resized
+ * follows), which may shift it from the place asked for: set_screen_position again after it to be sure.
  *
  * @param window The window.
  * @param point Where, in the desktop's pixels, as screen_position gives them; off every display, it's still moved.
  */
 set_screen_position :: fn(window : ptr[mut Window], point : Point) {
-    assert(false, "std/window: set_screen_position isn't implemented yet")
+    system_set_screen_position(window, point)
 }
 
 /**
  * Resize a window's drawing area, keeping its top left where it is. A Resized event follows, as for the user's.
  *
  * @param window The window.
- * @param size Its new size in pixels, at least 1 by 1; the system may keep it within the displays' sizes.
+ * @param size Its new size in pixels, at least 1 by 1 (0 is taken as 1); the system may keep it within limits of its
+ *     own: on Windows, a decorated window is at least as wide as its title bar's buttons need, and no window is much
+ *     larger than the desktop.
  */
 set_size :: fn(window : ptr[mut Window], size : Size) {
-    assert(false, "std/window: set_size isn't implemented yet")
+    system_set_size(window, Size.{width = max(size.width, 1), height = max(size.height, 1)})
 }
 
 /**
  * Change a window's title.
  *
  * @param window The window.
- * @param title The title, UTF-8, only read; a window without decorations still has it, for the taskbar.
+ * @param title The title, UTF-8, only read; a window without decorations still has it, for the taskbar. Bytes that
+ *     aren't UTF-8 show as U+FFFD; a title the memory can't be had for leaves the one before.
  */
 set_title :: fn(window : ptr[mut Window], title : string) {
-    assert(false, "std/window: set_title isn't implemented yet")
+    system_set_title(window, title)
 }
 
 /**
  * Change how a window looks and where it stands, as Options' style is when it's opened. Its drawing area keeps its
- * place on the desktop and its size, so the window's frame moves around it as decorations come or go.
+ * place on the desktop and its size, so the window's frame moves around it as decorations come or go. A hidden window
+ * stays hidden, and a minimized one minimized. Windows refuses to make a window topmost while another program is in
+ * front, as it refuses focus: a window opened topmost always is, and one made not topmost always stops being.
  *
  * @param window The window.
- * @param style The new style.
+ * @param style The new style; an owner in it must be open, and not the window itself.
  */
 set_style :: fn(window : ptr[mut Window], style : Style) {
-    assert(false, "std/window: set_style isn't implemented yet")
+    system_set_style(window, style)
+    window.style = unowned(style)
 }
 
 /**
- * Show a hidden window.
+ * Show a hidden window, above the program's other windows that aren't topmost.
  *
  * @param window The window; one already shown stays as it is.
- * @param focus Whether it's made the window keys go to, as Options' focus_on_show.
+ * @param focus Whether it's made the window keys go to, as Options' focus_on_show; even then, the system may refuse,
+ *     as focus says.
  */
 show :: fn(window : ptr[mut Window], focus : bool) {
-    assert(false, "std/window: show isn't implemented yet")
+    system_show(window, focus)
 }
 
 /**
- * Hide a window, which stays open, and gets events posted to it, until it's shown again.
+ * Hide a window, which stays open, and gets events posted to it, until it's shown again. If it had the keys, a
+ * FocusLost follows.
  *
  * @param window The window; one already hidden stays as it is.
  */
 hide :: fn(window : ptr[mut Window]) {
-    assert(false, "std/window: hide isn't implemented yet")
+    system_hide(window)
 }
 
 /**
@@ -708,33 +737,35 @@ hide :: fn(window : ptr[mut Window]) {
  *
  * @param window The window, shown.
  * @return Whether it has them now: false when the system refuses, as Windows does when another program's in front and
- *     the user's busy with it.
+ *     the user's busy with it, and for a hidden window.
  */
 focus :: fn(window : ptr[mut Window]) -> bool {
-    assert(false, "std/window: focus isn't implemented yet")
-    return false
+    return system_focus(window)
 }
 
 /**
  * Tell whether a window is the one keys go to.
  *
  * @param window The window.
- * @return True from its FocusGained until its FocusLost.
+ * @return Whether it has them: from its FocusGained until its FocusLost, and while it's the system's foreground
+ *     window. Windows can give a FocusGained to a window of a program that isn't in front, as when it's shown, while
+ *     the keys still go to the program that is: then this is false until the program comes to the front.
  */
 is_focused :: fn(window : ptr[Window]) -> bool {
-    assert(false, "std/window: is_focused isn't implemented yet")
-    return false
+    return window.focused && system_is_foreground(window)
 }
 
 /**
  * Make a window see-through, all of it alike.
  *
  * @param window The window.
- * @param alpha How opaque: 1 for not at all see-through, 0 for invisible but still there for the pointer; clamped to
- *     between them.
+ * @param alpha How opaque: 1 for not at all see-through, 0 for invisible; clamped to between them, and NaN taken as
+ *     1. The system keeps it in 256 steps, and one that rounds to 0 leaves the window invisible to the pointer too,
+ *     which goes through it to what's under it, as through a pass_through window.
  */
 set_alpha :: fn(window : ptr[mut Window], alpha : f32) {
-    assert(false, "std/window: set_alpha isn't implemented yet")
+    clamped :: if alpha >= 1 || alpha != alpha { cast[f32](1) } else if alpha <= 0 { cast[f32](0) } else { alpha }
+    system_set_alpha(window, clamped)
 }
 
 /**
@@ -742,12 +773,11 @@ set_alpha :: fn(window : ptr[mut Window], alpha : f32) {
  *
  * @param allocator Where the list comes from.
  * @return Each display, the primary one first, in a new array from allocator that the caller frees; empty on a system
- *     std/window has no backend on, or when allocating fails.
+ *     std/window has no backend on, or when allocating fails. A display the system gives no scale for (on Windows,
+ *     a virtual one some accessibility tools make) is left out.
  */
 monitors :: fn(allocator := context.allocator) -> Monitor[..] {
-    assert(false, "std/window: monitors isn't implemented yet")
-    none : Monitor[..]
-    return none
+    return system_monitors(allocator)
 }
 
 /**
@@ -757,21 +787,36 @@ monitors :: fn(allocator := context.allocator) -> Monitor[..] {
  *     say, as Windows won't while another desktop, like the lock screen, has the input.
  */
 screen_pointer_position :: fn() -> Point? {
-    assert(false, "std/window: screen_pointer_position isn't implemented yet")
-    return null
+    return system_screen_pointer_position()
 }
 
 /**
  * Find which of the program's windows is under a place on the desktop, as the pointer at it would be over: the
- * topmost there, past any whose style is pass_through.
+ * topmost there, past any whose style is pass_through. Hidden windows, and invisible ones (alpha 0), are passed over
+ * too.
  *
  * @param point The place, in the desktop's pixels.
- * @return The window, opened by this thread; None when the place is over another program's window, the desktop, or
- *     nothing.
+ * @return The window, opened by this thread; None when the place is over another program's window (or another
+ *     thread's), the desktop, or nothing, and on a system std/window has no backend on.
  */
 window_at :: fn(point : Point) -> ptr[mut Window]? {
-    assert(false, "std/window: window_at isn't implemented yet")
-    return null
+    return system_window_at(point)
+}
+
+/**
+ * Give a style without its owner, as Window keeps it.
+ *
+ * @param style The style.
+ * @return The same, with owner None.
+ */
+unowned :: fn(style : Style) -> Style {
+    return Style.{
+        decorated = style.decorated,
+        taskbar = style.taskbar,
+        topmost = style.topmost,
+        focus_on_click = style.focus_on_click,
+        pass_through = style.pass_through,
+    }
 }
 
 /**

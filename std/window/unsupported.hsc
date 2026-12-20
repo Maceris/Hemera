@@ -1,9 +1,12 @@
 package window
 
 /*
- * Systems without a backend yet: opening a window fails with Unsupported, so nothing else is reached.
+ * Systems without a backend yet: opening a window fails with Unsupported, so nothing taking a window is reached; the
+ * rest find no displays, pointer or window.
  */
 #if OS != .Windows {
+    import runtime from "base:runtime"
+
     /**
      * Fail to open a window, as there's no backend here.
      *
@@ -69,5 +72,144 @@ package window
         _ = window
         _ = point
         return false
+    }
+
+    /**
+     * Give no place, as nothing opened.
+     *
+     * @param window The Window, whose position is given as it is.
+     * @return Its position field.
+     */
+    system_screen_position :: fn(window : ptr[Window]) -> Point {
+        return window.position
+    }
+
+    /**
+     * Move nothing, as nothing opened.
+     *
+     * @param window The Window, left as it is.
+     * @param point Where it would go, which isn't looked at.
+     */
+    system_set_screen_position :: fn(window : ptr[mut Window], point : Point) {
+        _ = window
+        _ = point
+    }
+
+    /**
+     * Resize nothing, as nothing opened.
+     *
+     * @param window The Window, left as it is.
+     * @param size Its size to be, which isn't looked at.
+     */
+    system_set_size :: fn(window : ptr[mut Window], size : Size) {
+        _ = window
+        _ = size
+    }
+
+    /**
+     * Title nothing, as nothing opened.
+     *
+     * @param window The Window, left as it is.
+     * @param title The title, which isn't read.
+     */
+    system_set_title :: fn(window : ptr[mut Window], title : string) {
+        _ = window
+        _ = title
+    }
+
+    /**
+     * Restyle nothing, as nothing opened.
+     *
+     * @param window The Window, left as it is.
+     * @param style The style, which isn't looked at.
+     */
+    system_set_style :: fn(window : ptr[mut Window], style : Style) {
+        _ = window
+        _ = style
+    }
+
+    /**
+     * Show nothing, as nothing opened.
+     *
+     * @param window The Window, left as it is.
+     * @param focus Whether it would be focused, which isn't looked at.
+     */
+    system_show :: fn(window : ptr[mut Window], focus : bool) {
+        _ = window
+        _ = focus
+    }
+
+    /**
+     * Hide nothing, as nothing opened.
+     *
+     * @param window The Window, left as it is.
+     */
+    system_hide :: fn(window : ptr[mut Window]) {
+        _ = window
+    }
+
+    /**
+     * Focus nothing, as nothing opened.
+     *
+     * @param window The Window, left as it is.
+     * @return Always false.
+     */
+    system_focus :: fn(window : ptr[mut Window]) -> bool {
+        _ = window
+        return false
+    }
+
+    /**
+     * Tell no window's in front, as nothing opened.
+     *
+     * @param window The Window, which isn't looked at.
+     * @return Always false.
+     */
+    system_is_foreground :: fn(window : ptr[Window]) -> bool {
+        _ = window
+        return false
+    }
+
+    /**
+     * Make nothing see-through, as nothing opened.
+     *
+     * @param window The Window, left as it is.
+     * @param alpha How opaque, which isn't looked at.
+     */
+    system_set_alpha :: fn(window : ptr[mut Window], alpha : f32) {
+        _ = window
+        _ = alpha
+    }
+
+    /**
+     * List no displays, as there's no backend to find them.
+     *
+     * @param allocator Where the list would come from, which isn't used.
+     * @return An empty array, with no memory.
+     */
+    system_monitors :: fn(allocator : runtime.Allocator) -> Monitor[..] {
+        _ = allocator
+        none : Monitor[..]
+        return none
+    }
+
+    /**
+     * Give no pointer position, as there's no backend to ask.
+     *
+     * @return Always None.
+     */
+    system_screen_pointer_position :: fn() -> Point? {
+        return null
+    }
+
+    /**
+     * Find no window, as none opened.
+     *
+     * @param point The place, which isn't looked at.
+     * @return Always None.
+     */
+    system_window_at :: fn(point : Point) -> ptr[mut Window]? {
+        _ = point
+        return null
     }
 }
