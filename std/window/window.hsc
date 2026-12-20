@@ -2,9 +2,9 @@ package window
 
 /*
  * The window's API, the same on every system: each system's file gives system_open, system_close, system_pump,
- * system_wait, system_present, system_set_pointer_shape, system_set_pointer_position, and the system_ functions of
- * a program's own windows below (system_screen_position to system_window_at), and unsupported.hsc gives them where
- * there's no backend yet.
+ * system_wait, system_present, system_set_pointer_shape, system_set_pointer_position, system_pass_pointer_capture, and
+ * the system_ functions of a program's own windows below (system_screen_position to system_window_at), and
+ * unsupported.hsc gives them where there's no backend yet.
  *
  *     win := window.open(window.Options.{title = "Hello"})?
  *     defer window.close(win)
@@ -610,6 +610,23 @@ set_pointer_shape :: fn(window : ptr[mut Window], shape : PointerShape) {
  */
 set_pointer_position :: fn(window : ptr[mut Window], point : Point) -> bool {
     return system_set_pointer_position(window, point)
+}
+
+/**
+ * Pass the pointer's capture from one window to another, as a program does when the window a drag started in is about
+ * to close before the drag ends. A window captures the pointer while a button that went down in it is held: the
+ * pointer's moves, and the buttons coming up, go to it wherever the pointer is, until they're all let go of. Passed
+ * on, they go to the other window instead, as if the buttons had gone down in it: the PointerMoveds and ButtonUps
+ * until they're let go of are its events, and none are the first window's.
+ *
+ * @param from The window that may have the capture.
+ * @param to The window to have it, open, and not from.
+ * @return Whether it was passed: false, changing nothing, when from hasn't the capture (no button that went down in it
+ *     is held, or the system took the capture away, as Windows does when another window takes it), when to is from,
+ *     and on a system std/window has no backend on.
+ */
+pass_pointer_capture :: fn(from : ptr[mut Window], to : ptr[mut Window]) -> bool {
+    return system_pass_pointer_capture(from, to)
 }
 
 /**

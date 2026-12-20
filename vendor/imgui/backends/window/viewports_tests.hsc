@@ -25,6 +25,9 @@ import imgui from "vendor:imgui"
         alpha : ptr[mut u8],
         flags : ptr[mut u32]
     ) -> i32 : ---
+    SetCapture #foreign(USER32) : fn(handle : rawptr) -> rawptr : ---
+    ReleaseCapture #foreign(USER32) : fn() -> i32 : ---
+    GetCapture #foreign(USER32) : fn() -> rawptr : ---
 }
 
 /** How long a test waits for a frame to show what it expects, in nanoseconds: 5 seconds. */
@@ -465,5 +468,80 @@ a_platform_windows_events_reach_dear_imgui #test :: fn(t : ptr[mut testing.T]) -
     viewports_frame(f)
     testing.expect(t, !f.bd.want_update_monitors, "by the next frame")
     testing.expect(t, g.platform_io.monitors.count > 0, "which has them")
+    return .Ok
+}
+
+/**
+ * Capture the mouse for a native window, as a button going down in it does, or release it.
+ *
+ * @param handle The window, on this thread; null to release the capture. Off Windows, nothing's done.
+ */
+set_native_capture :: fn(handle : rawptr) {
+    #if OS == .Windows {
+        if handle == null {
+            _ = ReleaseCapture()
+        }
+        else {
+            _ = SetCapture(handle)
+        }
+    }
+    #else {
+        _ = handle
+    }
+}
+
+/**
+ * The native window that has the mouse captured, by GetCapture; null when none of this thread's has, or off Windows.
+ */
+native_capture :: fn() -> rawptr {
+    #if OS == .Windows {
+        return GetCapture()
+    }
+    #else {
+        return null
+    }
+}
+
+/** Whether Dear ImGui's input queue has the mouse leaving (a position of -FLT_MAX), and a focus lost. */
+queued_leave_and_focus_lost :: fn(g : ptr[mut imgui.ImGuiContext]) -> bool {
+    left := false
+    lost := false
+    for event in g.input_events_queue {
+        left |= event.type_ == .MousePos && event.mouse_pos.pos_x == -imgui.FLT_MAX
+        lost |= event.type_ == .Focus && !event.app_focused.focused
+    }
+    return left && lost
+}
+
+a_destroyed_platform_window_passes_on_the_mouse_and_keys #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    f :: new_viewports_fixture(t)?
+    defer free_viewports_fixture(f)
+    g :: f.g
+    io :: &g.io
+    f.name = "Viewport Destroyed"
+    f.pos = main_pos(f) + f32.[450, 0]
+    f.shown = true
+    viewport :: frames_until_own_viewport(f) or_else compute[ptr[mut imgui.ImGuiViewport]] {
+            return testing.require(t, false, "the window outside the main one gets a platform window")
+        }
+    win :: window_from_viewport(viewport) or_else compute[ptr[mut window.Window]] {
+            return testing.require(t, false, "its platform window is a std/window window")
+        }
+
+    // The mouse moved into it and the keys went to it, and a drag that started in it has the capture
+    process_event(io, window.Event.FocusLost)
+    process_platform_window_event(io, f.bd, viewport, win, window.Event.PointerMoved(window.Point.{x = 5, y = 7}))
+    process_platform_window_event(io, f.bd, viewport, win, window.Event.FocusGained)
+    set_native_capture(native_window(win))
+    defer set_native_capture(null)
+
+    // Closed, its platform window goes, and what it had goes with it to the main window, or nowhere
+    f.shown = false
+    testing.expect(t, frames_until_no_platform_windows(f), "its platform window goes once it's closed")
+    testing.expect(t, f.bd.mouse_window == null, "the mouse isn't over it")
+    testing.expect(t, f.bd.focused_window == null, "nor has it the keys")
+    // Dear ImGui reads them at the next frame
+    testing.expect(t, queued_leave_and_focus_lost(g), "the mouse left and the keys were lost")
+    testing.expect(t, native_capture() == native_window(f.win), "the main window has the capture")
     return .Ok
 }

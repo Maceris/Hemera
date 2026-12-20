@@ -401,7 +401,7 @@ TEST(Hosted, PassesPointersToForeignFunctions)
 TEST(Hosted, OpensWindows)
 {
 	const HostedOutput checked = run_hosted("window", hemera::TargetStackCheck::Off, 0, "", false, false, false, {}, true);
-	EXPECT_NE(checked.output.find("16 tests: 16 passed, 0 failed"), std::string::npos) << checked.output;
+	EXPECT_NE(checked.output.find("17 tests: 17 passed, 0 failed"), std::string::npos) << checked.output;
 }
 
 /*

@@ -75,6 +75,19 @@ package window
     }
 
     /**
+     * Pass no capture, as nothing opened to have it.
+     *
+     * @param from The Window that would have it, left as it is.
+     * @param to The Window that would get it, left as it is.
+     * @return Always false.
+     */
+    system_pass_pointer_capture :: fn(from : ptr[mut Window], to : ptr[mut Window]) -> bool {
+        _ = from
+        _ = to
+        return false
+    }
+
+    /**
      * Give no place, as nothing opened.
      *
      * @param window The Window, whose position is given as it is.

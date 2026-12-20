@@ -195,6 +195,7 @@ package window
     GetKeyState #foreign(USER32)      : fn(key : i32) -> i16                   : ---
     SetCapture #foreign(USER32)       : fn(window : rawptr) -> rawptr          : ---
     ReleaseCapture #foreign(USER32)   : fn() -> i32                            : ---
+    GetCapture #foreign(USER32)       : fn() -> rawptr                         : ---
     TrackMouseEvent #foreign(USER32)  : fn(track : ptr[mut TrackMouse]) -> i32 : ---
     SetCursor #foreign(USER32)        : fn(cursor : rawptr) -> rawptr          : ---
     SetCursorPos #foreign(USER32)     : fn(x : i32, y : i32) -> i32            : ---
@@ -1647,6 +1648,27 @@ package window
             return false
         }
         return SetCursorPos(screen.x, screen.y) != 0
+    }
+
+    /**
+     * Pass the pointer's capture from a Window that has it to another, by SetCapture, which takes it from the first
+     * (GetCapture says whether it has it); the buttons it holds become the other's, so their WM_xBUTTONUPs there
+     * release the capture, and a button going down in the first captures again.
+     *
+     * @param from The Window that may have the capture.
+     * @param to The Window to have it.
+     * @return Whether it was passed: false when from hasn't it, when either has no native window, or they're one.
+     */
+    system_pass_pointer_capture :: fn(from : ptr[mut Window], to : ptr[mut Window]) -> bool {
+        from_handle :: handle_of(from)
+        to_handle :: handle_of(to)
+        if from == to || from_handle == null || to_handle == null || GetCapture() != from_handle {
+            return false
+        }
+        _ = SetCapture(to_handle)
+        to.buttons_held |= from.buttons_held
+        from.buttons_held = 0
+        return true
     }
 
     /**

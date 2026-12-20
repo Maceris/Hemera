@@ -5,7 +5,8 @@
  * shown with or without the keys (an owned one over its owner and the others), hidden, and focused when Windows
  * allows; it's made see-through; the displays are listed, the primary one first; the pointer's found on one; and
  * window_at finds a window at its own center, but not one that's hidden, invisible or passes the pointer through,
- * finding the window under it instead.
+ * finding the window under it instead; and the pointer's capture, taken by a button going down, is passed to another
+ * window, where the button coming up releases it.
  */
 
 package window_test
@@ -28,6 +29,8 @@ ShowWindow #foreign(USER32)          : fn(handle : rawptr, command : i32) -> i32
 GetCursorPos #foreign(USER32)        : fn(point : ptr[mut window.Point]) -> i32     : ---
 GetForegroundWindow #foreign(USER32) : fn() -> rawptr                               : ---
 GetWindowThreadProcessId #foreign(USER32) : fn(handle : rawptr, process : ptr[mut u32]) -> u32 : ---
+GetCapture #foreign(USER32) : fn() -> rawptr : ---
+ReleaseCapture #foreign(USER32) : fn() -> i32 : ---
 KERNEL32 :: #library("kernel32")
 GetCurrentProcessId #foreign(KERNEL32) : fn() -> u32 : ---
 
@@ -41,6 +44,10 @@ WS_EX_TOOLWINDOW : u32 : 0x00000080
 WS_EX_LAYERED    : u32 : 0x00080000
 /** GetWindow's command for a window's owner. */
 GW_OWNER : u32 : 4
+WM_LBUTTONDOWN : u32 : 0x0201
+WM_LBUTTONUP : u32 : 0x0202
+/** WM_LBUTTONDOWN's w with the left button held. */
+MK_LBUTTON : usize : 0x0001
 
 /** Where the tests put their windows, on the primary display, away from its corner. */
 HOME :: window.Point.{x = 120, y = 140}
@@ -454,5 +461,48 @@ finds_windows_at_places #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     window.hide(under)
     hidden :: window.window_at(center)
     testing.expect(t, hidden != under && hidden != over, "neither, once the one under's hidden")
+    return .Ok
+}
+
+/** Whether a window's events since the last poll have one equal to an event. */
+has_event :: fn(win : ptr[mut window.Window], wanted : window.Event) -> bool {
+    found := false
+    for event in window.poll_events(win) {
+        found |= event == wanted
+    }
+    return found
+}
+
+passes_the_pointer_capture #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    from :: opened_at_home(window.Style.{})
+    defer window.close(from)
+    to :: opened_at_home(window.Style.{})
+    defer window.close(to)
+    // Whatever's checked below, the test leaves the pointer free
+    defer {
+        _ = ReleaseCapture()
+    }
+    testing.expect(t, !window.pass_pointer_capture(from, to), "nothing to pass before a button's held")
+
+    // A button down in the first captures the pointer for it
+    _ = SendMessageW(handle_of(from), WM_LBUTTONDOWN, MK_LBUTTON, 0)
+    testing.expect(t, GetCapture() == handle_of(from), "the first has the capture")
+    testing.expect(t, !window.pass_pointer_capture(from, from), "not passed to itself")
+    testing.expect(t, GetCapture() == handle_of(from), "which keeps it")
+    testing.expect(t, window.pass_pointer_capture(from, to), "passed")
+    testing.expect(t, GetCapture() == handle_of(to), "to the other")
+    testing.expect(t, !window.pass_pointer_capture(from, to), "not again, as the first hasn't it")
+
+    // The button coming up in the other releases it, as if it had gone down there
+    _ = SendMessageW(handle_of(to), WM_LBUTTONUP, 0, 0)
+    testing.expect(t, GetCapture() == null, "released by the button coming up")
+    testing.expect(t, has_event(to, .ButtonUp(.Left)), "the other has the ButtonUp")
+    testing.expect(t, !has_event(from, .ButtonUp(.Left)), "the first hasn't")
+
+    // The first holds no button now, so one going down in it captures again
+    _ = SendMessageW(handle_of(from), WM_LBUTTONDOWN, MK_LBUTTON, 0)
+    testing.expect(t, GetCapture() == handle_of(from), "captured again by a button in the first")
+    _ = SendMessageW(handle_of(from), WM_LBUTTONUP, 0, 0)
+    testing.expect(t, GetCapture() == null, "and released as it comes up")
     return .Ok
 }

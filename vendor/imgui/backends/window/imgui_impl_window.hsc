@@ -20,7 +20,6 @@ import imgui from "vendor:imgui"
  * What upstream's Win32 backend has that std/window doesn't give, so this hasn't:
  * - Gamepads, native key codes, and the mouse's source (mouse, touch or pen): it's always the mouse.
  * - The non-client area's mouse moves.
- * - Handing the mouse's capture to the main window when a platform window it's captured by goes (DestroyWindow).
  * Upstream's workarounds for a Shift or Windows key let go of without a WM_KEYUP are std/window's: it gives the KeyUp.
  *
  *     bd :: imgui_impl_window.init(&g.io, win)
@@ -190,9 +189,9 @@ update_mouse_cursor :: fn(io : ptr[mut imgui.ImGuiIO], bd : ptr[mut Data], curso
         return void
     }
     /*
-     * std/window keeps the shape, and shows it again whenever the mouse comes back into the drawing area. Upstream's
-     * SetCursor changes the cursor wherever it is, and its WM_SETCURSOR gives it back in each of the backend's windows;
-     * std/window's shape is a window's, so each platform window gets it too.
+     * Upstream's SetCursor changes the cursor wherever it is, and its WM_SETCURSOR gives it back in each of the
+     * backend's windows. std/window's shape is a window's, which it shows again whenever the mouse comes back into the
+     * drawing area, so the main window and each platform window get it.
      */
     shape :: cursor_to_pointer_shape(cursor)
     window.set_pointer_shape(bd.win, shape)
@@ -918,20 +917,30 @@ destroy_window :: fn(g : ptr[mut imgui.ImGuiContext], viewport : ptr[mut imgui.I
     bd :: cast[ptr[mut Data]](g.io.backend_platform_user_data)
     match viewport_data(viewport) {
         case Some(vd) => {
-            /*
-             * Upstream hands the mouse's capture to the main window here (so if we started dragging from a window
-             * that later disappears, we'll still receive the MOUSEUP event): std/window has no call for that, so a
-             * button let go of outside the program's windows after its window's gone isn't heard.
-             */
             match vd.win {
                 case Some(win) => {
-                    if bd.mouse_window == cast[rawptr](win) {
-                        bd.mouse_window = null
-                    }
-                    if bd.focused_window == cast[rawptr](win) {
-                        bd.focused_window = null
-                    }
+                    /*
+                     * Transfer capture so if we started dragging from a window that later disappears, we'll still
+                     * receive the ButtonUp event. (It passes nothing when the window hasn't the capture, nor from the
+                     * main window to itself.)
+                     */
+                    _ = window.pass_pointer_capture(win, bd.win)
                     if vd.owned {
+                        /*
+                         * Upstream's window procedure hears WM_DESTROY, and WM_KILLFOCUS if it had the keys, as the
+                         * window goes; std/window gives a window it closes no more events, so they're here: the mouse
+                         * isn't over it any more, and the keys are no longer the program's until another of its
+                         * windows says it gained them (as the one Windows gives them to next does).
+                         */
+                        if bd.mouse_window == cast[rawptr](win) {
+                            bd.mouse_window = null
+                            imgui.io_add_mouse_pos_event(&g.io, -imgui.FLT_MAX, -imgui.FLT_MAX)
+                        }
+                        if bd.focused_window == cast[rawptr](win) {
+                            bd.focused_window = null
+                            bd.sides_down = 0
+                            imgui.io_add_focus_event(&g.io, false)
+                        }
                         free_owned_windows(g, win)
                         window.close(win)
                     }
@@ -1099,6 +1108,10 @@ set_window_pos :: fn(g : ptr[mut imgui.ImGuiContext], viewport : ptr[mut imgui.I
  * @return Its size, in the display's own pixels; while it's minimized, its size before (upstream's is 0 by 0 then).
  */
 get_window_size :: fn(g : ptr[mut imgui.ImGuiContext], viewport : ptr[mut imgui.ImGuiViewport]) -> imgui.ImVec2 {
+    /*
+     * Upstream's GetClientRect is 0 by 0 while the window's minimized; std/window keeps the size before, and Dear ImGui
+     * doesn't read a minimized viewport's size anyway.
+     */
     size :: window.size(viewport_window(viewport))
     return f32.[cast[f32](size.width), cast[f32](size.height)]
 }
