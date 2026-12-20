@@ -74,6 +74,8 @@ tbc_list_bridges_long_gaps #test :: fn(t : ptr[mut testing.T]) -> testing.Outcom
     testing.expect_eq(t, s2tbc(L, far).delta, cast[u16](far - 1 - 2 * MAXDELTA), "the rest of the distance")
     poptbclist(L)
     testing.expect_eq(t, L.tbclist.p, cast[StkId](1), "past both dummies to the first")
+    // the first popped too, since lua_close would call its __close, true, which isn't callable
+    poptbclist(L)
     return .Ok
 }
 

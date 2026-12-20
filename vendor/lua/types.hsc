@@ -410,10 +410,12 @@ lua_State :: struct {
     /*
      * current error recover point
      * Upstream: lua_longjmp *errorJmp, a chain on the C stack; how many protected calls are running, and the status
-     * the innermost one reads (luaD_rawrunprotected)
+     * the innermost one reads (luaD_rawrunprotected); throwbase is set while a raise goes to the outermost one
+     * (luaD_throwbaselevel), which every inner one passes on
      */
     nerrorJmp     : i32,
     errorstatus   : TStatus,
+    throwbase     : bool,
     base_ci       : CallInfo, // CallInfo for first level (C host)
     hook          : lua_Hook?,
     errfunc       : int, // current error handling function (stack index)

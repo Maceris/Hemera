@@ -6,9 +6,8 @@ import strings from "std:strings"
 import testing from "std:testing"
 
 /*
- * What L2's tests compile chunks with: luaD_protectedparser's work, through luaD_rawrunprotected, since luaD_pcall
- * waits for L3. Every lexer, parser, code generator and listing test goes through parse_chunk, so they all parse as
- * lua_load will.
+ * What the lexer, parser, code generator and listing tests compile chunks with: luaD_protectedparser over a reader of
+ * the chunk's text, so they all parse as lua_load does.
  */
 
 /** A chunk's text for read_chunk, given whole on the first read. */
@@ -30,14 +29,8 @@ read_chunk :: fn(L : ptr[mut lua_State], ud : rawptr, sz : ptr[mut usize]) -> Re
 }
 
 /**
- * Compiles text as a chunk named name, as luaD_protectedparser does: on LUA_OK its closure is pushed, else the error's
+ * Compiles text as a chunk named name through luaD_protectedparser: on LUA_OK its closure is pushed, else the error's
  * message, and the status is returned (LUA_ERRSYNTAX, LUA_ERRMEM; LUA_ERRRUN for "C stack overflow").
- *
- * Of luaD_pcall it does only the protected run and luaD_seterrorobj at the old top on an error. It leaves out the
- * rest, which a parse doesn't need before L3: it sets no errfunc (a message gets no handler's additions), and on an
- * error it doesn't restore L.ci or L.allowhook (a parse calls no function and runs no hook, so both are as they were),
- * run luaD_closeprotected (a parse opens no to-be-closed variable), or luaD_shrinkstack (the stack stays as large as
- * the parse grew it). L.nCcalls is restored by luaD_rawrunprotected itself.
  *
  * @param text The chunk: Lua source, or a binary chunk (which isn't read before L6). Kept till the parse ends.
  * @param name The chunk's name, like "=stdin" or "@file.lua", as upstream's chunkname.
@@ -54,33 +47,15 @@ parse_chunk :: fn(
     chunk.text = text
     z : ZIO
     luaZ_init(L, &z, read_chunk, cast[rawptr](chunk))
-    oldtop := savestack(L, L.top.p)
-    made := newsparser(L, &z, name, mode)
-    p : ptr[mut SParser]
-    match compiler.take(&made) {
-        case Ok(sparser) => {
-            if sparser is_none {
-                // as luaD_protectedparser
-                luaD_seterrorobj(L, LUA_ERRMEM, restorestack(L, oldtop))
-                return LUA_ERRMEM
-            }
-            p = bit_cast[ptr[mut SParser]](sparser)
-        }
+    result := luaD_protectedparser(L, &z, name, mode)
+    match compiler.take(&result) {
+        case Ok(status) => return status
         case Error(thrown) => {
+            // only a raise for an outermost protected call passes luaD_pcall, and parse_chunk runs in none
             Thrown_release(thrown)
-            luaD_seterrorobj(L, LUA_ERRMEM, restorestack(L, oldtop))
-            return LUA_ERRMEM
+            abort_state("parse_chunk: a raise passed luaD_protectedparser")
         }
     }
-    incnny(L) // cannot yield during parsing
-    status := luaD_rawrunprotected(L, f_parser, cast[rawptr](p))
-    if status != LUA_OK {
-        // as luaD_pcall
-        luaD_seterrorobj(L, status, restorestack(L, oldtop))
-    }
-    freesparser(L, p)
-    decnny(L)
-    return status
 }
 
 /** The message a failed parse_chunk left on L's top, or "" when it isn't a string. */

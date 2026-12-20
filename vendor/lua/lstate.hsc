@@ -281,6 +281,7 @@ preinit_thread :: fn(L #escaping : ptr[mut lua_State], g #escaping : ptr[mut glo
     // Upstream: L->errorJmp = NULL; no protected call is running
     L.nerrorJmp = 0
     L.errorstatus = LUA_OK
+    L.throwbase = false
     L.hook = null
     L.hookmask = 0
     L.basehookcount = 0
@@ -319,16 +320,7 @@ close_state :: fn(L : ptr[mut lua_State]) -> Result[void, Thrown] {
     else {
         // closing a fully built state
         resetCI(L)
-        if LDO_PORTED {
-            _ = luaD_closeprotected(L, 1, LUA_OK) // close all upvalues
-        }
-        else {
-            /*
-             * Upstream: luaD_closeprotected, which is L3's (ldo); luaF_closeupval closes the upvalues as it would.
-             * The to-be-closed variables it would also close need ldo's calls, so none can be open before L3
-             */
-            luaF_closeupval(L, 1) // close all upvalues
-        }
+        _ = luaD_closeprotected(L, 1, LUA_OK)? // close all upvalues
         L.top.p = 1 // empty the stack to run finalizers
         luaC_freeallobjects(L)? // collect all objects
     }
@@ -399,8 +391,8 @@ luaE_freethread :: fn(L : ptr[mut lua_State], L1 : ptr[mut lua_State]) {
  * stack slot 1 if there was an error, and shrinks its stack to its base CallInfo's.
  *
  * @param status How the thread ended; LUA_YIELD counts as LUA_OK.
- * @return The status after closing: status, or the error closing raised. Raises a memory error from the stack's
- *     reallocation only if luaD_reallocstack does, which it doesn't when asked not to raise.
+ * @return The status after closing: status, or the error closing raised. Raises only a raise going to L's outermost
+ *     protected call (luaD_throwbaselevel, from a __close closing its own thread), which luaD_closeprotected passes on.
  */
 luaE_resetthread :: fn(L : ptr[mut lua_State], status : TStatus) -> Result[TStatus, Thrown] {
     resetCI(L)
@@ -408,7 +400,7 @@ luaE_resetthread :: fn(L : ptr[mut lua_State], status : TStatus) -> Result[TStat
     if st == LUA_YIELD {
         st = LUA_OK
     }
-    st = luaD_closeprotected(L, 1, st)
+    st = luaD_closeprotected(L, 1, st)?
     if st != LUA_OK {
         // errors?
         luaD_seterrorobj(L, st, 1)
