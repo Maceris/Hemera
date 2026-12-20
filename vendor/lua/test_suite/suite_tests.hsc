@@ -41,14 +41,38 @@ ExpectedFailure :: struct {
 
 /** The suite files that fail for now, each with its reason; remove an entry when its file passes. */
 EXPECTED_FAILURES :: ExpectedFailure.[
-    .{file = "constructs", reason = "linit's luaL_openselectedlibs is a stub (baselib, L3)"},
-    .{file = "calls", reason = "linit's luaL_openselectedlibs is a stub (baselib, L3)"},
-    .{file = "closure", reason = "linit's luaL_openselectedlibs is a stub (baselib, L3)"},
-    .{file = "vararg", reason = "linit's luaL_openselectedlibs is a stub (baselib, L3)"},
-    .{file = "goto", reason = "linit's luaL_openselectedlibs is a stub (baselib, L3)"},
-    .{file = "locals", reason = "linit's luaL_openselectedlibs is a stub (baselib, L3)"},
-    .{file = "coroutine", reason = "linit's luaL_openselectedlibs is a stub (baselib, L3)"},
-    .{file = "errors", reason = "linit's luaL_openselectedlibs is a stub (baselib, L3)"}
+    .{
+        file = "constructs",
+        reason = "require \"debug\" at line 6: no require before loadlib (L5), no debug library before ldblib (L5); then math.sin (lmathlib, L5) and gsub's patterns (lstrlib, L5)",
+    },
+    .{
+        file = "calls",
+        reason = "require \"debug\" at line 8: loadlib and ldblib (L5); debug.getinfo is used throughout",
+    },
+    .{
+        file = "closure",
+        reason = "collectgarbage() reaches lgc's luaC_fullgc stub (L4); past it, line 38 loops until a collection frees a weak value",
+    },
+    .{
+        file = "vararg",
+        reason = "table.unpack at line 25: no table library before ltablib (L5); with Lua stand-ins for table and math.max the file passes",
+    },
+    .{
+        file = "goto",
+        reason = "collectgarbage() reaches lgc's luaC_fullgc stub (L4); then string.find's patterns at line 14 (lstrlib, L5)",
+    },
+    .{
+        file = "locals",
+        reason = "require \"debug\" at line 8 and \"tracegc\" at line 10: loadlib and ldblib (L5); debug.getupvalue at line 77",
+    },
+    .{
+        file = "coroutine",
+        reason = "require 'debug' at line 6: loadlib and ldblib (L5); then math.fmod (lmathlib, L5) and debug.getinfo at line 241",
+    },
+    .{
+        file = "errors",
+        reason = "require \"debug\" at line 6: loadlib and ldblib (L5); then string.find's patterns at line 35 (lstrlib, L5)",
+    }
 ]
 
 /** Leaves the runs of suite files out unless a run asks: they build the interpreter, and take a while. */
