@@ -129,6 +129,26 @@ panicking`.
   * `ConsControl` and `LHS_assign` stay on the stack as upstream's, `#scoped`: they're only ever set where they're
     made. Their `expdesc` `v` is a pointer to one beside them in the maker's frame, since a value loaded from a
     `#scoped` struct counts as local (docs/memory.md, Deep Pointers) and couldn't be passed on by pointer.
+* **Buffers (`luaL_Buffer`) never point into themselves.** Upstream's `B->b` points at the buffer's own `init` array
+  on the C stack until the buffer grows into a box (a userdata on the Lua stack); Hemera won't let a struct on the
+  stack hold a pointer into itself, so:
+  * `b` is the box's bytes (its count is `size`) once there's a box, and **empty** while `init` is used;
+    `buffonstack(B)` is `B.b.count > 0`.
+  * `luaL_buffaddr(B)` gives the current bytes, the box's or `init`'s, from the `ptr[mut luaL_Buffer]`, without storing
+    them; its count is `B.size` and the contents are its first `B.n`. Code never reads `B.b` itself.
+  * `luaL_prepbuffsize(B, sz)` (and `luaL_buffinitsize`, `luaL_prepbuffer`) gives the free area as a `mut u8[]`, from
+    `B.n` to `B.size`, at least `sz` bytes: write into it from index 0, then `luaL_addsize(B, k)`. It's valid until the
+    buffer next grows, as upstream's pointer is.
+  * `B.L` is the thread as a handle (`onheap`). Declare the buffer as a local, `b : luaL_Buffer`, and pass `&b`.
+  * The stack protocol is upstream's exactly: `luaL_buffinit` pushes a placeholder, which becomes the to-be-closed box
+    when the buffer grows, and `luaL_pushresult` replaces it with the result; between them the placeholder or box stays
+    where upstream expects it (the top, or just below the value for `luaL_addvalue`). The placeholder is a null light
+    userdata, since upstream's, the buffer's own address, can't go into the Lua stack.
+  * A box's block comes from `lua_getallocf`'s `lua_Alloc` over the state's allocator, and `luaL_pushresult` hands it
+    to the result as an external string with room for the `'\0'` after it.
+* **Library tables (`luaL_Reg`) are views without upstream's `{NULL, NULL}` sentinel**: `luaL_setfuncs(L, l, nup)`
+  and `luaL_newlib` take a `luaL_Reg[]`, and a null `func` is a placeholder, as upstream's. `luaL_checkoption`'s list
+  is a `string[]` likewise.
 * **A parameter whose pointer is stored on the heap is `#escaping`** (docs/memory.md, Escaping Parameters):
   `setsvalue(L, obj, x #escaping : ptr[mut TString])`, and so a function passing its own parameter on to one. Objects
   loaded through pointers or made by `luaC_newobj` are unrestricted already, so this is needed only along such chains.
