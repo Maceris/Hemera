@@ -64,7 +64,7 @@ for a name finds both. `lua_host` is the port's own and uses Hemera's names.
 | `lua_Integer`, `lua_Unsigned`, `lua_Number` | `i64`, `u64`, `f64` | `luaconf.h`'s defaults |
 | `int`, `unsigned int`, `lu_byte`, `ls_byte`, `size_t` | `i32`, `u32`, `u8`, `i8`, `usize` | |
 | `Value` (a C `union`) | `struct #union`, upstream's members | `TValue` is `Value` plus a `u8` tag, 16 bytes, upstream's tag bits kept |
-| `StkId` | `alias u32`, an index into `L.stack`, a view of the stack's slots | Upstream's `L->stack.p` is index 0, so `savestack`/`restorestack` are identities and `StkIdRel` is `struct { p : StkId }`. `s2v(L, o)` takes `L` |
+| `StkId` | `alias u32`, an index into `L.stack`, a view of the stack's slots | Upstream's `L->stack.p` is index 0, so `savestack`/`restorestack` are identities and `StkIdRel` is `struct { p : StkId }`. `s2v(L, o)` takes `L`, so a copy between two threads' stacks names each: `setobj2s(to, i, s2v(from, j))`, never `setobjs2s` |
 | `const Instruction *pc`, `CallInfo.u.l.savedpc` | `u32`, an index into the proto's code | |
 | A proto's arrays (`k`, `code`, `p`...), a table's `node`, the string table's `hash` | Views, whose count is always the size field upstream keeps beside them (`sizek`, `sizenode`) | `luaM_growvector(L, &f.k, n, &f.sizek, limit, what)` sets both |
 | `TString.contents` and a short string's inline bytes | One view of the string's bytes, without the `'\0'` after them | `getstr(ts)` is that view |
@@ -137,7 +137,7 @@ panicking`.
 ## luaconf.h
 
 The port fixes `luaconf.h`'s choices: `lua_Integer` is `i64`, `lua_Number` is `f64`, `LUAI_MAXCCALLS` 200,
-`LUA_IDSIZE` 60, `LUAI_MAXSTACK` 1000000, every `LUA_COMPAT_*` off, the decimal point always `'.'`.
+`LUA_IDSIZE` 60, `LUAI_MAXSTACK` 1000000, `LUA_COMPAT_GLOBAL` on (upstream's default, which the suite expects: `global` isn't reserved) and every other `LUA_COMPAT_*` off, the decimal point always `'.'`.
 
 ## Tools
 
