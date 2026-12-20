@@ -20,10 +20,10 @@ import vulkan as vk from "vendor:vulkan"
  * reports, leaks at vkDestroyDevice included. The swap chain helpers have a test of their own, on a window.
  *
  * A GPU rasterizes edges and blends a little differently from the CPU backend's rules, so the images are compared by
- * their mean difference and their worst tile's, under limits measured on the machines they run on (see
- * WINDOWS_LIMITS). A failing comparison writes both images, and their difference, as BMPs in the system's temporary
- * folder, under imgui_impl_vulkan_tests, and says where; with IMGUI_IMPL_VULKAN_TESTS_DUMP set, every comparison
- * writes them and prints what it measured.
+ * their mean difference and their worst tile's, under limits measured on the machines they run on (see Limits). A
+ * failing comparison writes both images, and their difference, as BMPs in the system's temporary folder (on Windows
+ * TMP's or TEMP's, elsewhere TMPDIR or /tmp), under imgui_impl_vulkan_tests, and says where on standard error; with
+ * IMGUI_IMPL_VULKAN_TESTS_DUMP set, every comparison writes them and prints what it measured.
  */
 
 SANS :: #file_data("../../../../apps/compiler/test/back_end/fonts/NotoSans-Regular.ttf")
@@ -42,25 +42,39 @@ TILE :: 16
 /**
  * How far the Vulkan backend's image may be from the CPU backend's, in 0 to 255 a channel, red, green and blue: the
  * mean over the whole image, and the worst TILE × TILE tile's mean. Both sample at pixel centres, so what differs is
- * the rounding of blends and of coverage on shared edges: on an RTX 3080 no frame's mean passed 0.014, no tile's 0.38,
- * and no channel differed by more than 16 (a few demo pixels; 1 elsewhere). The limits leave about 8 times that for
- * other GPUs, and catch a misplaced glyph or a wrong texel, which move a tile's mean by tens.
+ * the rounding of blends and of coverage on shared edges.
+ *
+ * Measured on an RTX 3080 (Windows) and on lavapipe (Mesa's llvmpipe, Linux): lavapipe rounds a blend one level lower
+ * than the CPU backend in every channel where a translucent colour is drawn over another (the demo's collapsing
+ * headers: 11% of the demo frame's pixels), which puts the demo frame's mean at 0.106 and its worst tile at 1; no
+ * other frame passed a mean of 0.014 or a tile of 0.38 on either. No channel differed by more than 16, on both alike
+ * (a 9-pixel column at a glyph's edge in the demo, where backends/cpu samples the atlas differently from both GPUs).
+ *
+ * The limits are about 3 times the worst measured: a mean of 0.3, below the 1 that one level off in every pixel would
+ * give, and a tile of 3, under the tens that a misplaced draw gives (the demo or the windows moved one pixel right
+ * score worst tiles of 38 and 48).
  */
 Limits :: struct {
     mean : f32,
     tile : f32,
 }
 
-/** The two windows' frames, text and widgets and a user texture: measured mean 0.014, worst tile 0.21. */
-WINDOWS_LIMITS :: Limits.{mean = 0.1, tile = 3}
+/**
+ * The two windows' frames, text and widgets and a user texture: measured mean 0.014 and worst tile 0.21 on the
+ * RTX 3080, 0.012 and 0.13 on lavapipe.
+ */
+WINDOWS_LIMITS :: Limits.{mean = 0.3, tile = 3}
 
-/** The demo window's frames: measured mean 0.004, worst tile 0.38. */
-DEMO_LIMITS :: Limits.{mean = 0.1, tile = 3}
+/** The demo window's frames: measured mean 0.004 and worst tile 0.38 on the RTX 3080, 0.106 and 1 on lavapipe. */
+DEMO_LIMITS :: Limits.{mean = 0.3, tile = 3}
 
-/** Frames of text at many sizes, while the font atlas grows: measured mean 0.007, worst tile 0.19. */
-FONT_LIMITS :: Limits.{mean = 0.1, tile = 3}
+/**
+ * Frames of text at many sizes, while the font atlas grows: measured mean 0.007 and worst tile 0.19 on the RTX 3080,
+ * 0.008 and 0.22 on lavapipe.
+ */
+FONT_LIMITS :: Limits.{mean = 0.3, tile = 3}
 
-/** Filled rectangles, axis-aligned on whole pixels: no edge for rasterizers to differ on. */
+/** Filled rectangles, axis-aligned on whole pixels: no edge for rasterizers to differ on (0 measured on both). */
 RECT_LIMITS :: Limits.{mean = 0.01, tile = 0.5}
 
 // [SECTION] Contexts on each backend
@@ -469,21 +483,40 @@ expect_matches_cpu :: fn(
     if within {
         return true
     }
+    /*
+     * A failure's notes are cut at testing.TEXT_BYTES all together, so the folder, which can be long, goes to standard
+     * error instead.
+     */
+    if folder == "" {
+        io.eprintf("%: its images couldn't be written\n", name)
+    }
+    else {
+        io.eprintf(
+            "%: the images are %_cpu.bmp, %_vulkan.bmp and %_difference.bmp in %\n",
+            name,
+            name,
+            name,
+            name,
+            folder
+        )
+    }
     testing.note(
         t,
-        "%: mean difference % (limit %), worst tile % at (%, %) (limit %); the images are %_cpu.bmp and %_vulkan.bmp in %",
+        "%: mean % (limit %), worst tile % at (%, %) (limit %)",
         name,
         difference.mean,
         limits.mean,
         difference.tile,
         difference.tile_x,
         difference.tile_y,
-        limits.tile,
-        name,
-        name,
-        if folder == "" { "(nowhere: they couldn't be written)" } else { folder }
+        limits.tile
     )
-    testing.fail(t, "the Vulkan backend's image isn't the CPU backend's", location)
+    testing.fail(
+        t,
+        "the Vulkan backend's image isn't the CPU backend's; standard error says where its images are",
+        location
+    )
+    testing.end_note(t)
     return false
 }
 
@@ -649,18 +682,12 @@ compare_demo :: fn(t : ptr[mut testing.T], device : ptr[mut TestDevice]) -> test
 
 /** The two windows, by the render pass pipeline, are what backends/cpu draws. */
 vulkan_draws_the_windows_as_cpu_does #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    if !IMGUI_IMPL_VULKAN_PORTED {
-        return testing.skip(t, "imgui_impl_vulkan.hsc isn't ported yet")
-    }
     device :: open_test_device(t)?
     return end_test_device(t, device, compare_windows(t, device, false))
 }
 
 /** The same with dynamic rendering, where the device has it. */
 vulkan_draws_the_windows_as_cpu_does_with_dynamic_rendering #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    if !IMGUI_IMPL_VULKAN_PORTED {
-        return testing.skip(t, "imgui_impl_vulkan.hsc isn't ported yet")
-    }
     device :: open_test_device(t)?
     if !device.dynamic_rendering {
         close_test_device(device)
@@ -671,9 +698,6 @@ vulkan_draws_the_windows_as_cpu_does_with_dynamic_rendering #test :: fn(t : ptr[
 
 /** The demo window is what backends/cpu draws. */
 vulkan_draws_the_demo_as_cpu_does #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    if !IMGUI_IMPL_VULKAN_PORTED {
-        return testing.skip(t, "imgui_impl_vulkan.hsc isn't ported yet")
-    }
     device :: open_test_device(t)?
     return end_test_device(t, device, compare_demo(t, device))
 }
@@ -729,9 +753,6 @@ font_frame :: fn(g : ptr[mut imgui.ImGuiContext], frame : i32) {
  * and the old one destroyed, all through ImTextureData; each frame what backends/cpu draws from the same requests.
  */
 vulkan_makes_updates_and_destroys_textures #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    if !IMGUI_IMPL_VULKAN_PORTED {
-        return testing.skip(t, "imgui_impl_vulkan.hsc isn't ported yet")
-    }
     device :: open_test_device(t)?
     return end_test_device(t, device, textures_through_frames(t, device))
 }
@@ -780,9 +801,6 @@ textures_through_frames :: fn(t : ptr[mut testing.T], device : ptr[mut TestDevic
  * are reused; with the caller's own descriptor pool, InitInfo.DescriptorPool.
  */
 vulkan_adds_and_removes_user_textures #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    if !IMGUI_IMPL_VULKAN_PORTED {
-        return testing.skip(t, "imgui_impl_vulkan.hsc isn't ported yet")
-    }
     device :: open_test_device(t)?
     return end_test_device(t, device, user_textures(t, device))
 }
@@ -893,9 +911,6 @@ rects_frame :: fn(g : ptr[mut imgui.ImGuiContext], count : i32) {
  * indexes with ImDrawCmd.VtxOffset), each frame what backends/cpu draws, and each frame's buffers big enough.
  */
 vulkan_grows_its_buffers #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    if !IMGUI_IMPL_VULKAN_PORTED {
-        return testing.skip(t, "imgui_impl_vulkan.hsc isn't ported yet")
-    }
     device :: open_test_device(t)?
     return end_test_device(t, device, growing_buffers(t, device))
 }
@@ -983,9 +998,6 @@ clips_frame :: fn(g : ptr[mut imgui.ImGuiContext]) {
  * off the target is clamped to it (vkCmdSetScissor takes nothing outside it, which the validation layer checks).
  */
 vulkan_clips_to_clip_rects #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    if !IMGUI_IMPL_VULKAN_PORTED {
-        return testing.skip(t, "imgui_impl_vulkan.hsc isn't ported yet")
-    }
     device :: open_test_device(t)?
     return end_test_device(t, device, clips(t, device))
 }
@@ -1095,9 +1107,6 @@ callbacks_frame :: fn(
  * changed it; a user callback is called with the render state, from get_render_state.
  */
 vulkan_runs_the_draw_callbacks #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    if !IMGUI_IMPL_VULKAN_PORTED {
-        return testing.skip(t, "imgui_impl_vulkan.hsc isn't ported yet")
-    }
     device :: open_test_device(t)?
     return end_test_device(t, device, callbacks(t, device))
 }
@@ -1140,16 +1149,17 @@ callbacks :: fn(t : ptr[mut testing.T], device : ptr[mut TestDevice]) -> testing
             testing.expect_eq(t, right, cast[u8](255), "nearest: the first of the white texel is white")
             continue
         }
-        if !testing.expect_within(t, left, cast[u8](110), cast[u8](130), what)
-            || !testing.expect_within(t, right, cast[u8](125), cast[u8](145), what) {
-            testing.note(
-                t,
-                "% gave % and % either side of the texels' edge, where linear gives 119.5 and 135.5",
-                what,
-                left,
-                right
-            )
-        }
+        // A note is on the failures after it, so it goes first
+        testing.note(
+            t,
+            "% gave % and % either side of the texels' edge, where linear gives 119.5 and 135.5",
+            what,
+            left,
+            right
+        )
+        testing.expect_within(t, left, cast[u8](110), cast[u8](130), what)
+        testing.expect_within(t, right, cast[u8](125), cast[u8](145), what)
+        testing.end_note(t)
     }
     // The last stripes are whole: the viewport was set up again
     testing.expect_eq(
@@ -1169,9 +1179,6 @@ callbacks :: fn(t : ptr[mut testing.T], device : ptr[mut TestDevice]) -> testing
  * later, as upstream allows; making it again replaces it. set_min_image_count with the count init had does nothing.
  */
 vulkan_makes_its_main_pipeline_later #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    if !IMGUI_IMPL_VULKAN_PORTED {
-        return testing.skip(t, "imgui_impl_vulkan.hsc isn't ported yet")
-    }
     device :: open_test_device(t)?
     return end_test_device(t, device, main_pipeline_later(t, device))
 }
@@ -1218,9 +1225,6 @@ main_pipeline_later :: fn(t : ptr[mut testing.T], device : ptr[mut TestDevice]) 
  * destroyed with nothing on it the validation layer reports; and the context's IO is as it was before init.
  */
 vulkan_shuts_down_leaving_nothing_alive #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    if !IMGUI_IMPL_VULKAN_PORTED {
-        return testing.skip(t, "imgui_impl_vulkan.hsc isn't ported yet")
-    }
     device :: open_test_device(t)?
     return end_test_device(t, device, shutdown_leaves_nothing(t, device))
 }
@@ -1338,7 +1342,7 @@ window_frame_render :: fn(
     err :: vk.vkAcquireNextImageKHR(
         vk_device,
         wd.Swapchain,
-        0xFFFF_FFFF_FFFF_FFFF,
+        TEST_WAIT_NANOSECONDS,
         semaphores.ImageAcquiredSemaphore,
         cast[vk.VkFence](0),
         &wd.FrameIndex
@@ -1357,7 +1361,7 @@ window_frame_render :: fn(
         return testing.require(t, false, "the image's frame is there")
     }
     fd :: &wd.Frames[image_index]
-    require_vk(t, vk.vkWaitForFences(vk_device, 1, &fd.Fence, true, 0xFFFF_FFFF_FFFF_FFFF), "vkWaitForFences")?
+    require_vk(t, vk.vkWaitForFences(vk_device, 1, &fd.Fence, true, TEST_WAIT_NANOSECONDS), "vkWaitForFences")?
     require_vk(t, vk.vkResetFences(vk_device, 1, &fd.Fence), "vkResetFences")?
     require_vk(t, vk.vkResetCommandPool(vk_device, fd.CommandPool, 0), "vkResetCommandPool")?
     begin_info := vk.VkCommandBufferBeginInfo.{flags = vk.VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT}
@@ -1433,9 +1437,6 @@ window_frame_present :: fn(
  * rendered and presented, the window made again at another size, and everything destroyed. Skipped without a display.
  */
 vulkan_helpers_present_to_a_window #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    if !IMGUI_IMPL_VULKAN_PORTED || !IMGUI_IMPL_VULKAN_HELPERS_PORTED {
-        return testing.skip(t, "imgui_impl_vulkan.hsc or imgui_impl_vulkan_helpers.hsc isn't ported yet")
-    }
     opened :: window.open(
         window.Options.{title = "imgui_impl_vulkan tests", width = 320, height = 240, visible = false}
     ) or_else {

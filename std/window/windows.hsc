@@ -502,9 +502,9 @@ package window
     }
 
     /**
-     * Give a key message's Key, as upstream Dear ImGui's Win32 backend does: by its virtual key, the left or right
-     * one of a modifier told by its scan code or extended bit; the punctuation keys without a virtual key of their
-     * own by their scan code. A pure function of its parameters, so it's tested without a keyboard.
+     * Give a key message's Key: by its virtual key, the left or right one of a modifier told by its scan code or
+     * extended bit; the punctuation keys without a virtual key of their own by their scan code. A pure function of
+     * its parameters, so it's tested without a keyboard.
      *
      * @param virtual_key The virtual-key code, w's low byte; VK_SHIFT already made VK_LSHIFT or VK_RSHIFT by its scan
      *     code, as key_of does, or else it's the left one.
@@ -639,10 +639,9 @@ package window
     }
 
     /**
-     * Give the Win32 styles for a Style, as upstream Dear ImGui's Win32 backend gives a viewport's: a title bar and
-     * border, or none (WS_POPUP); on the taskbar (WS_EX_APPWINDOW, so even an owned window is), or not
-     * (WS_EX_TOOLWINDOW); topmost or not. focus_on_click and pass_through are the window procedure's, and the owner
-     * CreateWindowExW's parent.
+     * Give the Win32 styles for a Style: a title bar and border, or none (WS_POPUP); on the taskbar (WS_EX_APPWINDOW,
+     * so even an owned window is), or not (WS_EX_TOOLWINDOW); topmost or not. focus_on_click and pass_through are the
+     * window procedure's, and the owner CreateWindowExW's parent.
      *
      * @param resizable Whether a decorated window has a sizing border and a maximize button.
      * @param style The style.
@@ -1214,7 +1213,7 @@ package window
     /**
      * Change a Window's Win32 styles and owner to a Style's, keeping Windows' own state flags (shown, minimized,
      * maximized, disabled) and its alpha's WS_EX_LAYERED, and its drawing area where it is: the frame's sized again
-     * around it for the new styles, as upstream Dear ImGui's Win32 backend's UpdateWindow does. Topmost is set
+     * around it for the new styles, with SWP_FRAMECHANGED so Windows draws the new frame. Topmost is set
      * through the window's place in the order, as Windows wants; going on or off the taskbar hides a shown window
      * for a moment, as the taskbar only looks again then, and gives it the keys back if it had them.
      *
@@ -1285,8 +1284,9 @@ package window
 
     /**
      * Show a Window above the others but the topmost, giving it the keys or not; one already shown stays as it is.
-     * Without the keys it's shown as upstream Dear ImGui's Win32 backend shows a viewport that mustn't take them: by
-     * SetWindowPos rather than ShowWindow, which would bring its owner to the front too.
+     * Without the keys it's shown by SetWindowPos with SWP_NOOWNERZORDER rather than by ShowWindow, which, even with
+     * SW_SHOWNA, can bring its owner to the front too. With them, Windows brings the owner up just below it, as it
+     * does whenever an owned window is activated.
      *
      * @param window The Window.
      * @param focus Whether it's activated, and so given the keys.
@@ -1324,9 +1324,9 @@ package window
     }
 
     /**
-     * Bring a Window to the front and give it the keys, as upstream Dear ImGui's Win32 backend does: Windows lets a
-     * program take the foreground only when it's allowed to (the foreground's own, or the one the user last gave
-     * input to), and SetFocus is asked only once it has.
+     * Bring a Window to the front and give it the keys, by BringWindowToTop, SetForegroundWindow and SetFocus:
+     * Windows lets a program take the foreground only when it's allowed to (the foreground's own, or the one the user
+     * last gave input to), and SetFocus is asked only once it has.
      *
      * @param window The Window.
      * @return Whether it's the foreground window, with the keys.
@@ -1357,7 +1357,7 @@ package window
 
     /**
      * Make a Window see-through: a layered window (WS_EX_LAYERED) with its alpha for less than 1, and not layered for
-     * 1, as upstream Dear ImGui's Win32 backend does.
+     * 1, so Windows composes an opaque window as it does any other.
      *
      * @param window The Window.
      * @param alpha How opaque, 0 to 1.
@@ -1386,8 +1386,8 @@ package window
     }
 
     /**
-     * Add a display to a MonitorList, as EnumDisplayMonitors calls it for each; one without a scale is left out, as
-     * upstream Dear ImGui's Win32 backend leaves it out.
+     * Add a display to a MonitorList, as EnumDisplayMonitors calls it for each; one without a scale is left out: some
+     * accessibility tools make virtual displays with a DPI of 0.
      *
      * @param monitor The display (HMONITOR).
      * @param dc Unused: null, as no device context was given.

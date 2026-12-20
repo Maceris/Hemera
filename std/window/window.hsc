@@ -548,7 +548,8 @@ drop_returned :: fn(window : ptr[mut Window]) {
  * Give a window's drawing area's size.
  *
  * @param window The window.
- * @return Its size in pixels, as last Resized; while it's minimized, its size before.
+ * @return Its size in the display's own pixels, not scaled (unlike Options' width and height, which are at 100%), as
+ *     last Resized; while it's minimized, its size before.
  */
 size :: fn(window : ptr[Window]) -> Size {
     return window.size
@@ -674,12 +675,13 @@ set_screen_position :: fn(window : ptr[mut Window], point : Point) {
 }
 
 /**
- * Resize a window's drawing area, keeping its top left where it is. A Resized event follows, as for the user's.
+ * Resize a window's drawing area, keeping its top left where it is. A Resized event follows, as for the user's,
+ * unless the size is what it was (or the system kept it so).
  *
  * @param window The window.
- * @param size Its new size in pixels, at least 1 by 1 (0 is taken as 1); the system may keep it within limits of its
- *     own: on Windows, a decorated window is at least as wide as its title bar's buttons need, and no window is much
- *     larger than the desktop.
+ * @param size Its new size in the display's own pixels, as size gives it (not at 100%, as Options' are), at least 1 by
+ *     1 (0 is taken as 1); the system may keep it within limits of its own: on Windows, a decorated window is at least
+ *     as wide as its title bar's buttons need, and no window is much larger than the desktop.
  */
 set_size :: fn(window : ptr[mut Window], size : Size) {
     system_set_size(window, Size.{width = max(size.width, 1), height = max(size.height, 1)})
@@ -715,7 +717,8 @@ set_style :: fn(window : ptr[mut Window], style : Style) {
  *
  * @param window The window; one already shown stays as it is.
  * @param focus Whether it's made the window keys go to, as Options' focus_on_show; even then, the system may refuse,
- *     as focus says.
+ *     as focus says. Without the keys, a window with an owner is shown without moving its owner; with them, Windows
+ *     brings the owner up just below it, as it does whenever an owned window becomes the one keys go to.
  */
 show :: fn(window : ptr[mut Window], focus : bool) {
     system_show(window, focus)

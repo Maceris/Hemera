@@ -28,6 +28,12 @@ TEST_MESSAGE_BYTES :: 1024
 /** The longest a validation message is read for its terminator, in bytes. */
 TEST_MESSAGE_LIMIT :: 65536
 
+/**
+ * The longest a test waits for the GPU (a fence, a swap chain's next image), in nanoseconds: 10 seconds, so a hung
+ * device fails the test with the call's VK_TIMEOUT rather than hanging the run.
+ */
+TEST_WAIT_NANOSECONDS : u64 : 10_000_000_000
+
 /** A device for one test, from open_test_device, closed with close_test_device. */
 TestDevice :: struct {
     instance : vk.VkInstance,
@@ -916,7 +922,11 @@ submit_test_commands :: fn(t : ptr[mut testing.T], device : ptr[mut TestDevice])
     }
     require_vk(t, vk.vkResetFences(device.device, 1, &device.fence), "vkResetFences")?
     require_vk(t, vk.vkQueueSubmit(device.queue, 1, &submit, device.fence), "vkQueueSubmit")?
-    return require_vk(t, vk.vkWaitForFences(device.device, 1, &device.fence, true, 10_000_000_000), "vkWaitForFences")
+    return require_vk(
+        t,
+        vk.vkWaitForFences(device.device, 1, &device.fence, true, TEST_WAIT_NANOSECONDS),
+        "vkWaitForFences"
+    )
 }
 
 /** An image a test samples, as a user texture: R8G8B8A8_UNORM, in VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL. */

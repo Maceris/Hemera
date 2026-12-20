@@ -2,9 +2,10 @@
  * std/window's own windows on Windows: a window opens where it's asked to, its position and size round trip, and it's
  * moved without a Moved while another's move gives one, and none while it's minimized; its title is set; its style's
  * changes keep the drawing area in place, and set the Win32 styles, owner, activation and hit test they stand for; it's
- * shown with or without the keys, hidden, and focused when Windows allows; it's made see-through; the displays are
- * listed, the primary one first; the pointer's found on one; and window_at finds a window at its own center, but not
- * one that's hidden, invisible or passes the pointer through, finding the window under it instead.
+ * shown with or without the keys (an owned one over its owner and the others), hidden, and focused when Windows
+ * allows; it's made see-through; the displays are listed, the primary one first; the pointer's found on one; and
+ * window_at finds a window at its own center, but not one that's hidden, invisible or passes the pointer through,
+ * finding the window under it instead.
  */
 
 package window_test
@@ -295,6 +296,51 @@ shows_hides_and_focuses #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     }
     else {
         testing.note(t, "Windows didn't give this program the foreground, so focus was refused")
+    }
+    return .Ok
+}
+
+/** GetWindow's command for the window above one in the order. */
+GW_HWNDPREV : u32 : 3
+
+/** Whether a window is above another in the order, both of them top-level. */
+above :: fn(upper : rawptr, lower : rawptr) -> bool {
+    at := GetWindow(lower, GW_HWNDPREV)
+    loop {
+        if at == upper {
+            return true
+        }
+        at = GetWindow(at, GW_HWNDPREV)
+    }
+    while at != null
+    return false
+}
+
+/**
+ * Showing an owned window puts it over the program's other windows and over its owner; without the keys its owner
+ * stays where it is in the order, so a window shown over the owner stays over it. (Given the keys, Windows brings the
+ * owner up with it, just below it.)
+ */
+shows_an_owned_window_over_the_others #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    owner :: opened_at_home(window.Style.{})
+    defer window.close(owner)
+    window.show(owner, false)
+    for focus in bool.[false, true] {
+        other :: opened_at_home(window.Style.{})
+        defer window.close(other)
+        window.show(other, false)
+        testing.require(t, above(handle_of(other), handle_of(owner)), "the other window over the owner")?
+        owned :: opened_at_home(window.Style.{owner = owner})
+        defer window.close(owned)
+        window.show(owned, focus)
+        testing.note(t, "shown with the keys: %", focus)
+        testing.expect(t, IsWindowVisible(handle_of(owned)) != 0, "the owned window shown")
+        testing.expect(t, above(handle_of(owned), handle_of(owner)), "over its owner")
+        testing.expect(t, above(handle_of(owned), handle_of(other)), "and over the other window")
+        if !focus {
+            testing.expect(t, above(handle_of(other), handle_of(owner)), "the other window still over the owner")
+        }
+        testing.end_note(t)
     }
     return .Ok
 }
