@@ -808,7 +808,15 @@ newupvalue :: fn(
  ** and var->u.info>=0 points to the inner-most (the first one found)
  ** collective declaration, if there is one.
  */
-/** See above: var's kind as an integer when n is found (VLOCAL, VVARGVAR, VCONST, VGLOBAL), else -1. */
+/**
+ * Looks for n among fs's active variables, innermost first, and its global declarations.
+ *
+ * @param var In: u.info -1 (the preambular declaration active; singlevar and buildglobal start it so), -2 (another
+ *     global declaration seen, no collective one) or a collective declaration's index (one found already, in an inner
+ *     function). Out: when n is found, the variable (VLOCAL, VVARGVAR, VCONST or VGLOBAL with its index); else u.info
+ *     updated as above for fs's declarations, an inner function's index kept.
+ * @return var's kind as an integer when n is found, else -1. Never raises.
+ */
 searchvar :: fn(fs : ptr[mut FuncState], n : ptr[mut TString], var : ptr[mut expdesc]) -> i32 {
     i := cast[i32](fs.nactvar) - 1
     loop {
@@ -1076,7 +1084,16 @@ jumpscopeerror :: fn(ls : ptr[mut LexState], gt : ptr[mut Labeldesc]) -> Thrown 
  ** or out of the scope of some variable and the block has upvalues
  ** (signaled by parameter 'bup').
  */
-/** See above; label is an entry of Dyndata's label list. */
+/**
+ * Patches pending goto g to jump to label, putting a CLOSE before its jump when it needs one, and removes g from
+ * Dyndata's gt list (the gotos after it move down one).
+ *
+ * @param g The goto's index in Dyndata's gt list; its name is label's.
+ * @param label An entry of Dyndata's label list.
+ * @param bup Nonzero when the block being left has upvalues to close.
+ * @return Raises "<goto NAME> at line N jumps into the scope of '<var>'" (jumpscopeerror) when label has more active
+ *     variables than the goto, or "control structure too long" when the jump's offset doesn't fit sJ.
+ */
 closegoto :: fn(ls : ptr[mut LexState], g : i32, label : ptr[mut Labeldesc], bup : i32) -> Result[void, Thrown] {
     fs := lsfs(ls)
     gl := &lsdyd(ls).gt // list of gotos
@@ -1159,7 +1176,13 @@ newlabelentry :: fn(
  ** against a label, if it needs a CLOSE, the two instructions swap
  ** positions, so that the CLOSE comes before the jump.
  */
-/** See above: the goto's index in Dyndata's gt list. */
+/**
+ * Codes a goto to the label name, used at line: a jump and a dead CLOSE after it, and an entry in Dyndata's gt list,
+ * pending until a label solves it.
+ *
+ * @return The goto's index in Dyndata's gt list. Raises "too many labels/gotos (limit is 32767)" past SHRT_MAX
+ *     entries, or a memory error.
+ */
 newgotoentry :: fn(ls : ptr[mut LexState], name #escaping : ptr[mut TString], line : i32) -> Result[i32, Thrown] {
     fs := lsfs(ls)
     pc := luaK_jump(fs)? // create jump
@@ -1174,7 +1197,14 @@ newgotoentry :: fn(ls : ptr[mut LexState], name #escaping : ptr[mut TString], li
  ** a close instruction if necessary.
  ** Returns true iff it added a close instruction.
  */
-/** See above: adds the label at the current pc (the gotos are solved when its block is left, solvegotos). */
+/**
+ * Adds the label name, at line, to Dyndata's label list at the current pc. Its gotos are solved when its block is
+ * left (solvegotos), not here, and nothing is coded: upstream's comment above is older than its code.
+ *
+ * @param last Nonzero when the label is its block's last statement but no-ops: its active variables are then taken
+ *     as the block's at entry, so a goto past the block's locals may jump to it.
+ * @return Raises "too many labels/gotos (limit is 32767)" past SHRT_MAX entries, or a memory error.
+ */
 createlabel :: fn(
     ls : ptr[mut LexState],
     name #escaping : ptr[mut TString],
@@ -1201,7 +1231,13 @@ createlabel :: fn(
  ** its 'nactvar' is updated with the level of the inner block,
  ** as the variables of the inner block are now out of scope.
  */
-/** See above; then drops bl's labels. Raises as closegoto. */
+/**
+ * Solves bl's pending gotos (those from bl.firstgoto on) against bl's labels as bl is left: each one matched is
+ * closed and removed (closegoto); each other one is kept for the enclosing block, at bl's active variables, marked as
+ * needing a CLOSE when it leaves a variable of a block with upvalues. Then drops bl's labels.
+ *
+ * @return Raises as closegoto: a jump into a variable's scope, or "control structure too long".
+ */
 solvegotos :: fn(fs : ptr[mut FuncState], bl : ptr[mut BlockCnt]) -> Result[void, Thrown] {
     ls := fsls(fs)
     gl := &lsdyd(ls).gt
@@ -1579,7 +1615,10 @@ field :: fn(ls : ptr[mut LexState], cc : ptr[mut ConsControl]) -> Result[void, T
  ** emitting a 'SETLIST' instruction, based on how many registers are
  ** available.
  */
-/** See above: from 1 to a fifth of the free registers. */
+/**
+ * How many of a constructor's list items fs may hold in registers before a SETLIST: a fifth of the free registers
+ * when 160 or more are free, 10 when 80 or more, else 1. Never raises.
+ */
 maxtostore :: fn(fs : ptr[mut FuncState]) -> i32 {
     numfreeregs := MAX_FSTACK - cast[i32](fs.freereg)
     if numfreeregs >= 160 {
@@ -2105,7 +2144,14 @@ block :: fn(ls : ptr[mut LexState]) -> Result[void, Thrown] {
  ** table. If so, save original upvalue/local value in a safe place and
  ** use this safe copy in the previous assignment.
  */
-/** See above: v is the local or upvalue assigned now, lh the assignments before it in the list. */
+/**
+ * In a multiple assignment, makes each earlier target that indexes with v (as its table or its key) use a copy of v
+ * instead, coding the copy (MOVE or GETUPVAL) into the next free register, which it reserves.
+ *
+ * @param lh The earlier targets, the last read first, linked by prev; non-empty.
+ * @param v The target read now, a VLOCAL or VUPVAL (the caller skips indexed ones); other kinds conflict with nothing.
+ * @return Raises "too many registers (limit is 255) in ..." when the copy's register doesn't fit, or a memory error.
+ */
 check_conflict :: fn(ls : ptr[mut LexState], lh : ptr[mut LHS_assign], v : ptr[mut expdesc]) -> Result[void, Thrown] {
     fs := lsfs(ls)
     extra := fs.freereg // eventual position to save local variable
@@ -2170,7 +2216,13 @@ storevartop :: fn(fs : ptr[mut FuncState], var : ptr[mut expdesc]) -> Result[voi
  ** restassign -> ',' suffixedexp restassign | '=' explist
  */
 /**
- * See above: lh is the variable read last, nvars how many there are so far. Raises "syntax error" for a non-variable.
+ * Compiles the rest of a multiple assignment, from after its target lh: the targets left (recursively, one level of
+ * nesting each), then '=' and the values, stored in the targets last to first.
+ *
+ * @param lh The target read last, linked to those before it by prev.
+ * @param nvars How many targets there are so far, lh's included (1 or more).
+ * @return Raises "syntax error" when lh isn't a variable, "attempt to assign to const variable '<name>'" for a
+ *     read-only one, "C stack overflow" for too many targets, the expressions' syntax errors, or a memory error.
  */
 restassign :: fn(ls : ptr[mut LexState], lh : ptr[mut LHS_assign], nvars : i32) -> Result[void, Thrown] {
     e : expdesc
@@ -2227,7 +2279,13 @@ gotostat :: fn(ls : ptr[mut LexState], line : i32) -> Result[void, Thrown] {
 /*
  ** Break statement. Semantically equivalent to "goto break".
  */
-/** See above; raises "break outside loop" outside one. */
+/**
+ * Compiles a break, its 'break' the current token at line: a goto to the innermost loop's "break" label, the loop's
+ * block marked (isloop 2) to make one when it's left.
+ *
+ * @return Raises "break outside loop" (near 'break') when no block of the function is a loop, "too many labels/gotos
+ *     (limit is 32767)", or a memory error.
+ */
 breakstat :: fn(ls : ptr[mut LexState], line : i32) -> Result[void, Thrown] {
     // to look for an enclosing loop
     found : ptr[mut BlockCnt]? = null
@@ -2256,7 +2314,11 @@ breakstat :: fn(ls : ptr[mut LexState], line : i32) -> Result[void, Thrown] {
  ** Check whether there is already a label with the given 'name' at
  ** current function.
  */
-/** See above: raises "label '<name>' already defined on line N" when there is. */
+/**
+ * Checks no label of the current function's visible blocks is named name already.
+ *
+ * @return Raises "label '<name>' already defined on line N", N the earlier label's line, when one is.
+ */
 checkrepeated :: fn(ls : ptr[mut LexState], name : ptr[mut TString]) -> Result[void, Thrown] {
     lb := findlabel(ls, name, lsfs(ls).firstlabel)
     if lb is_some {
@@ -2339,7 +2401,12 @@ repeatstat :: fn(ls : ptr[mut LexState], line : i32) -> Result[void, Thrown] {
  ** stack slot.
  **
  */
-/** See above. */
+/**
+ * Compiles one expression into the next free register, which it reserves (a for loop's initial value, limit or
+ * step).
+ *
+ * @return Raises the expression's syntax errors, "too many registers (limit is 255) in ...", or a memory error.
+ */
 exp1 :: fn(ls : ptr[mut LexState]) -> Result[void, Thrown] {
     e : expdesc
     expr(ls, &e)?
@@ -2353,7 +2420,13 @@ exp1 :: fn(ls : ptr[mut LexState]) -> Result[void, Thrown] {
  ** (Jump addresses are relative in Lua). 'back' true means
  ** a back jump.
  */
-/** See above; raises "control structure too long" when the distance doesn't fit Bx. */
+/**
+ * Sets the Bx of the for-loop instruction at pc (FORPREP, TFORPREP, FORLOOP or TFORLOOP) to its jump's distance to
+ * dest, in instructions from pc + 1, made positive for a backward jump.
+ *
+ * @param back Nonzero for a backward jump (dest at or before pc + 1), 0 for a forward one.
+ * @return Raises "control structure too long" (near the current token) when the distance is past MAXARG_Bx.
+ */
 fixforjump :: fn(fs : ptr[mut FuncState], pc : i32, dest : i32, back : i32) -> Result[void, Thrown] {
     jmp := parser_elem(fsproto(fs).code, pc)
     offset := dest - (pc + 1)
@@ -2652,7 +2725,18 @@ checkglobal :: fn(ls : ptr[mut LexState], varname #escaping : ptr[mut TString], 
  ** the stack to the corresponding table description. 'n' is the variable
  ** being handled, range [0, nvars - 1].
  */
-/** See above: firstidx is the first variable's compiler index, line the declaration's. */
+/**
+ * Compiles a global declaration's initialization from its variable n on: builds _ENV[name] for variables n to
+ * nvars - 1, reads the values after '=', adjusted to nvars, then, last variable first, codes the check that each
+ * global is nil before (checkglobal) and its store.
+ *
+ * @param nvars How many variables the declaration names (1 or more).
+ * @param firstidx The first variable's compiler index (getlocalvardesc's).
+ * @param n The variable handled, 0 to nvars; nvars reads the values.
+ * @param line The declaration's line, given to the checks.
+ * @return Raises "_ENV is global when accessing variable '<name>'", "C stack overflow" for too many variables, the
+ *     values' syntax errors, "too many registers (limit is 255) in ...", or a memory error.
+ */
 initglobal :: fn(ls : ptr[mut LexState], nvars : i32, firstidx : i32, n : i32, line : i32) -> Result[void, Thrown] {
     if n == nvars {
         // traversed all variables?
@@ -2945,7 +3029,14 @@ statement :: fn(ls : ptr[mut LexState]) -> Result[void, Thrown] {
  ** compiles the main function, which is a regular vararg function with an
  ** upvalue named LUA_ENV
  */
-/** See above: fs, whose f is set, becomes the main function, compiled from the first token to the end. */
+/**
+ * Compiles the whole chunk as the main function: fs, its f set already, is opened as a vararg function with one
+ * upvalue, _ENV, in the stack at index 0; the first token is read, then statements up to the end of the text, and the
+ * function closed.
+ *
+ * @return Raises any syntax error of the chunk (LUA_ERRSYNTAX, "<eof> expected" when a statement can't follow), "C
+ *     stack overflow", a limit's runtime error, or a memory error.
+ */
 mainfunc :: fn(ls : ptr[mut LexState], fs #escaping : ptr[mut FuncState]) -> Result[void, Thrown] {
     bl := newblockcnt(ls)?
     defer releaseblockcnt(ls, bl)
@@ -2972,7 +3063,7 @@ mainfunc :: fn(ls : ptr[mut LexState], fs #escaping : ptr[mut FuncState]) -> Res
  *
  * @param buff The parse's token buffer, kept by the caller (f_parser's SParser).
  * @param dyd The parse's Dyndata, kept by the caller too.
- * @param name The chunk's name, its source.
+ * @param name The chunk's name, made its source whole, a '\0' in it included.
  * @return The main function's closure, with no upvalues set. Raises LUA_ERRSYNTAX with the message on the stack's
  *     top, "C stack overflow" nested too deep, or a memory error.
  */
@@ -2985,6 +3076,10 @@ luaY_parser :: fn(
     name : string,
     firstchar : i32
 ) -> Result[ptr[mut LClosure], Thrown] {
+    /*
+     * Upstream: the LexState and FuncState are locals, so the closure is the first thing made; here they're on the
+     * heap and made first, so a memory error can come before any closure exists (nothing to anchor or free then).
+     */
     lexstate := luaM_new(L, LexState)?
     defer luaM_free(L, lexstate)
     lexstate.h = anchor // table for scanner
@@ -3000,6 +3095,10 @@ luaY_parser :: fn(
     cl.p = f
     funcstate.f = f
     luaC_objbarrier(L, obj2gco(cl), obj2gco(f))
+    /*
+     * Upstream: name is a C string, so a '\0' in it ends the source; here it's kept whole. lua_load (L3), where the
+     * name comes in as a C string, cuts it there (lparser_tests' keeps_a_nul_in_the_chunk_name).
+     */
     source := luaS_new(L, name)? // create and anchor TString
     f.source = source
     luaC_objbarrier(L, obj2gco(f), obj2gco(source))

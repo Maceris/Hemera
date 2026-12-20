@@ -486,6 +486,201 @@ frees_all_when_memory_runs_out #test :: fn(t : ptr[mut testing.T]) -> testing.Ou
     return .Ok
 }
 
+/*
+ * A global declaration opens a scope as a local one does (it's an entry of the active variables), so a goto may not
+ * jump into it: jumpscopeerror names the variable, '*' for a collective declaration, which has no name. A label at
+ * its block's end counts as outside the scope, so jumping there is fine.
+ */
+checks_gotos_into_global_scopes #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    expect_parse_error(t, "goto f; global *; ::f:: x = 1", "test:1: <goto f> at line 1 jumps into the scope of '*'")?
+    expect_parse_error(t, "goto f; global x; ::f:: x = 1", "test:1: <goto f> at line 1 jumps into the scope of 'x'")?
+    expect_parses(t, "do goto f; global *; ::f:: end")?
+    return .Ok
+}
+
+/*
+ * searchvar walks the declarations from the innermost: a name declared global is found as itself, and any other name
+ * takes the innermost collective declaration ('*'), with its attribute, or is undeclared when there's none. These
+ * mix the two in each order, and reach them from a nested function, where singlevaraux finds them through the
+ * enclosing function's variables rather than its own.
+ */
+resolves_collective_global_declarations #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    expect_parses(t, "global *; global x; y = 1")?
+    expect_parses(t, "global x; global *; global <const> y; z = 1")?
+    expect_parse_error(t, "global x; global <const> *; z = 1", "test:1: attempt to assign to const variable 'z'")?
+    expect_parse_error(
+        t,
+        "global <const> x; local function g() x = 1 end",
+        "test:1: attempt to assign to const variable 'x'"
+    )?
+    expect_parse_error(
+        t,
+        "global <const> *; local function g() y = 1 end",
+        "test:1: attempt to assign to const variable 'y'"
+    )?
+    expect_parse_error(t, "global x; local function g() y = 1 end", "test:1: variable 'y' not declared")?
+    return .Ok
+}
+
+/*
+ * A global is a field of whatever _ENV names where it's used. A read-only _ENV still lets its fields be set (the
+ * table isn't read-only, only the variable), and a compile-time constant _ENV is loaded into a register and indexed
+ * (an error only when it runs), as luac's listings show. Declaring _ENV global ends the preambular "every name is
+ * global", so x is then undeclared.
+ */
+compiles_env_declarations #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    counted := open_counted(0)
+    L := testing.require_some(t, counted.L, "a state")?
+    defer close_counted(t, counted)
+    f := require_parse(t, L, "local _ENV <const> = {}; x = 1")?
+    expect_opcodes(t, f, OpCode.[.OP_VARARGPREP, .OP_NEWTABLE, .OP_EXTRAARG, .OP_SETFIELD, .OP_RETURN])
+    testing.expect_eq(t, GETARG_A(instruction(f, 3)), 0, "the field set in the local _ENV's register")
+    expect_local(t, f, 0, "_ENV", 4, 6)
+    g := require_parse(t, L, "local _ENV <const> = 3; x = 1")?
+    expect_opcodes(t, g, OpCode.[.OP_VARARGPREP, .OP_LOADI, .OP_SETFIELD, .OP_RETURN])
+    testing.expect_eq(t, g.sizelocvars, 0, "the constant _ENV has no debug entry")
+    expect_parse_error(t, "global _ENV; x = 1", "test:1: variable 'x' not declared")?
+    return .Ok
+}
+
+/*
+ * A named vararg parameter (...t) is a read-only local naming the vararg table: '...t' is no expression, nothing may
+ * follow it in the parameter list, and its fields may be written, from a closure too (through an upvalue, SETI on
+ * the table, as luac lists it), though the variable itself may not.
+ */
+checks_named_varargs #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    expect_parse_error(t, "local function f(...t) ...t = 1 end", "test:1: unexpected symbol near '...'")?
+    expect_parse_error(t, "local function f(... t, a) end", "test:1: ')' expected near ','")?
+    expect_parses(t, "local function f(...t) t[1] = 2 end")?
+    expect_parse_error(
+        t,
+        "local function f(...t) return function() t = 2 end end",
+        "test:1: attempt to assign to const variable 't'"
+    )?
+    counted := open_counted(0)
+    L := testing.require_some(t, counted.L, "a state")?
+    defer close_counted(t, counted)
+    main := require_parse(t, L, "local function f(...t) return function() t[1] = 2 end end")?
+    inner := nested(nested(main, 0), 0)
+    expect_opcodes(t, inner, OpCode.[.OP_GETUPVAL, .OP_SETI, .OP_RETURN0])
+    testing.expect_eq(t, getstring(bit_cast[ptr[mut TString]](upvalue_of(inner, 0).name)), "t", "t, as an upvalue")
+    return .Ok
+}
+
+/*
+ * A for loop's body longer than Bx can jump (MAXARG_Bx, 131071 instructions): fixforjump's syntax error, at the
+ * 'end' it fixes the jump at. The boundary, from lua.exe, is between 131069 and 131070 statements.
+ */
+limits_for_loop_length #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    for n in i32.[131069, 131070] {
+        b := new_text()
+        defer free_text(b)
+        strings.builder_append(b, "for i=1,2 do local a = i ")
+        append_times(b, "x=i ", n)
+        strings.builder_append(b, " end")
+        if n == 131069 {
+            expect_parses(t, strings.builder_string(b))?
+        }
+        else {
+            expect_parse_error(t, strings.builder_string(b), "test:1: control structure too long near 'end'")?
+        }
+    }
+    return .Ok
+}
+
+/*
+ * Dyndata's lists and a Proto's are grown by luaM_growvector up to their limits (SHRT_MAX entries, MAXARG_Bx
+ * functions): past one, luaM_growaux_'s runtime error, which has no position since the parse runs under a C function
+ * (lua.exe's load). Each at its boundary, as lua.exe finds it, and one less parses.
+ */
+limits_growing_lists #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    // a goto entry each, then the label solving them: 32767 entries are the most
+    for n in i32.[32767, 32768] {
+        b := new_text()
+        defer free_text(b)
+        append_times(b, "goto l ", n)
+        strings.builder_append(b, "::l::")
+        if n == 32767 {
+            expect_parses(t, strings.builder_string(b))?
+        }
+        else {
+            expect_parse_error(t, strings.builder_string(b), "too many labels/gotos (limit is 32767)", LUA_ERRRUN)?
+        }
+    }
+    // the active variables' list: one declaration of n names, then n collective declarations, each one entry
+    for n in i32.[32766, 32767] {
+        b := new_text()
+        defer free_text(b)
+        strings.builder_append(b, "global g1")
+        for i in 2..=n {
+            strings.builder_append_format(b, ",g%", i)
+        }
+        c := new_text()
+        defer free_text(c)
+        append_times(c, "global *; ", n)
+        if n == 32766 {
+            expect_parses(t, strings.builder_string(b))?
+            expect_parses(t, strings.builder_string(c))?
+        }
+        else {
+            message :: "too many variable declarations (limit is 32767)"
+            expect_parse_error(t, strings.builder_string(b), message, LUA_ERRRUN)?
+            expect_parse_error(t, strings.builder_string(c), message, LUA_ERRRUN)?
+        }
+    }
+    // locvars: a debug entry for every local over the function's life, though only one is active at a time
+    for n in i32.[32767, 32768] {
+        b := new_text()
+        defer free_text(b)
+        append_times(b, "do local a end ", n)
+        if n == 32767 {
+            expect_parses(t, strings.builder_string(b))?
+        }
+        else {
+            expect_parse_error(t, strings.builder_string(b), "too many local variables (limit is 32767)", LUA_ERRRUN)?
+        }
+    }
+    return .Ok
+}
+
+/* A Proto's nested functions, MAXARG_Bx of them at most (CLOSURE's Bx): one more is luaM_growvector's error. */
+limits_functions #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    b := new_text()
+    defer free_text(b)
+    append_times(b, "x = function() end ", 131072)
+    expect_parse_error(t, strings.builder_string(b), "too many functions (limit is 131071)", LUA_ERRRUN)?
+    return .Ok
+}
+
+/*
+ * Each target of a multiple assignment past the first is a level of restassign's recursion (enterlevel): 300 is past
+ * LUAI_MAXCCALLS, "C stack overflow" with no position.
+ */
+limits_assignment_targets #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    b := new_text()
+    defer free_text(b)
+    strings.builder_append(b, "a")
+    append_times(b, ",a", 300)
+    strings.builder_append(b, " = 1")
+    expect_parse_error(t, strings.builder_string(b), "C stack overflow", LUA_ERRRUN)?
+    return .Ok
+}
+
+/*
+ * A chunk name holding '\0' is kept whole by luaY_parser: the name comes in as a Hemera string, with its length.
+ * Upstream's luaY_parser makes the source from a C string, so lua.exe's load("x=1", "=a\0b") has source "=a". The
+ * port cuts the name where it comes in as a C string, lua_load (L3); then this test changes to expect "=a" from it.
+ */
+keeps_a_nul_in_the_chunk_name #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    counted := open_counted(0)
+    L := testing.require_some(t, counted.L, "a state")?
+    defer close_counted(t, counted)
+    testing.require_eq(t, parse_chunk(L, "x=1", "=a\u{0}b"), LUA_OK, "the chunk parses")?
+    f := parsed_proto(L)
+    testing.expect_eq(t, getstring(bit_cast[ptr[mut TString]](f.source)), "=a\u{0}b", "the source, '\\0' and all")
+    return .Ok
+}
+
 /** f's instruction i (from 0); ends the program past its code. */
 instruction :: fn(f : ptr[Proto], i : usize) -> Instruction {
     if i >= f.code.count {
