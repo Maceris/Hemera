@@ -2,6 +2,7 @@ package lua
 
 import math from "std:math"
 import testing from "std:testing"
+import text_buffer from "std:text_buffer"
 
 /*
  * lstrlib.c's string library. The formatting helpers that need no state are tested against the reference build's
@@ -279,5 +280,404 @@ finds_plain_substrings #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     testing.expect_eq(t, nospecials("a.c", 3), 0, "a '.'")
     testing.expect_eq(t, nospecials("a\u{0}%", 3), 0, "a '%' after a '\\0' counts too")
     testing.expect_eq(t, nospecials("", 0), 1, "the empty pattern")
+    return .Ok
+}
+
+/*
+ * The library through Lua: each snippet runs as the body of a function under pcall, in a chunk named "=strlib" with a
+ * helper join, so its results, or its error, come back as one string, "true,<results>" or "false,<message>". The
+ * expected strings are the reference build's for the same chunk (its generator is gen2.lua in the agent's notes).
+ */
+
+/** The chunk's text before and after the snippet, the same as the reference build ran. */
+LUA_PRELUDE :: "local function join(...) local s = \"\" for i = 1, select(\"#\", ...) do if i > 1 then s = s .. \",\" end s = s .. tostring((select(i, ...))) end return s end local function run() "
+LUA_POSTLUDE :: " end return join(pcall(run))"
+
+/** A state with the base and string libraries open, as lua.c's would have them. */
+strlib_state :: fn() -> ptr[mut lua_State] {
+    L := state_for_tests() or_else abort_state("no memory for a state")
+    match open_strlib_libraries(L) {
+        case Ok => {}
+        case Error(e) => {
+            Thrown_release(e)
+            abort_state("opening the libraries raised")
+        }
+    }
+    return L
+}
+
+/** Opens base and string, each as luaL_openlibs does. */
+open_strlib_libraries :: fn(L : ptr[mut lua_State]) -> Result[void, Thrown] {
+    luaL_requiref(L, "_G", luaopen_base, 1)?
+    lua_pop(L, 1)?
+    luaL_requiref(L, "string", luaopen_string, 1)?
+    lua_pop(L, 1)?
+    return .Ok
+}
+
+/** Runs code's chunk, leaving its one result, the joined string, on top. */
+run_strlib_chunk :: fn(L : ptr[mut lua_State], code : string) -> Result[i32, Thrown] {
+    // the chunk as a Lua string, below the function loaded from it (luaL_loadbufferx keeps buff)
+    text :: lua_pushfstring(L, "%s%s%s", LUA_PRELUDE, code, LUA_POSTLUDE)?
+    status := luaL_loadbufferx(L, text, text.count, "=strlib", null)?
+    if status != LUA_OK {
+        return .Ok(status)
+    }
+    return lua_pcall(L, 0, 1, 0)
+}
+
+/** Checks code's results, or its error, as run_strlib_chunk joins them, are expected. */
+expect_lua :: fn(
+    t : ptr[mut testing.T],
+    L : ptr[mut lua_State],
+    code : string,
+    expected : string,
+    location := #caller_location
+) {
+    match run_strlib_chunk(L, code) {
+        case Ok(status) => {
+            got := "(not a string)"
+            match lua_tolstring(L, -1, null) {
+                case Ok(s) => got = s or_else "(not a string)"
+                case Error(e) => Thrown_release(e)
+            }
+            if testing.expect_eq(t, status, LUA_OK, code, location) {
+                testing.expect_eq(t, got, expected, code, location)
+            }
+            else {
+                testing.expect_eq(t, got, "", code, location) // the chunk's own error, shown
+            }
+        }
+        case Error(e) => {
+            Thrown_release(e)
+            testing.expect(t, false, "the chunk raised out of its protected call", location)
+        }
+    }
+    match lua_settop(L, 0) {
+        case Ok => {}
+        case Error(e) => Thrown_release(e)
+    }
+}
+
+/* upstream's behavior, case by case: every function's results, edge positions, and errors with their messages */
+runs_the_string_library_as_upstream #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    if !LVM_PORTED {
+        return testing.skip(t, "needs lvm (luaV_execute)")
+    }
+    L := strlib_state()
+    defer lua_close(L)
+    expect_lua(t, L, "return string.len(\"\")", "true,0")
+    expect_lua(t, L, "return string.len(\"a\\0b\")", "true,3")
+    expect_lua(t, L, "return #\"abc\"", "true,3")
+    expect_lua(t, L, "return (\"abc\"):len()", "true,3")
+    expect_lua(t, L, "return string.sub(\"hello\", 2, 4)", "true,ell")
+    expect_lua(t, L, "return string.sub(\"hello\", -3)", "true,llo")
+    expect_lua(t, L, "return string.sub(\"hello\", 0)", "true,hello")
+    expect_lua(t, L, "return string.sub(\"hello\", 4, 2)", "true,")
+    expect_lua(t, L, "return string.sub(\"hello\", -100, 100)", "true,hello")
+    expect_lua(t, L, "return string.sub(\"hello\", (-9223372036854775807 - 1), 9223372036854775807)", "true,hello")
+    expect_lua(t, L, "return string.sub(\"hello\", 6)", "true,")
+    expect_lua(
+        t,
+        L,
+        "return string.sub(\"hello\")",
+        "false,strlib:1: bad argument #2 to 'sub' (number expected, got no value)"
+    )
+    expect_lua(t, L, "return string.sub(\"hello\", 2.0, 3)", "true,el")
+    expect_lua(
+        t,
+        L,
+        "return string.sub(\"hello\", 1.5)",
+        "false,strlib:1: bad argument #2 to 'sub' (number has no integer representation)"
+    )
+    expect_lua(t, L, "return string.sub(\"hello\", \"2\")", "true,ello")
+    expect_lua(t, L, "return string.reverse(\"abc\")", "true,cba")
+    expect_lua(t, L, "return string.reverse(\"\")", "true,")
+    expect_lua(t, L, "return string.reverse(\"a\\0b\")", "true,b\0a")
+    expect_lua(t, L, "return string.lower(\"HeLLo 123 \\xC0\") == \"hello 123 \\xC0\"", "true,true")
+    expect_lua(t, L, "return string.upper(\"hello World \\xe0\") == \"HELLO WORLD \\xe0\"", "true,true")
+    expect_lua(t, L, "return string.lower(12)", "true,12")
+    expect_lua(t, L, "return string.rep(\"ab\", 3)", "true,ababab")
+    expect_lua(t, L, "return string.rep(\"ab\", 3, \",\")", "true,ab,ab,ab")
+    expect_lua(t, L, "return string.rep(\"ab\", 0)", "true,")
+    expect_lua(t, L, "return string.rep(\"ab\", -1, \",\")", "true,")
+    expect_lua(t, L, "return string.rep(\"\", 5)", "true,")
+    expect_lua(t, L, "return string.rep(\"\", 3, \"x\")", "true,xx")
+    expect_lua(t, L, "return string.rep(\"x\", 1, \",\")", "true,x")
+    expect_lua(t, L, "return string.rep(\"x\", 9223372036854775807)", "false,strlib:1: resulting string too large")
+    expect_lua(
+        t,
+        L,
+        "return string.rep(\"xx\", 9223372036854775807 // 2 + 1)",
+        "false,strlib:1: resulting string too large"
+    )
+    expect_lua(t, L, "return string.rep(\"\", 9223372036854775807)", "true,")
+    expect_lua(t, L, "return string.byte(\"ABC\")", "true,65")
+    expect_lua(t, L, "return string.byte(\"ABC\", 1, -1)", "true,65,66,67")
+    expect_lua(t, L, "return select(\"#\", string.byte(\"ABC\", 3, 2))", "true,0")
+    expect_lua(t, L, "return string.byte(\"ABC\", -2)", "true,66")
+    expect_lua(t, L, "return string.byte(\"ABC\", 10)", "true")
+    expect_lua(t, L, "return select(\"#\", string.byte(\"\"))", "true,0")
+    expect_lua(t, L, "return string.byte(\"\\255\")", "true,255")
+    expect_lua(t, L, "return string.char(72, 105)", "true,Hi")
+    expect_lua(t, L, "return string.char()", "true,")
+    expect_lua(t, L, "return string.char(0, 255) == \"\\0\\255\"", "true,true")
+    expect_lua(t, L, "return string.char(256)", "false,strlib:1: bad argument #1 to 'char' (value out of range)")
+    expect_lua(t, L, "return string.char(-1)", "false,strlib:1: bad argument #1 to 'char' (value out of range)")
+    expect_lua(t, L, "return string.char(\"65\")", "true,A")
+    expect_lua(t, L, "return string.char(65.0)", "true,A")
+    expect_lua(
+        t,
+        L,
+        "return string.char(65.5)",
+        "false,strlib:1: bad argument #1 to 'char' (number has no integer representation)"
+    )
+    expect_lua(t, L, "return string.find(\"hello\", \"ll\")", "true,3,4")
+    expect_lua(t, L, "return select(\"#\", string.find(\"hello\", \"ll\"))", "true,2")
+    expect_lua(t, L, "return string.find(\"hello\", \"xyz\")", "true,nil")
+    expect_lua(t, L, "return string.find(\"hello\", \"\")", "true,1,0")
+    expect_lua(t, L, "return string.find(\"hello\", \"\", 10)", "true,nil")
+    expect_lua(t, L, "return string.find(\"hello\", \"\", 6)", "true,6,5")
+    expect_lua(t, L, "return string.find(\"a.b\", \".\", 1, true)", "true,2,2")
+    expect_lua(t, L, "return string.find(\"hello\", \"l\", -2)", "true,4,4")
+    expect_lua(t, L, "return string.find(\"a\\0b\", \"\\0b\")", "true,2,3")
+    expect_lua(t, L, "return string.find(\"hello\", \"l\", 10)", "true,nil")
+    expect_lua(t, L, "return string.format(\"%d|%5d|%-5d|%05d\", 42, 42, 42, 42)", "true,42|   42|42   |00042")
+    expect_lua(t, L, "return string.format(\"%x %X %#x %o\", 255, 255, 255, 8)", "true,ff FF 0xff 10")
+    expect_lua(t, L, "return string.format(\"%5.2f|%e|%g\", 3.14159, 1234.5, 0.0001)", "true, 3.14|1.234500e+03|0.0001")
+    expect_lua(t, L, "return string.format(\"%s %s %s\", 1, 1.5, true)", "true,1 1.5 true")
+    expect_lua(
+        t,
+        L,
+        "return string.format(\"%10s|%-10s|%.2s\", \"hi\", \"hi\", \"hello\")",
+        "true,        hi|hi        |he"
+    )
+    expect_lua(t, L, "return string.format(\"%c%c%c\", 76, 117, 97)", "true,Lua")
+    expect_lua(t, L, "return string.format(\"%%\")", "true,%")
+    expect_lua(t, L, "return string.format(\"a%%b%%\")", "true,a%b%")
+    expect_lua(t, L, "return string.format(\"%d\", 3.0)", "true,3")
+    expect_lua(
+        t,
+        L,
+        "return string.format(\"%d\", 3.5)",
+        "false,strlib:1: bad argument #2 to 'format' (number has no integer representation)"
+    )
+    expect_lua(t, L, "return string.format(\"%d\", \"10\")", "true,10")
+    expect_lua(t, L, "return string.format(\"%d\")", "false,strlib:1: bad argument #2 to 'format' (no value)")
+    expect_lua(
+        t,
+        L,
+        "return string.format(\"%d\", \"x\")",
+        "false,strlib:1: bad argument #2 to 'format' (number expected, got string)"
+    )
+    expect_lua(t, L, "return string.format(\"%\")", "false,strlib:1: bad argument #2 to 'format' (no value)")
+    expect_lua(t, L, "return string.format(\"%y\", 1)", "false,strlib:1: invalid conversion '%y' to 'format'")
+    expect_lua(t, L, "return string.format(\"%10.3q\", \"x\")", "false,strlib:1: specifier '%q' cannot have modifiers")
+    expect_lua(t, L, "return string.format(\"%#d\", 1)", "false,strlib:1: invalid conversion specification: '%#d'")
+    expect_lua(t, L, "return string.format(\"%+x\", 1)", "false,strlib:1: invalid conversion specification: '%+x'")
+    expect_lua(t, L, "return string.format(\"%123d\", 1)", "false,strlib:1: invalid conversion specification: '%123d'")
+    expect_lua(
+        t,
+        L,
+        "return string.format(\"%.123d\", 1)",
+        "false,strlib:1: invalid conversion specification: '%.123d'"
+    )
+    expect_lua(
+        t,
+        L,
+        "return string.format(\"%0100d\", 1)",
+        "false,strlib:1: invalid conversion specification: '%0100d'"
+    )
+    expect_lua(
+        t,
+        L,
+        "return string.format(\"%-+ #0d\", 1)",
+        "false,strlib:1: invalid conversion specification: '%-+ #0d'"
+    )
+    expect_lua(t, L, "return string.format(\"%0-5d|\", 1)", "true,1    |")
+    expect_lua(t, L, "return string.format(\"%ld\", 1)", "false,strlib:1: invalid conversion '%l' to 'format'")
+    expect_lua(t, L, "return string.format(\"%5.2s|\", \"abc\")", "true,   ab|")
+    expect_lua(t, L, "return string.format(\"%5c|\", 65)", "true,    A|")
+    expect_lua(t, L, "return string.format(\"%.3c\", 65)", "false,strlib:1: invalid conversion specification: '%.3c'")
+    expect_lua(t, L, "return string.format(\"%i\", -7)", "true,-7")
+    expect_lua(t, L, "return string.format(\"%u\", 7)", "true,7")
+    expect_lua(
+        t,
+        L,
+        "return string.format(\"%q\", \"a\\nb\\\"c\\\\d\\0e\\1f\\0012\\r\")",
+        "true,\"a\\\nb\\\"c\\\\d\\0e\\1f\\0012\\13\""
+    )
+    expect_lua(t, L, "return string.format(\"%q\", 1)", "true,1")
+    expect_lua(t, L, "return string.format(\"%q\", (-9223372036854775807 - 1))", "true,0x8000000000000000")
+    expect_lua(t, L, "return string.format(\"%q\", 1.5)", "true,0x1.8p+0")
+    expect_lua(t, L, "return string.format(\"%q\", 0.1)", "true,0x1.999999999999ap-4")
+    expect_lua(t, L, "return string.format(\"%q\", 1/0)", "true,1e9999")
+    expect_lua(t, L, "return string.format(\"%q\", -1/0)", "true,-1e9999")
+    expect_lua(t, L, "return string.format(\"%q\", 0/0)", "true,(0/0)")
+    expect_lua(t, L, "return string.format(\"%q\", nil)", "true,nil")
+    expect_lua(t, L, "return string.format(\"%q\", true)", "true,true")
+    expect_lua(
+        t,
+        L,
+        "return string.format(\"%q\", {})",
+        "false,strlib:1: bad argument #2 to 'format' (value has no literal form)"
+    )
+    expect_lua(t, L, "return string.format(\"%q\", 2^63)", "true,0x1p+63")
+    expect_lua(t, L, "return string.format(\"%q\", -0.0)", "true,-0x0p+0")
+    expect_lua(t, L, "return string.format(\"%a\", 1.5)", "true,0x1.8p+0")
+    expect_lua(t, L, "return string.format(\"%A\", 0.1)", "true,0X1.999999999999AP-4")
+    expect_lua(
+        t,
+        L,
+        "return string.format(\"%5a\", 1.5)",
+        "false,strlib:1: modifiers for format '%a'/'%A' not implemented"
+    )
+    expect_lua(
+        t,
+        L,
+        "return string.format(\"%.3a\", 1.5)",
+        "false,strlib:1: modifiers for format '%a'/'%A' not implemented"
+    )
+    expect_lua(
+        t,
+        L,
+        "return string.format(\"%s\", setmetatable({}, {__tostring = function() return \"T\" end}))",
+        "true,T"
+    )
+    expect_lua(t, L, "return string.format(\"%s\", setmetatable({}, {__name = \"MyType\"})):sub(1, 8)", "true,MyType: ")
+    expect_lua(
+        t,
+        L,
+        "return string.format(\"%10s\", \"a\\0b\")",
+        "false,strlib:1: bad argument #2 to 'format' (string contains zeros)"
+    )
+    expect_lua(t, L, "return string.format(\"%s\", \"a\\0b\") == \"a\\0b\"", "true,true")
+    expect_lua(t, L, "return string.format(\"%.20s\", string.rep(\"x\", 200)) == string.rep(\"x\", 20)", "true,true")
+    expect_lua(t, L, "return string.format(\"%5s\", string.rep(\"x\", 200)) == string.rep(\"x\", 200)", "true,true")
+    expect_lua(t, L, "return string.format(\"%-5s\", string.rep(\"x\", 99)):len()", "true,99")
+    expect_lua(t, L, "return string.format(\"%.99f\", 1):len()", "true,101")
+    expect_lua(t, L, "return string.format(\"%099.99f\", -1e308):len()", "true,410")
+    expect_lua(t, L, "return string.format(\"%.0f\", 2^1023):len()", "true,308")
+    expect_lua(t, L, "return string.format(\"%p\", nil)", "true,(null)")
+    expect_lua(t, L, "return string.format(\"%10p|\", nil)", "true,    (null)|")
+    expect_lua(t, L, "return string.format(\"%p\", 1)", "true,(null)")
+    expect_lua(t, L, "return string.format(\"%p\", \"s\") ~= \"(null)\"", "true,true")
+    expect_lua(t, L, "return string.format(\"%p\", {}) == string.format(\"%p\", {})", "true,false")
+    expect_lua(t, L, "local t = {} return string.format(\"%p\", t) == string.format(\"%p\", t)", "true,true")
+    expect_lua(t, L, "return string.format(\"%.3p\", {})", "false,strlib:1: invalid conversion specification: '%.3p'")
+    expect_lua(t, L, "return string.format(\"%s\", 2^63)", "true,9.2233720368547758e+18")
+    expect_lua(
+        t,
+        L,
+        "return string.format(\"%d\", 2^63)",
+        "false,strlib:1: bad argument #2 to 'format' (number has no integer representation)"
+    )
+    expect_lua(t, L, "return string.format(\"%d\", -0.0)", "true,0")
+    expect_lua(t, L, "return string.format(\"%5.1s|\", \"ab\")", "true,    a|")
+    expect_lua(t, L, "return string.format(\"%x\", -1)", "true,ffffffffffffffff")
+    expect_lua(t, L, "return string.format(\"%g\", -0.0)", "true,-0")
+    expect_lua(t, L, "return string.format(\"% d\", 0)", "true, 0")
+    expect_lua(t, L, "return \"10\" + 1", "true,11")
+    expect_lua(t, L, "return \"10\" * \"2\"", "true,20")
+    expect_lua(t, L, "return \"3\" ^ 2", "true,9.0")
+    expect_lua(t, L, "return \"7\" // 2", "true,3")
+    expect_lua(t, L, "return \"7\" % \"3\"", "true,1")
+    expect_lua(t, L, "return -\"2\"", "true,-2")
+    expect_lua(t, L, "return \"1.5\" + 1", "true,2.5")
+    expect_lua(t, L, "return \"0x10\" + 0", "true,16")
+    expect_lua(t, L, "return \" 5 \" + 0", "true,5")
+    expect_lua(t, L, "return \"10\" / 4", "true,2.5")
+    expect_lua(t, L, "return \"abc\" + 1", "false,strlib:1: attempt to add a 'string' with a 'number'")
+    expect_lua(t, L, "return 1 + \"abc\"", "false,strlib:1: attempt to add a 'number' with a 'string'")
+    expect_lua(t, L, "return \"10\" + {}", "false,strlib:1: attempt to add a 'string' with a 'table'")
+    expect_lua(t, L, "return {} + \"10\"", "false,strlib:1: attempt to add a 'table' with a 'string'")
+    expect_lua(t, L, "return \"5\" + setmetatable({}, {__add = function(a, b) return \"mt\" end})", "true,mt")
+    expect_lua(t, L, "return \"1e2\" + 0", "true,100.0")
+    expect_lua(t, L, "return \"10\" - \"1\"", "true,9")
+    expect_lua(t, L, "return \"5\\0\" + 1", "false,strlib:1: attempt to add a 'string' with a 'number'")
+    expect_lua(t, L, "return (\"x\"):rep(3)", "true,xxx")
+    expect_lua(t, L, "return getmetatable(\"\").__index == string", "true,true")
+    expect_lua(t, L, "return (\"%d\"):format(5)", "true,5")
+    expect_lua(t, L, "return (\"abc\"):upper()", "true,ABC")
+    expect_lua(t, L, "return rawequal(getmetatable(\"a\"), getmetatable(\"b\"))", "true,true")
+    expect_lua(t, L, "return string.dump(print)", "false,strlib:1: bad argument #1 to 'dump' (Lua function expected)")
+    expect_lua(t, L, "return string.dump()", "false,strlib:1: bad argument #1 to 'dump' (Lua function expected)")
+    expect_lua(t, L, "return string.len()", "false,strlib:1: bad argument #1 to 'len' (string expected, got no value)")
+    expect_lua(t, L, "return string.len({})", "false,strlib:1: bad argument #1 to 'len' (string expected, got table)")
+    expect_lua(
+        t,
+        L,
+        "return string.sub(\"x\")",
+        "false,strlib:1: bad argument #2 to 'sub' (number expected, got no value)"
+    )
+    expect_lua(t, L, "return string.sub()", "false,strlib:1: bad argument #1 to 'sub' (string expected, got no value)")
+    expect_lua(
+        t,
+        L,
+        "return string.rep(\"x\")",
+        "false,strlib:1: bad argument #2 to 'rep' (number expected, got no value)"
+    )
+    expect_lua(t, L, "return string.byte({})", "false,strlib:1: bad argument #1 to 'byte' (string expected, got table)")
+    expect_lua(
+        t,
+        L,
+        "return string.upper(nil)",
+        "false,strlib:1: bad argument #1 to 'upper' (string expected, got nil)"
+    )
+    expect_lua(
+        t,
+        L,
+        "return string.format()",
+        "false,strlib:1: bad argument #1 to 'format' (string expected, got no value)"
+    )
+    expect_lua(t, L, "return string.format(1)", "true,1")
+    expect_lua(
+        t,
+        L,
+        "return string.find(\"x\")",
+        "false,strlib:1: bad argument #2 to 'find' (string expected, got no value)"
+    )
+    return .Ok
+}
+
+/* what L3 leaves for L5 raises a Lua error a script can catch, rather than ending the program */
+raises_for_what_isnt_ported_yet #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    if !LVM_PORTED {
+        return testing.skip(t, "needs lvm (luaV_execute)")
+    }
+    L := strlib_state()
+    defer lua_close(L)
+    expect_lua(t, L, "return string.find(\"hello\", \"l+\")", "false,strlib:1: pattern matching is not ported yet")
+    expect_lua(t, L, "return string.match(\"hello\", \"l\")", "false,strlib:1: pattern matching is not ported yet")
+    expect_lua(t, L, "return string.gmatch(\"hello\", \"l\")", "false,strlib:1: pattern matching is not ported yet")
+    expect_lua(
+        t,
+        L,
+        "return string.gsub(\"hello\", \"l\", \"L\")",
+        "false,strlib:1: pattern matching is not ported yet"
+    )
+    expect_lua(t, L, "return string.pack(\"i4\", 1)", "false,strlib:1: 'string.pack' is not ported yet")
+    expect_lua(t, L, "return string.unpack(\"i4\", \"abcd\")", "false,strlib:1: 'string.unpack' is not ported yet")
+    expect_lua(t, L, "return string.packsize(\"i4\")", "false,strlib:1: 'string.packsize' is not ported yet")
+    expect_lua(t, L, "return string.dump(function() end)", "false,strlib:1: 'string.dump' is not ported yet")
+    expect_lua(t, L, "return string.find(\"a+b\", \"+\", 1, true)", "true,2,2")
+    return .Ok
+}
+
+/* a string the format builds longer than the buffer's first space, so it moves to a box mid-format */
+formats_past_the_buffers_first_space #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    if !LVM_PORTED {
+        return testing.skip(t, "needs lvm (luaV_execute)")
+    }
+    L := strlib_state()
+    defer lua_close(L)
+    expect_lua(
+        t,
+        L,
+        "local s = string.format(\"%s|%099.2f|%s\", string.rep(\"a\", 2000), 1.5, string.rep(\"b\", 3000)) return #s, s:sub(1999, 2002), s:sub(-3001, -2999)",
+        "true,5101,aa|0,|bb"
+    )
+    expect_lua(t, L, "return #string.rep(\"abc\", 1000, \"--\")", "true,4998")
+    expect_lua(t, L, "return #string.format(\"%q\", string.rep(\"\\0\\n\", 1000))", "true,4002")
     return .Ok
 }
