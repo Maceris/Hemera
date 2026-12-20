@@ -108,6 +108,17 @@ panicking`.
   `luaM_growvector(L, &v, n, &size, limit, "what")?`, `luaM_new(L, T)?`, `luaM_free(L, p)`. A new block is zeroed.
 * **A thread is stored as a handle**: `onheap(L)` (lstate.hsc) gives `L` as an `#unrestricted` `lua_StateHandle`, since
   `L` is passed through every raiser and `#escaping` would spread through them all.
+* **Parser frames are on the heap.** Upstream keeps the parser's state on the C stack, each frame linked from the one
+  before it: `ls->fs = fs` in `open_func`, `fs->bl = bl` in `enterblock`. Hemera can't let a frame that's older
+  point at a newer one on the stack, so:
+  * `luaD_protectedparser`'s `SParser` (the token buffer, `Dyndata`, and a copy of the caller's `ZIO`) is on the heap
+    (`newsparser`, `freesparser`), and so is `luaY_parser`'s `LexState`.
+  * Each `FuncState` and `BlockCnt` comes from `newfuncstate(ls)` / `newblockcnt(ls)`, and is given back by a `defer
+    releasefuncstate(ls, fs)` / `defer releaseblockcnt(ls, bl)` right after it, where upstream's local would go out
+    of scope. A raise gives them back too, and `freesparser` frees them.
+  * A `FuncState` keeps its `LexState` as a `LexStateHandle`, read with `fsls(fs)` where upstream writes `fs->ls`.
+  * `ConsControl` and `LHS_assign` stay on the stack as upstream's, `#scoped`: they're only ever set where they're
+    made.
 * **A parameter whose pointer is stored on the heap is `#escaping`** (docs/memory.md, Escaping Parameters):
   `setsvalue(L, obj, x #escaping : ptr[mut TString])`, and so a function passing its own parameter on to one. Objects
   loaded through pointers or made by `luaC_newobj` are unrestricted already, so this is needed only along such chains.

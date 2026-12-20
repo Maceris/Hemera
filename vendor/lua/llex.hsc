@@ -8,6 +8,7 @@ package lua
 /** Whether all of llex.c is ported. */
 LLEX_PORTED :: false
 
+/** Semantics information. */
 SemInfo :: struct #union {
     r : lua_Number,
     i : lua_Integer,
@@ -19,22 +20,28 @@ Token :: struct {
     seminfo : SemInfo,
 }
 
+/**
+ * State of the scanner plus state of the parser when shared by all functions.
+ *
+ * Upstream: luaY_parser's local; on the heap here, as its FuncStates are, which keep it (README, Parser Frames). z,
+ * buff and dyd point into f_parser's SParser, on the heap too.
+ */
 LexState :: struct {
-    current    : i32,
-    linenumber : i32,
-    lastline   : i32,
-    t          : Token,
-    lookahead  : Token,
-    fs         : ptr[mut FuncState]?,
+    current    : i32, // current character (charint)
+    linenumber : i32, // input line counter
+    lastline   : i32, // line of last token 'consumed'
+    t          : Token, // current token
+    lookahead  : Token, // look ahead token
+    fs         : ptr[mut FuncState]?, // current function (parser)
     L          : ptr[mut lua_State]?,
-    z          : ptr[mut ZIO]?,
-    buff       : ptr[mut Mbuffer]?,
-    h          : ptr[mut Table]?,
-    dyd        : ptr[mut Dyndata]?,
-    source     : ptr[mut TString]?,
-    envn       : ptr[mut TString]?,
-    brkn       : ptr[mut TString]?,
-    glbn       : ptr[mut TString]?,
+    z          : ptr[mut ZIO]?, // input stream
+    buff       : ptr[mut Mbuffer]?, // buffer for tokens
+    h          : ptr[mut Table]?, // to avoid collection/reuse strings
+    dyd        : ptr[mut Dyndata]?, // dynamic structures used by the parser
+    source     : ptr[mut TString]?, // current source name
+    envn       : ptr[mut TString]?, // environment variable name
+    brkn       : ptr[mut TString]?, // "break" name (used as a label)
+    glbn       : ptr[mut TString]?, // "global" name (when not a reserved word)
 }
 
 TK_AND      :: 256
@@ -163,8 +170,8 @@ inclinenumber :: fn(ls : ptr[mut LexState]) -> Result[void, Thrown] {
 luaX_setinput :: fn(
     L : ptr[mut lua_State],
     ls : ptr[mut LexState],
-    z : ptr[mut ZIO],
-    source : ptr[mut TString],
+    z #escaping : ptr[mut ZIO],
+    source #escaping : ptr[mut TString],
     firstchar : i32
 ) -> Result[void, Thrown] {
     not_ported("llex.c's luaX_setinput isn't ported")

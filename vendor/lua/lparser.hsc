@@ -8,23 +8,34 @@ package lua
 /** Whether all of lparser.c is ported. */
 LPARSER_PORTED :: false
 
+/*
+ * Expression and variable descriptor.
+ * Code generation for variables and expressions can be delayed to allow
+ * optimizations; An 'expdesc' structure describes a potentially-delayed
+ * variable/expression. It has a description of its "main" value plus a
+ * list of conditional jumps that can also produce its value (generated
+ * by short-circuit operators 'and'/'or').
+ */
+
+/** For indexed variables. */
 expdesc_u_ind :: struct {
-    idx    : i16,
-    t      : lu_byte,
-    ro     : lu_byte,
-    keystr : i32,
+    idx    : i16, // index (R or "long" K)
+    t      : lu_byte, // table (register or upvalue)
+    ro     : lu_byte, // true if variable is read-only
+    keystr : i32, // index in 'k' of string key, or -1 if not a string
 }
 
+/** For local variables. */
 expdesc_u_var :: struct {
-    ridx : lu_byte,
-    vidx : i16,
+    ridx : lu_byte, // register holding the variable
+    vidx : i16, // index in 'actvar.arr'
 }
 
 expdesc_u :: struct #union {
-    ival   : lua_Integer,
-    nval   : lua_Number,
-    strval : ptr[mut TString]?,
-    info   : i32,
+    ival   : lua_Integer, // for VKINT
+    nval   : lua_Number, // for VKFLT
+    strval : ptr[mut TString]?, // for VKSTR
+    info   : i32, // for generic use
     ind    : expdesc_u_ind,
     var    : expdesc_u_var,
 }
@@ -32,96 +43,128 @@ expdesc_u :: struct #union {
 expdesc :: struct {
     k : expkind,
     u : expdesc_u,
-    t : i32,
-    f : i32,
+    t : i32, // patch list of 'exit when true'
+    f : i32, // patch list of 'exit when false'
 }
 
+/** Description of an active variable. */
 Vardesc_vd :: struct {
-    value_ : Value,
+    value_ : Value, // constant value (if it is a compile-time constant): TValuefields
     tt_    : lu_byte,
     kind   : lu_byte,
-    ridx   : lu_byte,
-    pidx   : i16,
-    name   : ptr[mut TString]?,
+    ridx   : lu_byte, // register holding the variable
+    pidx   : i16, // index of the variable in the Proto's 'locvars' array
+    name   : ptr[mut TString]?, // variable name
 }
 
 Vardesc :: struct #union {
     vd : Vardesc_vd,
-    k : TValue,
+    k : TValue, // constant value (if any)
 }
 
+/** Description of pending goto statements and label statements. */
 Labeldesc :: struct {
-    name    : ptr[mut TString]?,
-    pc      : i32,
-    line    : i32,
-    nactvar : i16,
-    close   : lu_byte,
+    name    : ptr[mut TString]?, // label identifier
+    pc      : i32, // position in code
+    line    : i32, // line where it appeared
+    nactvar : i16, // number of active variables in that position
+    close   : lu_byte, // true for goto that escapes upvalues
 }
 
+/** List of labels or gotos. */
 Labellist :: struct {
-    arr : ptr[mut Labeldesc]?,
-    n : i32,
-    size : i32,
+    // Upstream: Labeldesc *arr; a view here, size elements, which luaM_growvector grows (README, Types)
+    arr : mut Labeldesc[], // array
+    n : i32, // number of entries in use
+    size : i32, // array size
 }
 
+/** List of all active local variables. */
 Dyndata_actvar :: struct {
-    arr : ptr[mut Vardesc]?,
+    // Upstream: Vardesc *arr; a view here, size elements
+    arr : mut Vardesc[],
     n : i32,
     size : i32,
 }
 
+/** Dynamic structures used by the parser. */
 Dyndata :: struct {
     actvar : Dyndata_actvar,
-    gt : Labellist,
-    label : Labellist,
+    gt : Labellist, // list of pending gotos
+    label : Labellist, // list of active labels
+    /*
+     * Upstream: an addition. FuncStates and BlockCnts live on the C stack upstream, each linked from the one before
+     * it, which no stack value may be here (README, Parser Frames): they're on the heap, taken from these lists of
+     * ones given back (newfuncstate, newblockcnt) and given back by a defer where upstream's go out of scope. f_parser
+     * frees the lists, with the arrays above.
+     */
+    freefs : ptr[mut FuncState]?,
+    freebl : ptr[mut BlockCnt]?,
 }
 
+/** A LexState known to be on the heap, as every one is (luaY_parser): what a FuncState keeps of it (lexstate_of). */
+LexStateHandle :: distinct alias ptr[mut LexState] #unrestricted
+
+/** State needed to generate code for a given function. */
 FuncState :: struct {
-    f            : ptr[mut Proto]?,
-    prev         : ptr[mut FuncState]?,
-    ls           : ptr[mut LexState]?,
-    bl           : ptr[mut BlockCnt]?,
-    kcache       : ptr[mut Table]?,
-    pc           : i32,
-    lasttarget   : i32,
-    previousline : i32,
-    nk           : i32,
-    np           : i32,
-    nabslineinfo : i32,
-    firstlocal   : i32,
-    firstlabel   : i32,
-    ndebugvars   : i16,
-    nactvar      : i16,
-    nups         : lu_byte,
-    freereg      : lu_byte,
-    iwthabs      : lu_byte,
-    needclose    : lu_byte,
+    f : ptr[mut Proto]?, // current function header
+    prev : ptr[mut FuncState]?, // enclosing function
+    // Upstream: struct LexState *ls; a handle here, read with fsls (README, Parser Frames)
+    ls           : LexStateHandle?, // lexical state
+    bl           : ptr[mut BlockCnt]?, // chain of current blocks
+    kcache       : ptr[mut Table]?, // cache for reusing constants
+    pc           : i32, // next position to code (equivalent to 'ncode')
+    lasttarget   : i32, // 'label' of last 'jump label'
+    previousline : i32, // last line that was saved in 'lineinfo'
+    nk           : i32, // number of elements in 'k'
+    np           : i32, // number of elements in 'p'
+    nabslineinfo : i32, // number of elements in 'abslineinfo'
+    firstlocal   : i32, // index of first local var (in Dyndata array)
+    firstlabel   : i32, // index of first label (in 'dyd->label->arr')
+    ndebugvars   : i16, // number of elements in 'f->locvars'
+    nactvar      : i16, // number of active variable declarations
+    nups         : lu_byte, // number of upvalues
+    freereg      : lu_byte, // first free register
+    iwthabs      : lu_byte, // instructions issued since last absolute line info
+    needclose    : lu_byte, // function needs to close upvalues when returning
 }
 
+/** Nodes for block list (list of active blocks). */
 BlockCnt :: struct {
-    previous   : ptr[mut BlockCnt]?,
-    firstlabel : i32,
-    firstgoto  : i32,
-    nactvar    : i16,
-    upval      : lu_byte,
-    isloop     : lu_byte,
-    insidetbc  : lu_byte,
+    previous   : ptr[mut BlockCnt]?, // chain
+    firstlabel : i32, // index of first label in this block
+    firstgoto  : i32, // index of first pending goto in this block
+    nactvar    : i16, // # active locals outside the block
+    upval      : lu_byte, // true if some variable in the block is an upvalue
+    isloop     : lu_byte, // 1 if 'block' is a loop; 2 if it has pending breaks
+    insidetbc  : lu_byte, // true if inside the scope of a to-be-closed var.
 }
 
-ConsControl :: struct {
-    v          : expdesc,
-    t          : ptr[mut expdesc]?,
-    nh         : i32,
-    na         : i32,
-    tostore    : i32,
-    maxtostore : i32,
+/**
+ * Upstream: on the stack as upstream's, #scoped since t points at the caller's expdesc: set where it's made, never
+ * stored through a pointer (README, Parser Frames).
+ */
+ConsControl :: struct #scoped {
+    v          : expdesc, // last list item read
+    t          : ptr[mut expdesc], // table descriptor
+    nh         : i32, // total number of 'record' elements
+    na         : i32, // number of array elements already stored
+    tostore    : i32, // number of array elements pending to be stored
+    maxtostore : i32, // maximum number of pending elements
 }
 
-LHS_assign :: struct {
+/**
+ * Structure to chain all variables in the left-hand side of an
+ * assignment
+ *
+ * Upstream: on the stack as upstream's, #scoped since prev points at the caller's: set where it's made.
+ */
+LHS_assign :: struct #scoped {
     prev : ptr[mut LHS_assign]?,
-    v : expdesc,
+    v : expdesc, // variable (global, local, upvalue, or indexed)
 }
 
+/** kinds of variables/expressions */
 expkind :: enum #backed_by(u8) {
     VVOID,
     VNIL,
@@ -146,6 +189,88 @@ expkind :: enum #backed_by(u8) {
     VRELOC,
     VCALL,
     VVARARG,
+}
+
+/*
+ * Parser frames (README, Parser Frames). Upstream keeps each FuncState and BlockCnt on the C stack, linked from the
+ * one before it (ls->fs, fs->bl), which no value on the stack may be here: they're on the heap, taken from the lists
+ * in Dyndata and given back where upstream's would go out of scope, by a defer, so a raise gives them back too.
+ */
+
+/**
+ * A FuncState for a function about to be opened (open_func), zeroed as a new one, from those given back or newly
+ * allocated; raises LUA_ERRMEM when there's no memory.
+ *
+ * @param ls The parse's LexState, whose dyd keeps the ones given back.
+ * @return The FuncState, on the heap: give it back with releasefuncstate where upstream's local would go out of scope.
+ */
+newfuncstate :: fn(ls : ptr[mut LexState]) -> Result[ptr[mut FuncState], Thrown] {
+    dyd := bit_cast[ptr[mut Dyndata]](ls.dyd)
+    if dyd.freefs is_some {
+        given := bit_cast[ptr[mut FuncState]](dyd.freefs)
+        dyd.freefs = given.prev
+        given^ = FuncState.{}
+        return .Ok(given)
+    }
+    return luaM_new(bit_cast[ptr[mut lua_State]](ls.L), FuncState)
+}
+
+/**
+ * Gives fs back for a later newfuncstate; f_parser frees it with the rest. fs must be closed (close_func) or the
+ * parse ending in a raise, as upstream's goes out of scope either way.
+ */
+releasefuncstate :: fn(ls : ptr[mut LexState], fs #escaping : ptr[mut FuncState]) {
+    dyd := bit_cast[ptr[mut Dyndata]](ls.dyd)
+    fs.prev = dyd.freefs
+    dyd.freefs = fs
+}
+
+/**
+ * A BlockCnt for a block about to be entered (enterblock), zeroed as a new one; raises LUA_ERRMEM when there's no
+ * memory.
+ *
+ * @return The BlockCnt, on the heap: give it back with releaseblockcnt where upstream's local would go out of scope.
+ */
+newblockcnt :: fn(ls : ptr[mut LexState]) -> Result[ptr[mut BlockCnt], Thrown] {
+    dyd := bit_cast[ptr[mut Dyndata]](ls.dyd)
+    if dyd.freebl is_some {
+        given := bit_cast[ptr[mut BlockCnt]](dyd.freebl)
+        dyd.freebl = given.previous
+        given^ = BlockCnt.{}
+        return .Ok(given)
+    }
+    return luaM_new(bit_cast[ptr[mut lua_State]](ls.L), BlockCnt)
+}
+
+/** Gives bl back for a later newblockcnt, once it's left (leaveblock) or the parse ends in a raise. */
+releaseblockcnt :: fn(ls : ptr[mut LexState], bl #escaping : ptr[mut BlockCnt]) {
+    dyd := bit_cast[ptr[mut Dyndata]](ls.dyd)
+    bl.previous = dyd.freebl
+    dyd.freebl = bl
+}
+
+/** Frees the FuncStates and BlockCnts dyd keeps, as f_parser frees its arrays. */
+luaY_freeframes :: fn(L : ptr[mut lua_State], dyd : ptr[mut Dyndata]) {
+    loop {
+        fs := dyd.freefs or_break
+        dyd.freefs = fs.prev
+        luaM_free(L, fs)
+    }
+    loop {
+        bl := dyd.freebl or_break
+        dyd.freebl = bl.previous
+        luaM_free(L, bl)
+    }
+}
+
+/** ls as a FuncState keeps it: every LexState is on the heap (luaY_parser). */
+lexstate_handle :: fn(ls : ptr[mut LexState]) -> LexStateHandle {
+    return cast[LexStateHandle](ls)
+}
+
+/** The LexState fs belongs to (upstream's fs->ls), which open_func set. */
+fsls :: fn(fs : ptr[FuncState]) -> ptr[mut LexState] {
+    return cast[ptr[mut LexState]](bit_cast[LexStateHandle](fs.ls))
 }
 
 // lparser.h's constants
@@ -831,10 +956,10 @@ mainfunc :: fn(ls : ptr[mut LexState], fs : ptr[mut FuncState]) -> Result[void, 
 
 luaY_parser :: fn(
     L : ptr[mut lua_State],
-    z : ptr[mut ZIO],
-    anchor : ptr[mut Table],
-    buff : ptr[mut Mbuffer],
-    dyd : ptr[mut Dyndata],
+    z #escaping : ptr[mut ZIO],
+    anchor #escaping : ptr[mut Table],
+    buff #escaping : ptr[mut Mbuffer],
+    dyd #escaping : ptr[mut Dyndata],
     name : string,
     firstchar : i32
 ) -> Result[ptr[mut LClosure], Thrown] {

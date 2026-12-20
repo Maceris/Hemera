@@ -65,67 +65,70 @@ LUA_VERSION_MAJOR_N   :: 5
 LUA_VERSION_MINOR_N   :: 5
 LUA_VERSION_RELEASE_N :: 1
 LUA_MULTRET           :: -1
-LUA_OK                :: 0
-LUA_YIELD             :: 1
-LUA_ERRRUN            :: 2
-LUA_ERRSYNTAX         :: 3
-LUA_ERRMEM            :: 4
-LUA_ERRERR            :: 5
-LUA_TNONE             :: -1
-LUA_TNIL              :: 0
-LUA_TBOOLEAN          :: 1
-LUA_TLIGHTUSERDATA    :: 2
-LUA_TNUMBER           :: 3
-LUA_TSTRING           :: 4
-LUA_TTABLE            :: 5
-LUA_TFUNCTION         :: 6
-LUA_TUSERDATA         :: 7
-LUA_TTHREAD           :: 8
-LUA_NUMTYPES          :: 9
-LUA_MINSTACK          :: 20
-LUA_RIDX_GLOBALS      :: 2
-LUA_RIDX_MAINTHREAD   :: 3
-LUA_RIDX_LAST         :: 3
-LUA_OPADD             :: 0
-LUA_OPSUB             :: 1
-LUA_OPMUL             :: 2
-LUA_OPMOD             :: 3
-LUA_OPPOW             :: 4
-LUA_OPDIV             :: 5
-LUA_OPIDIV            :: 6
-LUA_OPBAND            :: 7
-LUA_OPBOR             :: 8
-LUA_OPBXOR            :: 9
-LUA_OPSHL             :: 10
-LUA_OPSHR             :: 11
-LUA_OPUNM             :: 12
-LUA_OPBNOT            :: 13
-LUA_OPEQ              :: 0
-LUA_OPLT              :: 1
-LUA_OPLE              :: 2
-LUA_GCSTOP            :: 0
-LUA_GCRESTART         :: 1
-LUA_GCCOLLECT         :: 2
-LUA_GCCOUNT           :: 3
-LUA_GCCOUNTB          :: 4
-LUA_GCSTEP            :: 5
-LUA_GCISRUNNING       :: 6
-LUA_GCGEN             :: 7
-LUA_GCINC             :: 8
-LUA_GCPARAM           :: 9
-LUA_GCPMINORMUL       :: 0
-LUA_GCPMAJORMINOR     :: 1
-LUA_GCPMINORMAJOR     :: 2
-LUA_GCPPAUSE          :: 3
-LUA_GCPSTEPMUL        :: 4
-LUA_GCPSTEPSIZE       :: 5
-LUA_GCPN              :: 6
-LUA_N2SBUFFSZ         :: 64
-LUA_HOOKCALL          :: 0
-LUA_HOOKRET           :: 1
-LUA_HOOKLINE          :: 2
-LUA_HOOKCOUNT         :: 3
-LUA_HOOKTAILCALL      :: 4
+
+/** mark for precompiled code ('<esc>Lua') */
+LUA_SIGNATURE       :: "\u{1B}Lua"
+LUA_OK              :: 0
+LUA_YIELD           :: 1
+LUA_ERRRUN          :: 2
+LUA_ERRSYNTAX       :: 3
+LUA_ERRMEM          :: 4
+LUA_ERRERR          :: 5
+LUA_TNONE           :: -1
+LUA_TNIL            :: 0
+LUA_TBOOLEAN        :: 1
+LUA_TLIGHTUSERDATA  :: 2
+LUA_TNUMBER         :: 3
+LUA_TSTRING         :: 4
+LUA_TTABLE          :: 5
+LUA_TFUNCTION       :: 6
+LUA_TUSERDATA       :: 7
+LUA_TTHREAD         :: 8
+LUA_NUMTYPES        :: 9
+LUA_MINSTACK        :: 20
+LUA_RIDX_GLOBALS    :: 2
+LUA_RIDX_MAINTHREAD :: 3
+LUA_RIDX_LAST       :: 3
+LUA_OPADD           :: 0
+LUA_OPSUB           :: 1
+LUA_OPMUL           :: 2
+LUA_OPMOD           :: 3
+LUA_OPPOW           :: 4
+LUA_OPDIV           :: 5
+LUA_OPIDIV          :: 6
+LUA_OPBAND          :: 7
+LUA_OPBOR           :: 8
+LUA_OPBXOR          :: 9
+LUA_OPSHL           :: 10
+LUA_OPSHR           :: 11
+LUA_OPUNM           :: 12
+LUA_OPBNOT          :: 13
+LUA_OPEQ            :: 0
+LUA_OPLT            :: 1
+LUA_OPLE            :: 2
+LUA_GCSTOP          :: 0
+LUA_GCRESTART       :: 1
+LUA_GCCOLLECT       :: 2
+LUA_GCCOUNT         :: 3
+LUA_GCCOUNTB        :: 4
+LUA_GCSTEP          :: 5
+LUA_GCISRUNNING     :: 6
+LUA_GCGEN           :: 7
+LUA_GCINC           :: 8
+LUA_GCPARAM         :: 9
+LUA_GCPMINORMUL     :: 0
+LUA_GCPMAJORMINOR   :: 1
+LUA_GCPMINORMAJOR   :: 2
+LUA_GCPPAUSE        :: 3
+LUA_GCPSTEPMUL      :: 4
+LUA_GCPSTEPSIZE     :: 5
+LUA_GCPN            :: 6
+LUA_N2SBUFFSZ       :: 64
+LUA_HOOKCALL        :: 0
+LUA_HOOKRET         :: 1
+LUA_HOOKLINE        :: 2
+LUA_HOOKCOUNT       :: 3
+LUA_HOOKTAILCALL    :: 4
 
 /*
  * lua.h's macros, to port as functions or constants (README, Names):
@@ -134,7 +137,6 @@ LUA_HOOKTAILCALL      :: 4
  * #define LUA_AUTHORS "R. Ierusalimschy, L. H. de Figueiredo, W. Celes"
  * #define LUA_VERSION_NUM (LUA_VERSION_MAJOR_N * 100 + LUA_VERSION_MINOR_N)
  * #define LUA_VERSION_RELEASE_NUM (LUA_VERSION_NUM * 100 + LUA_VERSION_RELEASE_N)
- * #define LUA_SIGNATURE "\x1bLua"
  * #define LUA_REGISTRYINDEX (-(INT_MAX/2 + 1000))
  * #define lua_upvalueindex(i) (LUA_REGISTRYINDEX - (i))
  * #define lua_call(L,n,r) lua_callk(L, (n), (r), 0, NULL)

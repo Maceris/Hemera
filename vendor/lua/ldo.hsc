@@ -29,11 +29,13 @@ CloseP :: struct {
     status : TStatus,
 }
 
+/** Data to 'f_parser'. Upstream: luaD_protectedparser's local, on the heap here (luaD_protectedparser). */
 SParser :: struct {
-    z    : ptr[mut ZIO]?,
-    buff : Mbuffer,
-    dyd  : Dyndata,
-    mode : string,
+    // Upstream: ZIO *z, the caller's stream; a copy of it here, read in its place
+    z    : ZIO,
+    buff : Mbuffer, // dynamic structure used by the scanner
+    dyd  : Dyndata, // dynamic structures used by the parser
+    mode : string?, // null for "bt"
     name : string,
 }
 
@@ -90,8 +92,24 @@ checkstackp :: fn(L : ptr[mut lua_State], n : i32, p : StkId) -> Result[void, Th
     return luaD_checkstack(L, n)
 }
 
+/**
+ * Puts the error object of a raise with status errcode at oldtop, and the top just past it: the preregistered
+ * "not enough memory" for LUA_ERRMEM, else the object the raise left on the top, which mustn't be nil.
+ *
+ * @param errcode An error status, not LUA_OK or LUA_YIELD.
+ * @param oldtop A slot at or below the top, where the protected call began.
+ */
 luaD_seterrorobj :: fn(L : ptr[mut lua_State], errcode : TStatus, oldtop : StkId) {
-    not_ported("ldo.c's luaD_seterrorobj isn't ported")
+    if errcode == LUA_ERRMEM {
+        // memory error?
+        setsvalue2s(L, oldtop, bit_cast[ptr[mut TString]](G(L).memerrmsg)) // reuse preregistered msg.
+    }
+    else {
+        lua_assert(errcode > LUA_YIELD) // must be a real error
+        lua_assert(!ttisnil(s2v(L, L.top.p - 1))) // with a non-nil object
+        setobjs2s(L, oldtop, L.top.p - 1) // move it to 'oldtop'
+    }
+    L.top.p = oldtop + 1 // top goes back to old top plus error object
 }
 
 /**
@@ -529,17 +547,68 @@ luaD_pcall :: fn(L : ptr[mut lua_State], func : Pfunc, u : rawptr, old_top : int
     not_ported("ldo.c's luaD_pcall isn't ported")
 }
 
+/**
+ * Raises LUA_ERRSYNTAX with a message when mode doesn't allow a chunk of kind x.
+ *
+ * @param mode The kinds allowed: "b" binary, "t" text, or both, as lua_load's mode.
+ * @param x "binary" or "text": its first letter is looked for in mode.
+ */
 checkmode :: fn(L : ptr[mut lua_State], mode : string, x : string) -> Result[void, Thrown] {
-    not_ported("ldo.c's checkmode isn't ported")
+    kind :: string_bytes(x)
+    // Bounds: x is "binary" or "text"
+    if kind.count == 0 {
+        abort_state("checkmode: an empty kind")
+    }
+    if cstr_chr(mode, kind[0]) < 0 {
+        _ = luaO_pushfstring(L, "attempt to load a %s chunk (mode is '%s')", x, mode)?
+        return .Error(luaD_throw(L, LUA_ERRSYNTAX))
+    }
+    return .Ok
 }
+
+/** An SParser, which luaD_protectedparser keeps on the heap: what f_parser makes of its ud. */
+SParserHandle :: distinct alias ptr[mut SParser] #unrestricted
 
 /*
  ** Before the first call to the reader function, Lua reserves a slot
  ** with a table for anchoring stuff.
  */
-// Upstream: a Pfunc; its type is that function type's
+/**
+ * luaD_protectedparser's Pfunc: reads the chunk p's stream holds, text (luaY_parser) or binary (luaU_undump), and
+ * pushes its closure, with fresh upvalues.
+ *
+ * @param ud The SParser, on the heap.
+ */
 f_parser :: fn(L : ptr[mut lua_State], ud : rawptr) -> Result[void, Thrown] {
-    not_ported("ldo.c's f_parser isn't ported")
+    p := cast[SParserHandle](ud)
+    mode := p.mode or_else "bt"
+    otop := savestack(L, L.top.p) // original top
+    luaD_checkstack(L, 2)?
+    anchor := luaH_new(L)? // create the anchor table
+    sethvalue2s(L, L.top.p, anchor) // anchor the anchor table
+    L.top.p += 1
+    c := zgetc(&p.z)? // read first character
+    cl : ptr[mut LClosure]
+    if c == cast[i32](LUA_SIGNATURE[0]) {
+        fixed : i32 = 0
+        if cstr_chr(mode, cast[u8]('B')) >= 0 {
+            fixed = 1
+        }
+        else {
+            checkmode(L, mode, "binary")?
+        }
+        cl = luaU_undump(L, &p.z, anchor, p.name, fixed)?
+    }
+    else {
+        checkmode(L, mode, "text")?
+        cl = luaY_parser(L, &p.z, anchor, &p.buff, &p.dyd, p.name, c)?
+    }
+    L.top.p = restorestack(L, otop) // restore stack
+    setclLvalue2s(L, L.top.p, cl) // push closure
+    L.top.p += 1
+    lua_assert(cast[i32](cl.nupvalues) == bit_cast[ptr[mut Proto]](cl.p).sizeupvalues)
+    luaF_initupvals(L, cl)?
+    return .Ok
 }
 
 /*
@@ -547,15 +616,72 @@ f_parser :: fn(L : ptr[mut lua_State], ud : rawptr) -> Result[void, Thrown] {
  ** temporarily in the stack, as luaH_set may call an emergency GC.
  ** Then, add it in the table with itself as its key.
  */
-luaD_anchorobj :: fn(L : ptr[mut lua_State], anchor : ptr[mut Table], obj : ptr[mut GCObject]) -> Result[void, Thrown] {
-    not_ported("ldo.c's luaD_anchorobj isn't ported")
+/** Keeps obj alive while the parse runs, as a key and value of anchor (f_parser's anchor table); raises ERRMEM. */
+luaD_anchorobj :: fn(
+    L : ptr[mut lua_State],
+    anchor : ptr[mut Table],
+    obj #escaping : ptr[mut GCObject]
+) -> Result[void, Thrown] {
+    setgcovalue(L, s2v(L, L.top.p), obj) // temporary anchor in the stack
+    L.top.p += 1
+    luaH_set(L, anchor, s2v(L, L.top.p - 1), s2v(L, L.top.p - 1))?
+    /*
+     * Because this is a new key, luaH_set will call the GC barrier, so
+     * we don't need to call the barrier again here
+     */
+    L.top.p -= 1
+    return .Ok
 }
 
+/**
+ * The SParser luaD_protectedparser runs f_parser with, filled in as upstream's, on the heap (luaD_protectedparser);
+ * free it with freesparser. Raises LUA_ERRMEM when there's no memory for it.
+ *
+ * @param z The caller's stream, copied: the copy is read, and the caller's is left as it was.
+ * @param name The chunk's name, kept till the parse ends.
+ * @param mode "b", "t" or both; null for both.
+ */
+newsparser :: fn(
+    L : ptr[mut lua_State],
+    z : ptr[ZIO],
+    name #escaping : string,
+    mode #escaping : string?
+) -> Result[ptr[mut SParser], Thrown] {
+    p := luaM_new(L, SParser)? // a new block: every array empty
+    p.z = z^
+    p.name = name
+    p.mode = mode
+    luaZ_initbuffer(L, &p.buff)
+    return .Ok(p)
+}
+
+/** Frees p and what the parse left in it: the token buffer, Dyndata's arrays and parser frames. */
+freesparser :: fn(L : ptr[mut lua_State], p : ptr[mut SParser]) {
+    luaM_freearray(L, p.buff.buffer) // Upstream: luaZ_freebuffer, which can't fail when it frees
+    luaM_freearray(L, p.dyd.actvar.arr)
+    luaM_freearray(L, p.dyd.gt.arr)
+    luaM_freearray(L, p.dyd.label.arr)
+    luaY_freeframes(L, &p.dyd)
+    luaM_free(L, p)
+}
+
+/**
+ * Compiles the chunk z holds, text or binary as mode allows, pushing its closure, or the error's message and
+ * returning its status (LUA_ERRSYNTAX, LUA_ERRMEM). The thread can't yield while it parses.
+ *
+ * Upstream: the SParser is on the heap, since the parser's LexState (on the heap too, README, Parser Frames) keeps
+ * pointers into it, and z is copied into it; raises LUA_ERRMEM, which upstream can't, when there's no memory for it.
+ */
 luaD_protectedparser :: fn(
     L : ptr[mut lua_State],
     z : ptr[mut ZIO],
-    name : string,
-    mode : string
+    name #escaping : string,
+    mode #escaping : string?
 ) -> Result[TStatus, Thrown] {
-    not_ported("ldo.c's luaD_protectedparser isn't ported")
+    p := newsparser(L, z, name, mode)?
+    incnny(L) // cannot yield during parsing
+    result := luaD_pcall(L, f_parser, cast[rawptr](p), cast[int](savestack(L, L.top.p)), L.errfunc)
+    freesparser(L, p)
+    decnny(L)
+    return result
 }
