@@ -1,5 +1,6 @@
 package lua
 
+import compiler from "base:compiler"
 import intrinsics from "base:intrinsics"
 import runtime from "base:runtime"
 
@@ -21,9 +22,10 @@ not_ported :: fn(upstream : string, location := #caller_location) #never_returns
 
 /**
  * Whether upstream's internal checks run: lua_assert and api_check, which upstream turns on with LUAI_ASSERT and
- * LUA_USE_APICHECK. On while the port is written (plan.md, L1-L3); off for the benchmarks.
+ * LUA_USE_APICHECK. On unless the build says `--setting=lua_assert=off`, as benchmarks and release builds do: with it
+ * on, every instruction luaV_execute runs pays for out-of-line checks.
  */
-LUAI_ASSERT :: true
+LUAI_ASSERT :: #run compiler.target_setting("lua_assert", default = "on") != "off"
 
 /** Ends the program for a stack index past the stack's end, which upstream's checks before each push rule out. */
 stack_overrun :: fn(location := #caller_location) #never_returns {
