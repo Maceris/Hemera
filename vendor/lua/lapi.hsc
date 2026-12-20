@@ -10,7 +10,7 @@ LAPI_PORTED :: false
 
 lua_Debug :: struct {
     event           : i32,
-    name            : string,
+    name            : string?, // Upstream: NULL when there's none; null here
     namewhat        : string,
     what            : string,
     source          : string,
@@ -138,6 +138,21 @@ LUA_HOOKLINE        :: 2
 LUA_HOOKCOUNT       :: 3
 LUA_HOOKTAILCALL    :: 4
 
+// Event masks: which hooks lua_sethook sets, one bit per LUA_HOOK* event
+LUA_MASKCALL  :: 1 << LUA_HOOKCALL
+LUA_MASKRET   :: 1 << LUA_HOOKRET
+LUA_MASKLINE  :: 1 << LUA_HOOKLINE
+LUA_MASKCOUNT :: 1 << LUA_HOOKCOUNT
+
+/**
+ * Yields the running coroutine with its top nresults values, with no continuation (lua_yield): lua_yieldk's.
+ *
+ * @return Always an error: LUA_YIELD's raise, which lua_resume catches, or the error raised when L can't yield.
+ */
+lua_yield :: fn(L : ptr[mut lua_State], nresults : i32) -> Result[i32, Thrown] {
+    return lua_yieldk(L, nresults, 0, null)
+}
+
 /*
  * lua.h's macros, to port as functions or constants (README, Names):
  *
@@ -149,7 +164,6 @@ LUA_HOOKTAILCALL    :: 4
  * #define lua_upvalueindex(i) (LUA_REGISTRYINDEX - (i))
  * #define lua_call(L,n,r) lua_callk(L, (n), (r), 0, NULL)
  * #define lua_pcall(L,n,r,f) lua_pcallk(L, (n), (r), (f), 0, NULL)
- * #define lua_yield(L,n) lua_yieldk(L, (n), 0, NULL)
  * #define lua_getextraspace(L) ((void *)((char *)(L) - LUA_EXTRASPACE))
  * #define lua_tonumber(L,i) lua_tonumberx(L,(i),NULL)
  * #define lua_tointeger(L,i) lua_tointegerx(L,(i),NULL)
@@ -176,10 +190,6 @@ LUA_HOOKTAILCALL    :: 4
  * #define lua_getuservalue(L,idx) lua_getiuservalue(L,idx,1)
  * #define lua_setuservalue(L,idx) lua_setiuservalue(L,idx,1)
  * #define lua_resetthread(L) lua_closethread(L,NULL)
- * #define LUA_MASKCALL (1 << LUA_HOOKCALL)
- * #define LUA_MASKRET (1 << LUA_HOOKRET)
- * #define LUA_MASKLINE (1 << LUA_HOOKLINE)
- * #define LUA_MASKCOUNT (1 << LUA_HOOKCOUNT)
  * #define LUAI_TOSTRAUX(x) #x
  * #define LUAI_TOSTR(x) LUAI_TOSTRAUX(x)
  * #define LUA_VERSION_MAJOR LUAI_TOSTR(LUA_VERSION_MAJOR_N)
@@ -190,20 +200,8 @@ LUA_HOOKTAILCALL    :: 4
  */
 
 /*
- * lapi.h's macros, to port as functions or constants (README, Names):
- *
- * #define lua_lock(L) ((void) 0)
- * #define lua_unlock(L) ((void) 0)
- * #define adjustresults(L,nres) \
- *     { if ((nres) <= LUA_MULTRET && L->ci->top.p < L->top.p) \
- * 	L->ci->top.p = L->top.p; }
- * #define api_checknelems(L,n) \
- *        api_check(L, (n) < (L->top.p - L->ci->func.p), \
- *                          "not enough elements in the stack")
- * #define api_checkpop(L,n) \
- * 	api_check(L, (n) < L->top.p - L->ci->func.p &&  \
- *                      L->tbclist.p < L->top.p - (n), \
- * 			  "not enough free elements in the stack")
+ * lapi.h's lua_lock and lua_unlock are empty (plan 2.1: a state belongs to one thread at a time), so their calls
+ * are left out.
  */
 
 /**
@@ -215,6 +213,38 @@ api_check :: fn(L : ptr[lua_State], e : bool, msg : string, location := #caller_
     if LUAI_ASSERT && !e {
         abort_state(msg, location)
     }
+}
+
+/**
+ * After a call that left its results on the stack: when it wanted all of them (nres LUA_MULTRET), raises the current
+ * frame's top to L's top, so the results are inside the frame (adjustresults).
+ */
+adjustresults :: fn(L : ptr[mut lua_State], nres : i32) {
+    ci := bit_cast[ptr[mut CallInfo]](L.ci)
+    if nres <= LUA_MULTRET && ci.top.p < L.top.p {
+        ci.top.p = L.top.p
+    }
+}
+
+/** Checks that the current frame holds more than n values (api_checknelems): n of them and the function. */
+api_checknelems :: fn(L : ptr[mut lua_State], n : i32, location := #caller_location) {
+    ci := bit_cast[ptr[mut CallInfo]](L.ci)
+    api_check(L, cast[i64](n) < cast[i64](L.top.p) - cast[i64](ci.func.p), "not enough elements in the stack", location)
+}
+
+/**
+ * Checks that n values can be popped from the current frame (api_checkpop): it holds more than n, and no
+ * to-be-closed slot is among the top n.
+ */
+api_checkpop :: fn(L : ptr[mut lua_State], n : i32, location := #caller_location) {
+    ci := bit_cast[ptr[mut CallInfo]](L.ci)
+    api_check(
+        L,
+        cast[i64](n) < cast[i64](L.top.p) - cast[i64](ci.func.p)
+            && cast[i64](L.tbclist.p) < cast[i64](L.top.p) - cast[i64](n),
+        "not enough free elements in the stack",
+        location
+    )
 }
 
 /** Pushes the slot at L's top, which the caller has set, checking it's within the current call's frame. */

@@ -658,7 +658,12 @@ lua_isyieldable :: fn(L : ptr[mut lua_State]) -> i32 {
     not_ported("ldo.c's lua_isyieldable isn't ported")
 }
 
-lua_yieldk :: fn(L : ptr[mut lua_State], nresults : i32, ctx : lua_KContext, k : lua_KFunction) -> Result[i32, Thrown] {
+lua_yieldk :: fn(
+    L : ptr[mut lua_State],
+    nresults : i32,
+    ctx : lua_KContext,
+    k : lua_KFunction?
+) -> Result[i32, Thrown] {
     not_ported("ldo.c's lua_yieldk isn't ported")
 }
 
