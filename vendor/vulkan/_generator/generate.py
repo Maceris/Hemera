@@ -11,6 +11,8 @@ The output is a direct mapping of the C API, meant to be wrapped by something ni
 * Flags are distinct aliases of VkFlags or VkFlags64, and each bit is a constant of its Flags type, so they combine
   with `|` as in C. A FlagBits type is the same type as its Flags.
 * Dispatchable handles are distinct aliases of rawptr, non-dispatchable ones of u64, so both can be VK_NULL_HANDLE.
+  Dispatchable ones are #unrestricted (docs/memory.md, Unrestricted Handles): they point at the driver's objects,
+  never into the program's stack, so a handle parameter can be kept anywhere.
 * Pointers in structs are always optional, since structs start zeroed. Parameters follow the registry's `optional`.
 * Structs are plain structs, not #scoped, so they can be kept anywhere, dynamic arrays included. A struct passed to a
   command can be a local, but what it points at, directly or through pNext, comes from an allocator such as std's
@@ -524,7 +526,9 @@ class Generator:
                 lines.append(f"{name} :: distinct alias rawptr")
             else:
                 lines.append(f"{name} :: distinct alias {self.base_type(inner.text)}")
-        lines += ["", "// Handles", "VkHandle :: distinct alias rawptr", "VkNonDispatchableHandle :: distinct alias u64"]
+        # A dispatchable handle points at the driver's object, never into the program's stack (docs/memory.md)
+        lines += ["", "// Handles", "VkHandle :: distinct alias rawptr #unrestricted",
+                  "VkNonDispatchableHandle :: distinct alias u64"]
         for name in sorted(self.required_types):
             t = self.types.get(name)
             if not self.wanted(name) or self.category(name) != "handle":

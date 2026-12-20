@@ -144,15 +144,24 @@ namespace hemera {
 				kind = DeclarationKind::TYPE;
 				type = make_type<TypeInfoAlias>(names, declaration->name,
 					ast::NodeType::KEYWORD_DISTINCT == value_type);
-				// #secret, known from the start like a struct's; alias_body checks it's on a distinct alias
+				/*
+				 * #secret and #unrestricted, known from the start like a struct's; alias_body checks they're on a
+				 * distinct alias, and #unrestricted on one of a pointer
+				 */
 				for (const ast::Node* part : declaration->node->children) {
 					if (ast::NodeType::KEYWORD_ALIAS != part->node_type) {
 						continue;
 					}
 					for (const ast::Node* directive : part->children) {
-						if (ast::NodeType::DIRECTIVE == directive->node_type && directive->value.value != nullptr
-							&& std::string_view(*directive->value.value) == "#secret" && ast::NodeType::KEYWORD_DISTINCT == value_type) {
+						if (ast::NodeType::DIRECTIVE != directive->node_type || directive->value.value == nullptr
+							|| ast::NodeType::KEYWORD_DISTINCT != value_type) {
+							continue;
+						}
+						if (std::string_view(*directive->value.value) == "#secret") {
 							static_cast<TypeInfoAlias*>(type)->is_secret = true;
+						}
+						else if (std::string_view(*directive->value.value) == "#unrestricted") {
+							static_cast<TypeInfoAlias*>(type)->is_unrestricted = true;
 						}
 					}
 				}
@@ -2181,7 +2190,11 @@ namespace hemera {
 	// alias T and distinct alias T: the aliased type is the definition's last part.
 	static Progress alias_body(Walk& walk, ast::Node* definition, TypeInfoAlias* alias) {
 		ast::Node* aliased = definition->children.back();
-		// Word :: distinct alias u32 #secret (docs/memory.md, Secrets)
+		/*
+		 * Word :: distinct alias u32 #secret (docs/memory.md, Secrets), and Handle :: distinct alias rawptr #unrestricted
+		 * (docs/memory.md, Unrestricted Handles)
+		 */
+		ast::Node* unrestricted = nullptr;
 		for (ast::Node* part : definition->children) {
 			if (ast::NodeType::KEYWORD_ALIAS != part->node_type) {
 				continue;
@@ -2190,15 +2203,22 @@ namespace hemera {
 				if (ast::NodeType::DIRECTIVE != directive->node_type) {
 					continue;
 				}
-				if (!is_text(directive->value.value, "#secret")) {
-					return type_error(walk, ErrorCode::E4014, directive, std::format("an alias takes #secret, not {}",
+				const bool secret = is_text(directive->value.value, "#secret");
+				if (!secret && !is_text(directive->value.value, "#unrestricted")) {
+					return type_error(walk, ErrorCode::E4014, directive, std::format("an alias takes #secret or #unrestricted, not {}",
 						name_text(directive->value.value)));
 				}
 				if (!alias->distinct) {
-					return type_error(walk, ErrorCode::E4014, directive,
-						"only a distinct alias is #secret, since an alias is the same type as what it names");
+					return type_error(walk, ErrorCode::E4014, directive, std::format(
+						"only a distinct alias is {}, since an alias is the same type as what it names", name_text(directive->value.value)));
 				}
-				alias->is_secret = true;
+				if (secret) {
+					alias->is_secret = true;
+				}
+				else {
+					alias->is_unrestricted = true;
+					unrestricted = directive;
+				}
 			}
 		}
 		TypeInfo* base = nullptr;
@@ -2208,6 +2228,13 @@ namespace hemera {
 		}
 		if (progress != Progress::DONE) {
 			return progress;
+		}
+		// A struct says it never points into the stack itself; anything else without a pointer never does
+		TypeInfo const* held = get_base_type(base);
+		if (unrestricted != nullptr && (held == nullptr || TypeInfoVariant::POINTER != held->variant)) {
+			return type_error(walk, ErrorCode::E4014, unrestricted, std::format(
+				"only a distinct alias of a pointer is #unrestricted, not of {}; a struct is marked #unrestricted itself",
+				to_string(base)));
 		}
 		alias->base_type = base;
 		lay_out_alias(alias);

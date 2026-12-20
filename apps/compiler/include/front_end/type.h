@@ -149,6 +149,12 @@ namespace hemera {
 		/// From #secret, on a distinct alias: its values are secrets (docs/memory.md, Secrets).
 		/// </summary>
 		bool is_secret = false;
+		/// <summary>
+		/// From #unrestricted, on a distinct alias of a pointer: its values never point into the stack, like a handle a
+		/// library gives out, so they're always unrestricted, and so are a distinct alias's of it (docs/memory.md,
+		/// Unrestricted Handles).
+		/// </summary>
+		bool is_unrestricted = false;
 
 		TypeInfoAlias(InternedString name, bool distinct);
 	};

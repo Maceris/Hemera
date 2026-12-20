@@ -21,7 +21,7 @@ VkRemoteAddressNV  :: distinct alias rawptr
 VkSampleMask       :: distinct alias u32
 
 // Handles
-VkHandle                        :: distinct alias rawptr
+VkHandle                        :: distinct alias rawptr #unrestricted
 VkNonDispatchableHandle         :: distinct alias u64
 VkAccelerationStructureKHR      :: distinct alias VkNonDispatchableHandle
 VkAccelerationStructureNV       :: distinct alias VkNonDispatchableHandle

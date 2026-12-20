@@ -522,6 +522,9 @@ It only raises the alignment; with `#packed`, it sets it exactly (see [types.md]
 Values of these structs can never be stored on the heap. See [memory.md](memory.md#scoped-structs).
 `#unrestricted` is used for structs that never point into the stack, like allocators: their values can be stored anywhere,
 and passing one to a function doesn't tie what it returns to the stack. See [memory.md](memory.md#unrestricted-structs).
+It also goes after the type of a distinct alias of a pointer, like `Device :: distinct alias rawptr #unrestricted`, for
+handles a library gives out, which never point into the program's stack. See
+[memory.md](memory.md#unrestricted-handles).
 `#owned(release)` is used for structs whose values are resources, like files: each has one owner, which releases it
 with `release` or moves it on, and the compiler checks every path does. `#owned(release, condition)` decides for each
 instance of a generic. See [memory.md](memory.md#owned-types).

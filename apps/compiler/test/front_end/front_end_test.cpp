@@ -936,6 +936,10 @@ TEST(FrontEnd, ReportsBodyErrors)
 		// docs/directives.md, #assert: a function's variable isn't a constant
 		{ "assert_local_variable", hemera::ErrorCode::E4010 },
 		{ "stack_scoped_and_unrestricted", hemera::ErrorCode::E4014 },
+		// docs/memory.md, Unrestricted Handles: made from a local pointer, and on what isn't a distinct alias of a pointer
+		{ "stack_unrestricted_handle", hemera::ErrorCode::E4030 },
+		{ "stack_unrestricted_plain_alias", hemera::ErrorCode::E4014 },
+		{ "stack_unrestricted_not_pointer", hemera::ErrorCode::E4014 },
 		{ "stack_scoped_field", hemera::ErrorCode::E4014 },
 		{ "field_default_mismatch", hemera::ErrorCode::E4014 },
 		{ "complex_ordered", hemera::ErrorCode::E4020 },

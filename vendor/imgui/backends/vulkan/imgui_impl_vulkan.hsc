@@ -578,15 +578,13 @@ draw_list_context :: fn(parent_list : ptr[imgui.ImDrawList]) -> ptr[mut imgui.Im
  * the scissor at the whole framebuffer. Draws nothing for a framebuffer of no pixels (a minimized window).
  *
  * @param draw_data From render(), with an owner viewport init() or the viewport functions gave renderer data.
- * @param command_buffer Recording, inside a render pass (or dynamic rendering) the pipeline is compatible with; one
- *     loaded from the heap (a field of the caller's), as it's #escaping.
+ * @param command_buffer Recording, inside a render pass (or dynamic rendering) the pipeline is compatible with.
  * @param pipeline The pipeline to draw with; VK_NULL_HANDLE (0) for the backend's own, made for PipelineInfoMain.
  */
 render_draw_data :: fn(
     g : ptr[mut imgui.ImGuiContext],
     draw_data : ptr[mut imgui.ImDrawData],
-    // Hemera: #escaping, as a handle parameter is a local value and the render state keeps it (a handle from the heap)
-    command_buffer #escaping : vk.VkCommandBuffer,
+    command_buffer : vk.VkCommandBuffer,
     pipeline : vk.VkPipeline = cast[vk.VkPipeline](0)
 ) {
     /*
@@ -1843,8 +1841,7 @@ get_default_api_version :: fn() -> u32 {
 load_functions :: fn(
     functions : ptr[mut Functions],
     api_version : u32,
-    // Hemera: #escaping, as a handle parameter is a local value and Functions keeps it (a handle loaded from the heap)
-    device #escaping : vk.VkDevice,
+    device : vk.VkDevice,
     loader_func : (fn(function_name : cstring, user_data : rawptr) -> vk.PFN_vkVoidFunction?)?,
     user_data : rawptr = null
 ) -> bool {

@@ -132,3 +132,35 @@ rest_of :: fn(input: u8[]) -> u8[] {
     advance(&parser)
     return rest(&parser)
 }
+
+/*
+ * Handles a library gives out, which never point into the stack (docs/memory.md, Unrestricted Handles): a parameter
+ * of one, or of a distinct alias of one, is unrestricted, so it can be kept on the heap and given back, as can what a
+ * pointer to one loads, and one made from an integer.
+ */
+Handle :: distinct alias rawptr #unrestricted
+Device :: distinct alias Handle
+
+Devices :: struct {
+    first : Device?,
+    slots : Device[4],
+}
+
+keep_device :: fn(devices : ptr[mut Devices], device : Device) -> Device {
+    devices.first = device
+    devices.slots[0] = device
+    return device
+}
+
+device_at :: fn(address : uintptr) -> Device {
+    return cast[Device](cast[rawptr](address))
+}
+
+keep_through :: fn(devices : ptr[mut Devices], device : ptr[Device]) {
+    devices.first = device^
+}
+
+// A callback's user data said to be a handle, which only the caller knows
+device_from :: fn(devices : ptr[mut Devices], user_data : rawptr) {
+    devices.first = cast[Device](user_data)
+}

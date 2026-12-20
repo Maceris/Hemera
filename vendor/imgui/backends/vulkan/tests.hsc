@@ -201,20 +201,15 @@ close_vulkan_ui :: fn(ui : ptr[mut VulkanUi], device : ptr[TestDevice]) {
 }
 
 /** What record_vulkan_frame draws. */
-VulkanFrame :: struct #scoped {
+VulkanFrame :: struct {
     g : ptr[mut imgui.ImGuiContext],
     draw_data : ptr[mut imgui.ImDrawData],
-    /** Its command_buffer, loaded from the heap, is what render_draw_data is given: it keeps the handle. */
-    device : ptr[mut TestDevice],
 }
 
-/**
- * render_test_frame's draw: the backend's render_draw_data, with its own pipeline, into the device's command buffer
- * (command_buffer, which it is).
- */
+/** render_test_frame's draw: the backend's render_draw_data, with its own pipeline, into command_buffer. */
 record_vulkan_frame :: fn(command_buffer : vk.VkCommandBuffer, user_data : rawptr) {
     frame :: cast[ptr[mut VulkanFrame]](user_data)
-    render_draw_data(frame.g, frame.draw_data, frame.device.command_buffer)
+    render_draw_data(frame.g, frame.draw_data, command_buffer)
 }
 
 /** The clear colour as Vulkan takes it. */
@@ -236,7 +231,7 @@ render_vulkan :: fn(
         testing.fail(t, "render left no draw data")
         return .Error(.Failed)
     }
-    frame := VulkanFrame.{g = ui.g, draw_data = draw_data, device = device}
+    frame := VulkanFrame.{g = ui.g, draw_data = draw_data}
     return render_test_frame_with(t, device, &ui.target, clear_color(), record_vulkan_frame, &frame, ui.dynamic)
 }
 

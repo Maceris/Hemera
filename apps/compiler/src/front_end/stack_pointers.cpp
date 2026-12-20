@@ -110,8 +110,26 @@ namespace hemera {
 			return type != nullptr && TypeInfoVariant::STRUCT == type->variant && static_cast<TypeInfoStruct const*>(type)->is_scoped;
 		}
 
+		/*
+		 * Whether a type is a distinct alias marked #unrestricted, or an alias of one, through any number of aliases:
+		 * its values never point into the stack (docs/memory.md, Unrestricted Handles).
+		 */
+		bool is_unrestricted_alias(TypeInfo const* type) {
+			while (type != nullptr && TypeInfoVariant::ALIAS == type->variant) {
+				auto alias = static_cast<TypeInfoAlias const*>(type);
+				if (alias->is_unrestricted) {
+					return true;
+				}
+				type = alias->base_type;
+			}
+			return false;
+		}
+
 		// Whether a value of type can hold a pointer into the stack, so where it points matters.
 		bool carries_pointers(TypeInfo const* type) {
+			if (is_unrestricted_alias(type)) {
+				return false;
+			}
 			type = base(type);
 			if (type == nullptr) {
 				return false;
@@ -1043,6 +1061,14 @@ namespace hemera {
 				return Evaluated{};
 			}
 			Reach source = value_of(evaluate(analysis, value_node, target));
+			/*
+			 * A handle can't be made from a pointer into this function's stack. One from a parameter, which may be
+			 * anything, like a callback's user data, is taken to be one, as a pointer made an integer is
+			 */
+			if (source.local && PARAMETER != source.origin && is_unrestricted_alias(target)) {
+				report(analysis, value_node, std::format("{} is #unrestricted, so it can't hold a pointer into the stack (docs/memory.md, "
+					"Unrestricted Handles)", to_string(target)));
+			}
 			Evaluated result = value_of_type(source, target);
 			if (result.value.local) {
 				result.value.deep = result.value.deep || source.deep;

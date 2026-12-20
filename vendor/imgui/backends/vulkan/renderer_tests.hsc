@@ -21,22 +21,21 @@ RENDERER_TEST_HEIGHT :: 120
 /** The renderer tests' clear colour: opaque magenta, which Dear ImGui's dark style draws nothing in. */
 RENDERER_TEST_CLEAR :: f32.[1, 0, 1, 1]
 
-/** What a test frame's draw records: the context, its draw data, and the device whose command buffer it's in. */
-RendererTestFrame :: struct #scoped {
+/** What a test frame's draw records: the context and its draw data. */
+RendererTestFrame :: struct {
     g : ptr[mut imgui.ImGuiContext],
     draw_data : ptr[mut imgui.ImDrawData],
-    device : ptr[TestDevice],
 }
 
 /**
  * render_test_frame's draw: render_draw_data() into the target's pass.
  *
- * @param command_buffer Not used: the device's, loaded from the heap, is given instead, as render_draw_data keeps it.
+ * @param command_buffer Recording, inside the target's pass.
  * @param user_data The RendererTestFrame.
  */
 record_draw_data :: fn(command_buffer : vk.VkCommandBuffer, user_data : rawptr) {
     frame :: cast[ptr[RendererTestFrame]](user_data)
-    render_draw_data(frame.g, frame.draw_data, frame.device.command_buffer)
+    render_draw_data(frame.g, frame.draw_data, command_buffer)
 }
 
 /**
@@ -154,7 +153,7 @@ renderer_draws_frames_on :: fn(t : ptr[mut testing.T], device : ptr[mut TestDevi
     drawn : usize = 0
     for each in 0..<4 {
         draw_data :: renderer_test_build_frame(g, each >= 2)
-        frame := RendererTestFrame.{g = g, draw_data = draw_data, device = device}
+        frame := RendererTestFrame.{g = g, draw_data = draw_data}
         pixels :: render_test_frame(t, device, &target, RENDERER_TEST_CLEAR, record_draw_data, &frame)?
         drawn = renderer_test_drawn_pixels(pixels)
         runtime.free_array(pixels)

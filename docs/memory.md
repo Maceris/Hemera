@@ -73,7 +73,8 @@ an `any` made from a local variable. The compiler checks that none of them can o
 The checks are deliberately much smaller than a borrow checker:
 
 * There are no lifetime annotations or lifetime variables. The only annotations are `#escaping` on parameters,
-  and `#scoped` and `#unrestricted` on structs, and most code needs none of them.
+  `#scoped` and `#unrestricted` on structs, and `#unrestricted` on distinct aliases of pointers, and most code needs
+  none of them.
 * There are no rules about aliasing or exclusive access. Any number of pointers, mutable or not, can refer
   to the same thing.
 * Each function is checked on its own, using only the signatures of the functions it calls.
@@ -83,7 +84,8 @@ The checks are deliberately much smaller than a borrow checker:
 
 Every value whose type contains pointers (pointers, `rawptr`, array views, strings, `any`,
 and structs, unions and arrays containing any of those) is either **local** or **unrestricted**.
-Values of types without pointers, and of `#unrestricted` structs, are always unrestricted.
+Values of types without pointers, of `#unrestricted` structs, and of `#unrestricted` handles (distinct aliases of
+pointers, see [Unrestricted Handles](#unrestricted-handles)) are always unrestricted.
 
 A value is local if it is, or was computed from:
 
@@ -340,6 +342,41 @@ parameter is.
 
 So an allocator whose memory is a buffer on the stack can't be an `Allocator`, as for contexts (below).
 
+## Unrestricted Handles
+
+A distinct alias of a pointer marked `#unrestricted`, after the type it aliases, is a handle: a pointer a library gives
+out, which never points into the program's stack. Its values are always unrestricted, like an `#unrestricted` struct's,
+so a handle parameter can be kept on the heap or given back without `#escaping`.
+
+```
+Device :: distinct alias rawptr #unrestricted
+CommandBuffer :: distinct alias Device
+
+Renderer :: struct {
+    device : Device?,
+}
+
+begin :: fn(renderer : ptr[mut Renderer], device : Device) {
+    renderer.device = device // OK: a Device never points into the stack
+}
+```
+
+This is for handles to what lives elsewhere, like a driver's objects, which code only passes back to the library: a
+pointer the program itself made, to its own memory, is an ordinary pointer, whose values these checks follow.
+
+* The aliased type is a pointer: `rawptr`, `ptr[T]`, or another distinct alias of one. Marking a plain alias, which is
+  the same type as what it names, or an alias of anything else, like a view, is an error (E4014); a struct is marked
+  `#unrestricted` itself (above).
+* A distinct alias of a handle, or a plain alias of one, is a handle too, through any number of aliases. So is an
+  optional of one, `Device?`, whose None is null.
+* A handle is made by casting a pointer to it: an unrestricted one, like one loaded through another pointer or given
+  by a foreign function, an integer, or a parameter, like a callback's `rawptr` user data, which the function can't
+  tell the origin of, so the cast says it's a handle. Casting a pointer into the function's own stack frame, like
+  `&x` of a local `x`, is an error (E4030), and casting one into the stack that a parameter was given is undefined
+  behavior, as laundering it through an integer is (see [Casts](#casts)).
+* What's loaded through a handle of a typed pointer is unrestricted, as through any pointer, and storing a local value
+  through one is an error as through any pointer.
+
 ## Contexts
 
 `push_context` overrides must be unrestricted values. So everything reachable from a context is unrestricted, and
@@ -367,12 +404,14 @@ even when a fiber moves to another OS thread.
 * Casting a pointer to an integer (`uintptr`) stops tracking. Integers are always unrestricted, so a pointer cast to
   an integer and back is unrestricted. Doing that to get around these checks is undefined behavior,
   the same as laundering a pointer to the context.
+* Casting a pointer to an `#unrestricted` handle stops tracking it too, but for a pointer into the function's own stack
+  frame, which is an error (see [Unrestricted Handles](#unrestricted-handles)).
 
 ## Not Checked
 
 * Using heap memory after it has been freed, including a view into a dynamic array that has since grown and moved.
   Debug allocators are the tool for these.
-* Pointers laundered through integers.
+* Pointers laundered through integers, or through `#unrestricted` handles from parameters.
 * Data races. Pointers to the stack can be handed to other threads only through `#escaping` parameters,
   which don't accept them, but heap pointers can be shared freely. A race isn't undefined behavior, though,
   see [Data Races](#data-races).
