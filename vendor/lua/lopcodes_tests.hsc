@@ -228,15 +228,23 @@ opmode_readers #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
 
 /** luaP_isIT: VARARGPREP always; SETLIST when vB is 0; CALL, TAILCALL and RETURN when B is 0; nothing else. */
 isIT_cases #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    testing.expect_eq(t, luaP_isIT(CREATE_ABCk(.OP_VARARGPREP, 0, 1, 0, 0)), 1, "VARARGPREP uses top")
-    testing.expect_eq(t, luaP_isIT(CREATE_vABCk(.OP_SETLIST, 0, 0, 5, 0)), 1, "SETLIST with vB 0 uses top")
-    testing.expect_eq(t, luaP_isIT(CREATE_vABCk(.OP_SETLIST, 0, 3, 0, 0)), 0, "SETLIST with vB 3 doesn't")
-    testing.expect_eq(t, luaP_isIT(CREATE_ABCk(.OP_CALL, 0, 0, 1, 0)), 1, "CALL with B 0 uses top")
-    testing.expect_eq(t, luaP_isIT(CREATE_ABCk(.OP_CALL, 0, 2, 0, 0)), 0, "CALL with B 2 doesn't")
-    testing.expect_eq(t, luaP_isIT(CREATE_ABCk(.OP_TAILCALL, 0, 0, 0, 0)), 1, "TAILCALL with B 0")
-    testing.expect_eq(t, luaP_isIT(CREATE_ABCk(.OP_RETURN, 0, 0, 0, 0)), 1, "RETURN with B 0")
-    testing.expect_eq(t, luaP_isIT(CREATE_ABCk(.OP_MOVE, 0, 0, 0, 0)), 0, "MOVE with B 0 doesn't: no IT bit")
-    testing.expect_eq(t, luaP_isIT(CREATE_ABCk(.OP_VARARG, 0, 0, 0, 0)), 0, "VARARG doesn't use top")
+    testing.expect(t, luaP_isIT(CREATE_ABCk(.OP_VARARGPREP, 0, 1, 0, 0)), "VARARGPREP uses top")
+    testing.expect(t, luaP_isIT(CREATE_vABCk(.OP_SETLIST, 0, 0, 5, 0)), "SETLIST with vB 0 uses top")
+    testing.expect(t, !luaP_isIT(CREATE_vABCk(.OP_SETLIST, 0, 3, 0, 0)), "SETLIST with vB 3 doesn't")
+    testing.expect(t, luaP_isIT(CREATE_ABCk(.OP_CALL, 0, 0, 1, 0)), "CALL with B 0 uses top")
+    testing.expect(t, !luaP_isIT(CREATE_ABCk(.OP_CALL, 0, 2, 0, 0)), "CALL with B 2 doesn't")
+    testing.expect(t, luaP_isIT(CREATE_ABCk(.OP_TAILCALL, 0, 0, 0, 0)), "TAILCALL with B 0")
+    testing.expect(t, luaP_isIT(CREATE_ABCk(.OP_RETURN, 0, 0, 0, 0)), "RETURN with B 0")
+    testing.expect(t, !luaP_isIT(CREATE_ABCk(.OP_MOVE, 0, 0, 0, 0)), "MOVE with B 0 doesn't: no IT bit")
+    testing.expect(t, !luaP_isIT(CREATE_ABCk(.OP_VARARG, 0, 0, 0, 0)), "VARARG doesn't use top")
+    // luaK_finish's check, as upstream writes it: an instruction uses top exactly when the one before it set top
+    multret := CREATE_ABCk(.OP_CALL, 0, 1, 0, 0)
+    fixed := CREATE_ABCk(.OP_CALL, 0, 1, 2, 0)
+    uses := CREATE_ABCk(.OP_RETURN, 0, 0, 0, 0)
+    keeps := CREATE_ABCk(.OP_RETURN, 0, 2, 0, 0)
+    testing.expect(t, luaP_isOT(multret) == luaP_isIT(uses), "a multiple-result call, then a return of all of them")
+    testing.expect(t, luaP_isOT(fixed) == luaP_isIT(keeps), "a one-result call, then a return of one value")
+    testing.expect(t, luaP_isOT(multret) != luaP_isIT(keeps), "a mismatch is caught")
     return .Ok
 }
 

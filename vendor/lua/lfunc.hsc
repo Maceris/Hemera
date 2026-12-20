@@ -158,7 +158,9 @@ newupval :: fn(
  * L's open upvalue for stack slot level: the one there, or a new one. L's open list is ordered by level, highest
  * first.
  *
- * @return Raises a memory error.
+ * @param level A live slot of L's stack, below L.top (a local of a running Lua function); the upvalue points at it
+ *     until luaF_closeupval closes it.
+ * @return The upvalue, owned by the collector; raises a memory error when a new one can't be made.
  */
 luaF_findupval :: fn(L : ptr[mut lua_State], level : StkId) -> Result[ptr[mut UpVal], Thrown] {
     pp : ptr[mut Optional[ptr[mut UpVal]]] = &onheap(L).openupval
@@ -187,7 +189,9 @@ luaF_findupval :: fn(L : ptr[mut lua_State], level : StkId) -> Result[ptr[mut Up
  */
 
 /**
- * Calls obj's __close with obj, and err after it when there's one, pushed at L.top.
+ * Calls obj's __close with obj, and err after it when there's one, pushed at L.top. The caller makes sure of the room:
+ * the three slots from L.top must be inside the stack, which EXTRA_STACK past stack_last gives (nothing here grows the
+ * stack before the pushes).
  *
  * @param err The error being closed for, or null when the block ended normally.
  * @param yy Nonzero when the call may yield.
@@ -332,7 +336,12 @@ luaF_unlinkupval :: fn(uv : ptr[mut UpVal]) {
  ** Close all upvalues up to the given stack level.
  */
 
-/** Closes L's open upvalues at stack slots level and above: each takes its value into itself, leaving the list. */
+/**
+ * Closes L's open upvalues at stack slots level and above: each takes its value into itself, leaving the list.
+ *
+ * @param level A stack slot; any value, those of no open upvalue at or above it closing nothing. Every open upvalue
+ *     closed must be below L.top (asserted), so the caller closes before it lowers top past them.
+ */
 luaF_closeupval :: fn(L : ptr[mut lua_State], level : StkId) {
     loop {
         uv := L.openupval or_break

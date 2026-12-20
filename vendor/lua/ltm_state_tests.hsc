@@ -1,5 +1,6 @@
 package lua
 
+import compiler from "base:compiler"
 import testing from "std:testing"
 
 /*
@@ -139,5 +140,160 @@ vararg_tables_round_trip #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome 
     testing.require(t, luaT_getvarargs(L, ci, where, -1, 1) is_ok, "all varargs, from the table")?
     testing.expect_eq(t, L.top.p, where + 3, "top after them")
     testing.expect_eq(t, ivalue(s2v(L, where + 2)), cast[lua_Integer](40), "the last")
+    return .Ok
+}
+
+/**
+ * luaT_gettmbyobj on a full userdata reads its own metatable, never G(L).mt[LUA_TUSERDATA]: one with no metatable has
+ * no tag methods (G(L).nilvalue) even when that is set. A light userdata reads G(L).mt[LUA_TLIGHTUSERDATA].
+ */
+gettmbyobj_reads_a_full_userdatas_own_metatable #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    L := state_for_tests() or_return testing.require(t, false, "a state")
+    defer lua_close(L)
+    mt := luaH_new(L) or_else abort_state("no memory")
+    value : TValue
+    setivalue(&value, 5)
+    set_field_for_tests(L, mt, "__close", &value)
+    other := luaH_new(L) or_else abort_state("no memory")
+    setivalue(&value, 9)
+    set_field_for_tests(L, other, "__close", &value)
+    u := luaS_newudata(L, 16, 1) or_else abort_state("no memory")
+    v : TValue
+    setuvalue(L, &v, u)
+    testing.expect(t, luaT_gettmbyobj(L, &v, .TM_CLOSE) == &G(L).nilvalue, "no metatable: the nil value")
+    G(L).mt[LUA_TUSERDATA] = other
+    testing.expect(t, luaT_gettmbyobj(L, &v, .TM_CLOSE) == &G(L).nilvalue, "the type's metatable isn't read")
+    u.metatable = mt
+    testing.expect_eq(t, ivalue(luaT_gettmbyobj(L, &v, .TM_CLOSE)), cast[lua_Integer](5), "its own metatable's")
+    testing.expect(t, notm(luaT_gettmbyobj(L, &v, .TM_GC)), "a field it lacks: absent")
+    G(L).mt[LUA_TUSERDATA] = null
+    setpvalue(&v, cast[rawptr](u))
+    testing.expect(t, luaT_gettmbyobj(L, &v, .TM_CLOSE) == &G(L).nilvalue, "light: no type metatable, the nil value")
+    G(L).mt[LUA_TLIGHTUSERDATA] = other
+    testing.expect_eq(t, ivalue(luaT_gettmbyobj(L, &v, .TM_CLOSE)), cast[lua_Integer](9), "light: its type's")
+    G(L).mt[LUA_TLIGHTUSERDATA] = null
+    return .Ok
+}
+
+/**
+ * Makes a vararg call's frame at L's top for a function with one fixed parameter and a vararg table (PF_VATAB): the
+ * function and nargs integer arguments (10, 20...) pushed, then luaT_adjustvarargs builds the table into the vararg
+ * parameter. Gives the function's slot; the table is hvalue(s2v(L, func + 2)).
+ */
+vararg_table_frame :: fn(L : ptr[mut lua_State], ci : ptr[mut CallInfo], nargs : i32) -> StkId {
+    func := L.top.p
+    setivalue(s2v(L, func), 100)
+    for i in 1..=nargs {
+        setivalue(s2v(L, func + cast[StkId](i)), cast[lua_Integer](i) * 10)
+    }
+    L.top.p = func + 1 + cast[StkId](nargs)
+    p := luaF_newproto(L) or_else abort_state("no memory")
+    p.numparams = 1
+    p.flag = PF_VATAB
+    p.maxstacksize = 4
+    ci.func.p = func
+    ci.top.p = func + 1 + cast[StkId](p.maxstacksize)
+    if luaT_adjustvarargs(L, ci, p) is_error {
+        abort_state("adjustvarargs raised")
+    }
+    return func
+}
+
+/**
+ * luaT_getvarargs from a vararg table reads t[1] to t[n] whatever they hold now: a hole gives nil. With wanted over n,
+ * the slots past n get nil; with wanted under n, only wanted are read; -1 gives all n and sets top after them.
+ */
+vararg_tables_with_holes_and_more_wanted #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    L := state_for_tests() or_return testing.require(t, false, "a state")
+    defer lua_close(L)
+    ci := bit_cast[ptr[mut CallInfo]](L.ci)
+    func := vararg_table_frame(L, ci, 4) // 1 fixed, 3 extra: 20, 30, 40
+    h := hvalue(s2v(L, func + 2))
+    nilv : TValue
+    setnilvalue(&nilv)
+    if luaH_setint(L, h, 2, &nilv) is_error {
+        abort_state("no memory")
+    }
+    where := func + 10
+    for i in 0..<6 {
+        setivalue(s2v(L, where + cast[StkId](i)), -1) // stale values, to see what's written
+    }
+    L.top.p = func + 6
+    testing.require(t, luaT_getvarargs(L, ci, where, 5, 1) is_ok, "5 of the table's 3")?
+    testing.expect_eq(t, ivalue(s2v(L, where)), cast[lua_Integer](20), "t[1]")
+    testing.expect(t, ttisnil(s2v(L, where + 1)), "the hole, nil")
+    testing.expect_eq(t, ivalue(s2v(L, where + 2)), cast[lua_Integer](40), "t[3]")
+    testing.expect(t, ttisnil(s2v(L, where + 3)) && ttisnil(s2v(L, where + 4)), "past n, nil")
+    testing.expect_eq(t, ivalue(s2v(L, where + 5)), cast[lua_Integer](-1), "nothing past wanted")
+    testing.expect_eq(t, L.top.p, func + 6, "a count wanted leaves top")
+    setivalue(s2v(L, where + 1), -1)
+    testing.require(t, luaT_getvarargs(L, ci, where, 1, 1) is_ok, "1 of 3")?
+    testing.expect_eq(t, ivalue(s2v(L, where)), cast[lua_Integer](20), "t[1]")
+    testing.expect_eq(t, ivalue(s2v(L, where + 1)), cast[lua_Integer](-1), "only one written")
+    // n changed to 4, past the table's elements: all four, the last absent
+    four : TValue
+    setivalue(&four, 4)
+    set_field_for_tests(L, h, "n", &four)
+    testing.require(t, luaT_getvarargs(L, ci, where, -1, 1) is_ok, "all, by n")?
+    testing.expect_eq(t, L.top.p, where + 4, "top after n of them")
+    testing.expect(t, ttisnil(s2v(L, where + 1)) && ttisnil(s2v(L, where + 3)), "the hole and t[4], nil")
+    testing.expect_eq(t, ivalue(s2v(L, where + 2)), cast[lua_Integer](40), "t[3]")
+    return .Ok
+}
+
+/**
+ * getnumargs (through luaT_getvarargs) raises "vararg table has no proper 'n'" for an n that isn't an integer (2.0, a
+ * string, absent), is negative, or is over INT_MAX / 2 (0x40000000, as an unsigned compare against 0x3FFFFFFF);
+ * 0x3FFFFFFF itself and 0 are accepted.
+ */
+vararg_table_n_must_be_proper #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    L := state_for_tests() or_return testing.require(t, false, "a state")
+    defer lua_close(L)
+    ci := bit_cast[ptr[mut CallInfo]](L.ci)
+    func := vararg_table_frame(L, ci, 3)
+    h := hvalue(s2v(L, func + 2))
+    L.top.p = func + 6
+    for bad in 0..<5 {
+        v : TValue
+        if bad == 0 {
+            setfltvalue(&v, 2.0)
+        }
+        else if bad == 1 {
+            setivalue(&v, -1)
+        }
+        else if bad == 2 {
+            setivalue(&v, 0x4000_0000)
+        }
+        else if bad == 3 {
+            setsvalue(L, &v, luaS_new(L, "2") or_else abort_state("no memory"))
+        }
+        else {
+            setnilvalue(&v)
+        }
+        set_field_for_tests(L, h, "n", &v)
+        top := L.top.p
+        // Upstream: a raise longjmps to its handler; here luaD_throw records the status in a protected call's place
+        L.nerrorJmp = 1
+        result := luaT_getvarargs(L, ci, func + 10, 0, 1)
+        L.nerrorJmp = 0
+        match compiler.take(&result) {
+            case Ok => testing.fail(t, "an improper n raises")
+            case Error(thrown) => {
+                Thrown_release(thrown)
+                testing.expect_eq(t, L.errorstatus, LUA_ERRRUN, "a run-time error")
+                testing.expect_eq(t, L.top.p, top + 1, "its message pushed")
+                msg := bytes_string(getstr(tsvalue(s2v(L, L.top.p - 1))))
+                testing.expect_eq(t, msg, "vararg table has no proper 'n'", "the message")
+                L.top.p = top
+                L.errorstatus = LUA_OK
+            }
+        }
+    }
+    for good in i64.[0x3FFF_FFFF, 0] {
+        v : TValue
+        setivalue(&v, good)
+        set_field_for_tests(L, h, "n", &v)
+        testing.expect(t, luaT_getvarargs(L, ci, func + 10, 0, 1) is_ok, "a proper n, up to INT_MAX / 2")
+    }
     return .Ok
 }

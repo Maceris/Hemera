@@ -261,6 +261,11 @@ MASK0 :: fn(n : u32, p : u32) -> Instruction {
  */
 GET_OPCODE :: fn(i : Instruction) -> OpCode {
     op := (i >> POS_OP) & MASK1(SIZE_OP, 0)
+    /*
+     * Upstream: no check; a cast of 85 to 127 to OpCode is an enum value with no name, which the port asserts against
+     * under LUAI_ASSERT. lundump must reject such an opcode when loading a binary chunk (L6), since this assert is off
+     * in a build without LUAI_ASSERT.
+     */
     lua_assert(op < cast[u32](NUM_OPCODES))
     return cast[OpCode](op)
 }
@@ -682,14 +687,15 @@ luaP_isOT :: fn(i : Instruction) -> bool {
  * Whether instruction i uses the top the previous one set: OP_VARARGPREP, OP_SETLIST with vB 0, and an IT opcode
  * (call, tail call, return) with B 0.
  *
- * @return 1 or 0.
+ * @return true if it does.
  */
-luaP_isIT :: fn(i : Instruction) -> i32 {
+luaP_isIT :: fn(i : Instruction) -> bool {
+    // Upstream: returns int (1 or 0); bool here, like luaP_isOT, so luaK_finish's luaP_isOT(...) == luaP_isIT(...)
     op := GET_OPCODE(i)
     switch op {
-        case .OP_SETLIST: return if GETARG_vB(i) == 0 { 1 } else { 0 }
-        case .OP_VARARGPREP: return 1
-        case _: return if testITMode(GET_OPCODE(i)) && GETARG_B(i) == 0 { 1 } else { 0 }
+        case .OP_SETLIST: return GETARG_vB(i) == 0
+        case .OP_VARARGPREP: return true
+        case _: return testITMode(GET_OPCODE(i)) && GETARG_B(i) == 0
     }
 }
 

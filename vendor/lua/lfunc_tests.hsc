@@ -344,3 +344,123 @@ poptbclist_skips_dummy_nodes #test :: fn(t : ptr[mut testing.T]) -> testing.Outc
     testing.expect_eq(t, L.tbclist.p, cast[StkId](0), "and then to the base")
     return .Ok
 }
+
+/**
+ * A fake_state's table whose metatable has __close set to true, a value luaF_newtbcupval accepts: G(L).tmname gets a
+ * fake "__close" for the lookup, which needs no string table since luaT_gettmbyobj compares short strings by address.
+ */
+fake_closable_table :: fn(L : ptr[mut lua_State]) -> ptr[mut Table] {
+    closename := fake_string(L, "__close")
+    G(L).tmname[cast[usize](TMS.TM_CLOSE)] = closename
+    mt := luaH_new(L) or_else abort_state("no memory")
+    key : TValue
+    value : TValue
+    setsvalue(L, &key, closename)
+    setbtvalue(&value)
+    if luaH_set(L, mt, &key, &value) is_error {
+        abort_state("no memory")
+    }
+    tbl := luaH_new(L) or_else abort_state("no memory")
+    tbl.metatable = mt
+    return tbl
+}
+
+/**
+ * luaF_newtbcupval bridges a gap over MAXDELTA with dummy nodes (delta 0) every MAXDELTA slots above the list's head,
+ * the last delta being the rest; poptbclist skips them. As upstream's C works it out for a variable at 1 and another
+ * 2 * MAXDELTA + 9 above it: dummies at 1 + MAXDELTA and 1 + 2 * MAXDELTA, then a delta of 9. A delta lives beside
+ * its slot's value, so a dummy node's value is kept.
+ */
+newtbcupval_bridges_long_gaps_with_dummy_nodes #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    arena := test_arena(t)?
+    defer memory.free_arena(arena)
+    far := 1 + 2 * MAXDELTA + 9
+    L := fake_state(arena, cast[usize](far) + 32)
+    tbl := fake_closable_table(L)
+    sethvalue2s(L, 1, tbl)
+    sethvalue2s(L, far, tbl)
+    setivalue(s2v(L, 1 + MAXDELTA), 77) // a value where the first dummy node goes
+    L.top.p = far + 1
+    testing.require(t, luaF_newtbcupval(L, 1) is_ok, "a closable table at 1")?
+    testing.expect_eq(t, s2tbc(L, 1).delta, cast[u16](1), "1 above the base")
+    testing.require(t, luaF_newtbcupval(L, far) is_ok, "another 2 * MAXDELTA + 9 above it")?
+    testing.expect_eq(t, L.tbclist.p, far, "heads the list")
+    testing.expect_eq(t, s2tbc(L, 1 + MAXDELTA).delta, cast[u16](0), "a dummy node MAXDELTA above the first")
+    testing.expect_eq(t, s2tbc(L, 1 + 2 * MAXDELTA).delta, cast[u16](0), "and another MAXDELTA above that")
+    testing.expect_eq(t, s2tbc(L, far).delta, cast[u16](9), "the rest of the distance")
+    testing.expect_eq(t, ivalue(s2v(L, 1 + MAXDELTA)), cast[lua_Integer](77), "a dummy node's value is kept")
+    testing.expect(t, ttisnil(s2v(L, 1 + 2 * MAXDELTA)), "and nil stays nil")
+    testing.expect(t, ttistable(s2v(L, far)), "the variable's value too")
+    poptbclist(L)
+    testing.expect_eq(t, L.tbclist.p, cast[StkId](1), "popped past both dummies, to the first")
+    poptbclist(L)
+    testing.expect_eq(t, L.tbclist.p, cast[StkId](0), "and to the base")
+    return .Ok
+}
+
+/**
+ * The gap's edges: a variable exactly MAXDELTA above the list's head needs no dummy node (its delta is MAXDELTA, the
+ * most a delta holds); MAXDELTA + 1 above needs one, MAXDELTA above the head, and a delta of 1.
+ */
+newtbcupval_dummy_nodes_at_the_edges #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    arena := test_arena(t)?
+    defer memory.free_arena(arena)
+    L := fake_state(arena, cast[usize](MAXDELTA) + 32)
+    tbl := fake_closable_table(L)
+    sethvalue2s(L, MAXDELTA, tbl)
+    L.top.p = MAXDELTA + 2
+    testing.require(t, luaF_newtbcupval(L, MAXDELTA) is_ok, "a variable MAXDELTA above the base")?
+    testing.expect_eq(t, s2tbc(L, MAXDELTA).delta, cast[u16](MAXDELTA), "delta MAXDELTA, no dummy")
+    poptbclist(L)
+    testing.expect_eq(t, L.tbclist.p, cast[StkId](0), "popped to the base")
+    setnilvalue(s2v(L, MAXDELTA))
+    s2tbc(L, MAXDELTA).delta = 7 // stale, as a slot's delta may be
+    sethvalue2s(L, MAXDELTA + 1, tbl)
+    testing.require(t, luaF_newtbcupval(L, MAXDELTA + 1) is_ok, "a variable MAXDELTA + 1 above the base")?
+    testing.expect_eq(t, s2tbc(L, MAXDELTA).delta, cast[u16](0), "a dummy node at MAXDELTA")
+    testing.expect_eq(t, s2tbc(L, MAXDELTA + 1).delta, cast[u16](1), "1 above the dummy")
+    poptbclist(L)
+    testing.expect_eq(t, L.tbclist.p, cast[StkId](0), "popped past the dummy to the base")
+    return .Ok
+}
+
+/**
+ * luaF_close with to-be-closed variables all below level closes the upvalues from level up and nothing else: no
+ * __close is called (a fake_state has no calls), the list is left as it was, and level comes back.
+ */
+close_leaves_variables_below_the_level #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    arena := test_arena(t)?
+    defer memory.free_arena(arena)
+    L := fake_state(arena, 64)
+    tbl := fake_closable_table(L)
+    sethvalue2s(L, 2, tbl)
+    sethvalue2s(L, 4, tbl)
+    for i in 5..<10 {
+        setivalue(s2v(L, cast[StkId](i)), cast[lua_Integer](i))
+    }
+    L.top.p = 10
+    testing.require(t, luaF_newtbcupval(L, 2) is_ok, "a variable at 2")?
+    testing.require(t, luaF_newtbcupval(L, 4) is_ok, "and at 4")?
+    up3 := (luaF_findupval(L, 3) or_else abort_state("a call raised"))
+    up6 := (luaF_findupval(L, 6) or_else abort_state("a call raised"))
+    level := (luaF_close(L, 5, LUA_OK, 0) or_else abort_state("a call raised"))
+    testing.expect_eq(t, level, cast[StkId](5), "the level back")
+    testing.expect(t, !upisopen(up6), "the upvalue above it closed")
+    testing.expect_eq(t, ivalue(bit_cast[ptr[mut TValue]](up6.v.p)), cast[lua_Integer](6), "with its value")
+    testing.expect(t, upisopen(up3), "the one below it still open")
+    testing.expect_eq(t, L.tbclist.p, cast[StkId](4), "the list as it was")
+    testing.expect_eq(t, s2tbc(L, 4).delta, cast[u16](2), "its links too")
+    testing.expect_eq(t, L.top.p, cast[StkId](10), "top untouched")
+    // with CLOSEKTOP, and a level with no upvalue at or above it: nothing at all
+    level = (luaF_close(L, 5, CLOSEKTOP, 0) or_else abort_state("a call raised"))
+    testing.expect_eq(t, level, cast[StkId](5), "the level back")
+    testing.expect_eq(t, L.tbclist.p, cast[StkId](4), "the list as it was")
+    testing.expect(t, upisopen(up3), "3 still open")
+    return .Ok
+}
+
+/** UpVal is 48 bytes, upstream's 40 and u.open.level (types.hsc): the collector counts this size per upvalue. */
+upval_size_is_upstreams_and_a_level #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    testing.expect_eq(t, size_of(UpVal), cast[usize](48), "48 bytes")
+    return .Ok
+}

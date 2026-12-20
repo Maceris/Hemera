@@ -60,9 +60,13 @@ notm :: fn(tm : ptr[TValue]) -> bool {
 }
 
 /**
- * Whether metatable mt surely has no tag method e: there's no metatable, or its flags cached e's absence. Only events
- * up to TM_EQ are cached; for a later one this is false whenever mt is there (bit 6 of the flags is the dummy node's,
- * but no caller asks about TM_ADD).
+ * Whether metatable mt surely has no tag method e: there's no metatable, or its flags cached e's absence.
+ *
+ * @param e An event up to TM_EQ (the ones maskflags covers), whose bit caches its absence. A later event reads another
+ *     bit: TM_ADD's, bit 6, is BITDUMMY, so this is true for any table using the dummy node, whatever its __add;
+ *     TM_SUB's, bit 7, is unused and clear; later events' bits are past the byte, so false. Upstream's callers ask
+ *     only about cached events.
+ * @return True when mt is null or e's bit is set; false means mt may have e.
  */
 checknoTM :: fn(mt : ptr[Table]?, e : TMS) -> bool {
     t := mt or_return true

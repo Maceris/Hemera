@@ -176,6 +176,7 @@ UpVal_u :: struct #union {
     value : TValue,
 }
 
+// Upstream: u.open.level makes UpVal 48 bytes against upstream's 40; the collector's byte totals differ per upvalue
 UpVal :: struct {
     next   : ptr[mut GCObject]?,
     tt     : lu_byte,
