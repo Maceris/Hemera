@@ -102,30 +102,26 @@ example_selection_with_deletion_apply_deletion_pre_loop :: fn(
     }
 
     // If focused item is selected: land on first unselected item after focused item.
-    idx := focused_idx + 1
-    loop {
+    for idx in focused_idx + 1..<items_count {
         if !imgui.selection_basic_storage_contains(
             &selection.base,
             imgui.selection_basic_storage_get_storage_id_from_index(&selection.base, idx)
         ) {
             return idx
         }
-        idx += 1
     }
-    while idx < items_count
 
     // If focused item is selected: otherwise return last unselected item before focused item.
-    idx = min(focused_idx, items_count) - 1
-    loop {
+    last :: min(focused_idx, items_count) - 1
+    for n in 0..<last + 1 {
+        idx :: last - n
         if !imgui.selection_basic_storage_contains(
             &selection.base,
             imgui.selection_basic_storage_get_storage_id_from_index(&selection.base, idx)
         ) {
             return idx
         }
-        idx -= 1
     }
-    while idx >= 0
 
     return -1
 }

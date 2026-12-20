@@ -174,10 +174,7 @@ window_rect_center :: fn(window : ptr[imgui.ImGuiWindow]) -> imgui.ImVec2 {
 
 /** GetMainViewport(), as the read-only pointer DockSpaceOverViewport takes. */
 main_viewport_const :: fn(g : ptr[mut imgui.ImGuiContext]) -> ptr[imgui.ImGuiViewport]? {
-    match imgui.get_main_viewport(g) {
-        case Some(viewport) => return viewport
-        case None => return null
-    }
+    return imgui.get_main_viewport(g)
 }
 
 /** A tab bar's n-th tab (tab_bar->Tabs[n]), null past its tabs. */
@@ -207,10 +204,7 @@ focus_order_last :: fn(g : ptr[imgui.ImGuiContext]) -> ptr[mut imgui.ImGuiWindow
 
 /** GetMainViewport()->Size. */
 main_viewport_size :: fn(g : ptr[mut imgui.ImGuiContext]) -> imgui.ImVec2 {
-    match imgui.get_main_viewport(g) {
-        case Some(viewport) => return viewport.size
-        case None => return g.io.display_size
-    }
+    return imgui.get_main_viewport(g).size
 }
 
 /** The ID of a dock node, 0 for none. */
@@ -319,7 +313,7 @@ docking_move_does_not_dock_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testin
 
 /** Test merging windows by dragging them. */
 docking_basic_1 #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    needs(t, DOCKING_TESTS_PORTED && DRIVER_RESIZES_DOCKED_WINDOWS)?
+    needs(t, DOCKING_TESTS_PORTED)?
     return run_test_with_vars(
         t,
         docking_tests_generic_test("docking_basic_1", docking_basic_1_test),
@@ -1712,7 +1706,7 @@ docking_dockspace_passthru_padding_gui :: fn(ctx : ptr[mut ImGuiTestContext]) ->
 docking_dockspace_passthru_padding_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     g :: ctx.ui_context
     vars :: &ctx.generic_vars
-    viewport :: imgui.get_main_viewport(g) or_return im_check(ctx, false)
+    viewport :: imgui.get_main_viewport(g)
     storage : u8[32]
     window :: get_window_by_ref(ctx, format_into(storage, "WindowOverViewport_%{08X}", viewport.id))
     dock_clear(ctx, "Left", "Up", "Right", "Down")
@@ -2270,7 +2264,7 @@ docking_undock_large_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outco
 
 docking_undock_large_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     g :: ctx.ui_context
-    main_viewport :: imgui.get_main_viewport(g) or_return im_check(ctx, false)
+    main_viewport :: imgui.get_main_viewport(g)
     monitor :: imgui.get_viewport_platform_monitor(g, main_viewport)
     window :: get_window_by_ref(ctx, "Window 1") or_return im_check(ctx, false)
     im_check(ctx, window.dock_node != null)?
@@ -2372,7 +2366,7 @@ docking_undock_from_dockspace_size_test :: fn(ctx : ptr[mut ImGuiTestContext]) -
  *  "Focus B, undock B -> verify that while dragging B it stays focused, even thought A2 just appears. (#3392)"
  */
 docking_undock_focus_retention #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    needs(t, DOCKING_TESTS_PORTED && DRIVER_MOUSE_FRAMES_AS_ENGINE)?
+    needs(t, DOCKING_TESTS_PORTED)?
     return run_test(
         t,
         ImGuiTest.{

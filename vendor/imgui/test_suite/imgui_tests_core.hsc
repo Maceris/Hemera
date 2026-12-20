@@ -43,10 +43,7 @@ nav_window_id :: fn(g : ptr[mut imgui.ImGuiContext]) -> imgui.ImGuiID {
 
 /** GetMainViewport()->Pos. */
 main_viewport_pos :: fn(g : ptr[mut imgui.ImGuiContext]) -> imgui.ImVec2 {
-    match imgui.get_main_viewport(g) {
-        case Some(viewport) => return viewport.pos
-        case None => return f32.[0, 0]
-    }
+    return imgui.get_main_viewport(g).pos
 }
 
 /** Yield until the test's frame count is at least frame; no frames if it already is. */
@@ -5225,7 +5222,7 @@ window_pos_pivot_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome 
     }
 
     // Verify conditional
-    viewport :: imgui.get_main_viewport(g) or_return im_check(ctx, false)
+    viewport :: imgui.get_main_viewport(g)
     vars.cond = .Appearing
     vars.pos = viewport.pos + viewport.size * 0.5
     vars.pivot = f32.[0.0, 0.0]
@@ -5568,7 +5565,7 @@ window_size_with_nav_handles_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> test
     // Left/top borders must remain reachable when shrinking a window extending beyond the viewport.
     vars.anchored = false
     vars.square = false
-    viewport :: imgui.get_main_viewport(g) or_return im_check(ctx, false)
+    viewport :: imgui.get_main_viewport(g)
     for axis in 0..<2 {
         vars.mask = if axis == 0 { 1 << cast[u32](imgui.ImGuiDir.Left) } else { 1 << cast[u32](imgui.ImGuiDir.Up) }
         pos := viewport.work_pos + f32.[300, 250]
@@ -8961,7 +8958,7 @@ misc_clipper_log #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
 misc_clipper_log_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     g :: ctx.ui_context
     _ = imgui.begin(g, "Test Window", flags = imgui.ImGuiWindowFlags_NoTitleBar | NO_SAVED)
-    imgui.log_to_clipboard(g, -1)
+    imgui.log_to_clipboard(g)
     clipper := imgui.ImGuiListClipper.{}
     imgui.list_clipper_begin(g, &clipper, 100, -1.0)
     loop {
@@ -10003,7 +10000,7 @@ misc_log_functions_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome
     _ = imgui.begin(g, "Test Window", null, NO_SAVED | imgui.ImGuiWindowFlags_AlwaysAutoResize)
 
     // Button
-    imgui.log_to_clipboard(g, -1)
+    imgui.log_to_clipboard(g)
     _ = imgui.button(g, "Button", f32.[0, 0])
     imgui.log_finish(g)
     misc_log_functions_check(ctx, "[ Button ]" + imgui.IM_NEWLINE)?
@@ -10011,19 +10008,19 @@ misc_log_functions_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome
     // Checkbox
     {
         b := false
-        imgui.log_to_clipboard(g, -1)
+        imgui.log_to_clipboard(g)
         _ = imgui.checkbox(g, "Checkbox", &b)
         imgui.log_finish(g)
         misc_log_functions_check(ctx, "[ ] Checkbox" + imgui.IM_NEWLINE)?
 
         b = true
-        imgui.log_to_clipboard(g, -1)
+        imgui.log_to_clipboard(g)
         _ = imgui.checkbox(g, "Checkbox", &b)
         imgui.log_finish(g)
         misc_log_functions_check(ctx, "[x] Checkbox" + imgui.IM_NEWLINE)?
 
         i : i32 = 1
-        imgui.log_to_clipboard(g, -1)
+        imgui.log_to_clipboard(g)
         _ = imgui.checkbox_flags(g, "Checkbox Flags", &i, 3)
         imgui.log_finish(g)
         misc_log_functions_check(ctx, "[~] Checkbox Flags" + imgui.IM_NEWLINE)?
@@ -10031,12 +10028,12 @@ misc_log_functions_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome
 
     // RadioButton
     {
-        imgui.log_to_clipboard(g, -1)
+        imgui.log_to_clipboard(g)
         _ = imgui.radio_button_bool(g, "Radio", false)
         imgui.log_finish(g)
         misc_log_functions_check(ctx, "( ) Radio" + imgui.IM_NEWLINE)?
 
-        imgui.log_to_clipboard(g, -1)
+        imgui.log_to_clipboard(g)
         _ = imgui.radio_button_bool(g, "Radio", true)
         imgui.log_finish(g)
         misc_log_functions_check(ctx, "(x) Radio" + imgui.IM_NEWLINE)?
@@ -10045,13 +10042,13 @@ misc_log_functions_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome
     // Sliders/Drags
     {
         f : f32 = 42.42
-        imgui.log_to_clipboard(g, -1)
+        imgui.log_to_clipboard(g)
         _ = imgui.slider_float(g, "Slider Float", &f, 0.0, 100.0, "%{.3}", imgui.ImGuiSliderFlags_None)
         imgui.log_finish(g)
         misc_log_functions_check(ctx, "{ 42.420 } Slider Float" + imgui.IM_NEWLINE)?
 
         i : i32 = 64
-        imgui.log_to_clipboard(g, -1)
+        imgui.log_to_clipboard(g)
         // Upstream's DragInt("Drag Int", &i, 0, 100): a speed of 0 and a minimum of 100
         _ = imgui.drag_int(g, "Drag Int", &i, 0, 100, 0, "%", imgui.ImGuiSliderFlags_None)
         imgui.log_finish(g)
@@ -10060,7 +10057,7 @@ misc_log_functions_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome
 
     // Separator
     {
-        imgui.log_to_clipboard(g, -1)
+        imgui.log_to_clipboard(g)
         imgui.separator(g)
         imgui.text(g, "Hello World")
         imgui.log_finish(g)
@@ -10072,7 +10069,7 @@ misc_log_functions_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome
 
     // CollapsingHeader
     {
-        imgui.log_to_clipboard(g, -1)
+        imgui.log_to_clipboard(g)
         imgui.set_next_item_open(g, false, .None)
         if imgui.collapsing_header(g, "Collapsing Header", imgui.ImGuiTreeNodeFlags_NoAutoOpenOnLog) {
             imgui.text(g, "Closed Header Content")
@@ -10080,7 +10077,7 @@ misc_log_functions_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome
         imgui.log_finish(g)
         misc_log_functions_check(ctx, "### Collapsing Header ###" + imgui.IM_NEWLINE)?
 
-        imgui.log_to_clipboard(g, -1)
+        imgui.log_to_clipboard(g)
         imgui.set_next_item_open(g, true, .None)
         if imgui.collapsing_header(g, "Collapsing Header", imgui.ImGuiTreeNodeFlags_None) {
             imgui.text(g, "Open Header Content")
@@ -10094,7 +10091,7 @@ misc_log_functions_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome
 
     // TreeNode
     {
-        imgui.log_to_clipboard(g, -1)
+        imgui.log_to_clipboard(g)
         imgui.set_next_item_open(g, false, .None)
         if imgui.tree_node_ex(g, "TreeNode", imgui.ImGuiTreeNodeFlags_NoAutoOpenOnLog) {
             imgui.text(g, "Closed TreeNode Content")
@@ -10103,7 +10100,7 @@ misc_log_functions_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome
         imgui.log_finish(g)
         misc_log_functions_check(ctx, "> TreeNode" + imgui.IM_NEWLINE)?
 
-        imgui.log_to_clipboard(g, -1)
+        imgui.log_to_clipboard(g)
         imgui.set_next_item_open(g, true, .None)
         if imgui.tree_node(g, "TreeNode") {
             imgui.text(g, "Open TreeNode Content")
@@ -10112,7 +10109,7 @@ misc_log_functions_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome
         imgui.log_finish(g)
         misc_log_functions_check(ctx, "> TreeNode" + imgui.IM_NEWLINE + "    Open TreeNode Content" + imgui.IM_NEWLINE)?
 
-        imgui.log_to_clipboard(g, -1)
+        imgui.log_to_clipboard(g)
         imgui.set_next_item_open(g, true, .None)
         open :: imgui.tree_node(g, "TreeNode2")
         imgui.same_line(g, 0.0, -1.0)
@@ -10138,19 +10135,19 @@ misc_log_functions_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome
          */
 
         // (1)
-        imgui.log_to_clipboard(g, -1)
+        imgui.log_to_clipboard(g)
         // (NULL)
         imgui.log_rendered_text(g, &p0, "Hello\nWorld")
         imgui.log_finish(g)
         misc_log_functions_check(ctx, "Hello" + imgui.IM_NEWLINE + "World" + imgui.IM_NEWLINE)?
 
-        imgui.log_to_clipboard(g, -1)
+        imgui.log_to_clipboard(g)
         imgui.log_rendered_text(g, &p0, "Hello\nWorld")
         imgui.log_finish(g)
         misc_log_functions_check(ctx, "Hello" + imgui.IM_NEWLINE + "World" + imgui.IM_NEWLINE)?
 
         // (2)
-        imgui.log_to_clipboard(g, -1)
+        imgui.log_to_clipboard(g)
         // (NULL)
         imgui.log_rendered_text(g, &p0, "Hello")
         // (NULL)
@@ -10158,32 +10155,32 @@ misc_log_functions_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome
         imgui.log_finish(g)
         misc_log_functions_check(ctx, "Hello World" + imgui.IM_NEWLINE)?
 
-        imgui.log_to_clipboard(g, -1)
+        imgui.log_to_clipboard(g)
         imgui.log_rendered_text(g, &p0, "Hello")
         imgui.log_rendered_text(g, &p0, "World")
         imgui.log_finish(g)
         misc_log_functions_check(ctx, "Hello World" + imgui.IM_NEWLINE)?
 
-        imgui.log_to_clipboard(g, -1)
+        imgui.log_to_clipboard(g)
         imgui.log_rendered_text(g, &p0, "Hello")
         imgui.log_rendered_text(g, &p1, "World")
         imgui.log_finish(g)
         misc_log_functions_check(ctx, "Hello" + imgui.IM_NEWLINE + "World" + imgui.IM_NEWLINE)?
 
         // (3) Trailing \n in strings
-        imgui.log_to_clipboard(g, -1)
+        imgui.log_to_clipboard(g)
         imgui.log_rendered_text(g, &p0, "Hello\n")
         imgui.log_rendered_text(g, &p0, "World")
         imgui.log_finish(g)
         misc_log_functions_check(ctx, "Hello" + imgui.IM_NEWLINE + "World" + imgui.IM_NEWLINE)?
 
-        imgui.log_to_clipboard(g, -1)
+        imgui.log_to_clipboard(g)
         imgui.log_rendered_text(g, &p0, "Hello\n")
         imgui.log_rendered_text(g, &p1, "World")
         imgui.log_finish(g)
         misc_log_functions_check(ctx, "Hello" + imgui.IM_NEWLINE + "" + imgui.IM_NEWLINE + "World" + imgui.IM_NEWLINE)?
 
-        imgui.log_to_clipboard(g, -1)
+        imgui.log_to_clipboard(g)
         // (NULL)
         imgui.log_rendered_text(g, &p0, "Hello\n")
         // (NULL)
@@ -11837,7 +11834,7 @@ testengine_hover_covered_window_no_bring_to_front #test :: fn(t : ptr[mut testin
 
 testengine_hover_covered_window_no_bring_to_front_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     g :: ctx.ui_context
-    viewport :: imgui.get_main_viewport(g) or_return im_check(ctx, false)
+    viewport :: imgui.get_main_viewport(g)
     imgui.set_next_window_pos(g, viewport.work_pos, .None, f32.[0, 0])
     imgui.set_next_window_size(g, viewport.work_size, .None)
     if imgui.begin(
@@ -12519,7 +12516,7 @@ testengine_avoid_focus_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Out
     // Upstream: static float& time_to_end_overlay = vars.Float1
     time_to_end_overlay :: &vars.float_1
 
-    viewport :: imgui.get_main_viewport(g) or_return im_check(ctx, false)
+    viewport :: imgui.get_main_viewport(g)
 
     // Drawing
     if vars.show_window_1 {
@@ -12659,7 +12656,7 @@ capture_readme_misc_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outco
 
     // FIXME-TESTS: Find last newly opened window? -> cannot rely on NavWindow as menu item maybe was already checked..
 
-    viewport :: imgui.get_main_viewport(g) or_return im_check(ctx, false)
+    viewport :: imgui.get_main_viewport(g)
     viewport_pos :: viewport.pos
     viewport_size :: viewport.size
     fh :: imgui.get_font_size(g)

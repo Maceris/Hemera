@@ -218,13 +218,8 @@ error_check_new_frame_sanity_checks :: fn(g : ptr[mut ImGuiContext]) {
                 match fonts.builder {
                     case Some(builder) => {
                         if builder.loaded_font_default_as_vector != -1 {
-                            match get_main_viewport(g) {
-                                case Some(main_viewport) => {
-                                    // Upstream casts: the main viewport is an ImGuiViewportP
-                                    set_current_viewport(g, null, cast[ptr[mut ImGuiViewportP]](main_viewport))
-                                }
-                                case None => {}
-                            }
+                            // Upstream casts: the main viewport is an ImGuiViewportP
+                            set_current_viewport(g, null, cast[ptr[mut ImGuiViewportP]](get_main_viewport(g)))
                             old_heuristic_result_for_using_vector_font :: builder.loaded_font_default_as_vector != 0
                             new_heuristic_result_for_using_vector_font :: im_font_atlas_heuristic_should_use_default_vector_font(
                                 fonts

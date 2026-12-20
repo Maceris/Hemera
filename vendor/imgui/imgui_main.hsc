@@ -2361,8 +2361,7 @@ end_frame :: fn(g : ptr[mut ImGuiContext]) {
     match g.platform_io.platform_set_ime_data_fn {
         case Some(set_ime_data_fn) => {
             if !platform_ime_data_equal(ime_data, &g.io.ctx.platform_ime_data_prev) {
-                viewport :: find_viewport_by_id(g, ime_data.viewport_id)
-                    or_else get_main_viewport(g) or_else intrinsics.trap()
+                viewport :: find_viewport_by_id(g, ime_data.viewport_id) or_else get_main_viewport(g)
                 /*
                  * IMGUI_DEBUG_LOG_IO("[io] Calling Platform_SetImeDataFn(): WantVisible: %d, InputPos (%.2f,%.2f) for
                  * Viewport 0x%08X\n", ime_data->WantVisible, ime_data->InputPos.x, ime_data->InputPos.y, viewport->ID);

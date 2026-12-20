@@ -149,9 +149,7 @@ render_leaves_draw_data_until_the_next_frame #test :: fn(t : ptr[mut testing.T])
     testing.expect_eq(t, draw_data.frame_count, 1, "of the first frame")
     testing.expect_eq(t, get_frame_count(g), 1, "one frame counted")
     testing.expect_eq(t, g.frame_count_ended, 1, "render ended it")
-    main :: get_main_viewport(g) or_else compute[ptr[mut ImGuiViewport]] {
-            return testing.require(t, false, "a main viewport")
-        }
+    main :: get_main_viewport(g)
     testing.expect(t, main.size.x == 640 && main.size.y == 480, "the main viewport follows the display size")
 
     g.io.mouse_pos = f32.[600, 400]

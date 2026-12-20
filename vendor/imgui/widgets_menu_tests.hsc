@@ -329,9 +329,7 @@ main_menu_bar_spans_the_top_and_takes_it_from_the_work_area #test :: fn(t : ptr[
         }
     testing.expect_eq(t, bar.pos, f32.[0, 0], "at the top left")
     testing.expect_eq(t, bar.size, f32.[640, get_frame_height(g)], "as wide as the display, a frame high")
-    viewport :: get_main_viewport(g) or_else compute[ptr[mut ImGuiViewport]] {
-            return testing.require(t, false, "a main viewport")
-        }
+    viewport :: get_main_viewport(g)
     testing.expect_eq(t, viewport.work_pos, f32.[0, get_frame_height(g)], "the work area starts below it")
     testing.expect_eq(t, viewport.work_size, f32.[640, 480 - get_frame_height(g)], "and is that much shorter")
     return .Ok

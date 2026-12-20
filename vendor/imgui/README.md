@@ -398,7 +398,7 @@ hooks, which are function values in the context (`g.test_engine_hooks`), called 
 `IMGUI_TEST_ENGINE_ITEM_ADD`, `_ITEM_INFO` and `_LOG` are; a null hook is skipped. The driver's own tests are in
 `test_suite/driver_tests.hsc`. A test with `ImGuiTestFlags_RequireViewports` runs with viewports enabled over mock
 platform windows (`driver_viewports.hsc`, its API at its top), as upstream's suite runs its viewport tests with
-`-viewport-mock` (skipped until `context.hsc` calls the mock's hooks, `DRIVER_VIEWPORTS_HOOKED`).
+`-viewport-mock`.
 
 A driver method does all its upstream counterpart is asked to: `window_resize` focuses the window and checks the grip
 is hovered before it drags, as the suite expects, since a shortcut that happens to pass leaves a test checking

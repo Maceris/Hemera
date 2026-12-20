@@ -14,8 +14,9 @@ import imgui from ".."
  * Each upstream test is a #test of the same name, its GUI and test functions named after it. A test first skips
  * itself, with needs, until the sections of the port it uses are ported; the version checks upstream has
  * (IMGUI_VERSION_NUM) keep the branch for the version the port is of, and what's under IMGUI_BROKEN_TESTS is left out.
- * The ImGuiTestContext methods acting on tables, and the suite's table helpers this file doesn't define itself, are in
- * driver_tables.hsc. A table's columns are read through table_column(ctx, table, n), upstream's table->Columns[n].
+ * The ImGuiTestContext methods acting on tables are in context_items.hsc; the table helpers this file doesn't define
+ * itself are in suite_helpers.hsc. A table's columns are read through table_column(ctx, table, n), upstream's
+ * table->Columns[n].
  *
  * Ideas/Specs for future tests, from upstream. It is important we take the habit to write those down.
  * - Even if we don't implement the test right away: they allow us to remember edge cases and interesting things to
@@ -2398,7 +2399,7 @@ table_clip_auto_resize #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
 table_clip_auto_resize_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     g :: ctx.ui_context
     vars :: &ctx.generic_vars
-    viewport :: imgui.get_main_viewport(g) or_return im_check(ctx, false)
+    viewport :: imgui.get_main_viewport(g)
     imgui.set_next_window_pos(g, viewport.pos + f32.[0.0, viewport.size.y - 80.0])
     // #ifdef IMGUI_HAS_DOCK: ImGui::SetNextWindowViewport(ImGui::GetMainViewport()->ID); the port has no docking
     _ = imgui.begin(g, "Test window 1", null, NO_SAVED | imgui.ImGuiWindowFlags_AlwaysAutoResize)
@@ -6058,12 +6059,7 @@ table_scroll_on_resize_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Ou
     resize_id :: imgui.table_get_column_resize_id(table, 0, 0)
 
     // Left to right, verify that column is still fully visible at the end of resize
-    /*
-     * The port drags with the button held a frame at the end (item_drag_with_delta_held_id): the scroll keeping the
-     * column in view is done on release, and needs the horizontal scrollbar the wider column brings, which shows a
-     * frame after the column widened
-     */
-    item_drag_with_delta_held_id(ctx, resize_id, f32.[imgui.rect_get_width(&window.inner_rect) * 2.0, 0.0])
+    item_drag_with_delta_id(ctx, resize_id, f32.[imgui.rect_get_width(&window.inner_rect) * 2.0, 0.0])
     info := item_info(ctx, "table1/0")
     im_check(ctx, info.id != 0)?
     im_check(
@@ -6073,7 +6069,7 @@ table_scroll_on_resize_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Ou
     )?
 
     // Right to left, verify that column is still fully visible at the end of resize
-    item_drag_with_delta_held_id(ctx, resize_id, f32.[-imgui.rect_get_width(&window.inner_rect) * 2.0, 0.0])
+    item_drag_with_delta_id(ctx, resize_id, f32.[-imgui.rect_get_width(&window.inner_rect) * 2.0, 0.0])
     info = item_info(ctx, "table1/0")
     im_check(ctx, info.id != 0)?
     im_check(
@@ -6604,7 +6600,7 @@ columns_functions_without_columns_test :: fn(ctx : ptr[mut ImGuiTestContext]) ->
     g :: ctx.ui_context
     _ = imgui.begin(g, "Test window 1", null, NO_SAVED)
     im_check_eq(ctx, imgui.get_columns_count(g), 1)?
-    im_check_eq(ctx, imgui.get_column_offset(g, -1), 0.0)?
+    im_check_eq(ctx, imgui.get_column_offset(g), 0.0)?
     im_check_eq(ctx, imgui.get_column_width(g), imgui.get_content_region_avail(g).x)?
     im_check_eq(ctx, imgui.get_column_index(g), 0)?
     imgui.end(g)

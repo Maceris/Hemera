@@ -92,10 +92,7 @@ inputs_io_inputqueue_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outco
     // Simulate InputText() without eating inputs
     if vars.bool_1 {
         g.platform_ime_data.want_text_input = true
-        match imgui.get_main_viewport(g) {
-            case Some(viewport) => g.platform_ime_data.viewport_id = viewport.id
-            case None => {}
-        }
+        g.platform_ime_data.viewport_id = imgui.get_main_viewport(g).id
     }
     // InputText() and SetKeyboardFocusHere() are commented out upstream: see the 2025/04/24 comment below.
     imgui.end(g)
@@ -865,7 +862,7 @@ inputs_mouse_stationary_timer #test :: fn(t : ptr[mut testing.T]) -> testing.Out
 
 inputs_mouse_stationary_timer_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     g :: ctx.ui_context
-    viewport :: imgui.get_main_viewport(g) or_return im_check(ctx, false)
+    viewport :: imgui.get_main_viewport(g)
     ref_pos :: imgui.viewport_get_center(viewport)
 
     log_debug(ctx, "MouseStationaryTimer = %", g.mouse_stationary_timer)

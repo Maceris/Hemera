@@ -159,9 +159,7 @@ a_modal_blocks_the_windows_behind_it #test :: fn(t : ptr[mut testing.T]) -> test
     testing.expect(t, (modal.flags & ImGuiWindowFlags_Modal) != 0, "a modal window")
     testing.expect(t, get_top_most_popup_modal(g) == modal, "the top-most modal")
     testing.expect(t, get_top_most_and_visible_popup_modal(g) == modal, "and visible")
-    viewport_center :: viewport_get_center(get_main_viewport(g) or_else compute[ptr[mut ImGuiViewport]] {
-            return testing.require(t, false, "a main viewport")
-        })
+    viewport_center :: viewport_get_center(get_main_viewport(g))
     modal_center :: modal.pos + modal.size * 0.5
     testing.expect(
         t,

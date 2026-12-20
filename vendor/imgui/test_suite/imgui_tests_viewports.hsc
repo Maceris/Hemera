@@ -69,7 +69,7 @@ window_viewport_window :: fn(window : ptr[imgui.ImGuiWindow]) -> ptr[mut imgui.I
 
 /** Basic viewport test */
 viewport_basic_1 #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    needs(t, VIEWPORT_TESTS_PORTED && imgui.WIDGETS_TEXT_PORTED && DRIVER_MOUSE_FRAMES_AS_ENGINE)?
+    needs(t, VIEWPORT_TESTS_PORTED && imgui.WIDGETS_TEXT_PORTED)?
     // t->Flags |= ImGuiTestFlags_RequireViewports;
     return run_test(t, viewport_test("viewport_basic_1", viewport_basic_1_gui, viewport_basic_1_test))
 }
@@ -354,7 +354,7 @@ viewport_parent_id_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcom
 
 /** Test Platform Focus leading to Dear ImGui focus (#6299) */
 viewport_platform_focus #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    needs(t, VIEWPORT_TESTS_PORTED && DRIVER_CLICK_FOCUSES_PLATFORM_WINDOW)?
+    needs(t, VIEWPORT_TESTS_PORTED)?
     return run_test(
         t,
         viewport_test("viewport_platform_focus", viewport_platform_focus_gui, viewport_platform_focus_test)
@@ -520,10 +520,7 @@ viewport_platform_focus_2_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing
  * should not interfere.
  */
 viewport_platform_focus_3 #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    needs(
-        t,
-        VIEWPORT_TESTS_PORTED && imgui.IMGUI_POPUPS_PORTED && imgui.WIDGETS_TEXT_PORTED && DRIVER_MOUSE_FRAMES_AS_ENGINE
-    )?
+    needs(t, VIEWPORT_TESTS_PORTED && imgui.IMGUI_POPUPS_PORTED && imgui.WIDGETS_TEXT_PORTED)?
     return run_test(
         t,
         viewport_test("viewport_platform_focus_3", viewport_platform_focus_3_gui, viewport_platform_focus_3_test)
@@ -757,7 +754,7 @@ PlatformCloseVars :: struct {
 
 /** Test Platform Close behavior on nested windows/dockspaces (#8887) */
 viewport_platform_close_2 #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    needs(t, VIEWPORT_TESTS_PORTED && DRIVER_DOCKING_PORTED && DRIVER_MOUSE_IN_PLATFORM_WINDOWS)?
+    needs(t, VIEWPORT_TESTS_PORTED && DRIVER_DOCKING_PORTED)?
     return run_test_with_vars(
         t,
         viewport_test("viewport_platform_close_2", viewport_platform_close_2_gui, viewport_platform_close_2_test),
@@ -904,7 +901,7 @@ viewport_owner_change_1_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.O
  * - Toggling visibility of Window 2.
  */
 viewport_owner_change_2 #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    needs(t, TWO_WINDOWS_TESTS_PORTED && DRIVER_MOUSE_IN_PLATFORM_WINDOWS)?
+    needs(t, TWO_WINDOWS_TESTS_PORTED)?
     return run_test(
         t,
         viewport_test("viewport_owner_change_2", generic_gui_func_two_windows, viewport_owner_change_2_test)

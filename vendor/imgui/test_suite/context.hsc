@@ -20,9 +20,10 @@ import imgui from ".."
  * no coroutine. Items are found through Dear ImGui's test engine hooks (g.test_engine_hooks), which record each item's
  * ID, rectangle and status as it's added.
  *
- * The driver is four files: this one has the tests, the hooks, the context, frames, references and checks;
- * context_items.hsc acts on windows and items; context_input.hsc has the mouse, the keyboard, typing, navigation and
- * the clipboard; suite_helpers.hsc has what the suite's tests share that isn't a context method.
+ * The driver is five files: this one has the tests, the hooks, the context, frames, references and checks;
+ * context_items.hsc acts on windows, items, tables and dock nodes; context_input.hsc has the mouse, the platform
+ * windows, the keyboard, typing, navigation and the clipboard; driver_viewports.hsc is the mock platform backend the
+ * viewport tests run over; suite_helpers.hsc has what the suite's tests share that isn't a context method.
  *
  * References are paths of IDs separated by "/", hashed as push_id would: "Window/Item" from the reference set_ref set,
  * "//Window/Item" from nothing, "//$FOCUSED/Item" from the focused window, "/Item" from the reference's window (in the
@@ -49,7 +50,7 @@ ImGuiTestFlags_NoRecoveryWarnings : ImGuiTestFlags : 1 << 2
 
 /**
  * Needs multiple viewports: run with the mock viewports (driver_viewports.hsc), as upstream's suite runs its viewport
- * tests with "-viewport-mock"; skipped until the driver installs them (DRIVER_VIEWPORTS_HOOKED).
+ * tests with "-viewport-mock"; skipped while multiple viewports aren't ported (DRIVER_MOCK_VIEWPORTS).
  */
 ImGuiTestFlags_RequireViewports : ImGuiTestFlags : 1 << 3
 
@@ -96,7 +97,7 @@ ImGuiTestOpFlags_MoveToEdgeU : ImGuiTestOpFlags : 1 << 8
 /** Move to the item's bottom edge. */
 ImGuiTestOpFlags_MoveToEdgeD : ImGuiTestOpFlags : 1 << 9
 
-/** Don't wait for a moving window to stop before acting. Every move is a teleport here, so it changes nothing. */
+/** Don't wait for a moving window to stop before acting. The driver never waits for one, so it changes nothing. */
 ImGuiTestOpFlags_NoWaitWhenMoving : ImGuiTestOpFlags : 1 << 10
 
 /** The GUI function's warm-up frames, numbered -2 and -1, before frame 0 and the test function. */
@@ -135,6 +136,19 @@ DRIVER_INPUT_PORTED :: imgui.IMGUI_INPUTS_PORTED
 
 /** Whether keyboard and gamepad navigation, which nav_move_to and item_nav_activate go through, is ported. */
 DRIVER_NAV_PORTED :: imgui.IMGUI_NAVIGATION_PORTED
+
+/**
+ * Whether docking (imgui.cpp's DOCKING section) is ported, which every docking action goes through: a test that docks,
+ * or only submits a window with docking enabled (the driver's contexts have ImGuiConfigFlags_DockingEnable, as
+ * upstream's suite app has), needs it.
+ */
+DRIVER_DOCKING_PORTED :: imgui.IMGUI_DOCKING_PORTED
+
+/**
+ * Whether a test with ImGuiTestFlags_RequireViewports can run over the mock viewports (driver_viewports.hsc): whether
+ * multiple viewports are ported.
+ */
+DRIVER_MOCK_VIEWPORTS :: imgui.IMGUI_VIEWPORTS_PORTED
 
 // [SECTION] Tests
 
@@ -485,8 +499,13 @@ ImGuiTestContext :: struct {
     ref_window_id : imgui.ImGuiID,
     /** How items are acted on: with the mouse, or the keyboard or gamepad's navigation. */
     input_mode : imgui.ImGuiInputSource = .Mouse,
-    /** Where the driver last put the mouse. */
-    mouse_pos : imgui.ImVec2 = f32.[-1, -1],
+    /** Where the driver last put the mouse; -FLT_MAX on both axes, a backend's "no mouse", until it's placed. */
+    mouse_pos : imgui.ImVec2 = f32.[-imgui.FLT_MAX, -imgui.FLT_MAX],
+    /**
+     * The viewport the mouse is reported over, by its ID, where its platform window has the point (MouseSetViewport,
+     * or the item mouse_move goes to); 0 for the front-most platform window there, as the OS stacks them.
+     */
+    mouse_viewport_id : imgui.ImGuiID,
     /** io.delta_time of the next frames. */
     frame_delta_time : f32 = FRAME_DELTA_TIME,
     /** Whether a frame is begun and not yet rendered. */
@@ -635,8 +654,8 @@ run_test_with_vars :: fn[V](
     vars #escaping : V,
     free_vars : (fn(vars : ptr[mut V]))? = null
 ) -> testing.Outcome {
-    if (test.flags & ImGuiTestFlags_RequireViewports) != 0 && !DRIVER_VIEWPORTS_HOOKED {
-        return testing.skip(t, "needs the driver's mock viewports, which it doesn't install yet")
+    if (test.flags & ImGuiTestFlags_RequireViewports) != 0 && !DRIVER_MOCK_VIEWPORTS {
+        return testing.skip(t, "needs multiple viewports, which aren't ported yet")
     }
     own_vars :: new(V)
     own_vars^ = vars
@@ -647,6 +666,11 @@ run_test_with_vars :: fn[V](
     ctx.ui_context = make_ui_context(engine)
     if (test.flags & ImGuiTestFlags_RequireViewports) != 0 {
         viewports_mock_install(ctx.ui_context)
+        /*
+         * The driver is the platform's mouse, and says which platform window it's over (mouse_report_viewport), as a
+         * backend that knows does
+         */
+        ctx.ui_context.io.backend_flags |= imgui.ImGuiBackendFlags_HasMouseHoveredViewport
     }
     ctx.test = test
     ctx.vars = own_vars
@@ -771,6 +795,14 @@ finish :: fn(ctx : ptr[mut ImGuiTestContext]) {
 /** IsFirstGuiFrame(): whether the GUI function is on its first frame. */
 is_first_gui_frame :: fn(ctx : ptr[ImGuiTestContext]) -> bool {
     return ctx.first_gui_frame
+}
+
+/**
+ * IsFirstTestFrame(): whether the GUI function is on the first frame the test function runs in, frame 0, after the
+ * warm-up frames.
+ */
+is_first_test_frame :: fn(ctx : ptr[ImGuiTestContext]) -> bool {
+    return ctx.frame_count == 0
 }
 
 /** IsWarmUpGuiFrame(): whether the GUI function is on a warm-up frame, before the test function starts. */
@@ -1048,6 +1080,11 @@ get_id :: fn(
     flags : ImGuiTestOpFlags = ImGuiTestOpFlags_None
 ) -> imgui.ImGuiID {
     return get_id_seed(ctx, ref, ctx.ref_id, flags)
+}
+
+/** Upstream's GetID(ref, seed): a reference's ID from an ID, not the current reference. */
+get_id_from :: fn(ctx : ptr[mut ImGuiTestContext], ref : string, seed : imgui.ImGuiID) -> imgui.ImGuiID {
+    return get_id_seed(ctx, ref, seed)
 }
 
 /**

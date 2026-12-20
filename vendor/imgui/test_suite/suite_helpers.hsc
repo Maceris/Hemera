@@ -1,5 +1,6 @@
 package imgui_test_suite
 
+import intrinsics from "base:intrinsics"
 import runtime from "base:runtime"
 import strings from "std:strings"
 import text_buffer from "std:text_buffer"
@@ -8,7 +9,8 @@ import imgui from ".."
 /*
  * What the suite's tests share that isn't an ImGuiTestContext method: gates for the sections a test needs, text
  * buffers read and written as upstream's char[] are, small widgets upstream's tests define for themselves (Splitter),
- * the tables helpers, whether a test can check vertex offsets, and a growable string the InputText tests edit, as
+ * the tables helpers (with reads of a table's arrays that the bounds checks can follow), the .ini helpers, whether a
+ * test can check vertex offsets, and a growable string the InputText tests edit, as
  * upstream's suite edits the test engine's Str. The string and its InputText wrapper are the port's own, written from
  * what the tests ask of them and from Dear ImGui's misc/cpp/imgui_stdlib.cpp (MIT), which wraps std::string the same
  * way.
@@ -176,6 +178,217 @@ table_get_header_id_int :: fn(
     seed :: if instance_no > 0 { imgui.table_get_instance_id(table, instance_no) } else { table.id }
     column_id :: imgui.get_id_with_seed_int(g, column_n, seed)
     return imgui.im_hash_str(imgui.table_get_column_name_table(table, column_n), column_id)
+}
+
+/**
+ * table->Columns[column_n]: a table's column, by its index. Out of range (upstream would read past the array), a
+ * failure is recorded and the first column is given, so the test goes on to fail its own checks.
+ *
+ * @param ctx The test's context.
+ * @param table The table.
+ * @param column_n The column's index, 0 to table.columns_count - 1.
+ * @return The column; good while the table is.
+ */
+table_column :: fn(
+    ctx : ptr[mut ImGuiTestContext],
+    table : ptr[mut imgui.ImGuiTable],
+    column_n : i32,
+    location := #caller_location
+) -> ptr[mut imgui.ImGuiTableColumn] {
+    // Bounds: the table's columns are as many as columns_count, which the checks can't follow
+    if column_n >= 0 && cast[usize](column_n) < table.columns.count {
+        return cast[ptr[mut imgui.ImGuiTableColumn]](&table.columns[cast[usize](column_n)])
+    }
+    report(ctx, "table->Columns[]: no column of that index", ImGuiTestOpFlags_None, location)
+    if table.columns.count == 0 {
+        // begin_table makes at least one column
+        assert(false, "a table with no columns")
+        intrinsics.trap()
+    }
+    return cast[ptr[mut imgui.ImGuiTableColumn]](&table.columns[0])
+}
+
+/**
+ * table->DisplayOrderToIndex[order_n]: which column is shown at a place, by the place's index. Out of range, a failure
+ * is recorded and -1 given.
+ *
+ * @param ctx The test's context.
+ * @param table The table.
+ * @param order_n The place, 0 for the leftmost, to table.columns_count - 1.
+ * @return The column's index.
+ */
+table_display_order_to_index :: fn(
+    ctx : ptr[mut ImGuiTestContext],
+    table : ptr[mut imgui.ImGuiTable],
+    order_n : i32,
+    location := #caller_location
+) -> i32 {
+    if order_n >= 0 && cast[usize](order_n) < table.display_order_to_index.count {
+        return cast[i32](table.display_order_to_index[cast[usize](order_n)])
+    }
+    report(ctx, "table->DisplayOrderToIndex[]: no place of that index", ImGuiTestOpFlags_None, location)
+    return -1
+}
+
+/**
+ * sort_specs->Specs[n]: one of a table's sort specs, by its index. Out of range, a failure is recorded and a spec of
+ * all zeroes (column 0, no direction) given.
+ *
+ * @param ctx The test's context.
+ * @param sort_specs The specs, as table_get_sort_specs gives them.
+ * @param n Which, 0 to sort_specs.specs_count - 1.
+ * @return The spec, a copy.
+ */
+table_sort_spec :: fn(
+    ctx : ptr[mut ImGuiTestContext],
+    sort_specs : ptr[imgui.ImGuiTableSortSpecs],
+    n : i32,
+    location := #caller_location
+) -> imgui.ImGuiTableColumnSortSpecs {
+    match sort_specs.specs {
+        case Some(specs) => {
+            if n >= 0 && n < sort_specs.specs_count {
+                all :: view_of(specs, cast[usize](sort_specs.specs_count))
+                if cast[usize](n) < all.count {
+                    return all[cast[usize](n)]
+                }
+            }
+        }
+        case None => {}
+    }
+    report(ctx, "sort_specs->Specs[]: no spec of that index", ImGuiTestOpFlags_None, location)
+    return imgui.ImGuiTableColumnSortSpecs.{}
+}
+
+/**
+ * TableDiscardInstance(): forget a table's instance, as if it had never been submitted, keeping its saved settings,
+ * which the next begin_table loads.
+ *
+ * @param g The context.
+ * @param table_id The table's ID.
+ */
+table_discard_instance :: fn(g : ptr[mut imgui.ImGuiContext], table_id : imgui.ImGuiID) {
+    match imgui.table_find_by_id(g, table_id) {
+        case Some(table) => imgui.table_remove(g, table)
+        case None => {}
+    }
+}
+
+/**
+ * TableDiscardSettings(): discard a table's saved settings, if it has any (their ID cleared, so no table finds them),
+ * keeping its instance.
+ *
+ * @param g The context.
+ * @param table_id The table's ID.
+ */
+table_discard_settings :: fn(g : ptr[mut imgui.ImGuiContext], table_id : imgui.ImGuiID) {
+    match imgui.table_settings_find_by_id(g, table_id) {
+        case Some(settings) => settings.id = 0
+        case None => {}
+    }
+}
+
+// [SECTION] .ini data
+
+/**
+ * SaveIniSettingsToVector(): every setting as .ini text, as save_ini_settings_to_memory gives it, copied into an array
+ * with a 0 after (upstream's ImVector<char> holds the terminator).
+ *
+ * @param g The context.
+ * @param out Where it goes, what it held before replaced; from the default allocator, which the caller frees.
+ */
+save_ini_settings_to_vector :: fn(g : ptr[mut imgui.ImGuiContext], out : ptr[mut u8[..]]) {
+    text :: imgui.save_ini_settings_to_memory(g)
+    runtime.array_reset(out)
+    for c in string_bytes(text) {
+        runtime.array_add(out, c)
+    }
+    runtime.array_add(out, 0)
+}
+
+/** An array from save_ini_settings_to_vector or im_parse_find_ini_section as text, to the 0 after it. */
+ini_vector_text :: fn(data : ptr[u8[..]]) -> string {
+    return c_string(data^)
+}
+
+/**
+ * ImParseFindIniSection(): find a section of .ini text by its header line, like "[Table][0x1234ABCD,4]", and copy it,
+ * its header and lines to the next section's header or the end, with a 0 after.
+ *
+ * @param ini The .ini text.
+ * @param header The section's header, without its line end.
+ * @param out Where the section goes, what it held before replaced; from the default allocator, which the caller frees.
+ * @return Whether it was found; out is empty if not.
+ */
+im_parse_find_ini_section :: fn(ini : string, header : string, out : ptr[mut u8[..]]) -> bool {
+    runtime.array_reset(out)
+    bytes :: string_bytes(ini)
+    line_start : usize = 0
+    found := false
+    for c, i in bytes {
+        // A line ends after its '\n', or at the end of the text
+        if c != 0x0A && i + 1 < bytes.count {
+            continue
+        }
+        if line_start > i {
+            continue
+        }
+        line :: bytes[line_start..=i]
+        line_start = i + 1
+        is_header :: line.count > 0 && line[0] == 0x5B
+        if found && is_header {
+            break
+        }
+        if !found && is_header {
+            found = ini_line_is(line, header)
+        }
+        if found {
+            for b in line {
+                runtime.array_add(out, b)
+            }
+        }
+    }
+    if found {
+        runtime.array_add(out, 0)
+    }
+    return found
+}
+
+/** Whether a line of .ini text is text, its line end ("\n" or "\r\n") aside. */
+ini_line_is :: fn(line : u8[], text : string) -> bool {
+    count := line.count
+    if count > 0 && line[count - 1] == 0x0A {
+        count -= 1
+    }
+    if count > 0 && line[count - 1] == 0x0D {
+        count -= 1
+    }
+    return strings.equal(string_of_bytes(line[0..<count]), text)
+}
+
+/**
+ * table->Columns[n].SortDirection, as the enumeration it holds (ImGuiTableColumn keeps it in a byte), whether or not
+ * the column is sorted; table_column_sort_direction gives None for a column that isn't.
+ */
+column_sort_direction :: fn(column : ptr[imgui.ImGuiTableColumn]) -> imgui.ImGuiSortDirection {
+    return cast[imgui.ImGuiSortDirection](column.sort_direction)
+}
+
+/**
+ * table->InnerWindow, read when called: the table's own child window when it scrolls, else its outer window, so it
+ * changes when the table's scroll flags do. A table that hasn't begun yet has none: that traps.
+ *
+ * @param table The table, begun at least once.
+ * @return The window its cells are in.
+ */
+table_inner_window :: fn(table : ptr[mut imgui.ImGuiTable]) -> ptr[mut imgui.ImGuiWindow] {
+    match table.inner_window {
+        case Some(window) => return window
+        case None => {
+            assert(false, "table->InnerWindow: the table hasn't begun")
+            intrinsics.trap()
+        }
+    }
 }
 
 // [SECTION] Rendering

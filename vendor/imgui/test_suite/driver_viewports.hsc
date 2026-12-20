@@ -17,29 +17,15 @@ import imgui from ".."
  * The API, for the driver and the tests:
  *
  * - viewports_mock_install(g): ImGuiConfigFlags_ViewportsEnable and the mock, on a context that hasn't begun its first
- *   frame, as the suite's app sets them up with "-viewport-mock". A test sets ImGuiTestFlags_RequireViewports to run
- *   with them (once the driver calls the hooks: DRIVER_VIEWPORTS_HOOKED).
+ *   frame, as the suite's app sets them up with "-viewport-mock". run_test_with_vars installs it for a test with
+ *   ImGuiTestFlags_RequireViewports, right after make_ui_context.
  * - viewports_mock_after_render(g): what the app does after each render, update_platform_windows and
  *   render_platform_windows_default, when viewports are enabled; the driver calls it after every imgui.render.
  * - viewports_mock_shutdown(g): the platform windows destroyed and the mock's data freed, before destroy_context.
  * - viewports_mock_find_window(g, viewport): the mock's record of a viewport's platform window, for a test to read
  *   (pos, size, viewports_mock_window_title); null when the viewport has none.
  * - viewports_mock_focused_viewport_id(g): the viewport whose platform window has the OS focus.
- *
- * The driver's hooks, which context.hsc (the coordinator's) is to call:
- *
- * - run_test_with_vars, where ImGuiTestFlags_RequireViewports is checked: viewports_mock_install(ctx.ui_context) right
- *   after make_ui_context, before the first yield, and viewports_mock_shutdown(ctx.ui_context) right before
- *   imgui.destroy_context;
- * - yield, yield_with_draw_callbacks and run_test_with_vars's last render: viewports_mock_after_render(g) right after
- *   each imgui.render(g).
  */
-
-/**
- * Whether context.hsc calls the hooks above. Until it does, a test with ImGuiTestFlags_RequireViewports is skipped,
- * since it would run without viewports and check nothing.
- */
-DRIVER_VIEWPORTS_HOOKED :: true
 
 // [SECTION] Mock backend for multi-viewports (Shared): The viewports are not visible
 
@@ -147,7 +133,7 @@ viewports_mock_install :: fn(g : ptr[mut imgui.ImGuiContext]) {
     io.backend_flags |= imgui.ImGuiBackendFlags_PlatformHasViewports | imgui.ImGuiBackendFlags_RendererHasViewports
 
     // This data may be filled in already, in case we use a mock viewports with a regular backend like GLFW/SDL.
-    main_viewport :: imgui.get_main_viewport(g) or_else intrinsics.trap()
+    main_viewport :: imgui.get_main_viewport(g)
     if main_viewport.platform_user_data == null && main_viewport.platform_handle == null {
         monitor := imgui.ImGuiPlatformMonitor.{}
         monitor.dpi_scale = 1.0
@@ -386,7 +372,7 @@ mock_set_window_title :: fn(g : ptr[mut imgui.ImGuiContext], viewport : ptr[mut 
  * wherever we can...
  */
 mock_on_changed_viewport :: fn(g : ptr[mut imgui.ImGuiContext], viewport : ptr[mut imgui.ImGuiViewport]) {
-    main_viewport :: imgui.get_main_viewport(g) or_else intrinsics.trap()
+    main_viewport :: imgui.get_main_viewport(g)
     if viewport != main_viewport {
         r :: imgui.viewport_p_get_main_rect(cast[ptr[imgui.ImGuiViewportP]](viewport))
         match imgui.get_foreground_draw_list(g, main_viewport) {
@@ -411,8 +397,8 @@ mock_set_window_alpha :: fn(g : ptr[mut imgui.ImGuiContext], viewport : ptr[mut 
 // [SECTION] The mock's own tests
 
 /*
- * They run frames by hand, as the app's loop does (new_frame, the GUI, render, viewports_mock_after_render), since
- * yield doesn't call the hooks yet.
+ * They run frames by hand, as the app's loop does (new_frame, the GUI, render, viewports_mock_after_render), to
+ * check the mock alone, without the driver's frames.
  */
 
 /** A context as a test gets one, with the mock viewports installed; free it with free_mock_viewports_context. */

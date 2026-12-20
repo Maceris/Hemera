@@ -1,5 +1,6 @@
 package imgui_test_suite
 
+import intrinsics from "base:intrinsics"
 import runtime from "base:runtime"
 import text_buffer from "std:text_buffer"
 import imgui from ".."
@@ -73,8 +74,31 @@ mouse_move_item :: fn(
     if !is_window && (all_flags & ImGuiTestOpFlags_NoScroll) == 0 {
         info = mouse_target_into_view(ctx, info)
     }
+    // The item's platform window is the one the mouse goes into, whatever is stacked over it
+    mouse_set_viewport(ctx, window)
     pos := mouse_target_pos(info, all_flags)
+    scroll := window.scroll
     mouse_move_to_pos(ctx, pos)
+    /*
+     * The target's window scrolled while the mouse went to it, as a box-select drag that started outside the window
+     * scrolls it: go again to where the target is now, into view again if it scrolled out. A target that moved
+     * otherwise is left, as a tab or a column a drag reorders moves under the mouse.
+     */
+    for attempt in 0..<TARGET_MOVED_RETRIES_MAX {
+        if window.scroll == scroll {
+            break
+        }
+        info = mouse_target_refresh(ctx, info, is_window)
+        if mouse_target_pos(info, all_flags) == pos {
+            break
+        }
+        if !is_window && (all_flags & ImGuiTestOpFlags_NoScroll) == 0 {
+            info = mouse_target_into_view(ctx, info)
+        }
+        pos = mouse_target_pos(info, all_flags)
+        scroll = window.scroll
+        mouse_move_to_pos(ctx, pos)
+    }
     // Covered by another window: bring the target's to the front, and move again, as it may have moved
     if (all_flags & ImGuiTestOpFlags_NoFocusWindow) == 0 && !is_hovering_window(g, root_window_of(window)) {
         window_focus_window(ctx, root_window_of(window))
@@ -119,6 +143,9 @@ mouse_move_item :: fn(
     }
     return true
 }
+
+/** How many times mouse_move goes again to a target that moved while the mouse went to it, at most. */
+TARGET_MOVED_RETRIES_MAX :: 3
 
 /** How many windows covering an item mouse_move moves out of the way, at most. */
 COVERING_WINDOWS_MAX :: 4
@@ -185,27 +212,23 @@ mouse_target_into_view :: fn(ctx : ptr[mut ImGuiTestContext], info_in : ImGuiTes
      * Scrolled as far as it goes, but past the main viewport's bottom or right, as in a window taller than the space
      * under it: teleport its root window up or left so the item is in view, its title bar kept on screen
      */
-    match imgui.get_main_viewport(g) {
-        case Some(viewport) => {
-            view_max :: viewport.pos + viewport.size
-            root :: root_window_of(window)
-            shift := f32.[0, 0]
-            if info.rect_full.max.x > view_max.x {
-                shift.x = max(view_max.x - info.rect_full.max.x, viewport.pos.x - root.pos.x)
-            }
-            if info.rect_full.max.y > view_max.y {
-                shift.y = max(view_max.y - info.rect_full.max.y, viewport.pos.y - root.pos.y)
-            }
-            if shift.x < 0 || shift.y < 0 {
-                imgui.set_window_pos_window(g, root, imgui.im_floor_vec2(root.pos + shift), .None)
-                yield(ctx)
-                info = current_item(ctx, info.id) or_else info
-                if !rect_is_empty(info.rect_clipped) {
-                    return info
-                }
-            }
+    viewport :: imgui.get_main_viewport(g)
+    view_max :: viewport.pos + viewport.size
+    root :: root_window_of(window)
+    shift := f32.[0, 0]
+    if info.rect_full.max.x > view_max.x {
+        shift.x = max(view_max.x - info.rect_full.max.x, viewport.pos.x - root.pos.x)
+    }
+    if info.rect_full.max.y > view_max.y {
+        shift.y = max(view_max.y - info.rect_full.max.y, viewport.pos.y - root.pos.y)
+    }
+    if shift.x < 0 || shift.y < 0 {
+        imgui.set_window_pos_window(g, root, imgui.im_floor_vec2(root.pos + shift), .None)
+        yield(ctx)
+        info = current_item(ctx, info.id) or_else info
+        if !rect_is_empty(info.rect_clipped) {
+            return info
         }
-        case None => {}
     }
     // Nothing of it shows, and scrolling can't help: grow the window, if it's resizable, to show it
     if (window.flags & (imgui.ImGuiWindowFlags_NoResize | imgui.ImGuiWindowFlags_ChildWindow)) != 0 {
@@ -288,9 +311,54 @@ mouse_target_pos :: fn(info : ImGuiTestItemInfo, flags : ImGuiTestOpFlags) -> im
     return pos
 }
 
-/** MouseMoveToPos(): move the mouse to a point, in screen pixels, and run a frame. */
+/**
+ * How far the mouse goes in a frame, at most, as mouse_move_to_pos moves it, in pixels: 600 pixels a second at
+ * FRAME_DELTA_TIME. The suite's timing expectations were written against an engine that moves the mouse at a user's
+ * pace: a tab pulled out of its dock node 54 pixels has to undock while the mouse still moves
+ * (docking_undock_focus_retention), which 20-pixel steps don't give.
+ */
+MOUSE_MOVE_STEP : f32 : 10
+
+/**
+ * How many frames a mouse_move_to_pos takes, at most, so a move across platform windows far apart doesn't take
+ * thousands: one longer than MOUSE_MOVE_STEP times this takes longer steps.
+ */
+MOUSE_MOVE_FRAMES_MAX :: 300
+
+/**
+ * MouseMoveToPos(): move the mouse to a point, in screen pixels, as a user does: along a straight line from where it
+ * is, a frame for each step of MOUSE_MOVE_STEP pixels or less (MOUSE_MOVE_FRAMES_MAX frames at most), so each frame
+ * sees it move (io.MouseDelta), what it passes over is hovered on the way, and a window dragged moves over several
+ * frames. The last frame has it at the point. A mouse that's at the point already is moved a pixel off and back, so a
+ * frame still sees it move, which ends a navigation highlight that took the hover from the item under it
+ * (NavHighlightItemUnderNav, nav_highlight). A mouse that hasn't been placed yet is placed there at once.
+ */
 mouse_move_to_pos :: fn(ctx : ptr[mut ImGuiTestContext], pos : imgui.ImVec2) {
+    start :: ctx.mouse_pos
+    if !imgui.is_mouse_pos_valid(ctx.ui_context, &start) {
+        mouse_teleport_to_pos(ctx, pos)
+        return void
+    }
+    delta :: imgui.im_floor_vec2(pos) - imgui.im_floor_vec2(start)
+    distance :: intrinsics.square_root(imgui.im_length_sqr(delta))
+    if distance == 0 {
+        mouse_teleport_to_pos(ctx, pos + f32.[1, 0])
+        mouse_teleport_to_pos(ctx, pos)
+        return void
+    }
+    frames :: clamp(cast[i32](imgui.im_ceil(distance / MOUSE_MOVE_STEP)), 1, MOUSE_MOVE_FRAMES_MAX)
+    for step in 1..<frames {
+        mouse_teleport_to_pos(ctx, start + (pos - start) * (cast[f32](step) / cast[f32](frames)))
+    }
     mouse_teleport_to_pos(ctx, pos)
+    /*
+     * With no button held, a frame more with the mouse at rest there, so the frame before saw it there too: what it
+     * passed over last isn't hovered the frame before (hovered_id_previous_frame, is_any_item_hovered). A drag goes
+     * on at once, as what it drags reacts to each frame (a tab or a column reordered as it passes)
+     */
+    if !imgui.is_any_mouse_down(ctx.ui_context) {
+        yield(ctx)
+    }
 }
 
 /** MouseTeleportToPos(): move the mouse to a point at once, and run a frame unless NoYield. */
@@ -301,19 +369,66 @@ mouse_teleport_to_pos :: fn(
 ) {
     ctx.mouse_pos = pos
     imgui.io_add_mouse_pos_event(&ctx.ui_context.io, pos.x, pos.y)
+    mouse_report_viewport(ctx)
     if ((flags | ctx.op_flags) & ImGuiTestOpFlags_NoYield) == 0 {
         yield(ctx)
     }
 }
 
-/** MouseSetViewport(): the viewport the mouse is over. There's one viewport until viewports are ported. */
-mouse_set_viewport :: fn(ctx : ptr[mut ImGuiTestContext], window : ptr[mut imgui.ImGuiWindow]) {}
+/**
+ * Report the viewport the mouse is over (io_add_mouse_viewport_event), with multiple viewports: the one
+ * mouse_viewport_id names if its platform window has the mouse's point and takes inputs, else the front-most platform
+ * window there, as the OS stacks them (FindHoveredViewportFromPlatformWindowStack), or none. An item mouse_move goes to
+ * is thus reached in its own platform window though another one is stacked over that point, as a user reaches it by
+ * bringing its window forward, while a drag to a point outside that platform window (docking into a window of another
+ * viewport) finds what's there.
+ */
+mouse_report_viewport :: fn(ctx : ptr[mut ImGuiTestContext]) {
+    g :: ctx.ui_context
+    if (g.io.backend_flags & imgui.ImGuiBackendFlags_HasMouseHoveredViewport) == 0 {
+        return void
+    }
+    if ctx.mouse_viewport_id != 0 {
+        match imgui.find_viewport_by_id(g, ctx.mouse_viewport_id) {
+            case Some(viewport) => {
+                viewport_p :: cast[ptr[mut imgui.ImGuiViewportP]](viewport)
+                takes_inputs :: (viewport.flags
+                    & (imgui.ImGuiViewportFlags_NoInputs | imgui.ImGuiViewportFlags_IsMinimized))
+                    == 0
+                inside :: imgui.rect_contains(imgui.viewport_p_get_main_rect(viewport_p), ctx.mouse_pos)
+                if takes_inputs && inside && viewport_p.platform_window_created {
+                    imgui.io_add_mouse_viewport_event(&g.io, viewport.id)
+                    return void
+                }
+            }
+            case None => {}
+        }
+    }
+    match imgui.find_hovered_viewport_from_platform_window_stack(g, ctx.mouse_pos) {
+        case Some(viewport) => imgui.io_add_mouse_viewport_event(&g.io, viewport.id)
+        case None => imgui.io_add_mouse_viewport_event(&g.io, 0)
+    }
+}
 
-/** MouseSetViewportID(): the viewport the mouse is over. There's one viewport until viewports are ported. */
-mouse_set_viewport_id :: fn(ctx : ptr[mut ImGuiTestContext], viewport_id : imgui.ImGuiID) {}
+/**
+ * MouseSetViewport(): the viewport the mouse is to be over, a window's, where its platform window has the mouse's
+ * point (mouse_report_viewport); reported from the next move.
+ */
+mouse_set_viewport :: fn(ctx : ptr[mut ImGuiTestContext], window : ptr[mut imgui.ImGuiWindow]) {
+    ctx.mouse_viewport_id = window.viewport_id
+}
+
+/**
+ * MouseSetViewportID(): the viewport the mouse is to be over, by its ID; 0 for the one in front, as the OS stacks them.
+ */
+mouse_set_viewport_id :: fn(ctx : ptr[mut ImGuiTestContext], viewport_id : imgui.ImGuiID) {
+    ctx.mouse_viewport_id = viewport_id
+}
 
 /**
  * MouseDown(): press a button where the mouse is, and run a frame. It never makes a double click with a click before.
+ * With multiple viewports, the platform window the mouse is over gets the OS focus first, as an OS gives it to a window
+ * clicked, unless it's one the OS doesn't focus on a click (ImGuiViewportFlags_NoFocusOnClick, a popup's).
  */
 mouse_down :: fn(ctx : ptr[mut ImGuiTestContext], button : imgui.ImGuiMouseButton = .Left) {
     g :: ctx.ui_context
@@ -322,8 +437,30 @@ mouse_down :: fn(ctx : ptr[mut ImGuiTestContext], button : imgui.ImGuiMouseButto
     if g.time - g.io.mouse_clicked_time[index] < cast[f64](g.io.mouse_double_click_time) {
         g.io.mouse_clicked_time[index] = g.time - cast[f64](g.io.mouse_double_click_time) - 1
     }
+    mouse_focus_platform_window(ctx)
     mouse_button_event(ctx, button, true)
     yield(ctx)
+}
+
+/**
+ * Give the platform window the mouse is over the OS focus, as a click on it does, through Platform_SetWindowFocus: the
+ * viewport the last frame found the mouse over (g.mouse_viewport). Nothing without multiple viewports, for a viewport
+ * with no platform window or ImGuiViewportFlags_NoFocusOnClick, or one that has the focus.
+ */
+mouse_focus_platform_window :: fn(ctx : ptr[mut ImGuiTestContext]) {
+    g :: ctx.ui_context
+    if (g.io.config_flags & imgui.ImGuiConfigFlags_ViewportsEnable) == 0 {
+        return void
+    }
+    set_window_focus :: g.platform_io.platform_set_window_focus or_return void
+    viewport :: g.mouse_viewport or_return void
+    if !viewport.platform_window_created || (viewport.flags & imgui.ImGuiViewportFlags_NoFocusOnClick) != 0 {
+        return void
+    }
+    if (viewport.flags & imgui.ImGuiViewportFlags_IsFocused) != 0 {
+        return void
+    }
+    set_window_focus(g, cast[ptr[mut imgui.ImGuiViewport]](viewport))
 }
 
 /** MouseUp(): let go of a button, and run a frame. */
@@ -368,11 +505,17 @@ mouse_double_click :: fn(ctx : ptr[mut ImGuiTestContext], button : imgui.ImGuiMo
     mouse_click_multi(ctx, button, 2)
 }
 
-/** MouseDragWithDelta(): press the left button where the mouse is, move by delta, and let go. */
+/**
+ * MouseDragWithDelta(): press the left button where the mouse is, move by delta, hold it there a frame, and let go.
+ * The held frame lays out what the drag's last move did (a column's new width) while the button is still down, so
+ * what's done on release sees it: a table scrolls a resized column into view on release, with the scrollbar the wider
+ * column brought.
+ */
 mouse_drag_with_delta :: fn(ctx : ptr[mut ImGuiTestContext], delta : imgui.ImVec2) {
     start :: ctx.mouse_pos
     mouse_down(ctx)
     mouse_move_to_pos(ctx, start + delta)
+    yield(ctx)
     mouse_up(ctx)
 }
 
@@ -470,18 +613,129 @@ mouse_click_on_void :: fn(ctx : ptr[mut ImGuiTestContext], button : imgui.ImGuiM
 
 /** GetMainMonitorWorkPos(): where the main viewport's work area starts. */
 get_main_monitor_work_pos :: fn(ctx : ptr[mut ImGuiTestContext]) -> imgui.ImVec2 {
-    match imgui.get_main_viewport(ctx.ui_context) {
-        case Some(viewport) => return viewport.work_pos
-        case None => return f32.[0, 0]
-    }
+    return imgui.get_main_viewport(ctx.ui_context).work_pos
 }
 
 /** GetMainMonitorWorkSize(): the main viewport's work area's size. */
 get_main_monitor_work_size :: fn(ctx : ptr[mut ImGuiTestContext]) -> imgui.ImVec2 {
-    match imgui.get_main_viewport(ctx.ui_context) {
-        case Some(viewport) => return viewport.work_size
-        case None => return ctx.ui_context.io.display_size
+    return imgui.get_main_viewport(ctx.ui_context).work_size
+}
+
+// [SECTION] Platform windows
+
+/*
+ * What the viewport tests ask of the platform: an OS moving, focusing or closing a platform window. Through the
+ * platform backend's callbacks, so the mock viewports of driver_viewports.hsc see it as the OS's doing; without
+ * multiple viewports (DRIVER_MOCK_VIEWPORTS) each records a failure.
+ */
+
+/**
+ * End the open frame, as yield does (render, then the platform windows updated), without starting the next: what the
+ * OS does to a platform window comes between frames, after UpdatePlatformWindows has cleared the viewports' request
+ * flags (ClearRequestFlags) and before the NewFrame that reads them.
+ */
+end_frame_for_platform_event :: fn(ctx : ptr[mut ImGuiTestContext]) {
+    if ctx.frame_open {
+        imgui.render(ctx.ui_context)
+        viewports_mock_after_render(ctx.ui_context)
+        ctx.frame_open = false
     }
+}
+
+/**
+ * ViewportPlatform_SetWindowPos(): move a viewport's platform window as the OS would, through
+ * Platform_SetWindowPos, and flag the move (PlatformRequestMove) for the next frame to pick up; between frames
+ * (end_frame_for_platform_event), then runs a frame.
+ *
+ * @param viewport The viewport, with a platform window (the main viewport's too).
+ * @param pos Its new top left, in desktop coordinates.
+ */
+viewport_platform_set_window_pos :: fn(
+    ctx : ptr[mut ImGuiTestContext],
+    viewport : ptr[mut imgui.ImGuiViewportP],
+    pos : imgui.ImVec2
+) {
+    if !DRIVER_MOCK_VIEWPORTS {
+        report(ctx, "ViewportPlatform_SetWindowPos: multiple viewports aren't ported", ImGuiTestOpFlags_None)
+        return void
+    }
+    end_frame_for_platform_event(ctx)
+    match ctx.ui_context.platform_io.platform_set_window_pos {
+        case Some(set_window_pos) => set_window_pos(ctx.ui_context, cast[ptr[mut imgui.ImGuiViewport]](viewport), pos)
+        case None => {
+            report(
+                ctx,
+                "ViewportPlatform_SetWindowPos: the backend has no Platform_SetWindowPos",
+                ImGuiTestOpFlags_None
+            )
+            return void
+        }
+    }
+    viewport.platform_request_move = true
+    yield(ctx)
+}
+
+/**
+ * ViewportPlatform_SetWindowFocus(): focus a viewport's platform window as the OS would (a click on it, or alt-tab),
+ * through Platform_SetWindowFocus, between frames; runs a frame, which sees the focus change.
+ *
+ * @param viewport The viewport, with a platform window; one that has focus already changes nothing.
+ */
+viewport_platform_set_window_focus :: fn(ctx : ptr[mut ImGuiTestContext], viewport : ptr[mut imgui.ImGuiViewportP]) {
+    if !DRIVER_MOCK_VIEWPORTS {
+        report(ctx, "ViewportPlatform_SetWindowFocus: multiple viewports aren't ported", ImGuiTestOpFlags_None)
+        return void
+    }
+    end_frame_for_platform_event(ctx)
+    match ctx.ui_context.platform_io.platform_set_window_focus {
+        case Some(set_window_focus) => set_window_focus(ctx.ui_context, cast[ptr[mut imgui.ImGuiViewport]](viewport))
+        case None => {
+            report(
+                ctx,
+                "ViewportPlatform_SetWindowFocus: the backend has no Platform_SetWindowFocus",
+                ImGuiTestOpFlags_None
+            )
+            return void
+        }
+    }
+    yield(ctx)
+}
+
+/**
+ * ViewportPlatform_CloseWindow(): close a viewport's platform window as the OS would (its decoration's close button),
+ * flagging PlatformRequestClose between frames; runs two frames, the one that sees the request and the one the
+ * windows close in.
+ *
+ * @param viewport The viewport, with a platform window.
+ */
+viewport_platform_close_window :: fn(ctx : ptr[mut ImGuiTestContext], viewport : ptr[mut imgui.ImGuiViewportP]) {
+    if !DRIVER_MOCK_VIEWPORTS {
+        report(ctx, "ViewportPlatform_CloseWindow: multiple viewports aren't ported", ImGuiTestOpFlags_None)
+        return void
+    }
+    end_frame_for_platform_event(ctx)
+    viewport.platform_request_close = true
+    yield(ctx, 2)
+}
+
+/**
+ * MouseClickOnVoid(button, viewport): click where no window is, over a viewport, its platform window given the focus
+ * first through Platform_SetWindowFocus, as an OS gives it to a window clicked, and the mouse reported over it
+ * (mouse_set_viewport_id). The point is found as mouse_click_on_void finds one, over the display's area.
+ *
+ * @param viewport The viewport to click over, with a platform window.
+ */
+mouse_click_on_void_viewport :: fn(
+    ctx : ptr[mut ImGuiTestContext],
+    button : imgui.ImGuiMouseButton,
+    viewport : ptr[mut imgui.ImGuiViewportP]
+) {
+    match ctx.ui_context.platform_io.platform_set_window_focus {
+        case Some(set_window_focus) => set_window_focus(ctx.ui_context, cast[ptr[mut imgui.ImGuiViewport]](viewport))
+        case None => {}
+    }
+    mouse_set_viewport_id(ctx, viewport.id)
+    mouse_click_on_void(ctx, button)
 }
 
 // [SECTION] Keyboard
@@ -496,14 +750,16 @@ key_down :: fn(ctx : ptr[mut ImGuiTestContext], key_chord : imgui.ImGuiKeyChord)
  * KeyUp(): let go of a key or chord, its modifiers last, and run a frame; one more when a nav move was forwarded,
  * when the key just activated an item, whose keys (an InputText's shortcuts) only apply from the frame after, or when
  * navigation has an init result waiting (a menu Alt or a hover opened, a window the key focused), which the next
- * frame's NavUpdate makes the nav ID.
+ * frame's NavUpdate makes the nav ID, or when the nav ID just moved (a key's action asked for the focus, as a
+ * deletion focusing the next item does), which a multi-select scope applies to its selection in the next frame's
+ * BeginMultiSelect.
  */
 key_up :: fn(ctx : ptr[mut ImGuiTestContext], key_chord : imgui.ImGuiKeyChord) {
     key_chord_events(ctx, key_chord, false)
     yield(ctx)
     nav_settle_forwarded_move(ctx)
     g :: ctx.ui_context
-    if g.active_id_is_just_activated || g.nav_init_result.id != 0 {
+    if g.active_id_is_just_activated || g.nav_init_result.id != 0 || g.nav_just_moved_to_id != 0 {
         yield(ctx)
     }
 }

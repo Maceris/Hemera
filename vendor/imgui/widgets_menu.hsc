@@ -291,10 +291,7 @@ begin_viewport_side_bar :: fn(
     window_flags := window_flags_arg
 
     bar_window :: find_window_by_name(g, name)
-    chosen :: viewport_p or_else get_main_viewport(g) or_else compute[ptr[mut ImGuiViewport]] {
-                assert(false, "ImGui: begin_viewport_side_bar before the main viewport exists")
-                intrinsics.trap()
-            }
+    chosen :: viewport_p or_else get_main_viewport(g)
     // Upstream casts: every viewport is an ImGuiViewportP
     viewport :: cast[ptr[mut ImGuiViewportP]](chosen)
     begun :: match bar_window {
@@ -345,10 +342,7 @@ begin_viewport_side_bar :: fn(
  * @return Whether it's open: then submit its menus and call end_main_menu_bar. When false it has already ended.
  */
 begin_main_menu_bar :: fn(g : ptr[mut ImGuiContext]) -> bool {
-    main :: get_main_viewport(g) or_else compute[ptr[mut ImGuiViewport]] {
-            assert(false, "ImGui: begin_main_menu_bar before the main viewport exists")
-            intrinsics.trap()
-        }
+    main :: get_main_viewport(g)
     // Upstream casts: the main viewport is an ImGuiViewportP
     viewport :: cast[ptr[mut ImGuiViewportP]](main)
 

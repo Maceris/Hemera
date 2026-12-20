@@ -113,7 +113,7 @@ platform_io_clear_renderer_handlers :: fn(platform_io : ptr[mut ImGuiPlatformIO]
  *
  * @return The main viewport, g.viewports[0]; never null.
  */
-get_main_viewport :: fn(g : ptr[mut ImGuiContext]) -> ptr[mut ImGuiViewport]? {
+get_main_viewport :: fn(g : ptr[mut ImGuiContext]) -> ptr[mut ImGuiViewport] {
     return cast[ptr[mut ImGuiViewport]](main_viewport_p(g))
 }
 

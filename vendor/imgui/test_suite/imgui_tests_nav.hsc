@@ -2094,17 +2094,15 @@ nav_focus_flattened_default_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testi
 /** Check nav keyboard/mouse highlight flags. It runs over the demo window. */
 nav_highlight #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     needs(t, NAV_TESTS_PORTED && DEMO_PORTED)?
-    /*
-     * After the nav cursor moves to "Help", MouseMove("Help") is to clear NavHighlightItemUnderNav, which takes a mouse
-     * move (io.MouseDelta != 0); the driver's mouse_move teleports to the item's center, where the mouse already is
-     * from the first MouseMove("Help"), so nothing moves. How upstream's MouseMove gets there is in the test engine,
-     * which the port can't read.
-     */
-    return testing.skip(t, "MouseMove to where the mouse already is doesn't move it in the driver (see the comment)")
-    /*
-     * return run_test(t, ImGuiTest.{flags = ImGuiTestFlags_ShowAppUi, category = "nav", name = "nav_highlight",
-     * test_func = nav_highlight_test})
-     */
+    return run_test(
+        t,
+        ImGuiTest.{
+            flags = ImGuiTestFlags_ShowAppUi,
+            category = "nav",
+            name = "nav_highlight",
+            test_func = nav_highlight_test,
+        }
+    )
 }
 
 nav_highlight_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
