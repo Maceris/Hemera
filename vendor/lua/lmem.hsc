@@ -324,13 +324,13 @@ luaM_freemem :: fn(L : ptr[mut lua_State], block : rawptr, size : usize) {
 }
 
 /** A new vector of n Ts, zeroed (luaM_newvector); empty for n 0. */
-luaM_newvector :: fn[T](L : ptr[mut lua_State], n : usize, T : type) -> Result[mut T[], Thrown] {
+luaM_newvector :: fn[T](L : ptr[mut lua_State], n : usize, T : type) -> Result[(mut T[]), Thrown] {
     block := luaM_malloc_(L, n * size_of(T), 0)?
     return .Ok(lua_view[T](block, n))
 }
 
 /** luaM_newvector, raising "block too big" first if n Ts would overflow a size_t (luaM_newvectorchecked). */
-luaM_newvectorchecked :: fn[T](L : ptr[mut lua_State], n : usize, T : type) -> Result[mut T[], Thrown] {
+luaM_newvectorchecked :: fn[T](L : ptr[mut lua_State], n : usize, T : type) -> Result[(mut T[]), Thrown] {
     luaM_checksize(L, n, size_of(T))?
     return luaM_newvector(L, n, T)
 }
@@ -344,7 +344,7 @@ luaM_freearray :: fn[T](L : ptr[mut lua_State], v : T[]) {
  * Resizes vector v to n elements (luaM_reallocvector): the new ones are zeroed when it grows. Unlike upstream, which
  * gives null on failure, it raises a memory error, leaving v as it was; every caller of upstream's raises on null.
  */
-luaM_reallocvector :: fn[T](L : ptr[mut lua_State], v : mut T[], n : usize) -> Result[mut T[], Thrown] {
+luaM_reallocvector :: fn[T](L : ptr[mut lua_State], v : mut T[], n : usize) -> Result[(mut T[]), Thrown] {
     block := luaM_saferealloc_(L, view_block(v), v.count * size_of(T), n * size_of(T))?
     return .Ok(lua_view[T](block, n))
 }
@@ -391,6 +391,6 @@ luaM_newobject :: fn(L : ptr[mut lua_State], tag : i32, s : usize) -> Result[raw
 }
 
 /** Resizes a char buffer from on to n bytes (luaM_reallocvchar). */
-luaM_reallocvchar :: fn(L : ptr[mut lua_State], b : mut u8[], n : usize) -> Result[mut u8[], Thrown] {
+luaM_reallocvchar :: fn(L : ptr[mut lua_State], b : mut u8[], n : usize) -> Result[(mut u8[]), Thrown] {
     return luaM_reallocvector(L, b, n)
 }

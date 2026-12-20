@@ -69,8 +69,26 @@ luaV_tonumber_ :: fn(obj : ptr[TValue], n : ptr[mut lua_Number]) -> i32 {
 /*
  ** try to convert a float to an integer, rounding according to 'mode'.
  */
+/**
+ * n as an integer, rounded as mode says: F2Ieq only when n has no fraction, F2Ifloor down, F2Iceil up.
+ *
+ * @param p Where the integer goes when there's one; untouched otherwise.
+ * @return 1 when n converts (it's within lua_Integer's range after rounding), 0 when it doesn't: NaN, infinities, too
+ *     large, or a fraction with F2Ieq.
+ */
 luaV_flttointeger :: fn(n : lua_Number, p : ptr[mut lua_Integer], mode : F2Imod) -> i32 {
-    not_ported("lvm.c's luaV_flttointeger isn't ported")
+    f := l_floor(n)
+    if n != f {
+        // not an integral value?
+        if mode == .F2Ieq {
+            return 0 // fails if mode demands integral value
+        }
+        else if mode == .F2Iceil {
+            // needs ceiling?
+            f += 1 // convert floor to ceiling (remember: n != f)
+        }
+    }
+    return if lua_numbertointeger(f, p) { 1 } else { 0 }
 }
 
 /*

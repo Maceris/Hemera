@@ -68,7 +68,7 @@ for a name finds both. `lua_host` is the port's own and uses Hemera's names.
 | `const Instruction *pc`, `CallInfo.u.l.savedpc` | `u32`, an index into the proto's code | |
 | A proto's arrays (`k`, `code`, `p`...), a table's `node`, the string table's `hash` | Views, whose count is always the size field upstream keeps beside them (`sizek`, `sizenode`) | `luaM_growvector(L, &f.k, n, &f.sizek, limit, what)` sets both |
 | `TString.contents` and a short string's inline bytes | One view of the string's bytes, without the `'\0'` after them | `getstr(ts)` is that view |
-| `Table.array` | `rawptr`, between the backward values and the tags, as upstream | Read only through `ltable`'s `getArrVal`/`getArrTag` |
+| `Table.array` | `rawptr`, between the backward values and the tags, as upstream | Read only through `ltable`'s `getArrVal`, `getArrTag` and `lenhint` |
 | A pointer upstream sets to `NULL` | An optional, `ptr[mut T]?`; a function value too (`hook`, `panic`, a continuation) | `G(L)` and `gcvalue` unwrap with `bit_cast`, as upstream assumes them set |
 | `L->errorJmp` | `L.nerrorJmp` (protected calls running) and `L.errorstatus` (what the innermost reads) | A `lua_longjmp` would live on the C stack, which the heap can't point to |
 | `const char *` text Lua reads | `string` | |
@@ -102,6 +102,8 @@ panicking`.
   `types.hsc`, which holds `lobject.h`'s, `lstate.h`'s and `llimits.h`'s, and `lgc.h`'s `iswhite` in `lgc.hsc`). One
   that takes an lvalue (`setobj`, `setnilvalue`) takes a pointer to it. `cast_int` and the other `cast_` macros are
   Hemera casts, and `l_likely` is its condition.
+* **A view type given as a type argument keeps its `mut` in parentheses**: `Result[(mut T[]), Thrown]`; written
+  `Result[mut T[], Thrown]`, the `mut` is the argument's and the view comes back read-only.
 * **Memory goes through `lmem.hsc`'s generic functions**: `luaM_newvector(L, n, TValue)?`, `luaM_freearray(L, v)`,
   `luaM_growvector(L, &v, n, &size, limit, "what")?`, `luaM_new(L, T)?`, `luaM_free(L, p)`. A new block is zeroed.
 * **A parameter whose pointer is stored on the heap is `#escaping`** (docs/memory.md, Escaping Parameters):
