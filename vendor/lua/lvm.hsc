@@ -19,19 +19,11 @@ F2Imod :: enum #backed_by(u8) {
  *
  * #define cvt2str(o) ttisnumber(o)  (defined more than once, under #if)
  * #define cvt2num(o) ttisstring(o)  (defined more than once, under #if)
- * #define LUA_FLOORN2I F2Ieq
  * #define tonumber(o,n) \
  * 	(ttisfloat(o) ? (*(n) = fltvalue(o), 1) : luaV_tonumber_(o,n))
- * #define tonumberns(o,n) \
- * 	(ttisfloat(o) ? ((n) = fltvalue(o), 1) : \
- * 	(ttisinteger(o) ? ((n) = cast_num(ivalue(o)), 1) : 0))
  * #define tointeger(o,i) \
  *   (l_likely(ttisinteger(o)) ? (*(i) = ivalue(o), 1) \
  *                           : luaV_tointeger(o,i,LUA_FLOORN2I))
- * #define tointegerns(o,i) \
- *   (l_likely(ttisinteger(o)) ? (*(i) = ivalue(o), 1) \
- *                           : luaV_tointegerns(o,i,LUA_FLOORN2I))
- * #define intop(op,v1,v2) l_castU2S(l_castS2U(v1) op l_castS2U(v2))
  * #define luaV_rawequalobj(t1,t2) luaV_equalobj(NULL,t1,t2)
  * #define luaV_fastget(t,k,res,f, tag) \
  *   (tag = (!ttistable(t) ? LUA_VNOTABLE : f(hvalue(t), k, res)))
@@ -44,8 +36,52 @@ F2Imod :: enum #backed_by(u8) {
  *   if (!ttistable(t)) hres = HNOTATABLE; \
  *   else { luaH_fastseti(hvalue(t), k, val, hres); }
  * #define luaV_finishfastset(L,t,v) luaC_barrierback(L, gcvalue(t), v)
- * #define luaV_shiftr(x,y) luaV_shiftl(x,intop(-, 0, y))
+ *
+ * intop(op, v1, v2), l_castU2S(l_castS2U(v1) op l_castS2U(v2)), is written out where it's used.
  */
+
+/** How floats with a fraction are rounded to integers by default (LUA_FLOORN2I): they aren't, they fail. */
+LUA_FLOORN2I :: F2Imod.F2Ieq
+
+/**
+ * Float n of number o, without string coercion (tonumberns).
+ *
+ * @param o Any value.
+ * @param n Where the float goes: o's float, or its integer converted; untouched for anything else.
+ * @return Whether o was a number.
+ */
+tonumberns :: fn(o : ptr[TValue], n : ptr[mut lua_Number]) -> bool {
+    if ttisfloat(o) {
+        n^ = fltvalue(o)
+        return true
+    }
+    if ttisinteger(o) {
+        n^ = cast[lua_Number](ivalue(o))
+        return true
+    }
+    return false
+}
+
+/**
+ * Integer i of number o, without string coercion (tointegerns): an integer, or a float with an integral value in
+ * lua_Integer's range (LUA_FLOORN2I).
+ *
+ * @param o Any value.
+ * @param i Where the integer goes; untouched on failure.
+ * @return Whether o converted.
+ */
+tointegerns :: fn(o : ptr[TValue], i : ptr[mut lua_Integer]) -> bool {
+    if ttisinteger(o) {
+        i^ = ivalue(o)
+        return true
+    }
+    return luaV_tointegerns(o, i, LUA_FLOORN2I) != 0
+}
+
+/** x shifted right by y bits, logically; a negative y shifts left (luaV_shiftr). See luaV_shiftl. */
+luaV_shiftr :: fn(x : lua_Integer, y : lua_Integer) -> lua_Integer {
+    return luaV_shiftl(x, l_castU2S(0 - l_castS2U(y)))
+}
 
 /*
  ** Try to convert a value from string to a number value.
@@ -96,8 +132,24 @@ luaV_flttointeger :: fn(n : lua_Number, p : ptr[mut lua_Integer], mode : F2Imod)
  ** without string coercion.
  ** ("Fast track" handled by macro 'tointegerns'.)
  */
+/**
+ * obj as an integer, a float rounded as mode says (luaV_flttointeger); strings aren't converted.
+ *
+ * @param obj Any value.
+ * @param p Where the integer goes; untouched on failure.
+ * @return 1 if it converted, 0 if obj isn't a number or its float doesn't convert.
+ */
 luaV_tointegerns :: fn(obj : ptr[TValue], p : ptr[mut lua_Integer], mode : F2Imod) -> i32 {
-    not_ported("lvm.c's luaV_tointegerns isn't ported")
+    if ttisfloat(obj) {
+        return luaV_flttointeger(fltvalue(obj), p, mode)
+    }
+    else if ttisinteger(obj) {
+        p^ = ivalue(obj)
+        return 1
+    }
+    else {
+        return 0
+    }
 }
 
 /*
@@ -316,8 +368,27 @@ luaV_objlen :: fn(L : ptr[mut lua_State], ra : StkId, rb : ptr[TValue]) -> Resul
  ** 'floor(q) == trunc(q)' when 'q >= 0' or when 'q' is integer,
  ** otherwise 'floor(q) == trunc(q) - 1'.
  */
+/**
+ * m // n on integers: the quotient rounded down.
+ *
+ * @return The quotient; LUA_MININTEGER // -1 wraps to LUA_MININTEGER. Raises "attempt to divide by zero" for n 0.
+ */
 luaV_idiv :: fn(L : ptr[mut lua_State], m : lua_Integer, n : lua_Integer) -> Result[lua_Integer, Thrown] {
-    not_ported("lvm.c's luaV_idiv isn't ported")
+    if l_castS2U(n) + 1 <= 1 {
+        // special cases: -1 or 0
+        if n == 0 {
+            return .Error(luaG_runerror(L, "attempt to divide by zero"))
+        }
+        return .Ok(l_castU2S(0 - l_castS2U(m))) // n==-1; avoid overflow with 0x80000...//-1
+    }
+    else {
+        q := m / n // perform C division
+        if (m ~ n) < 0 && m % n != 0 {
+            // 'm/n' would be negative non-integer?
+            q -= 1 // correct result for different rounding
+        }
+        return .Ok(q)
+    }
 }
 
 /*
@@ -325,22 +396,68 @@ luaV_idiv :: fn(L : ptr[mut lua_State], m : lua_Integer, n : lua_Integer) -> Res
  ** negative operands follows C99 behavior. See previous comment
  ** about luaV_idiv.)
  */
+/**
+ * m % n on integers: the remainder with n's sign.
+ *
+ * @return The remainder; m % -1 is 0. Raises "attempt to perform 'n%%0'" for n 0.
+ */
 luaV_mod :: fn(L : ptr[mut lua_State], m : lua_Integer, n : lua_Integer) -> Result[lua_Integer, Thrown] {
-    not_ported("lvm.c's luaV_mod isn't ported")
+    if l_castS2U(n) + 1 <= 1 {
+        // special cases: -1 or 0
+        if n == 0 {
+            return .Error(luaG_runerror(L, "attempt to perform 'n%%0'"))
+        }
+        return .Ok(0) // m % -1 == 0; avoid overflow with 0x80000...%-1
+    }
+    else {
+        r := m % n
+        if r != 0 && (r ~ n) < 0 {
+            // 'm/n' would be non-integer negative?
+            r += n // correct result for different rounding
+        }
+        return .Ok(r)
+    }
 }
 
 /*
  ** Float modulus
  */
+/** m % n on floats: the remainder with n's sign (luai_nummod); NaN for n 0, m for an infinite n of m's sign. */
 luaV_modf :: fn(L : ptr[mut lua_State], m : lua_Number, n : lua_Number) -> lua_Number {
-    not_ported("lvm.c's luaV_modf isn't ported")
+    r := luai_nummod(L, m, n)
+    return r
 }
+
+/** The bits in a lua_Integer (NBITS). */
+NBITS :: 64
 
 /*
  ** Shift left operation. (Shift right just negates 'y'.)
  */
+/**
+ * x shifted left by y bits; a negative y shifts right, logically (zeros come in).
+ *
+ * @return The shifted bits; 0 when |y| is 64 (NBITS) or more.
+ */
 luaV_shiftl :: fn(x : lua_Integer, y : lua_Integer) -> lua_Integer {
-    not_ported("lvm.c's luaV_shiftl isn't ported")
+    if y < 0 {
+        // shift right?
+        if y <= -NBITS {
+            return 0
+        }
+        else {
+            return l_castU2S(l_castS2U(x) >> cast[u64](-y))
+        }
+    }
+    else {
+        // shift left
+        if y >= NBITS {
+            return 0
+        }
+        else {
+            return l_castU2S(l_castS2U(x) << cast[u64](y))
+        }
+    }
 }
 
 /*

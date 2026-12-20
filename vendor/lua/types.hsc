@@ -472,6 +472,31 @@ l_castU2S :: fn(i : lua_Unsigned) -> lua_Integer {
     return cast[lua_Integer](i)
 }
 
+/** a + b on floats (luai_numadd). */
+luai_numadd :: fn(L : ptr[mut lua_State], a : lua_Number, b : lua_Number) -> lua_Number {
+    return a + b
+}
+
+/** a - b on floats (luai_numsub). */
+luai_numsub :: fn(L : ptr[mut lua_State], a : lua_Number, b : lua_Number) -> lua_Number {
+    return a - b
+}
+
+/** a * b on floats (luai_nummul). */
+luai_nummul :: fn(L : ptr[mut lua_State], a : lua_Number, b : lua_Number) -> lua_Number {
+    return a * b
+}
+
+/** a / b on floats, IEEE's: ±inf or NaN for b 0 (luai_numdiv). */
+luai_numdiv :: fn(L : ptr[mut lua_State], a : lua_Number, b : lua_Number) -> lua_Number {
+    return a / b
+}
+
+/** -a on floats (luai_numunm). */
+luai_numunm :: fn(L : ptr[mut lua_State], a : lua_Number) -> lua_Number {
+    return -a
+}
+
 /** a / b, rounded down: Lua's // on floats. */
 luai_numidiv :: fn(L : ptr[mut lua_State], a : lua_Number, b : lua_Number) -> lua_Number {
     return l_floor(a / b)

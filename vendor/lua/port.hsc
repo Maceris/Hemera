@@ -36,3 +36,88 @@ abort_state :: fn(why : string, location := #caller_location) #never_returns {
     runtime.assert(false, why, location)
     intrinsics.trap()
 }
+
+/*
+ * C strings, for code that walks a const char * by index (README, Types): a string here is a view with no '\0' after
+ * it, so reading at its end gives the '\0' C would find there.
+ */
+
+/**
+ * The byte at index i of s, as C reads s[i] of a '\0'-terminated string: 0 at or past s's end, and for i negative.
+ *
+ * @param s The text; a '\0' inside it reads as 0 too, as in C.
+ * @param i The index, in bytes.
+ * @return The byte, 0 to 255.
+ */
+cstr_at :: fn(s : string, i : int) -> i32 {
+    bytes :: string_bytes(s)
+    if i < 0 || cast[usize](i) >= bytes.count {
+        return 0
+    }
+    return cast[i32](bytes[cast[usize](i)])
+}
+
+/** How many bytes of s come before its first '\0', or all of them (C's strlen). */
+cstr_len :: fn(s : string) -> usize {
+    bytes :: string_bytes(s)
+    for i in 0..<bytes.count {
+        if bytes[i] == 0 {
+            return i
+        }
+    }
+    return bytes.count
+}
+
+/**
+ * The index of the first byte of s, before any '\0', that's one of set's bytes (C's strpbrk), or -1 for none.
+ *
+ * @param s The text searched; its first '\0' ends it.
+ * @param set The bytes looked for.
+ */
+cstr_pbrk :: fn(s : string, set : string) -> int {
+    bytes :: string_bytes(s)
+    wanted :: string_bytes(set)
+    for i in 0..<bytes.count {
+        if bytes[i] == 0 {
+            return -1
+        }
+        for j in 0..<wanted.count {
+            if bytes[i] == wanted[j] {
+                return cast[int](i)
+            }
+        }
+    }
+    return -1
+}
+
+/** The index of the first c in s, before any '\0', or -1 for none (C's strchr, for c not 0). */
+cstr_chr :: fn(s : string, c : u8) -> int {
+    bytes :: string_bytes(s)
+    for i in 0..<bytes.count {
+        if bytes[i] == 0 {
+            return -1
+        }
+        if bytes[i] == c {
+            return cast[int](i)
+        }
+    }
+    return -1
+}
+
+/** bytes as text: the same memory, all of it, '\0's included; "" for none. */
+bytes_string :: fn(bytes : u8[]) -> string {
+    if bytes.count == 0 {
+        return ""
+    }
+    return string_of(&bytes[0], bytes.count)
+}
+
+/** A '\0'-terminated text in bytes, up to its '\0' (or all of bytes, without one), as a string over the same memory. */
+cstr_string :: fn(bytes : u8[]) -> string {
+    for i in 0..<bytes.count {
+        if bytes[i] == 0 {
+            return bytes_string(bytes[..<i])
+        }
+    }
+    return bytes_string(bytes)
+}

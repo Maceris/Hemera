@@ -10,14 +10,7 @@ import testing from "std:testing"
  * ltable and lmem without lstate: a global_State with an allocator and a white, and a thread with a few stack slots.
  * The table checks (check_*) take the state, so ltable_state_tests.hsc runs them again on a state from lua_newstate.
  * What needs a raise to be caught (the "index is nil" errors) is only there, since it needs ldebug's luaG_runerror.
- *
- * The tests that size a hash or array part reach lobject's luaO_ceillog2: they're tagged TABLE_NEEDS_LOBJECT, left out
- * by default till lobject.hsc's is merged, since a stub ends the whole run. Run them with
- * --test-tags=+table_needs_lobject, and drop the tag once lobject is merged.
  */
-
-/** The tag of the tests that need lobject's luaO_ceillog2. */
-TABLE_NEEDS_LOBJECT :: testing.Tag.{name = "table_needs_lobject", by_default = .Excluded}
 
 /*
  * -------------------------------------------------------------------------------------------------
@@ -79,7 +72,7 @@ sizes_array_parts_as_upstream #test :: fn(t : ptr[mut testing.T]) -> testing.Out
     return .Ok
 }
 
-computes_the_best_array_size #test #tags(TABLE_NEEDS_LOBJECT) :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+computes_the_best_array_size #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     /*
      * keys 1..100: nums[0] = 1 (1), nums[1] = 1 (2), nums[2] = 2 (3..4), ... nums[6] = 32 (33..64), nums[7] = 36
      * (65..100)
@@ -642,50 +635,50 @@ empty_tables_have_nothing #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome
     return check_empty_table(t, L)
 }
 
-sequences_go_to_the_array_part #test #tags(TABLE_NEEDS_LOBJECT) :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+sequences_go_to_the_array_part #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     L :: fake_table_state()
     defer free_fake_table_state(L)
     return check_sequence(t, L)
 }
 
-other_keys_go_to_the_hash_part #test #tags(TABLE_NEEDS_LOBJECT) :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+other_keys_go_to_the_hash_part #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     L :: fake_table_state()
     defer free_fake_table_state(L)
     return check_hash_keys(t, L)
 }
 
-float_keys_are_normalized #test #tags(TABLE_NEEDS_LOBJECT) :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+float_keys_are_normalized #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     L :: fake_table_state()
     defer free_fake_table_state(L)
     return check_float_keys(t, L)
 }
 
-borders_are_found_in_both_parts #test #tags(TABLE_NEEDS_LOBJECT) :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+borders_are_found_in_both_parts #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     L :: fake_table_state()
     defer free_fake_table_state(L)
     return check_borders(t, L)
 }
 
-resizing_keeps_every_entry #test #tags(TABLE_NEEDS_LOBJECT) :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+resizing_keeps_every_entry #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     L :: fake_table_state()
     defer free_fake_table_state(L)
     return check_resize(t, L)
 }
 
-hash_parts_survive_churn #test #tags(TABLE_NEEDS_LOBJECT) :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+hash_parts_survive_churn #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     L :: fake_table_state()
     defer free_fake_table_state(L)
     return check_hash_churn(t, L)
 }
 
-presets_and_finishes #test #tags(TABLE_NEEDS_LOBJECT) :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+presets_and_finishes #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     L :: fake_table_state()
     defer free_fake_table_state(L)
     return check_pset(t, L)
 }
 
 /** Short strings with one hash all collide; each is still found, and a rehash keeps them. */
-colliding_short_strings_are_chained #test #tags(TABLE_NEEDS_LOBJECT) :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+colliding_short_strings_are_chained #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     L :: fake_table_state()
     defer free_fake_table_state(L)
     debt :: G(L).GCdebt
