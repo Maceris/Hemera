@@ -1,0 +1,17 @@
+files.lua: the "testing flush" block runs only without _port.
+
+Why: it opens /dev/null and /dev/full with no guard, which Windows doesn't have, so the block fails there in C Lua
+too. The C reference build's run_tests.sh makes the same change for its Windows runs (plan.md 5.3). The rest of
+files.lua is unchanged.
+
+--- a/files.lua
++++ b/files.lua
+@@ -463,7 +463,7 @@
+ end
+ 
+ 
+-do print("testing flush")
++if not _port then print("testing flush")
+   local f = io.output("/dev/null")
+   assert(f:write("abcd"))   -- write to buffer
+   assert(f:flush())         -- write to device

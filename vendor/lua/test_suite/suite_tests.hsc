@@ -1,0 +1,444 @@
+package lua_test_suite
+
+import compiler from "base:compiler"
+import io from "std:io"
+import os from "std:os"
+import strings from "std:strings"
+import testing from "std:testing"
+import lua from "vendor:lua"
+
+/*
+ * The suite's driver. It copies testes/ into a temporary folder, applies patches/ to the copy, and runs each file there
+ * as upstream's run_tests.sh runs all.lua's (D:\Documents\Programming\lua\build), in basic mode:
+ *
+ *     lua -e"_U=true _port=true" constructs.lua
+ *
+ * _U skips the non-portable and memory-hungry parts, and _port what needs a Unix shell or devices. A file passes when
+ * the interpreter exits with 0, which it does only if the file ran to its end (each ends by printing "OK"). A file
+ * that fails must be in EXPECTED_FAILURES with its reason, and one that passes mustn't be: an entry is removed as the
+ * port catches up. Each file runs in a process of its own, since a stub ends the whole program (not_ported).
+ *
+ * The interpreter is built from vendor/lua/tools/lua with the `hemera` on the PATH, or HEMERA_LUA_INTERPRETER names
+ * one already built.
+ */
+
+/** The files run by default: L3's targets (plan.md, section 6), the language and the core libraries. */
+L3_FILES :: string.["constructs", "calls", "closure", "vararg", "goto", "locals", "coroutine", "errors"]
+
+/** The rest of what all.lua runs, in its order (tracegc and bwcoercion are modules the others load). */
+LATER_FILES :: string.[
+    "main", "gc", "db", "strings", "literals", "tpack", "attrib", "gengc", "code", "big", "cstack", "nextvar", "pm",
+    "utf8", "api", "memerr", "events", "math", "sort", "bitwise", "verybig", "files"
+]
+
+/** A suite file that's expected to fail, and why: what the port doesn't do yet, and which file owns it. */
+ExpectedFailure :: struct {
+    /** The file's name without ".lua". */
+    file : string,
+    /** Why it fails: the first cause, and the milestone or file that removes it. */
+    reason : string,
+}
+
+/** The suite files that fail for now, each with its reason; remove an entry when its file passes. */
+EXPECTED_FAILURES :: ExpectedFailure.[
+    .{file = "constructs", reason = "linit's luaL_openselectedlibs is a stub (baselib, L3)"},
+    .{file = "calls", reason = "linit's luaL_openselectedlibs is a stub (baselib, L3)"},
+    .{file = "closure", reason = "linit's luaL_openselectedlibs is a stub (baselib, L3)"},
+    .{file = "vararg", reason = "linit's luaL_openselectedlibs is a stub (baselib, L3)"},
+    .{file = "goto", reason = "linit's luaL_openselectedlibs is a stub (baselib, L3)"},
+    .{file = "locals", reason = "linit's luaL_openselectedlibs is a stub (baselib, L3)"},
+    .{file = "coroutine", reason = "linit's luaL_openselectedlibs is a stub (baselib, L3)"},
+    .{file = "errors", reason = "linit's luaL_openselectedlibs is a stub (baselib, L3)"}
+]
+
+/** Leaves the runs of suite files out unless a run asks: they build the interpreter, and take a while. */
+LUA_SUITE :: testing.Tag.{name = "lua_suite", by_default = .Excluded}
+
+/** Leaves out the files past L3, whose failures aren't listed yet. */
+LUA_SUITE_REST :: testing.Tag.{name = "lua_suite_rest", by_default = .Excluded}
+
+/** vendor/lua's folder, where this was compiled from (the vendor:lua it imports). */
+LUA_FOLDER :: lua_folder()
+
+/** vendor:lua's folder, as the compiler found it. */
+lua_folder :: fn() -> string {
+    info :: compiler.package_info("lua") or_else compiler.PackageInfo.{}
+    return info.path
+}
+
+/** The reason file is expected to fail, or null if it's expected to pass. */
+expected_failure :: fn(file : string) -> string? {
+    for entry in EXPECTED_FAILURES {
+        if entry.file == file {
+            return entry.reason
+        }
+    }
+    return null
+}
+
+/*
+ * -------------------------------------------------------------------------------------------------
+ * Patches: unified diffs, each hunk's old lines replaced by its new ones where they're found, once
+ */
+
+/** Why a patch didn't apply. */
+PatchError :: enum {
+    /** It has no "+++ b/<file>" line, or no hunk. */
+    Malformed,
+    /** A hunk's old lines aren't in the text, or are there more than once. */
+    NotFound,
+    /** No memory for the result. */
+    OutOfMemory,
+}
+
+/**
+ * The line of text starting at at^, without its "\n", moving at^ past it.
+ *
+ * @return The line, a view of text; null once at^ is at text's end.
+ */
+next_line :: fn(text : string, at : ptr[mut usize]) -> string? {
+    start := at^
+    if start >= text.count {
+        return null
+    }
+    end := strings.find(text, "\n", start) or_else text.count
+    at^ = end + 1
+    return strings.slice(text, start, end)
+}
+
+/**
+ * The file a patch changes: its "+++ b/<name>" line's name, without the "b/". Text before the first "--- " line is
+ * the patch's description, which patch tools skip too.
+ *
+ * @return The name, a view of patch; null if there's none.
+ */
+patch_target :: fn(patch : string) -> string? {
+    at : usize = 0
+    loop {
+        line := next_line(patch, &at) or_break
+        if strings.starts_with(line, "+++ ") {
+            name := strings.trim(strings.slice(line, 4, line.count))
+            if strings.starts_with(name, "b/") {
+                return strings.slice(name, 2, name.count)
+            }
+            return name
+        }
+    }
+    return null
+}
+
+/**
+ * Applies a unified diff's hunks to text, each where its old lines (context and removed) are, which must be once in
+ * text; line numbers aren't used, so a hunk applies wherever its lines moved.
+ *
+ * @param text The file's text, with "\n" line ends.
+ * @param patch The diff, with "\n" line ends.
+ * @return The patched text, a new string the caller frees with strings.free_string.
+ */
+apply_patch :: fn(text : string, patch : string) -> Result[string, PatchError] {
+    result := strings.clone(text) or_return .Error(.OutOfMemory)
+    at : usize = 0
+    hunks := 0
+    inhunks := false
+    old := strings.make_builder()
+    new := strings.make_builder()
+    defer strings.free_builder(&old)
+    defer strings.free_builder(&new)
+    loop {
+        next := next_line(patch, &at)
+        done := next is_none
+        line := next or_else ""
+        if done || strings.starts_with(line, "@@") {
+            if inhunks && strings.builder_string(&old).count > 0 {
+                // The hunk before this one
+                replaced := replace_once(result, strings.builder_string(&old), strings.builder_string(&new))
+                strings.free_string(result)
+                match replaced {
+                    case Ok(changed) => result = changed
+                    case Error(error) => return .Error(error)
+                }
+                hunks += 1
+            }
+            if done {
+                break
+            }
+            inhunks = true
+            strings.free_builder(&old)
+            strings.free_builder(&new)
+            old = strings.make_builder()
+            new = strings.make_builder()
+            continue
+        }
+        if !inhunks || line.count == 0 {
+            continue
+        }
+        kind := line[0]
+        body := strings.slice(line, 1, line.count)
+        if kind == ' ' || kind == '-' {
+            strings.builder_append(&old, body)
+            strings.builder_append(&old, "\n")
+        }
+        if kind == ' ' || kind == '+' {
+            strings.builder_append(&new, body)
+            strings.builder_append(&new, "\n")
+        }
+        // "\ No newline at end of file", and anything else, says nothing about the lines
+    }
+    if hunks == 0 {
+        strings.free_string(result)
+        return .Error(.Malformed)
+    }
+    return .Ok(result)
+}
+
+/** text with its one occurrence of old replaced by new, as a new string; NotFound if old is there 0 or 2+ times. */
+replace_once :: fn(text : string, old : string, new : string) -> Result[string, PatchError] {
+    found := strings.find(text, old) or_return .Error(.NotFound)
+    if strings.find(text, old, found + 1) is_some {
+        return .Error(.NotFound)
+    }
+    out := strings.make_builder(text.count + new.count)
+    strings.builder_append(&out, strings.slice(text, 0, found))
+    strings.builder_append(&out, new)
+    strings.builder_append(&out, strings.slice(text, found + old.count, text.count))
+    result := strings.clone(strings.builder_string(&out)) or_else ""
+    strings.free_builder(&out)
+    return .Ok(result)
+}
+
+/*
+ * -------------------------------------------------------------------------------------------------
+ * Running the suite
+ */
+
+/** A folder holding the suite, patched, and the interpreter: what run_files runs in. */
+SuiteRun :: struct {
+    /** The temporary folder, with the suite's files and the patched ones in it. */
+    folder : string,
+    /** The interpreter's path. */
+    interpreter : string,
+    /** Whether the interpreter was built into folder (and isn't HEMERA_LUA_INTERPRETER's). */
+    built : bool,
+}
+
+/** Copies testes/ into a new temporary folder and applies patches/ there, then builds the interpreter (or finds it). */
+prepare :: fn(t : ptr[mut testing.T], run : ptr[mut SuiteRun]) -> testing.Outcome {
+    run.folder = testing.require_ok(t, os.make_temporary_directory("lua_suite"), "a temporary folder is made")?
+    testes := strings.format("%/test_suite/testes", LUA_FOLDER) or_else ""
+    defer strings.free_string(testes)
+    entries := testing.require_ok(t, os.list_directory(testes), "testes/ lists")?
+    defer os.free_directory_listing(entries)
+    for entry in entries {
+        if entry.is_directory {
+            continue
+        }
+        from := strings.format("%/%", testes, entry.name) or_else ""
+        to := strings.format("%/%", run.folder, entry.name) or_else ""
+        testing.expect_none(t, os.copy_file(from, to), "a suite file copies")
+        strings.free_string(from)
+        strings.free_string(to)
+    }
+    patches := strings.format("%/test_suite/patches", LUA_FOLDER) or_else ""
+    defer strings.free_string(patches)
+    patch_entries := testing.require_ok(t, os.list_directory(patches), "patches/ lists")?
+    defer os.free_directory_listing(patch_entries)
+    for entry in patch_entries {
+        if !strings.ends_with(entry.name, ".patch") {
+            continue
+        }
+        testing.note(t, "applying %", entry.name)
+        path := strings.format("%/%", patches, entry.name) or_else ""
+        patch := testing.require_ok(t, os.read_entire_file(path), "the patch reads")?
+        strings.free_string(path)
+        target := testing.require_some(t, patch_target(patch), "the patch names its file")?
+        file := strings.format("%/%", run.folder, target) or_else ""
+        text := testing.require_ok(t, os.read_entire_file(file), "the patched file reads")?
+        patched := testing.require_ok(t, apply_patch(text, patch), "the patch applies")?
+        testing.expect_none(t, os.write_entire_file(file, patched), "the patched file writes")
+        strings.free_string(patched)
+        strings.free_string(text)
+        strings.free_string(file)
+        strings.free_string(patch)
+        testing.end_note(t)
+    }
+    match os.get_environment("HEMERA_LUA_INTERPRETER") {
+        case Ok(given) => {
+            run.interpreter = given
+            return .Ok
+        }
+        case Error(error) => {}
+    }
+    run.interpreter = strings.format("%/lua.exe", run.folder) or_else ""
+    run.built = true
+    vendor := os.path_parent(LUA_FOLDER)
+    package_option := strings.format("--package=vendor:%", vendor) or_else ""
+    defer strings.free_string(package_option)
+    tool := strings.format("%/tools/lua", LUA_FOLDER) or_else ""
+    defer strings.free_string(tool)
+    built := testing.require_ok(
+        t,
+        os.run_process("hemera", string.[package_option, tool, "-o", run.interpreter]),
+        "hemera runs"
+    )?
+    defer strings.free_string(built.output)
+    defer strings.free_string(built.error_output)
+    testing.note(t, "building tools/lua: %%", built.output, built.error_output)
+    testing.require_eq(t, built.exit_code, 0, "tools/lua builds")?
+    testing.end_note(t)
+    return .Ok
+}
+
+/** Removes what prepare made: the folder's files, then the folder. */
+clean_up :: fn(run : ptr[mut SuiteRun]) {
+    if run.folder.count == 0 {
+        return void
+    }
+    match os.list_directory(run.folder) {
+        case Ok(entries) => {
+            for entry in entries {
+                path := strings.format("%/%", run.folder, entry.name) or_else ""
+                if entry.is_directory {
+                    _ = os.remove_directory(path)
+                }
+                else {
+                    _ = os.delete_file(path)
+                }
+                strings.free_string(path)
+            }
+            os.free_directory_listing(entries)
+        }
+        case Error(error) => {}
+    }
+    _ = os.remove_directory(run.folder)
+    strings.free_string(run.folder)
+    strings.free_string(run.interpreter)
+}
+
+/** The first line of text that isn't empty, or "" if there's none: the first cause a failed run reported. */
+first_line :: fn(text : string) -> string {
+    at : usize = 0
+    loop {
+        line := next_line(text, &at) or_break
+        trimmed := strings.trim(line)
+        if trimmed.count > 0 {
+            return trimmed
+        }
+    }
+    return ""
+}
+
+/**
+ * Runs each of files in run's folder, as `lua -e"_U=true _port=true" <file>.lua`, writing a line for each, and checks
+ * each passes or fails as EXPECTED_FAILURES says.
+ */
+run_files :: fn(t : ptr[mut testing.T], run : ptr[mut SuiteRun], files : string[]) {
+    passed := 0
+    for file in files {
+        script := strings.format("%.lua", file) or_else ""
+        defer strings.free_string(script)
+        match os.run_process(run.interpreter, string.["-e_U=true _port=true", script], run.folder) {
+            case Ok(result) => {
+                reason := expected_failure(file)
+                cause := first_line(result.error_output)
+                if result.exit_code == 0 {
+                    passed += 1
+                    io.printf("lua suite: % passes\n", file)
+                    testing.note(t, "%.lua", file)
+                    testing.expect(t, reason is_none, "it passes: take it out of EXPECTED_FAILURES")
+                    testing.end_note(t)
+                }
+                else {
+                    io.printf("lua suite: % fails (exit %): %\n", file, result.exit_code, cause)
+                    testing.note(t, "%.lua, exit %: %", file, result.exit_code, cause)
+                    testing.expect(t, reason is_some, "it fails, and isn't in EXPECTED_FAILURES")
+                    testing.end_note(t)
+                }
+                strings.free_string(result.output)
+                strings.free_string(result.error_output)
+            }
+            case Error(error) => testing.fail(t, "the interpreter runs")
+        }
+    }
+    io.printf("lua suite: % of % pass\n", passed, files.count)
+}
+
+/** L3's target files pass, or fail as EXPECTED_FAILURES says. */
+runs_the_l3_files #test #tags(LUA_SUITE) :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    run : SuiteRun
+    defer clean_up(&run)
+    prepare(t, &run)?
+    run_files(t, &run, L3_FILES)
+    return .Ok
+}
+
+/** The rest of all.lua's files, for the milestones after L3: listed as they fail, not yet checked. */
+runs_the_later_files #test #tags(LUA_SUITE_REST) :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    run : SuiteRun
+    defer clean_up(&run)
+    prepare(t, &run)?
+    run_files(t, &run, LATER_FILES)
+    return .Ok
+}
+
+/*
+ * -------------------------------------------------------------------------------------------------
+ * The patches and the driver's own pieces
+ */
+
+/** files_windows.patch, as patches/ holds it. */
+FILES_WINDOWS_PATCH :: #file_data("patches/files_windows.patch")
+
+/** files.lua as upstream's suite has it. */
+FILES_LUA :: #file_data("testes/files.lua")
+
+applies_the_files_patch #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    patch :: string_of(&FILES_WINDOWS_PATCH[0], FILES_WINDOWS_PATCH.count)
+    text :: string_of(&FILES_LUA[0], FILES_LUA.count)
+    testing.expect_eq(t, patch_target(patch) or_else "", "files.lua", "the patch names files.lua")
+    patched := testing.require_ok(t, apply_patch(text, patch), "it applies to upstream's files.lua")?
+    defer strings.free_string(patched)
+    testing.expect(
+        t,
+        strings.contains(patched, "\nif not _port then print(\"testing flush\")\n"),
+        "the flush block is guarded by _port, as run_tests.sh's copy"
+    )
+    testing.expect(t, !strings.contains(patched, "\ndo print(\"testing flush\")\n"), "the old line is gone")
+    testing.expect_eq(t, patched.count, text.count + 15, "only that line changed: 'do' became 'if not _port then'")
+    // Applied again, its old lines aren't there
+    testing.expect_error(t, apply_patch(patched, patch), PatchError.NotFound, "it doesn't apply twice")
+    return .Ok
+}
+
+refuses_a_patch_without_hunks #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    testing.expect_error(t, apply_patch("a\n", "why\n--- a/x.lua\n+++ b/x.lua\n"), PatchError.Malformed, "no hunk")
+    testing.expect_none(t, patch_target("only a description\n"), "no +++ line names no file")
+    return .Ok
+}
+
+applies_hunks_wherever_their_lines_are #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    // The line numbers say 1, but the lines are at 3: as patch with fuzz, the hunk goes where its lines are
+    patch :: "--- a/x.lua\n+++ b/x.lua\n@@ -1,2 +1,2 @@\n c\n-d\n+D\n@@ -9,1 +9,1 @@\n-f\n+F\n"
+    patched := testing.require_ok(t, apply_patch("a\nb\nc\nd\ne\nf\n", patch), "both hunks apply")?
+    defer strings.free_string(patched)
+    testing.expect_eq(t, patched, "a\nb\nc\nD\ne\nF\n", "each hunk's lines replaced")
+    testing.expect_error(t, apply_patch("c\nd\nc\nd\n", patch), PatchError.NotFound, "old lines found twice")
+    return .Ok
+}
+
+knows_each_expected_failures_file #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    for entry in EXPECTED_FAILURES {
+        listed := false
+        for file in L3_FILES {
+            listed = listed || file == entry.file
+        }
+        for file in LATER_FILES {
+            listed = listed || file == entry.file
+        }
+        testing.note(t, "%", entry.file)
+        testing.expect(t, listed, "an expected failure names a suite file the driver runs")
+        testing.expect(t, entry.reason.count > 0, "and says why")
+        testing.end_note(t)
+    }
+    testing.expect(t, LUA_FOLDER.count > 0, "vendor:lua's folder is known")
+    return .Ok
+}

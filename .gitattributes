@@ -10,3 +10,6 @@ apps/compiler/test/back_end/scenarios/*/error.txt text eol=lf
 
 # Lua chunks and their expected luac listings, compared byte for byte
 vendor/lua/testdata/** text eol=lf
+
+# The Lua suite, kept byte for byte as upstream ships it
+vendor/lua/test_suite/testes/** -text

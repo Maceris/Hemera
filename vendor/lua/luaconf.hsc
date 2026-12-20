@@ -22,6 +22,9 @@ LUA_COMPAT_GLOBAL    :: 1
 /** The longest a chunk's name is shown in messages, '\0' included. */
 LUA_IDSIZE :: 60
 
+/** The mark after which a module's name is ignored when making its global name or its luaopen_ function's. */
+LUA_IGMARK :: "-"
+
 /** The most slots a Lua stack may have. */
 LUAI_MAXSTACK :: 1000000
 
