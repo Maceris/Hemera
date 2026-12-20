@@ -728,7 +728,17 @@ correctpointers :: fn(g : ptr[mut global_State], o : ptr[mut GCObject]) {
  ** if object 'o' has a finalizer, remove it from 'allgc' list (must
  ** search the list to find it) and link it in 'finobj' list.
  */
+/**
+ * Marks o, whose metatable is now mt, for finalizing if mt has a __gc and the state isn't closing: o moves from
+ * allgc to finobj, where the collector finds it.
+ *
+ * Upstream: before L4 (no collector, so nothing is ever finalized) it does nothing, leaving o in allgc, where
+ * lua_close frees it; L4 ports the move.
+ */
 luaC_checkfinalizer :: fn(L : ptr[mut lua_State], o : ptr[mut GCObject], mt : ptr[mut Table]) -> Result[void, Thrown] {
+    if !LGC_PORTED {
+        return .Ok
+    }
     not_ported("lgc.c's luaC_checkfinalizer isn't ported")
 }
 
