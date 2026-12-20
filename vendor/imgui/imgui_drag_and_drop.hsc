@@ -526,7 +526,7 @@ render_drag_drop_target_rect_for_viewport :: fn(g : ptr[mut ImGuiContext], viewp
         }
     bb_padded := bb
     rect_expand(&bb_padded, -g.style.drag_drop_target_padding)
-    draw_list :: get_foreground_draw_list(g, viewport) or_return void
+    draw_list :: get_foreground_draw_list(g, viewport)
     render_drag_drop_target_rect_ex(g, draw_list, bb_padded, g.style.drag_drop_target_rounding)
 }
 

@@ -477,10 +477,7 @@ render_mouse_cursor :: fn(
         if !rect_overlaps(viewport_p_get_main_rect(viewport), cursor_rect) {
             continue
         }
-        draw_list :: get_viewport_bg_fg_draw_list(g, viewport, 1, "##Foreground") or_else compute[ptr[mut ImDrawList]] {
-                assert(false, "ImGui: no foreground draw list")
-                intrinsics.trap()
-            }
+        draw_list :: get_viewport_bg_fg_draw_list(g, viewport, 1, "##Foreground")
         tex_ref :: font_atlas.tex_ref
         draw_list_push_texture(draw_list, tex_ref)
         draw_list_add_image(

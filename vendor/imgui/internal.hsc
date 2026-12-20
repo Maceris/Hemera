@@ -5848,10 +5848,6 @@ get_rounded_font_size :: fn(size : f32) -> f32 {
 get_foreground_draw_list_window :: fn(g : ptr[mut ImGuiContext], window : ptr[mut ImGuiWindow]) -> ptr[mut ImDrawList] {
     // Upstream passes window->Viewport, which a window has from its first Begin on
     return get_viewport_bg_fg_draw_list(g, window_must_viewport(window), 1, "##Foreground")
-        or_else compute[ptr[mut ImDrawList]] {
-            assert(false, "ImGui: no foreground draw list")
-            intrinsics.trap()
-        }
 }
 
 /** ImGui::LocalizeGetMsg: the text registered for key, or "*Missing Text*" when there's none. */

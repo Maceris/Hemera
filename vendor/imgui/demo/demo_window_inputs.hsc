@@ -552,18 +552,13 @@ demo_window_inputs :: fn(g : ptr[mut imgui.ImGuiContext], state : ptr[mut DemoWi
             _ = imgui.button(g, "Drag Me")
             if imgui.is_item_active(g) {
                 // Draw a line between the button and the mouse cursor
-                match imgui.get_foreground_draw_list(g) {
-                    case Some(
-                        draw_list
-                    ) => imgui.draw_list_add_line(
-                        draw_list,
-                        io.mouse_clicked_pos[0],
-                        io.mouse_pos,
-                        imgui.get_color_u32(g, imgui.ImGuiCol.Button),
-                        4.0
-                    )
-                    case None => {}
-                }
+                imgui.draw_list_add_line(
+                    imgui.get_foreground_draw_list(g),
+                    io.mouse_clicked_pos[0],
+                    io.mouse_pos,
+                    imgui.get_color_u32(g, imgui.ImGuiCol.Button),
+                    4.0
+                )
             }
 
             /*

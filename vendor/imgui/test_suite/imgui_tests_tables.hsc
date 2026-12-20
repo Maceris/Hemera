@@ -514,42 +514,38 @@ helper_draw_and_fill_bounds :: fn(g : ptr[mut imgui.ImGuiContext], vars : ptr[mu
     ]
 
     if vars.debug_show_bounds {
-        match imgui.get_foreground_draw_list(g) {
-            case Some(draw_list) => {
-                imgui.draw_list_add_rect(
-                    draw_list,
-                    imgui.get_item_rect_min(g),
-                    vars.out_outer_ideal_max_pos_on_end_table,
-                    COL_IDEAL_MAX_POS,
-                    0.0,
-                    7.0
-                )
-                imgui.draw_list_add_rect(
-                    draw_list,
-                    imgui.get_item_rect_min(g),
-                    vars.out_outer_cursor_max_pos_on_end_table,
-                    COL_CURSOR_MAX_POS,
-                    0.0,
-                    4.0
-                )
-                imgui.draw_list_add_rect(
-                    draw_list,
-                    imgui.get_item_rect_min(g),
-                    imgui.get_item_rect_max(g),
-                    COL_ITEM_RECT,
-                    0.0,
-                    1.0
-                )
-                imgui.draw_list_add_circle_filled(draw_list, imgui.get_cursor_screen_pos(g), 3.0, COL_ITEM_RECT)
-                imgui.draw_list_add_circle_filled(
-                    draw_list,
-                    imgui.get_current_window(g).dc.cursor_pos_prev_line,
-                    3.0,
-                    COL_ITEM_RECT
-                )
-            }
-            case None => {}
-        }
+        draw_list :: imgui.get_foreground_draw_list(g)
+        imgui.draw_list_add_rect(
+            draw_list,
+            imgui.get_item_rect_min(g),
+            vars.out_outer_ideal_max_pos_on_end_table,
+            COL_IDEAL_MAX_POS,
+            0.0,
+            7.0
+        )
+        imgui.draw_list_add_rect(
+            draw_list,
+            imgui.get_item_rect_min(g),
+            vars.out_outer_cursor_max_pos_on_end_table,
+            COL_CURSOR_MAX_POS,
+            0.0,
+            4.0
+        )
+        imgui.draw_list_add_rect(
+            draw_list,
+            imgui.get_item_rect_min(g),
+            imgui.get_item_rect_max(g),
+            COL_ITEM_RECT,
+            0.0,
+            1.0
+        )
+        imgui.draw_list_add_circle_filled(draw_list, imgui.get_cursor_screen_pos(g), 3.0, COL_ITEM_RECT)
+        imgui.draw_list_add_circle_filled(
+            draw_list,
+            imgui.get_current_window(g).dc.cursor_pos_prev_line,
+            3.0,
+            COL_ITEM_RECT
+        )
     }
 }
 
@@ -1321,17 +1317,12 @@ table_width_keep_visible_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.O
             _ = imgui.table_next_column(g)
             imgui.text(g, "Width %{.2}", imgui.get_content_region_avail(g).x)
             p := imgui.get_cursor_screen_pos(g)
-            match imgui.get_foreground_draw_list(g) {
-                case Some(
-                    draw_list
-                ) => imgui.draw_list_add_line(
-                    draw_list,
-                    p,
-                    p + f32.[imgui.get_content_region_avail(g).x, 0.0],
-                    imgui.im_col32(0, 200, 0, 128)
-                )
-                case None => {}
-            }
+            imgui.draw_list_add_line(
+                imgui.get_foreground_draw_list(g),
+                p,
+                p + f32.[imgui.get_content_region_avail(g).x, 0.0],
+                imgui.im_col32(0, 200, 0, 128)
+            )
             /*
              * ImGui::TableSetBgColor(row == 0 ? ImGuiTableBgTarget_CellBg : ImGuiTableBgTarget_RowBg0, IM_COL32(0, 128,
              * 0, 100));
@@ -1339,17 +1330,12 @@ table_width_keep_visible_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.O
             _ = imgui.table_next_column(g)
             imgui.text(g, "Width %{.2}", imgui.get_content_region_avail(g).x)
             p = imgui.get_cursor_screen_pos(g)
-            match imgui.get_foreground_draw_list(g) {
-                case Some(
-                    draw_list
-                ) => imgui.draw_list_add_line(
-                    draw_list,
-                    p,
-                    p + f32.[imgui.get_content_region_avail(g).x, 0.0],
-                    imgui.im_col32(0, 200, 0, 128)
-                )
-                case None => {}
-            }
+            imgui.draw_list_add_line(
+                imgui.get_foreground_draw_list(g),
+                p,
+                p + f32.[imgui.get_content_region_avail(g).x, 0.0],
+                imgui.im_col32(0, 200, 0, 128)
+            )
             /*
              * ImGui::TableSetBgColor(row == 0 ? ImGuiTableBgTarget_CellBg : ImGuiTableBgTarget_RowBg0, IM_COL32(0, 128,
              * 0, 100));

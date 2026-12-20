@@ -1,10 +1,13 @@
 package imgui_test_suite
 
 import runtime from "base:runtime"
+import io from "std:io"
 import maps from "std:maps"
+import os from "std:os"
 import strings from "std:strings"
 import testing from "std:testing"
 import text_buffer from "std:text_buffer"
+import time from "std:time"
 import imgui_demo from "vendor:imgui/demo"
 import imgui from ".."
 
@@ -339,6 +342,11 @@ ImGuiTestItemInfo :: struct {
     /** The label the widget reported, cut at its size; debug_label_count bytes of it. */
     debug_label_storage : u8[64],
     debug_label_count : usize,
+    /**
+     * In an item gather_items found, how many levels below the parent it gathered under it is: 1 for the parent's
+     * own items (gather_depth); 0 in any other record.
+     */
+    depth : i32,
 }
 
 /** ImGuiTestItemInfo::DebugLabel: the item's label, as its widget reported it; "" if it didn't. */
@@ -366,7 +374,17 @@ ImGuiTestEngine :: struct {
      * The first child window's own item that matched (wildcard_match_item), kept in case nothing else does; 0 if none.
      */
     wildcard_child_found_id : imgui.ImGuiID,
+    /**
+     * The test's log: the lines the library logged through the hook (hook_log), the debug log's among them, each
+     * ending in "\n"; at most TEST_LOG_KEPT_MAX bytes, the lines past that dropped. Printed if the test fails.
+     */
+    test_log : u8[..],
+    /** Whether lines were dropped from test_log for its size. */
+    test_log_cut : bool,
 }
+
+/** How many bytes of a test's log the driver keeps (ImGuiTestEngine.test_log). */
+TEST_LOG_KEPT_MAX : usize : 64 * 1024
 
 /** The item an ID names, if one was ever seen: good until another item is added. */
 engine_find_item :: fn(engine : ptr[mut ImGuiTestEngine], id : imgui.ImGuiID) -> ptr[mut ImGuiTestItemInfo]? {
@@ -440,9 +458,18 @@ hook_item_info :: fn(
     info.debug_label_count = count
 }
 
-/** ImGuiTestEngineHook_Log: the library's log lines, at debug level. */
+/** ImGuiTestEngineHook_Log: a line the library logged, without its "\n", kept in the test's log (test_log). */
 hook_log :: fn(g : ptr[mut imgui.ImGuiContext], text : string) {
-    runtime.log_debug("%", text)
+    engine :: engine_of(g)
+    bytes :: string_bytes(text)
+    if engine.test_log.count + bytes.count + 1 > TEST_LOG_KEPT_MAX {
+        engine.test_log_cut = true
+        return void
+    }
+    for byte in bytes {
+        runtime.array_add(&engine.test_log, byte)
+    }
+    runtime.array_add(&engine.test_log, 0x0A)
 }
 
 /** ImGuiTestEngine_FindItemDebugLabel: the label an item's widget reported. */
@@ -518,6 +545,8 @@ ImGuiTestContext :: struct {
     finished : bool,
     /** Upstream's suite app's state, for ImGuiTestFlags_ShowAppUi; null without it. */
     app : ptr[mut TestSuiteApp]?,
+    /** What the last perf_calc_ref measured, which perf_capture compares with; null before one. */
+    perf_ref : PerfTimes?,
 }
 
 /** What upstream's suite app keeps for its own windows (TestSuite_ShowUI's statics, and its ClearColor). */
@@ -607,6 +636,13 @@ make_ui_context :: fn(engine #escaping : ptr[mut ImGuiTestEngine]) -> ptr[mut im
     g.platform_io.platform_set_clipboard_text_fn = test_clipboard_set_text
     g.test_engine = engine
     g.test_engine_hook_items = true
+    /*
+     * The debug log goes to the test's log, not standard output: the error-recovery tests' errors would fill a run's
+     * output, and a test's own lines matter only if it fails, when run_test prints them. The debug log's buffer, which
+     * the Debug Log window shows and copies, keeps them either way.
+     */
+    g.debug_log_flags &= ~imgui.ImGuiDebugLogFlags_OutputToTTY
+    g.debug_log_flags |= imgui.ImGuiDebugLogFlags_OutputToTestEngine
     g.test_engine_hooks = imgui.ImGuiTestEngineHooks.{
         item_add = hook_item_add,
         item_info = hook_item_info,
@@ -730,6 +766,13 @@ run_test_with_vars :: fn[V](
         }
         case None => {}
     }
+    if ctx.t.failure_count > 0 && engine.test_log.count > 0 {
+        io.eprintf("--- %'s log ---\n%", test.name, string_of_bytes(engine.test_log[0..<engine.test_log.count]))
+        if engine.test_log_cut {
+            io.eprintf("(cut at % bytes)\n", TEST_LOG_KEPT_MAX)
+        }
+    }
+    runtime.array_free(&engine.test_log)
     maps.map_free(&engine.items)
     free(engine)
     passed :: pass_failures_on(t, &ctx.t)
@@ -863,6 +906,11 @@ yield :: fn(ctx : ptr[mut ImGuiTestContext], count : i32 = 1) {
         }
         g.io.delta_time = ctx.frame_delta_time
         imgui.new_frame(g)
+        /*
+         * The item picker never breaks into the debugger, which would end the run: a test may start it and click on
+         * ("ItemPicker is forcefully disabled by TestEngine", demo_cov_apps). It still picks, and ends on the click.
+         */
+        g.debug_item_picker_break_id = 0
         ctx.frame_open = true
         ctx.frame_count += 1
         // The test's GUI before the app's windows: a dockspace takes only windows begun after it
@@ -1671,4 +1719,200 @@ im_check_float_near_eq :: fn(
         "IM_CHECK_FLOAT_NEAR_EQ",
         location
     )
+}
+
+// [SECTION] Performance
+
+/*
+ * The driver's performance captures: PerfStressAmount, PerfCalcRef and PerfCapture, the methods imgui_tests_perf.hsc
+ * calls. They're the port's own, written from the suite's
+ * calls alone. A capture times frames and logs what it measured; it compares it with nothing, since there are no
+ * reference captures to compare against, so a perf test fails only if its checks or its GUI do.
+ *
+ * The perf tests run with every run of the suite, so by default they're cheap: a stress amount of 1, and
+ * PERF_CAPTURE_FRAMES frames to a capture. A developer measuring raises them with two environment variables, read when
+ * a test asks for them:
+ *
+ * - IMGUI_PERF_STRESS_AMOUNT: the stress amount, the factor on how much each test draws (an integer, 1 or more).
+ * - IMGUI_PERF_FRAMES: how many frames a capture, or a reference, times (an integer, 1 or more).
+ *
+ * With either one set, the captures are logged at INFO, so the run shows them; without, at DEBUG, so a passing run
+ * stays quiet. For example, in a Git Bash in vendor/imgui:
+ *
+ *     IMGUI_PERF_STRESS_AMOUNT=5 IMGUI_PERF_FRAMES=200 hemera --test test_suite --test-filter=perf_
+ *
+ * A value that isn't a whole number from 1 to PERF_SETTING_MAX is ignored, and the default used.
+ */
+
+/** The stress amount without IMGUI_PERF_STRESS_AMOUNT: each test's smallest load, upstream's default. */
+PERF_STRESS_AMOUNT : i32 : 1
+
+/** How many frames a capture times without IMGUI_PERF_FRAMES: enough to run each test's GUI a few times. */
+PERF_CAPTURE_FRAMES : i32 : 3
+
+/** The largest value either variable is taken at, so a typo can't make a run that never ends. */
+PERF_SETTING_MAX : i32 : 10000
+
+/** The variable giving the stress amount. */
+PERF_STRESS_AMOUNT_VARIABLE :: "IMGUI_PERF_STRESS_AMOUNT"
+
+/** The variable giving the frames to a capture. */
+PERF_FRAMES_VARIABLE :: "IMGUI_PERF_FRAMES"
+
+/**
+ * An environment variable's value as a whole number of the perf settings.
+ *
+ * @param name The variable's name.
+ * @return The value, from 1 to PERF_SETTING_MAX; null if the variable isn't set, or isn't a number in that range.
+ */
+perf_setting :: fn(name : string) -> i32? {
+    match os.get_environment(name) {
+        case Ok(value) => {
+            defer strings.free_string(value)
+            match strings.parse_signed(value) {
+                case Some(number) => {
+                    if number >= 1 && number <= cast[i64](PERF_SETTING_MAX) {
+                        return cast[i32](number)
+                    }
+                    return null
+                }
+                case None => return null
+            }
+        }
+        case Error(_) => return null
+    }
+}
+
+/**
+ * PerfStressAmount: the factor on how much a perf test draws.
+ *
+ * @param ctx The test's context (unused: the amount is the run's, as perf_stress_amount_setting gives it).
+ * @return As perf_stress_amount_setting's.
+ */
+perf_stress_amount :: fn(ctx : ptr[ImGuiTestContext]) -> i32 {
+    return perf_stress_amount_setting()
+}
+
+/**
+ * The run's stress amount, for what sets a test up before it has a context (upstream's SetVarsDataType functions).
+ *
+ * @return IMGUI_PERF_STRESS_AMOUNT's value if it's set to a valid one, PERF_STRESS_AMOUNT otherwise; 1 or more.
+ */
+perf_stress_amount_setting :: fn() -> i32 {
+    return perf_setting(PERF_STRESS_AMOUNT_VARIABLE) or_else PERF_STRESS_AMOUNT
+}
+
+/** How many frames a capture times: IMGUI_PERF_FRAMES's value if valid, PERF_CAPTURE_FRAMES otherwise; 1 or more. */
+perf_capture_frames :: fn() -> i32 {
+    return perf_setting(PERF_FRAMES_VARIABLE) or_else PERF_CAPTURE_FRAMES
+}
+
+/** Whether a developer is measuring, by setting either variable: the captures are logged at INFO then. */
+perf_measuring :: fn() -> bool {
+    return perf_setting(PERF_STRESS_AMOUNT_VARIABLE) != null || perf_setting(PERF_FRAMES_VARIABLE) != null
+}
+
+/** What timing a run of frames measured, in milliseconds a frame. */
+PerfTimes :: struct {
+    /** How many frames were timed, 1 or more. */
+    frames : i32,
+    /** The mean over them. */
+    mean_ms : f64,
+    /** The fastest frame's. */
+    min_ms : f64,
+    /** The slowest frame's. */
+    max_ms : f64,
+}
+
+/**
+ * Time frames as yield runs them: each ends the open frame (render) and runs the next one's GUI, the test's and the
+ * suite app's. The test function goes on after the last, as after yield.
+ *
+ * @param ctx The test's context.
+ * @param frames How many frames, 1 or more.
+ * @return Their times.
+ */
+perf_time_frames :: fn(ctx : ptr[mut ImGuiTestContext], frames : i32) -> PerfTimes {
+    times := PerfTimes.{frames = frames, min_ms = 1.0e300}
+    total_ms := 0.0
+    for frame in 0..<frames {
+        watch := time.start_stopwatch()
+        yield(ctx)
+        frame_ms :: cast[f64](time.stopwatch_nanoseconds(&watch)) / 1.0e6
+        total_ms += frame_ms
+        times.min_ms = min(times.min_ms, frame_ms)
+        times.max_ms = max(times.max_ms, frame_ms)
+    }
+    times.mean_ms = total_ms / cast[f64](frames)
+    return times
+}
+
+/**
+ * Log what a run of frames measured, with the test's name, at INFO while a developer is measuring and at DEBUG
+ * otherwise (the file's comment).
+ *
+ * @param ctx The test's context.
+ * @param what What was timed: "capture" or "reference".
+ * @param times What it measured.
+ */
+perf_log :: fn(ctx : ptr[ImGuiTestContext], what : string, times : PerfTimes) {
+    format_string :: "perf: %: % over % frames, stress amount %: %{.3} ms a frame (min %{.3}, max %{.3})"
+    stress_amount :: perf_stress_amount(ctx)
+    if perf_measuring() {
+        runtime.log_info(
+            format_string,
+            ctx.test.name,
+            what,
+            times.frames,
+            stress_amount,
+            times.mean_ms,
+            times.min_ms,
+            times.max_ms
+        )
+    }
+    else {
+        runtime.log_debug(
+            format_string,
+            ctx.test.name,
+            what,
+            times.frames,
+            stress_amount,
+            times.mean_ms,
+            times.min_ms,
+            times.max_ms
+        )
+    }
+}
+
+/**
+ * PerfCalcRef(): time the frames as they are before the test changes what they draw, as the reference its capture is
+ * read against: logged, and kept in the context (perf_ref) for perf_capture.
+ *
+ * @param ctx The test's context.
+ */
+perf_calc_ref :: fn(ctx : ptr[mut ImGuiTestContext]) {
+    times :: perf_time_frames(ctx, perf_capture_frames())
+    perf_log(ctx, "reference", times)
+    ctx.perf_ref = times
+}
+
+/**
+ * PerfCapture(): time perf_capture_frames() frames of the test's GUI as it is now, and log the result, and after a
+ * perf_calc_ref, how much longer its mean is than the reference's, in milliseconds and as a ratio.
+ *
+ * @param ctx The test's context.
+ */
+perf_capture :: fn(ctx : ptr[mut ImGuiTestContext]) {
+    times :: perf_time_frames(ctx, perf_capture_frames())
+    perf_log(ctx, "capture", times)
+    reference :: ctx.perf_ref or_return void
+    format_string :: "perf: %: capture minus reference: %{+.3} ms a frame (x%{.2})"
+    delta_ms :: times.mean_ms - reference.mean_ms
+    ratio :: if reference.mean_ms > 0.0 { times.mean_ms / reference.mean_ms } else { 0.0 }
+    if perf_measuring() {
+        runtime.log_info(format_string, ctx.test.name, delta_ms, ratio)
+    }
+    else {
+        runtime.log_debug(format_string, ctx.test.name, delta_ms, ratio)
+    }
 }

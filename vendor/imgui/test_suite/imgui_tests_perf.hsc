@@ -17,8 +17,9 @@ import imgui from ".."
  * tests, which upstream registers only before 1.93's draw lists, aren't here.
  *
  * Upstream's perf tests are its own group, run apart from the others; here they run with the suite, through the
- * driver's own perf captures (driver_perf.hsc): a capture times a few frames and logs the result, compared with no
- * reference, and the stress amount is 1 unless a developer raises it (IMGUI_PERF_STRESS_AMOUNT, IMGUI_PERF_FRAMES).
+ * driver's own perf captures (context.hsc, Performance): a capture times a few frames and logs the result, and its
+ * difference from the test's perf_calc_ref, with no reference captures of other runs to compare against; the stress
+ * amount is 1 unless a developer raises it (IMGUI_PERF_STRESS_AMOUNT, IMGUI_PERF_FRAMES).
  */
 
 // [SECTION] Tests: Performances/Benchmarks

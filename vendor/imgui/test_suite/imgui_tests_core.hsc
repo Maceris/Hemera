@@ -6781,7 +6781,7 @@ drawlist_small_rounding #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
 
 drawlist_small_rounding_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     g :: ctx.ui_context
-    draw_list :: imgui.get_foreground_draw_list(g, null) or_return im_check(ctx, false)
+    draw_list :: imgui.get_foreground_draw_list(g, null)
 
     vtx_count_0 :: cast[i32](draw_list.vtx_buffer.count)
     imgui.draw_list_add_rect_filled(draw_list, f32.[20, 20], f32.[100, 100], imgui.im_col32(255, 0, 0, 100), 0.1)
@@ -10359,13 +10359,6 @@ demo_misc_001_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
  */
 demo_cov_auto_open #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     needs(t, DEMO_PORTED && DRIVER_INPUT_PORTED && imgui.IMGUI_LOGGING_PORTED && imgui.WIDGETS_MENU_PORTED)?
-    /*
-     * Until the driver's item_open_all opens items: gather_items_id copies each item's status when it's added, before
-     * ItemInfo reports Openable and Opened, so it finds nothing to open, and "Capture\/Logging" stays closed
-     */
-    if !DRIVER_ITEM_ACTION_ALL_PORTED {
-        return testing.skip(t, "the driver's item_open_all opens nothing yet (gather_items_id reads status too early)")
-    }
     return run_test(
         t,
         ImGuiTest.{
@@ -10468,10 +10461,7 @@ demo_cov_001_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
 
 /** Open misc elements which are beneficial to coverage and not covered with ItemOpenAll. */
 demo_cov_002 #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    /*
-     * The demo sections are those of the windows it opens from the demo's menus. The style editor's Fonts tab shows
-     * the atlas only once Metrics is ported (gated there), so the test runs before
-     */
+    // The demo sections are those of the windows it opens from the demo's menus.
     needs(
         t,
         DEMO_PORTED

@@ -2482,8 +2482,5 @@ dock_viewport_foreground_draw_list :: fn(
     window #escaping : ptr[mut ImGuiWindow]
 ) -> ptr[mut ImDrawList] {
     viewport :: cast[ptr[mut ImGuiViewport]](window_must_viewport(window))
-    return get_foreground_draw_list(g, viewport) or_else compute[ptr[mut ImDrawList]] {
-            assert(false, "ImGui: a viewport without a foreground draw list")
-            intrinsics.trap()
-        }
+    return get_foreground_draw_list(g, viewport)
 }

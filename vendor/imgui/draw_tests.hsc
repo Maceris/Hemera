@@ -193,9 +193,7 @@ registers_the_foreground_draw_list_with_the_shared_data #test :: fn(t : ptr[mut 
     _ = run_frame(g, f32.[600, 400], false)
     new_frame(g)
     viewport :: get_main_viewport(g)
-    fg :: get_foreground_draw_list(g, viewport) or_else compute[ptr[mut ImDrawList]] {
-            return testing.require(t, false, "the viewport has a foreground draw list")
-        }
+    fg :: get_foreground_draw_list(g, viewport)
     // As upstream's ImDrawList(&g.DrawListSharedData) does, so the atlas retargets its texture when it changes
     testing.expect(
         t,

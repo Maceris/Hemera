@@ -375,12 +375,8 @@ mock_on_changed_viewport :: fn(g : ptr[mut imgui.ImGuiContext], viewport : ptr[m
     main_viewport :: imgui.get_main_viewport(g)
     if viewport != main_viewport {
         r :: imgui.viewport_p_get_main_rect(cast[ptr[imgui.ImGuiViewportP]](viewport))
-        match imgui.get_foreground_draw_list(g, main_viewport) {
-            case Some(draw_list) => {
-                imgui.draw_list_add_rect(draw_list, r.min, r.max, imgui.im_col32(255, 0, 0, 255), 0.0, 3.0)
-            }
-            case None => {}
-        }
+        draw_list :: imgui.get_foreground_draw_list(g, main_viewport)
+        imgui.draw_list_add_rect(draw_list, r.min, r.max, imgui.im_col32(255, 0, 0, 255), 0.0, 3.0)
     }
 }
 

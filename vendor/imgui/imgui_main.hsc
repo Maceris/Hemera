@@ -930,7 +930,7 @@ get_viewport_bg_fg_draw_list :: fn(
     viewport : ptr[mut ImGuiViewportP],
     drawlist_no : usize,
     drawlist_name #escaping : string
-) -> ptr[mut ImDrawList]? {
+) -> ptr[mut ImDrawList] {
     // Create the draw list on demand, because they are not frequently used for all viewports
     assert(drawlist_no < viewport.bg_fg_draw_lists.count, "ImGui: no such background or foreground draw list")
     draw_list :: viewport.bg_fg_draw_lists[drawlist_no] or_else compute[ptr[mut ImDrawList]] {
@@ -965,7 +965,7 @@ get_viewport_bg_fg_draw_list :: fn(
 get_background_draw_list :: fn(
     g : ptr[mut ImGuiContext],
     viewport : ptr[mut ImGuiViewport]? = null
-) -> ptr[mut ImDrawList]? {
+) -> ptr[mut ImDrawList] {
     chosen :: viewport or_else cast[ptr[mut ImGuiViewport]](window_must_viewport(window_must(g.current_window)))
     return get_viewport_bg_fg_draw_list(g, cast[ptr[mut ImGuiViewportP]](chosen), 0, "##Background")
 }
@@ -978,7 +978,7 @@ get_background_draw_list :: fn(
 get_foreground_draw_list :: fn(
     g : ptr[mut ImGuiContext],
     viewport : ptr[mut ImGuiViewport]? = null
-) -> ptr[mut ImDrawList]? {
+) -> ptr[mut ImDrawList] {
     chosen :: viewport or_else cast[ptr[mut ImGuiViewport]](window_must_viewport(window_must(g.current_window)))
     return get_viewport_bg_fg_draw_list(g, cast[ptr[mut ImGuiViewportP]](chosen), 1, "##Foreground")
 }
@@ -2315,7 +2315,7 @@ render_dimmed_backgrounds :: fn(g : ptr[mut ImGuiContext]) {
         if skip {
             continue
         }
-        draw_list :: get_foreground_draw_list(g, cast[ptr[mut ImGuiViewport]](viewport)) or_else intrinsics.trap()
+        draw_list :: get_foreground_draw_list(g, cast[ptr[mut ImGuiViewport]](viewport))
         dim_bg_col :: get_color_u32(
             g,
             if dim_bg_for_modal { ImGuiCol.ModalWindowDimBg } else { ImGuiCol.NavWindowingDimBg },
@@ -2509,7 +2509,7 @@ render :: fn(g : ptr[mut ImGuiContext]) {
     for viewport in g.viewports {
         init_viewport_draw_data(g, viewport)
         if viewport.bg_fg_draw_lists[0] != null && viewport.bg_fg_draw_lists_last_frame_active[0] == g.frame_count {
-            background :: get_background_draw_list(g, cast[ptr[mut ImGuiViewport]](viewport)) or_else intrinsics.trap()
+            background :: get_background_draw_list(g, cast[ptr[mut ImGuiViewport]](viewport))
             add_draw_list_to_viewport_layer(g, viewport, 0, background)
         }
     }
@@ -2569,7 +2569,7 @@ render :: fn(g : ptr[mut ImGuiContext]) {
 
         // Add foreground ImDrawList (for each active viewport)
         if viewport.bg_fg_draw_lists[1] != null && viewport.bg_fg_draw_lists_last_frame_active[1] == g.frame_count {
-            foreground :: get_foreground_draw_list(g, cast[ptr[mut ImGuiViewport]](viewport)) or_else intrinsics.trap()
+            foreground :: get_foreground_draw_list(g, cast[ptr[mut ImGuiViewport]](viewport))
             add_draw_list_to_viewport_layer(g, viewport, 0, foreground)
         }
 

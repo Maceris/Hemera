@@ -803,34 +803,24 @@ show_example_app_custom_rendering :: fn(
             window_size :: imgui.get_window_size(g)
             window_center :: f32.[window_pos.x + window_size.x * 0.5, window_pos.y + window_size.y * 0.5]
             if state.draw_bg {
-                match imgui.get_background_draw_list(g) {
-                    case Some(
-                        bg_draw_list
-                    ) => imgui.draw_list_add_circle(
-                        bg_draw_list,
-                        window_center,
-                        window_size.x * 0.6,
-                        imgui.im_col32(255, 0, 0, 200),
-                        0,
-                        10 + 4
-                    )
-                    case None => {}
-                }
+                imgui.draw_list_add_circle(
+                    imgui.get_background_draw_list(g),
+                    window_center,
+                    window_size.x * 0.6,
+                    imgui.im_col32(255, 0, 0, 200),
+                    0,
+                    10 + 4
+                )
             }
             if state.draw_fg {
-                match imgui.get_foreground_draw_list(g) {
-                    case Some(
-                        fg_draw_list
-                    ) => imgui.draw_list_add_circle(
-                        fg_draw_list,
-                        window_center,
-                        window_size.y * 0.6,
-                        imgui.im_col32(0, 255, 0, 200),
-                        0,
-                        10
-                    )
-                    case None => {}
-                }
+                imgui.draw_list_add_circle(
+                    imgui.get_foreground_draw_list(g),
+                    window_center,
+                    window_size.y * 0.6,
+                    imgui.im_col32(0, 255, 0, 200),
+                    0,
+                    10
+                )
             }
             imgui.end_tab_item(g)
         }

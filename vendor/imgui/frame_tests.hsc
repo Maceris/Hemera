@@ -186,12 +186,8 @@ background_and_foreground_lists_go_behind_and_in_front #test :: fn(t : ptr[mut t
     }
     g.io.mouse_pos = f32.[600, 400]
     new_frame(g)
-    background :: get_background_draw_list(g, null) or_else compute[ptr[mut ImDrawList]] {
-            return testing.require(t, false, "a background list")
-        }
-    foreground :: get_foreground_draw_list(g, null) or_else compute[ptr[mut ImDrawList]] {
-            return testing.require(t, false, "a foreground list")
-        }
+    background :: get_background_draw_list(g, null)
+    foreground :: get_foreground_draw_list(g, null)
     draw_list_add_rect_filled(background, f32.[0, 0], f32.[10, 10], IM_COL32_WHITE)
     draw_list_add_rect_filled(foreground, f32.[0, 0], f32.[10, 10], IM_COL32_WHITE)
     _ = begin(g, "Spike")
@@ -294,12 +290,8 @@ background_and_foreground_lists_join_the_shared_data #test :: fn(t : ptr[mut tes
     g :: ui.g
     g.io.mouse_pos = f32.[600, 400]
     new_frame(g)
-    background :: get_background_draw_list(g, get_main_viewport(g)) or_else compute[ptr[mut ImDrawList]] {
-            return testing.require(t, false, "a background list")
-        }
-    foreground :: get_foreground_draw_list(g, get_main_viewport(g)) or_else compute[ptr[mut ImDrawList]] {
-            return testing.require(t, false, "a foreground list")
-        }
+    background :: get_background_draw_list(g, get_main_viewport(g))
+    foreground :: get_foreground_draw_list(g, get_main_viewport(g))
     found := 0
     for draw_list in g.draw_list_shared_data.draw_lists {
         if draw_list == background || draw_list == foreground {
@@ -319,9 +311,7 @@ a_software_mouse_cursor_is_drawn_in_front #test :: fn(t : ptr[mut testing.T]) ->
     g.io.mouse_pos = f32.[100, 100]
     new_frame(g)
     render(g)
-    foreground :: get_foreground_draw_list(g, get_main_viewport(g)) or_else compute[ptr[mut ImDrawList]] {
-            return testing.require(t, false, "the cursor made a foreground list")
-        }
+    foreground :: get_foreground_draw_list(g, get_main_viewport(g))
     // Its shadow twice, its border and its fill: four images of four vertices each
     testing.expect_eq(t, foreground.vtx_buffer.count, 16, "the arrow's four images")
     return .Ok

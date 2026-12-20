@@ -1982,7 +1982,7 @@ show_metrics_window :: fn(g : ptr[mut ImGuiContext], p_open : ptr[mut bool]? = n
                 tb := text_buffer.make(buf_bytes[..])
                 overlay_draw_list :: match node.host_window {
                     case Some(host_window) => get_foreground_draw_list_window(g, host_window)
-                    case None => get_foreground_draw_list(g, get_main_viewport(g)) or_else intrinsics.trap()
+                    case None => get_foreground_draw_list(g, get_main_viewport(g))
                 }
                 text_buffer.append_format(
                     &tb,

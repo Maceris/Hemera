@@ -881,7 +881,19 @@ gather_items_id :: fn(
     g.test_engine_hooks.item_add = hook_item_add
     g.io.user_data = task.previous_user_data
     for item in task.found {
-        runtime.array_add(out, item)
+        /*
+         * The record as the frame left it: the copy taken when the item was added lacks the status its widget reported
+         * through ItemInfo after that (Openable, Opened, Checkable, Checked)
+         */
+        info := item
+        match engine_find_item(engine_of(g), item.id) {
+            case Some(now) => {
+                info = now^
+                info.depth = item.depth
+            }
+            case None => {}
+        }
+        runtime.array_add(out, info)
     }
     runtime.array_free(&task.found)
     free(task)
@@ -897,7 +909,7 @@ hook_gather_item_add :: fn(
     hook_item_add(g, id, bb, item_data)
     task :: cast[ptr[mut GatherTask]](g.io.user_data)
     window :: g.current_window or_return void
-    level :: gather_depth(window, task.parent_id)
+    level :: gather_depth(window, task.parent_id, id)
     if level <= 0 || (task.depth >= 0 && level > task.depth) {
         return void
     }
@@ -907,15 +919,22 @@ hook_gather_item_add :: fn(
         }
     }
     info :: engine_find_item(engine_of(g), id) or_return void
-    runtime.array_add(&task.found, info^)
+    found := info^
+    found.depth = level
+    runtime.array_add(&task.found, found)
 }
 
 /**
  * How many levels below parent_id an item added now in window is: 1 if parent_id is the top of the window's ID stack,
- * one more for each ID pushed since, and one more for each child window between; 0 if it isn't below it.
+ * one more for each ID pushed since, and one more for each child window between; 0 if it isn't below it. The item's
+ * own ID on top of the stack isn't a level: MenuItem pushes its label and adds its Selectable with "", whose ID is the
+ * pushed one, so a menu's items are its own (menu_check_all gathers them at depth 1).
  */
-gather_depth :: fn(window : ptr[mut imgui.ImGuiWindow], parent_id : imgui.ImGuiID) -> i32 {
-    count :: window.id_stack.count
+gather_depth :: fn(window : ptr[mut imgui.ImGuiWindow], parent_id : imgui.ImGuiID, id : imgui.ImGuiID) -> i32 {
+    count := window.id_stack.count
+    if count > 0 && window.id_stack[count - 1] == id {
+        count -= 1
+    }
     for i in 0..<count {
         // From the top of the stack down
         at :: count - 1 - i
@@ -997,6 +1016,14 @@ item_close_all_id :: fn(
  * ItemActionAll(): do an action to every item below a parent the filter lets through, gathering them again after
  * each pass, for what acting revealed, until a pass does nothing or max_passes is reached.
  *
+ * Each item is acted on once in a call at most. Opening the whole demo (demo_cov_auto_open, perf_demo_all) is expected
+ * to end without a pass limit, yet some items don't stay as an action leaves them: a menu (the demo's "Menu",
+ * "Examples", "Tools") closes again when the next item is clicked, and a tree node that opens only on its arrow
+ * ("Selectable Node") is clicked on its label for nothing, so acting on each item that's still closed would loop for
+ * ever. An item gathered in a pass is passed over if it's gone by its turn (submitted in the frame open now, its status
+ * read again then): closing a parent takes the items below it away, and they're left as they were, open or not, as a
+ * user closing the parent leaves them (demo_cov_auto_close).
+ *
  * @return How many actions it did.
  */
 item_action_all :: fn(
@@ -1022,19 +1049,46 @@ item_action_all_id :: fn(
     }
     actioned : i32 = 0
     pass : i32 = 0
+    // The items acted on so far, each acted on once in a call
+    acted : imgui.ImGuiID[..]
+    defer runtime.array_free(&acted)
+    // How many of a pass's items the filter let through at each depth, index 0 for depth 1
+    seen_per_depth : i32[..]
+    defer runtime.array_free(&seen_per_depth)
     loop {
         items : ImGuiTestItemInfo[..]
         gather_items_id(ctx, &items, parent_id, filter.max_depth)
-        done_in_pass : i32 = 0
-        for item in items {
-            if (item.status_flags & filter.require_all_status_flags) != filter.require_all_status_flags {
+        runtime.array_resize(&seen_per_depth, 0)
+        // The items the filter lets through, in the order they were submitted
+        chosen : ImGuiTestItemInfo[..]
+        for gathered in items {
+            if (gathered.status_flags & filter.require_all_status_flags) != filter.require_all_status_flags {
                 continue
             }
-            if item_act(ctx, action, item) {
-                done_in_pass += 1
+            if count_at_depth(&filter, &seen_per_depth, gathered.depth)
+                && runtime.array_find(acted[..], gathered.id) == null {
+                runtime.array_add(&chosen, gathered)
             }
         }
         runtime.array_free(&items)
+        done_in_pass : i32 = 0
+        for gathered in chosen {
+            /*
+             * As it is now, acting on the items before it having changed it: an item gone with a parent an earlier one
+             * closed, or one no longer submitted, is passed over
+             */
+            item := ImGuiTestItemInfo.{}
+            match current_item_this_frame(ctx, gathered.id) {
+                case Some(now) => item = now
+                case None => continue
+            }
+            item.depth = gathered.depth
+            if item_act(ctx, action, item) {
+                runtime.array_add(&acted, item.id)
+                done_in_pass += 1
+            }
+        }
+        runtime.array_free(&chosen)
         actioned += done_in_pass
         pass += 1
         if done_in_pass == 0 || (filter.max_passes >= 0 && pass >= filter.max_passes) {
@@ -1043,6 +1097,46 @@ item_action_all_id :: fn(
     }
     while true
     return actioned
+}
+
+/**
+ * Count an item of a pass at its depth (1 for the parent's own items), and whether the filter's
+ * max_item_count_per_depth lets it through: the first that many items of each depth in a pass, in the order they're
+ * submitted, are, so what acting on them adds later at that depth (a draw list the metrics window shows only while
+ * another is hovered, in demo_cov_metrics) isn't. Always true for a depth the list doesn't reach, or 0 or less.
+ */
+count_at_depth :: fn(filter : ptr[ImGuiTestActionFilter], seen_per_depth : ptr[mut i32[..]], depth : i32) -> bool {
+    if depth <= 0 {
+        return true
+    }
+    at :: cast[usize](depth - 1)
+    if at >= filter.max_item_count_per_depth.count {
+        return true
+    }
+    limit :: filter.max_item_count_per_depth[at]
+    loop {
+        runtime.array_add(seen_per_depth, 0)
+    }
+    while seen_per_depth.count <= at
+    // Bounds: the loop made it longer than at
+    if at >= seen_per_depth.count {
+        return true
+    }
+    seen_per_depth^[at] += 1
+    return seen_per_depth^[at] <= limit
+}
+
+/**
+ * The item with an ID if it was submitted in the frame open now, whose GUI ran in the last yield; null otherwise,
+ * without waiting. Stricter than current_item: an item whose parent was just closed was still submitted the frame
+ * before.
+ */
+current_item_this_frame :: fn(ctx : ptr[mut ImGuiTestContext], id : imgui.ImGuiID) -> ImGuiTestItemInfo? {
+    info :: engine_find_item(ctx.engine, id) or_return null
+    if info.timestamp_main != ctx.ui_context.frame_count {
+        return null
+    }
+    return info^
 }
 
 /**
@@ -1313,7 +1407,8 @@ menu_set_all_checked :: fn(ctx : ptr[mut ImGuiTestContext], ref_parent : string,
         if (item.status_flags & imgui.ImGuiItemStatusFlags_Checkable) == 0 {
             continue
         }
-        if !item_exists_id(ctx, item.id) {
+        // Clicking the item before closed the menu: its items were still submitted in the click's frame
+        if current_item_this_frame(ctx, item.id) == null {
             menu_click(ctx, ref_parent)
         }
         item_set_checked_id(ctx, item.id, checked, ImGuiTestOpFlags_None)

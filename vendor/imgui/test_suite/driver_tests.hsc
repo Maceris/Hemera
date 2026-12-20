@@ -225,3 +225,92 @@ driver_item_click #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
         }
     )
 }
+
+/*
+ * Tree nodes three deep, three more beside the second, and a menu of two checkable items: what the item actions over
+ * all items act on.
+ */
+action_all_gui_func :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
+    g :: ctx.ui_context
+    vars :: &ctx.generic_vars
+    imgui.set_next_window_size(g, f32.[300, 400], .Appearing)
+    _ = imgui.begin(g, "Test Window", flags = imgui.ImGuiWindowFlags_NoSavedSettings | imgui.ImGuiWindowFlags_MenuBar)
+    if imgui.begin_menu_bar(g) {
+        if imgui.begin_menu(g, "Menu") {
+            _ = imgui.menu_item_bool_ptr(g, "One", "", &vars.bool_1)
+            _ = imgui.menu_item_bool_ptr(g, "Two", "", &vars.bool_2)
+            imgui.end_menu(g)
+        }
+        imgui.end_menu_bar(g)
+    }
+    if imgui.tree_node(g, "A") {
+        if imgui.tree_node(g, "B") {
+            if imgui.tree_node(g, "C") {
+                imgui.text(g, "Leaf")
+                imgui.tree_pop(g)
+            }
+            imgui.tree_pop(g)
+        }
+        for label in string.["D", "E", "F"] {
+            if imgui.tree_node(g, label) {
+                imgui.tree_pop(g)
+            }
+        }
+        imgui.tree_pop(g)
+    }
+    imgui.end(g)
+    return .Ok
+}
+
+action_all_test_func :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
+    vars :: &ctx.generic_vars
+    set_ref(ctx, "Test Window")
+
+    // Each pass opens what the one before revealed, until all is open; then closing A takes B and C out of the way
+    item_open_all(ctx, "")
+    for path in string.["A", "A/B", "A/B/C", "A/D", "A/E", "A/F"] {
+        im_check(ctx, item_is_opened(ctx, path))?
+    }
+    // Closing A first takes the rest away: they're passed over, and stay open below A
+    item_close_all(ctx, "")
+    im_check(ctx, !item_is_opened(ctx, "A"))?
+    item_open(ctx, "A")
+    im_check(ctx, item_is_opened(ctx, "A/B") && item_is_opened(ctx, "A/D"))?
+    item_close_all(ctx, "A")
+    for path in string.["A/B", "A/D", "A/E", "A/F"] {
+        im_check(ctx, !item_is_opened(ctx, path))?
+    }
+
+    // The first of each depth's items the filter lets through, in a pass: B at depth 1 below A, nothing deeper
+    filter := ImGuiTestActionFilter.{}
+    filter.require_all_status_flags = imgui.ImGuiItemStatusFlags_Openable
+    filter.max_item_count_per_depth = ACTION_ALL_ONE_THEN_NONE[0..<ACTION_ALL_ONE_THEN_NONE.count]
+    im_check_eq(ctx, item_action_all(ctx, .Open, "A", &filter), 1)?
+    im_check(ctx, item_is_opened(ctx, "A/B"))?
+    im_check(ctx, !item_is_opened(ctx, "A/D") && !item_is_opened(ctx, "A/E"))?
+    item_close_all(ctx, "")
+
+    // A menu's items are its own (depth 1), though MenuItem pushes its label
+    menu_check_all(ctx, "Menu")
+    im_check(ctx, vars.bool_1 && vars.bool_2)?
+    menu_uncheck_all(ctx, "Menu")
+    im_check(ctx, !vars.bool_1 && !vars.bool_2)?
+    return .Ok
+}
+
+/** One item at the first depth, none at the second. */
+ACTION_ALL_ONE_THEN_NONE :: i32.[1, 0]
+
+/** item_open_all, item_close_all, item_action_all's per-depth counts, and menu_check_all and menu_uncheck_all. */
+driver_item_action_all #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    needs(t, DRIVER_INPUT_PORTED && imgui.WIDGETS_MENU_PORTED)?
+    return run_test(
+        t,
+        ImGuiTest.{
+            category = "driver",
+            name = "driver_item_action_all",
+            gui_func = action_all_gui_func,
+            test_func = action_all_test_func,
+        }
+    )
+}
