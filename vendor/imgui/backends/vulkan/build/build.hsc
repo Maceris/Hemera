@@ -1,5 +1,5 @@
 /*
- * The Vulkan backend's build package: its GPU tests, and the example once it's there, each linked against the
+ * The Vulkan backend's build package: its GPU tests and its example (examples/vulkan), each linked against the
  * Vulkan loader. Windows programs link the loader's import library, vulkan-1.lib, from the Vulkan SDK's Lib folder,
  * which this finds from the VULKAN_SDK environment variable the SDK's installer sets. Other programs link the
  * system's libvulkan where the linker finds it, as with --sysroot for a Linux program built elsewhere.
@@ -32,16 +32,12 @@ build :: fn() {
     add_library_path(&tests, library_path)
     _ = compiler.add_target(tests)
 
-    // The example, from phase 1 on; a build before it's written has the tests alone
-    example_root :: "../../../examples/vulkan"
-    if compiler.declares(example_root, "main") {
-        example := compiler.command_line_options()
-        example.name = "example"
-        example.root = example_root
-        example.output_path = "bin/imgui_vulkan"
-        add_library_path(&example, library_path)
-        _ = compiler.add_target(example)
-    }
+    example := compiler.command_line_options()
+    example.name = "example"
+    example.root = "../../../examples/vulkan"
+    example.output_path = "bin/imgui_vulkan"
+    add_library_path(&example, library_path)
+    _ = compiler.add_target(example)
 }
 
 /**

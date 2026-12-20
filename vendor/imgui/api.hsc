@@ -4918,11 +4918,13 @@ ImGuiPlatformIO :: struct {
     platform_get_window_work_area_insets : (fn(g : ptr[mut ImGuiContext], vp : ptr[mut ImGuiViewport]) -> ImVec4)?,
     /**
      * (Optional) For a Vulkan Renderer to call into Platform code (since the surface creation needs to tie them both).
+     * Upstream passes the VkInstance as an ImU64; it's a pointer (a dispatchable handle), so here it's a rawptr, and
+     * neither side casts a pointer to an integer. The VkSurfaceKHR made is a u64, as the handle is.
      */
     platform_create_vk_surface : (fn(
         g : ptr[mut ImGuiContext],
         vp : ptr[mut ImGuiViewport],
-        vk_inst : u64,
+        vk_inst : rawptr,
         vk_allocators : rawptr,
         out_vk_surface : ptr[mut u64]
     ) -> i32)?,

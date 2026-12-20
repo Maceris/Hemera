@@ -103,6 +103,9 @@ HWindow :: struct {
 /**
  * Assert that a Vulkan call the helpers made didn't fail: a negative VkResult; a positive one (VK_SUBOPTIMAL_KHR) is
  * let through.
+ *
+ * @param err The call's result.
+ * @param location Where the call is, which the assert reports; the caller's own by default.
  */
 h_check_vk_result :: fn(err : vk.VkResult, location := #caller_location) {
     if cast[i32](cast[u32](err)) < 0 {
@@ -381,10 +384,7 @@ h_create_window_swap_chain :: fn(
     image_usage : vk.VkImageUsageFlags
 ) {
     // What the create infos point at
-    frame :: memory.make_arena() or_else {
-        assert(false, "no memory for the arena")
-        return void
-    }
+    frame :: scratch_arena()
     defer memory.free_arena(frame)
     from_frame :: memory.arena_allocator(frame)
 

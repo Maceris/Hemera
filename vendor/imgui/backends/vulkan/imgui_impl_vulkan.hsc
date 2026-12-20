@@ -11,13 +11,13 @@ import vulkan as vk from "vendor:vulkan"
  * along with a Platform Backend (backends/window).
  *
  * Implemented features:
- *  [!] Renderer: User texture binding. Use a VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE 'VkDescriptorSet' as texture identifier.
- *      Register it with add_texture().
- *  [X] Renderer: Large meshes support (64k+ vertices) even with 16-bit indices
- *  (ImGuiBackendFlags_RendererHasVtxOffset). [X] Renderer: Texture update support for the dynamic font atlas
- *  (ImGuiBackendFlags_RendererHasTextures). [X] Renderer: Expose selected render state for draw callbacks to use.
- *  Access with get_render_state(). [x] Renderer: Multi-viewport / platform windows. With issues (flickering when
- *  creating a new viewport).
+ * - [!] Renderer: User texture binding. Use a VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE 'VkDescriptorSet' as texture
+ *   identifier. Register it with add_texture().
+ * - [X] Renderer: Large meshes support (64k+ vertices) even with 16-bit indices
+ *   (ImGuiBackendFlags_RendererHasVtxOffset).
+ * - [X] Renderer: Texture update support for the dynamic font atlas (ImGuiBackendFlags_RendererHasTextures).
+ * - [X] Renderer: Expose selected render state for draw callbacks to use. Access with get_render_state().
+ * - [x] Renderer: Multi-viewport / platform windows. With issues (flickering when creating a new viewport).
  *
  * Upstream's descriptor heap mode (VK_EXT_descriptor_heap: UseDescriptorHeap, DescriptorHeapInfo,
  * BindDescriptorHeaps and ImGui_ImplVulkanH_HeapAllocator) isn't ported: vendor:vulkan's registry, 1.3.268, is older
@@ -51,7 +51,10 @@ PipelineInfo :: struct {
     Subpass : u32,
     /** 0 defaults to VK_SAMPLE_COUNT_1_BIT */
     MSAASamples : vk.VkSampleCountFlagBits,
-    /** Optional, allows to insert more dynamic states into our VkPipeline */
+    /**
+     * Optional, allows to insert more dynamic states into our VkPipeline. init() and create_main_pipeline() keep a
+     * copy of their own, as upstream's ImVector copies itself, so the caller's array stays the caller's to free.
+     */
     ExtraDynamicStates : vk.VkDynamicState[..],
     /**
      * Optional. Upstream: valid if .sType == VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO_KHR; vendor:vulkan's
@@ -1635,7 +1638,11 @@ create_main_pipeline :: fn(g : ptr[mut imgui.ImGuiContext], pipeline_info_in : p
     }
     pipeline_info :: &v.PipelineInfoMain
     if cast[rawptr](pipeline_info) != cast[rawptr](pipeline_info_in) {
+        // Upstream's assignment copies the ImVector; here the copy is a new array, and the backend's old one is freed
+        old_dynamic_states := pipeline_info.ExtraDynamicStates
         pipeline_info^ = pipeline_info_in^
+        pipeline_info.ExtraDynamicStates = copy_dynamic_states(pipeline_info_in.ExtraDynamicStates)
+        runtime.array_free(&old_dynamic_states)
     }
 
     match pipeline_info.PipelineRenderingCreateInfo {
@@ -1665,6 +1672,19 @@ create_main_pipeline :: fn(g : ptr[mut imgui.ImGuiContext], pipeline_info_in : p
         case None => {}
     }
     bd.Pipeline = create_pipeline(g, v.Device, v.Allocator, v.PipelineCache, pipeline_info)
+}
+
+/**
+ * A copy of a pipeline's extra dynamic states for the backend to keep, where upstream's ImVector copies itself (the
+ * port's own).
+ *
+ * @param states The states to copy; the caller keeps them.
+ * @return A new array of the same states, empty for none; the backend's, freed by shutdown() or when replaced.
+ */
+copy_dynamic_states :: fn(states : vk.VkDynamicState[]) -> vk.VkDynamicState[..] {
+    owned : vk.VkDynamicState[..]
+    runtime.array_copy(states, &owned)
+    return owned
 }
 
 /**
@@ -1926,6 +1946,13 @@ init :: fn(g : ptr[mut imgui.ImGuiContext], info : ptr[mut InitInfo], functions 
     }
 
     bd.VulkanInitInfo = info^
+    // Upstream's assignment copies the ImVectors; here the copies are new arrays, which shutdown() frees
+    bd.VulkanInitInfo.PipelineInfoMain.ExtraDynamicStates = copy_dynamic_states(
+        info.PipelineInfoMain.ExtraDynamicStates
+    )
+    bd.VulkanInitInfo.PipelineInfoForViewports.ExtraDynamicStates = copy_dynamic_states(
+        info.PipelineInfoForViewports.ExtraDynamicStates
+    )
     match functions {
         case Some(loaded) => bd.Functions = loaded^
         case None => {}
@@ -2004,8 +2031,10 @@ shutdown :: fn(g : ptr[mut imgui.ImGuiContext]) {
         | imgui.ImGuiBackendFlags_RendererHasTextures
         | imgui.ImGuiBackendFlags_RendererHasViewports)
     imgui.platform_io_clear_renderer_handlers(platform_io)
-    // Upstream's IM_DELETE runs the ImVector's destructor
+    // Upstream's IM_DELETE runs the ImVectors' destructors
     runtime.array_free(&bd.PipelineRenderingCreateInfoColorAttachmentFormats)
+    runtime.array_free(&bd.VulkanInitInfo.PipelineInfoMain.ExtraDynamicStates)
+    runtime.array_free(&bd.VulkanInitInfo.PipelineInfoForViewports.ExtraDynamicStates)
     free(bd)
 }
 

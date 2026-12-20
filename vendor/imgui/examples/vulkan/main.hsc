@@ -531,15 +531,16 @@ frame_present :: fn(app : ptr[mut App], wd : ptr[mut imgui_impl_vulkan.HWindow])
  * platform_io.platform_create_vk_surface: make a Vulkan surface on a viewport's Win32 window, its
  * platform_handle_raw (HWND), for the renderer's secondary viewports.
  *
- * @param vk_instance The VkInstance, as an integer.
+ * @param vk_instance The VkInstance (a pointer-like handle).
  * @param vk_allocator The VkAllocationCallbacks, or null.
  * @param out_vk_surface Where the VkSurfaceKHR goes.
- * @return vkCreateWin32SurfaceKHR's VkResult, as an integer: 0 on success.
+ * @return vkCreateWin32SurfaceKHR's VkResult, as an integer: 0 on success; VK_ERROR_EXTENSION_NOT_PRESENT off
+ *     Windows.
  */
 create_vk_surface :: fn(
     g : ptr[mut imgui.ImGuiContext],
     viewport : ptr[mut imgui.ImGuiViewport],
-    vk_instance : u64,
+    vk_instance : rawptr,
     vk_allocator : rawptr,
     out_vk_surface : ptr[mut u64]
 ) -> i32 {
@@ -553,9 +554,9 @@ create_vk_surface :: fn(
         else {
             cast[ptr[vk.VkAllocationCallbacks]](vk_allocator)
         }
-        // The instance and surface are integers here as platform_io's callback has them, upstream's ImU64
+        // The surface is a u64 as platform_io's callback has it, upstream's ImU64; so is the handle
         return cast[i32](cast[u32](vk.vkCreateWin32SurfaceKHR(
-            cast[vk.VkInstance](cast[rawptr](vk_instance)),
+            cast[vk.VkInstance](vk_instance),
             &create_info,
             allocator,
             cast[ptr[mut vk.VkSurfaceKHR]](out_vk_surface)
@@ -632,7 +633,11 @@ main :: fn() -> int {
         return 1
     }
 
-    // Show the window: std/window shows it once it's opened
+    /*
+     * Show the window: std/window shows it once it's opened
+     * Upstream passes 1280x800 at main_scale, with a FIXME to retrieve the client size from the window itself; here
+     * it's the window's own size.
+     */
     wd :: &app.main_window_data
     size :: window.size(win)
     setup_vulkan_window(app, wd, surface, cast[i32](size.width), cast[i32](size.height))
