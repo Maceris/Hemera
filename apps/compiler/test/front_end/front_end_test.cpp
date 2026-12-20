@@ -1426,7 +1426,7 @@ TEST(FrontEnd, ChecksOwners)
 	FrontEndFixture fixture;
 
 	std::vector<hemera::ErrorCode> errors = process_package(fixture, scenario("owned_errors"));
-	ASSERT_EQ(errors.size(), 12) << reported(errors);
+	ASSERT_EQ(errors.size(), 13) << reported(errors);
 	for (hemera::ErrorCode error : errors) {
 		EXPECT_EQ(error, hemera::ErrorCode::E4035);
 	}
@@ -1450,6 +1450,21 @@ TEST(FrontEnd, ChecksOwners)
 	}) {
 		EXPECT_NE(all.find(expected), std::string::npos) << expected << "\n\nin:\n" << all;
 	}
+}
+
+/*
+ * f()? as a statement where only f's error is owned keeps nothing, since the error is returned (docs/memory.md, Owned
+ * Types): unwrapping what owns nothing may be dropped
+ */
+TEST(FrontEnd, AllowsDroppingUnwrapsThatOwnNothing)
+{
+	hemera::disable_reporting_printing();
+	StringCacheGuard string_cache;
+	FrontEndFixture fixture;
+
+	std::vector<hemera::ErrorCode> errors = process_package(fixture, scenario("owned_unwrap_ok"));
+
+	EXPECT_TRUE(errors.empty()) << reported(errors);
 }
 
 /*

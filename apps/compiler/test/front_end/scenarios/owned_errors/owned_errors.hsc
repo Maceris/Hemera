@@ -94,5 +94,15 @@ moved_by_fall_through :: fn(n: int) {
     }
 }
 
+maybe_open :: fn(handle: int) -> Result[File, int] {
+    return .Ok(open(handle))
+}
+
+// What ? unwraps is owned here, so a statement dropping it drops the file
+dropped_unwrapped :: fn() -> Result[void, int] {
+    maybe_open(1)?
+    return .Ok
+}
+
 main :: fn() {
 }

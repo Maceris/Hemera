@@ -450,10 +450,16 @@ namespace hemera {
 						slot->second.held = Held::LIVE;
 					}
 				}
-				// Unwrapping, like shared? or upgrade(&weak) or_else ..., passes on what's done with it
+				/*
+				 * Unwrapping, like shared? or upgrade(&weak) or_else ..., passes on what's done with it. Dropping what
+				 * it unwraps is dropping only that: f()? as a statement, f giving Result[void, E] with E owned, keeps
+				 * nothing, since the error, when there is one, is returned.
+				 */
 				const bool passes = TokenType::SYM_QUESTION == op || TokenType::KEYWORD_OR_BREAK == op
 					|| TokenType::KEYWORD_OR_CONTINUE == op;
-				evaluate(analysis, state, node->children[0], passes ? use : Use::BORROW);
+				const bool drops_nothing_owned = Use::DISCARD == use && found_at(analysis, node) != nullptr
+					&& !owned_at(analysis, node);
+				evaluate(analysis, state, node->children[0], passes && !drops_nothing_owned ? use : Use::BORROW);
 				return;
 			}
 			if (ast::NodeType::BINARY_OPERATOR == type && node->children.size() == 2) {

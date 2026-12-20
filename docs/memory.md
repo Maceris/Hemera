@@ -622,7 +622,9 @@ The owner of an `#owned` value is the local or parameter holding it.
 * **Paths that meet,** after an `if`, a `match` or a loop, have to agree: an owner moved on one and not the other is
   an error there. A loop can't move an owner from outside it unless it gives it a new value before going around.
 * **Replacing** a value an owner still has is an error: release or move it first.
-* **Dropping.** A call's owned result, or an owned literal, that nothing keeps is an error.
+* **Dropping.** A call's owned result, or an owned literal, that nothing keeps is an error. Unwrapping it with `?`
+  drops only what's unwrapped: with `f` giving `Result[void, E]` and `E` owned, `f()?` as a statement keeps nothing
+  that needs keeping, since an error is returned.
 * **Zero owns nothing.** An owner declared without a value owns nothing until it's given one, or until its address is
   taken, since what it's given to may fill it, like `array_add(&files, file)`.
 
