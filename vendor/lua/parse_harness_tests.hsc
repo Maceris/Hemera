@@ -51,7 +51,14 @@ parse_chunk :: fn(
     made := newsparser(L, &z, name, mode)
     p : ptr[mut SParser]
     match compiler.take(&made) {
-        case Ok(sparser) => p = sparser
+        case Ok(sparser) => {
+            if sparser is_none {
+                // as luaD_protectedparser
+                luaD_seterrorobj(L, LUA_ERRMEM, restorestack(L, oldtop))
+                return LUA_ERRMEM
+            }
+            p = bit_cast[ptr[mut SParser]](sparser)
+        }
         case Error(thrown) => {
             Thrown_release(thrown)
             luaD_seterrorobj(L, LUA_ERRMEM, restorestack(L, oldtop))

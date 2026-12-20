@@ -472,11 +472,8 @@ frees_all_when_memory_runs_out #test :: fn(t : ptr[mut testing.T]) -> testing.Ou
     total := counted.failing.allocations
     close_counted(t, counted)
     testing.require_gt(t, total, opened + 20, "the parse allocates")?
-    /*
-     * From the second: the first is newsparser's SParser, made before the protected call (upstream's is on the C
-     * stack), whose failure luaD_throw finds nothing to catch
-     */
-    for fail_at in (opened + 2)..=total {
+    // every one, newsparser's SParser too, made before the protected call
+    for fail_at in (opened + 1)..=total {
         failing := open_counted(fail_at)
         Lf := testing.require_some(t, failing.L, "a state, its allocations all before the failing one")?
         status := parse_chunk(Lf, text, TEST_CHUNK)

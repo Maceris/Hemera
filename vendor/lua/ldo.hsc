@@ -635,19 +635,25 @@ luaD_anchorobj :: fn(
 
 /**
  * The SParser luaD_protectedparser runs f_parser with, filled in as upstream's, on the heap (luaD_protectedparser);
- * free it with freesparser. Raises LUA_ERRMEM when there's no memory for it.
+ * free it with freesparser. It's made before the protected call, so it doesn't raise a memory error, which nothing
+ * would catch.
  *
  * @param z The caller's stream, copied: the copy is read, and the caller's is left as it was.
  * @param name The chunk's name, kept till the parse ends.
  * @param mode "b", "t" or both; null for both.
+ * @return The SParser, or null when there's no memory for it even after an emergency collection.
  */
 newsparser :: fn(
     L : ptr[mut lua_State],
     z : ptr[ZIO],
     name #escaping : string,
     mode #escaping : string?
-) -> Result[ptr[mut SParser], Thrown] {
-    p := luaM_new(L, SParser)? // a new block: every array empty
+) -> Result[ptr[mut SParser]?, Thrown] {
+    block := luaM_realloc_(L, null, 0, size_of(SParser))? // a new block, zeroed: every array empty
+    if block == null {
+        return .Ok(null)
+    }
+    p := cast[ptr[mut SParser]](block)
     p.z = z^
     p.name = name
     p.mode = mode
@@ -670,7 +676,8 @@ freesparser :: fn(L : ptr[mut lua_State], p : ptr[mut SParser]) {
  * returning its status (LUA_ERRSYNTAX, LUA_ERRMEM). The thread can't yield while it parses.
  *
  * Upstream: the SParser is on the heap, since the parser's LexState (on the heap too, README, Parser Frames) keeps
- * pointers into it, and z is copied into it; raises LUA_ERRMEM, which upstream can't, when there's no memory for it.
+ * pointers into it, and z is copied into it. With no memory for it, returns LUA_ERRMEM as a parse would, its message
+ * pushed: upstream's never fails.
  */
 luaD_protectedparser :: fn(
     L : ptr[mut lua_State],
@@ -678,7 +685,12 @@ luaD_protectedparser :: fn(
     name #escaping : string,
     mode #escaping : string?
 ) -> Result[TStatus, Thrown] {
-    p := newsparser(L, z, name, mode)?
+    made := newsparser(L, z, name, mode)?
+    if made is_none {
+        luaD_seterrorobj(L, LUA_ERRMEM, L.top.p)
+        return .Ok(LUA_ERRMEM)
+    }
+    p := bit_cast[ptr[mut SParser]](made)
     incnny(L) // cannot yield during parsing
     result := luaD_pcall(L, f_parser, cast[rawptr](p), cast[int](savestack(L, L.top.p)), L.errfunc)
     freesparser(L, p)
