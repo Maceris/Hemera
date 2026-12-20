@@ -134,9 +134,9 @@ show :: fn(win #escaping : ptr[mut window.Window]) {
         _ = window.present(win, target.pixels, size.width, size.height, cast[usize](size.width) * 4)
 
         /*
-         * Update and Render additional Platform Windows, as upstream's examples do. The window backend has one OS
-         * window and no viewport handlers, so new_frame turns ImGuiConfigFlags_ViewportsEnable off (the demo's
-         * checkbox sets it) and this does nothing; it's here for a backend that has them.
+         * Update and Render additional Platform Windows, as upstream's examples do. The CPU renderer draws only into
+         * the main window and has no viewport handlers, so new_frame turns ImGuiConfigFlags_ViewportsEnable off (the
+         * demo's checkbox sets it) and this does nothing; it's here for a renderer that has them.
          */
         if (g.io.config_flags & imgui.ImGuiConfigFlags_ViewportsEnable) != 0 {
             imgui.update_platform_windows(g)

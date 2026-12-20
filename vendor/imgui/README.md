@@ -34,7 +34,7 @@ Update these and this table together whenever a sync lands, so the next one know
 | `package_info.hsc` | `imgui` | The commit and version followed |
 | `tests.hsc` | `imgui` | The port's own tests, run with `hemera --test` |
 | `backends/cpu` | `imgui_impl_cpu`, imported from `vendor:imgui/backends/cpu` | A renderer that draws `ImDrawData` into BGRA pixels, with no GPU (the port's own; upstream has none) |
-| `backends/window` | `imgui_impl_window`, imported from `vendor:imgui/backends/window` | A platform backend that gives a std/window window's input to ImGuiIO's queue, and its size and frame time; from `backends/imgui_impl_win32.cpp` |
+| `backends/window` | `imgui_impl_window`, imported from `vendor:imgui/backends/window` | A platform backend that gives a std/window window's input to ImGuiIO's queue, and its size and frame time, and makes std/window windows for multiple viewports; from `backends/imgui_impl_win32.cpp` |
 | `backends/vulkan` | `imgui_impl_vulkan`, imported from `vendor:imgui/backends/vulkan` | A renderer over `vendor:vulkan`, upstream's `backends/imgui_impl_vulkan.cpp` ported as the library is (The Vulkan Backend, below); `build/` is the build package that links its tests and example against the Vulkan loader |
 | `examples/spike` | `spike` | A program that draws two windows through the CPU backend into an image |
 | `examples/window` | `imgui_window` | The same, in a window, shown with std/window's `present`, its input through the window backend, with the demo window beside it |
