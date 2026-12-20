@@ -15,6 +15,11 @@ import text_buffer from "std:text_buffer"
 IMGUI_METRICS_NODES_PORTED :: true
 
 // [DEBUG] Display contents of Columns
+/**
+ * DebugNodeColumns: a tree node of a legacy columns set, its width and each column's offset, in the current window.
+ *
+ * @param columns The set, only read (the tree node's ID is its ID).
+ */
 debug_node_columns :: fn(g : ptr[mut ImGuiContext], columns : ptr[mut ImGuiOldColumns]) {
     if !tree_node_ptr(
         g,
@@ -45,6 +50,14 @@ debug_node_columns :: fn(g : ptr[mut ImGuiContext], columns : ptr[mut ImGuiOldCo
     tree_pop(g)
 }
 
+/**
+ * DebugNodeDockNodeFlags, upstream's static: "label:" and a checkbox for each dock node flag, the ID stack pushed by
+ * label.
+ *
+ * @param p_flags The flags the checkboxes show, and change when enabled.
+ * @param label Shown first, and the ID pushed around the checkboxes.
+ * @param enabled false shows the checkboxes disabled, so the flags are only read.
+ */
 debug_node_dock_node_flags :: fn(
     g : ptr[mut ImGuiContext],
     p_flags : ptr[mut ImGuiDockNodeFlags],
@@ -81,6 +94,14 @@ debug_node_dock_node_flags :: fn(
 }
 
 // [DEBUG] Display contents of ImDockNode
+/**
+ * DebugNodeDockNode: a tree node of a dock node, greyed when it wasn't submitted last frame, its rectangle outlined in
+ * the foreground while hovered; open, its state, flags (LocalFlags and SharedFlags editable), parent, children, tab bar
+ * and windows, each a node of its own.
+ *
+ * @param node The node; its flags may be changed through the checkboxes.
+ * @param label Shown before the node's ID.
+ */
 debug_node_dock_node :: fn(g : ptr[mut ImGuiContext], node : ptr[mut ImGuiDockNode], label : string) {
     // Submitted with ImGuiDockNodeFlags_KeepAliveOnly
     is_alive :: g.frame_count - node.last_frame_alive < 2
@@ -233,6 +254,16 @@ debug_node_dock_node :: fn(g : ptr[mut ImGuiContext], node : ptr[mut ImGuiDockNo
  * Note that both 'window' and 'viewport' may be NULL here. Viewport is generally null for destroyed popups which
  * previously owned a viewport.
  */
+/**
+ * DebugNodeDrawList: a tree node of a draw list, its counts (a last empty command not counted); open, a node for each
+ * command, its triangles' area and each triangle's vertices, hovering one outlining it in the viewport's foreground.
+ * The current window's draw list, still being written, shows "CURRENTLY APPENDING" and nothing more.
+ *
+ * @param window The window owning the draw list, outlined while hovered and warned of when inactive; null for none.
+ * @param viewport The viewport whose foreground draw list the outlines go to; null draws none.
+ * @param draw_list The draw list, only read.
+ * @param label Shown before its owner's name.
+ */
 debug_node_draw_list :: fn(
     g : ptr[mut ImGuiContext],
     window : ptr[mut ImGuiWindow]?,
@@ -331,7 +362,6 @@ debug_node_draw_list :: fn(
                 case Some(
                     fg
                 ) => debug_node_draw_cmd_show_mesh_and_bounding_box(
-                    g,
                     fg,
                     draw_list,
                     pcmd,
@@ -374,7 +404,7 @@ debug_node_draw_list :: fn(
         _ = selectable(g, text_buffer.as_string(&buf))
         if is_item_hovered(g) {
             match fg_draw_list {
-                case Some(fg) => debug_node_draw_cmd_show_mesh_and_bounding_box(g, fg, draw_list, pcmd, true, false)
+                case Some(fg) => debug_node_draw_cmd_show_mesh_and_bounding_box(fg, draw_list, pcmd, true, false)
                 case None => {}
             }
         }
@@ -460,8 +490,18 @@ debug_draw_cmd_vertex :: fn(draw_list : ptr[ImDrawList], draw_cmd : ptr[ImDrawCm
 }
 
 // [DEBUG] Display mesh/aabb of a ImDrawCmd
+/**
+ * DebugNodeDrawCmdShowMeshAndBoundingBox: outline a draw command's triangles, and its clip rectangle and its vertices'
+ * bounds, into a draw list, without anti-aliasing.
+ *
+ * @param out_draw_list Where the outlines go; it may be draw_list itself.
+ * @param draw_list The draw list the command is from, read for its indices and vertices.
+ * @param draw_cmd The command, one of draw_list's.
+ * @param show_mesh Whether to outline each triangle, in yellow.
+ * @param show_aabb Whether to outline the clip rectangle, in pink, and the vertices' bounds, in cyan. One of the two
+ *     must be true.
+ */
 debug_node_draw_cmd_show_mesh_and_bounding_box :: fn(
-    g : ptr[mut ImGuiContext],
     out_draw_list : ptr[mut ImDrawList],
     draw_list : ptr[ImDrawList],
     draw_cmd : ptr[ImDrawCmd],
@@ -518,6 +558,13 @@ debug_node_draw_cmd_show_mesh_and_bounding_box :: fn(
 }
 
 // [DEBUG] Compute mask of inputs with the same codepoint.
+/**
+ * CalcFontGlyphSrcOverlapMask, upstream's static.
+ *
+ * @param codepoint The codepoint to look for in each of font's sources.
+ * @return A bit for each source (bit n for font.sources[n]) that has a glyph for codepoint, when two or more do; 0
+ *     otherwise.
+ */
 calc_font_glyph_src_overlap_mask :: fn(atlas : ptr[mut ImFontAtlas], font : ptr[mut ImFont], codepoint : u32) -> i32 {
     mask : i32 = 0
     count : i32 = 0
@@ -542,6 +589,13 @@ debug_node_font_owner_atlas :: fn(font : ptr[ImFont]) -> ptr[mut ImFontAtlas] {
 }
 
 // [DEBUG] Display details for a single font, called by ShowStyleEditor().
+/**
+ * DebugNodeFont: a tree node of a font, with its preview line when g.debug_metrics_config.show_font_preview; open,
+ * buttons to make it the default, remove it and discard its bakes, its sources, an overlap tool and its baked sizes'
+ * glyphs.
+ *
+ * @param font The font, made by an atlas; "Set as default" keeps it as io.font_default, and "Remove" frees it.
+ */
 debug_node_font :: fn(g : ptr[mut ImGuiContext], font #escaping : ptr[mut ImFont]) {
     cfg :: &g.debug_metrics_config
     atlas :: debug_node_font_owner_atlas(font)
@@ -618,7 +672,8 @@ debug_node_font :: fn(g : ptr[mut ImGuiContext], font #escaping : ptr[mut ImFont
             /*
              * if (DragFloat("ExtraSizeScale", &src->ExtraSizeScale, 0.01f, 0.10f, 2.0f))
              *    ImFontAtlasFontRebuildOutput(atlas, font);
-             * Upstream's IMGUI_ENABLE_FREETYPE block isn't ported: the port has no FreeType loader.
+             * Upstream's IMGUI_ENABLE_FREETYPE block, under an imconfig.h option, is left out (README, What Isn't
+             * Ported): the port has no FreeType loader.
              */
             tree_pop(g)
         }
@@ -739,6 +794,14 @@ debug_node_font :: fn(g : ptr[mut ImGuiContext], font #escaping : ptr[mut ImFont
     unindent(g)
 }
 
+/**
+ * DebugNodeFontGlyphsForSrcMask: a tree node for each page of 256 codepoints with glyphs loaded, a 16x16 grid of them;
+ * hovering a glyph shows its details in a tooltip.
+ *
+ * @param font The font baked is of, which draws the glyphs.
+ * @param baked The baked size whose loaded glyphs are shown; none are loaded by this.
+ * @param src_mask A bit for each source (bit n for font.sources[n]) whose glyphs are shown; ~0 for all.
+ */
 debug_node_font_glyphs_for_src_mask :: fn(
     g : ptr[mut ImGuiContext],
     font : ptr[mut ImFont],
@@ -836,6 +899,12 @@ debug_node_font_find_loaded_glyph :: fn(baked : ptr[mut ImFontBaked], c : u32) -
     return font_baked_find_glyph(baked, c)
 }
 
+/**
+ * DebugNodeFontGlyph: a glyph's codepoint, metrics, UVs, rectangle in the atlas and source, as text lines.
+ *
+ * @param font The font the glyph is of, made by an atlas.
+ * @param glyph The glyph, only read.
+ */
 debug_node_font_glyph :: fn(g : ptr[mut ImGuiContext], font : ptr[mut ImFont], glyph : ptr[ImFontGlyph]) {
     text(g, "Codepoint: U+%{04X}", glyph.codepoint)
     separator(g)
@@ -851,6 +920,13 @@ debug_node_font_glyph :: fn(g : ptr[mut ImGuiContext], font : ptr[mut ImFont], g
 }
 
 // [DEBUG] Display contents of ImGuiStorage
+/**
+ * DebugNodeStorage: a tree node of a storage, each pair's key and value as an integer; hovering one locates the item of
+ * that ID.
+ *
+ * @param storage The storage, only read.
+ * @param label Shown first, and the tree node's ID.
+ */
 debug_node_storage :: fn(g : ptr[mut ImGuiContext], storage : ptr[mut ImGuiStorage], label : string) {
     if !tree_node_str(
         g,
@@ -871,6 +947,13 @@ debug_node_storage :: fn(g : ptr[mut ImGuiContext], storage : ptr[mut ImGuiStora
 }
 
 // [DEBUG] Display contents of ImGuiTabBar
+/**
+ * DebugNodeTabBar: a tree node of a tab bar with its first three tabs' names, greyed when it wasn't visible lately, its
+ * rectangles outlined while hovered; open, a line for each tab with buttons queueing it to move left or right.
+ *
+ * @param tab_bar The tab bar; a reorder is queued on it by the buttons.
+ * @param label Shown first, and the tree node's ID.
+ */
 debug_node_tab_bar :: fn(g : ptr[mut ImGuiContext], tab_bar : ptr[mut ImGuiTabBar], label : string) {
     // Standalone tab bars (not associated to docking/windows functionality) currently hold no discernible strings.
     buf_bytes : u8[256]
@@ -961,6 +1044,13 @@ debug_node_tab_bar :: fn(g : ptr[mut ImGuiContext], tab_bar : ptr[mut ImGuiTabBa
     }
 }
 
+/**
+ * DebugNodeViewport: a tree node of a viewport, open the first time; hovering it highlights the viewport (through
+ * g.debug_metrics_config). Open, its geometry, flags and draw lists, and for a viewport other than the main one a
+ * "Reset Pos" button moving it (and its window) to (200, 200).
+ *
+ * @param viewport The viewport.
+ */
 debug_node_viewport :: fn(g : ptr[mut ImGuiContext], viewport : ptr[mut ImGuiViewportP]) {
     set_next_item_open(g, true, ImGuiCond.Once)
     open :: tree_node_ptr(
@@ -1038,6 +1128,13 @@ debug_node_viewport :: fn(g : ptr[mut ImGuiContext], viewport : ptr[mut ImGuiVie
     }
 }
 
+/**
+ * DebugNodePlatformMonitor: a bullet of a monitor's DPI and its main and work rectangles.
+ *
+ * @param monitor The monitor, only read.
+ * @param label Shown first.
+ * @param idx Shown after label, the monitor's index.
+ */
 debug_node_platform_monitor :: fn(
     g : ptr[mut ImGuiContext],
     monitor : ptr[mut ImGuiPlatformMonitor],
@@ -1066,7 +1163,13 @@ debug_node_platform_monitor :: fn(
     )
 }
 
-/** @param window_arg The window to show; null shows "label: NULL". */
+/**
+ * DebugNodeWindow: a tree node of a window, greyed when inactive, outlined while hovered; open, its draw list, state,
+ * dock node, related windows, columns and storage, each a node of its own.
+ *
+ * @param window_arg The window to show; null shows "label: NULL".
+ * @param label Shown before the window's name, and the tree node's ID.
+ */
 debug_node_window :: fn(g : ptr[mut ImGuiContext], window_arg : ptr[mut ImGuiWindow]?, label : string) {
     window :: window_arg or_else compute[ptr[mut ImGuiWindow]] {
             bullet_text(g, "%: NULL", label)
@@ -1281,6 +1384,11 @@ debug_node_window :: fn(g : ptr[mut ImGuiContext], window_arg : ptr[mut ImGuiWin
     tree_pop(g)
 }
 
+/**
+ * DebugNodeWindowSettings: a bullet of a window's saved settings, disabled when they're to be deleted.
+ *
+ * @param settings The settings, only read.
+ */
 debug_node_window_settings :: fn(g : ptr[mut ImGuiContext], settings : ptr[mut ImGuiWindowSettings]) {
     if settings.want_delete {
         begin_disabled(g)
@@ -1301,6 +1409,12 @@ debug_node_window_settings :: fn(g : ptr[mut ImGuiContext], settings : ptr[mut I
     }
 }
 
+/**
+ * DebugNodeWindowsList: a tree node of a list of windows, each a node of its own, front (the list's end) to back.
+ *
+ * @param windows The list, only read.
+ * @param label Shown with the count, and the tree node's ID.
+ */
 debug_node_windows_list :: fn(g : ptr[mut ImGuiContext], windows : ptr[mut ptr[mut ImGuiWindow][..]], label : string) {
     if !tree_node_str(g, label, "% (%)", label, windows.count) {
         return void
@@ -1319,8 +1433,10 @@ debug_node_windows_list :: fn(g : ptr[mut ImGuiContext], windows : ptr[mut ptr[m
     tree_pop(g)
 }
 
+// FIXME-OPT: This is technically suboptimal, but it is simpler this way.
 /**
- * FIXME-OPT: This is technically suboptimal, but it is simpler this way.
+ * DebugNodeWindowsListByBeginStackParent: a node for each window whose parent in the begin stack is the one given, in
+ * begin order, each followed by its own children's, indented.
  *
  * @param windows Upstream's `windows` and `windows_size`, as one view.
  * @param parent_in_begin_stack The parent whose children to list; null lists the windows begun at the top level.

@@ -14,8 +14,10 @@ import strings from "std:strings"
  *   clipboard. A backend that has one installs its own handlers.
  * - Open-in-shell runs a program through std:os's run_process and waits for it, as upstream's POSIX version does:
  *   "open -- path" on macOS, "xdg-open path" on Linux, and on Windows, where upstream calls ShellExecuteW, which std
- *   doesn't have, "rundll32 url.dll,FileProtocolHandler path", which opens it the same way. Where there are no
- *   processes (no OS, SlopOS) it returns false, as upstream's IMGUI_DISABLE_DEFAULT_SHELL_FUNCTIONS does.
+ *   doesn't have, "rundll32 url.dll,FileProtocolHandler path", which opens it the same way. Where run_process can't
+ *   run programs (OS == .None and other targets without processes) it returns false, as upstream's
+ *   IMGUI_DISABLE_DEFAULT_SHELL_FUNCTIONS does. run_process collects what the program writes, so it also waits for
+ *   anything the program starts that keeps its standard output open; upstream waits only for the program.
  * - IME is upstream's no-op on every OS: its Win32 version needs Imm32, which std doesn't have.
  */
 
@@ -66,8 +68,12 @@ platform_set_clipboard_text_fn_default_impl :: fn(g : ptr[mut ImGuiContext], tex
  * Platform_OpenInShellFn_DefaultImpl: open a file or a URL with the program the system has for it, waiting for the
  * program that opens it (rundll32, open or xdg-open) to finish; see this file's top.
  *
- * @param path_in The file's path or the URL, passed as one argument, never through a shell.
- * @return Whether it was opened: the program ran and exited with 0. false where there are no processes.
+ * @param path_in The file's path or the URL, passed as one argument, never through a shell (on Windows, quoted as
+ *     the C runtime splits arguments when it has spaces, tabs or quotes; rundll32 hands FileProtocolHandler the rest
+ *     of its command line as it is).
+ * @return Whether it was opened: the program ran and exited with 0. false where there are no processes. On Windows
+ *     only whether rundll32 ran: its entry points return nothing, so it can't say the file didn't open, where
+ *     upstream's ShellExecuteW result can.
  */
 platform_open_in_shell_fn_default_impl :: fn(g : ptr[mut ImGuiContext], path_in : string) -> bool {
     // The arguments are a view of an array, which can't hold the caller's text, so it's copied

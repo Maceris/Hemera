@@ -776,7 +776,7 @@ rect_translate_y :: fn(rect : ptr[mut ImRect], dy : f32) {
 
 /**
  * ImRect::ClipWith: a rectangle cut to what's inside another. Simple version, may lead to an inverted rectangle, which
- * is fine for Contains/Overlaps test but not for display. Upstream changes the rectangle in place; the spike's gives a
+ * is fine for Contains/Overlaps test but not for display. Upstream changes the rectangle in place; the port's gives a
  * new one.
  */
 rect_clip_with :: fn(r : ImRect, clip : ImRect) -> ImRect {

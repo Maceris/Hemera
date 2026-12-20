@@ -569,10 +569,14 @@ show_style_editor :: fn(
              *  "rebuild the font atlas, and call style.ScaleAllSizes() on a reference ImGuiStyle structure.\n"
              *  "Using those settings here will give you poor quality results.");
              * PushItemWidth(GetFontSize() * 8);
+             * // Scale everything
              * DragFloat("global scale", &io.FontGlobalScale, 0.005f, MIN_SCALE, MAX_SCALE, "%.2f",
-             * ImGuiSliderFlags_AlwaysClamp); // Scale everything //static float window_scale = 1.0f;
+             *     ImGuiSliderFlags_AlwaysClamp);
+             * //static float window_scale = 1.0f;
+             * // Scale only this window
              * //if (DragFloat("window scale", &window_scale, 0.005f, MIN_SCALE, MAX_SCALE, "%.2f",
-             * ImGuiSliderFlags_AlwaysClamp)) // Scale only this window //    SetWindowFontScale(window_scale);
+             * //    ImGuiSliderFlags_AlwaysClamp))
+             * //    SetWindowFontScale(window_scale);
              * PopItemWidth();
              */
 
@@ -662,7 +666,8 @@ show_style_editor :: fn(
                     /*
                      * const ImVec2 p2 = GetCursorScreenPos();
                      * draw_list->AddCircleFilled(ImVec2(p2.x + offset_x, p2.y + offset_y), rad,
-                     * GetColorU32(ImGuiCol_Text)); Dummy(ImVec2(canvas_width, RAD_MAX * 2));
+                     *     GetColorU32(ImGuiCol_Text));
+                     * Dummy(ImVec2(canvas_width, RAD_MAX * 2));
                      */
 
                     imgui.end_group(g)

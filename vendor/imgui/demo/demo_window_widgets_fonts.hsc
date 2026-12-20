@@ -17,6 +17,7 @@ DEMO_WINDOW_WIDGETS_FONTS_PORTED :: true
 demo_window_widgets_fonts :: fn(g : ptr[mut imgui.ImGuiContext]) {
     if imgui.tree_node(g, "Fonts") {
         imgui_demo_marker(g, 1941, "Widgets/Fonts")
+        // Upstream reads io.Fonts without checking; the port's is optional
         match imgui.get_io(g).fonts {
             case Some(atlas) => imgui.show_font_atlas(g, atlas)
             case None => {}

@@ -6,8 +6,7 @@ import text_buffer from "std:text_buffer"
 /*
  * Ported from Dear ImGui's imgui.cpp, Copyright (c) 2014-2026 Omar Cornut, under the MIT license in LICENSE.txt.
  *
- * imgui.cpp's section INPUTS
- * : its functions, stubs until they're ported.
+ * imgui.cpp's section INPUTS.
  */
 
 /** Whether all of this section is ported, so the suite's tests that need it run. */

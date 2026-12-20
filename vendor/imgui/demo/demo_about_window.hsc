@@ -85,13 +85,15 @@ show_about_window :: fn(
         /*
          * Upstream: lists the C and C++ defines it was compiled with (__cplusplus, imconfig.h's IMGUI_DISABLE_*
          * options, _WIN32, _WIN64, __linux__, __APPLE__, _MSC_VER, _MSVC_LANG, __MINGW32__, __MINGW64__, __GNUC__,
-         * __clang_version__, __EMSCRIPTEN__, NDEBUG). The port has no preprocessor and none of imconfig.h's options
-         * (README, What Isn't Ported): the target Hemera compiled it for stands in for the compiler and platform
-         * defines. The test engine's hooks are always compiled in (g.test_engine_hooks), and the docking branch always
-         * has viewports and docking, so those three defines are always listed.
+         * __clang_version__, __EMSCRIPTEN__, NDEBUG). The port has no preprocessor and is as upstream is with none of
+         * imconfig.h's options set (README, What Isn't Ported), but for the obsolete API, which is never there: the
+         * target Hemera compiled it for stands in for the compiler and platform defines. The test engine's hooks are
+         * always compiled in (g.test_engine_hooks), and the docking branch always has viewports and docking, so those
+         * four defines, IMGUI_DISABLE_OBSOLETE_FUNCTIONS with them, are always listed.
          */
         imgui.text(g, "target: OS=%, TARGET_ARCH=%", OS, TARGET_ARCH)
         imgui.text(g, "define: IMGUI_ENABLE_TEST_ENGINE")
+        imgui.text(g, "define: IMGUI_DISABLE_OBSOLETE_FUNCTIONS")
         imgui.text(g, "define: IMGUI_HAS_VIEWPORT")
         imgui.text(g, "define: IMGUI_HAS_DOCK")
 
@@ -244,8 +246,8 @@ show_about_window :: fn(
         }
         imgui.separator(g)
         /*
-         * Upstream reads io.Fonts and its TexData without checking; the port's are optional, so their lines are left
-         * out
+         * Upstream reads io.Fonts and its TexData without checking; the port's are optional: without io.Fonts its two
+         * lines are left out, and without TexData its size shows as 0,0
          */
         match io.fonts {
             case Some(fonts) => {

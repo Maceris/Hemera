@@ -53,7 +53,10 @@ debug_log :: fn(g : ptr[mut ImGuiContext], format_string : string, args : any...
             OutputDebugStringA(cast[rawptr](str.data))
         }
     }
-    // IMGUI_TEST_ENGINE_LOG() adds a trailing \n automatically
+    /*
+     * IMGUI_TEST_ENGINE_LOG() adds a trailing \n automatically
+     * Upstream logs to the test engine under IMGUI_ENABLE_TEST_ENGINE, as the port always has the engine's hooks
+     */
     line := str
     if str.count != 0 && str[str.count - 1] == '\n' {
         line = str[0..<str.count - 1]
@@ -66,6 +69,10 @@ debug_log :: fn(g : ptr[mut ImGuiContext], format_string : string, args : any...
 /** What debug_log writes before each line to the debugger, zero-terminated for OutputDebugStringA. */
 DEBUG_LOG_DEBUGGER_PREFIX :: "[imgui] \0"
 
+/*
+ * Upstream calls the Win32 API directly here. std has no debugger output, so the port declares the one function itself,
+ * on Windows only, as upstream's #if defined(_WIN32) has it.
+ */
 #if OS == .Windows {
     /** kernel32.dll, where OutputDebugStringA is. */
     DEBUG_LOG_KERNEL32 :: #library("kernel32")
@@ -79,6 +86,11 @@ DEBUG_LOG_DEBUGGER_PREFIX :: "[imgui] \0"
 }
 
 // FIXME-LAYOUT: To be done automatically via layout mode once we rework ItemSize/ItemAdd into ItemLayout.
+/**
+ * SameLineOrWrap: stay on the line when an item of a size fits on it in the current window's work rect.
+ *
+ * @param size The next item's size, in pixels.
+ */
 same_line_or_wrap :: fn(g : ptr[mut ImGuiContext], size : ImVec2) {
     window :: current_window_must(g)
     pos :: f32.[window.dc.cursor_pos_prev_line.x + g.style.item_spacing.x, window.dc.cursor_pos_prev_line.y]
@@ -87,6 +99,13 @@ same_line_or_wrap :: fn(g : ptr[mut ImGuiContext], size : ImVec2) {
     }
 }
 
+/**
+ * ShowDebugLogFlag: a checkbox for some of g.debug_log_flags, on the line when it fits; Shift-clicking it on enables
+ * them for 2 frames only. Errors are shown red while some were skipped.
+ *
+ * @param name The checkbox's label.
+ * @param flags The flags it sets and clears, ImGuiDebugLogFlags_Event*.
+ */
 show_debug_log_flag :: fn(g : ptr[mut ImGuiContext], name : string, flags : ImGuiDebugLogFlags) {
     size :: f32.[get_frame_height(g) + g.style.item_inner_spacing.x + calc_text_size(g, name).x, get_frame_height(g)]
     // FIXME-LAYOUT: To be done automatically once we rework ItemSize/ItemAdd into ItemLayout.

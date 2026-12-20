@@ -7,9 +7,7 @@
  * Ported: all of it, the helpers, ShowDemoWindow, its menu bar, the tree and image viewer helpers, every
  * DemoWindowWidgets* section and DemoWindowWidgets, DemoWindowLayout, DemoWindowPopups, DemoWindowTables,
  * DemoWindowColumns, DemoWindowInputs, the about window, the style selector and editor, the user guide and every
- * example app. Each file says what in it is still waiting on the library: a call into a section of vendor:imgui that
- * isn't ported yet (Logging, Debug Log, the debug tools) is gated on that section's *_PORTED constant, showing
- * a line saying so, until it lands.
+ * example app. Every section of vendor:imgui it calls is ported, so nothing in it is gated.
  */
 package imgui_demo
 

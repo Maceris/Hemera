@@ -468,11 +468,11 @@ shows_a_draw_commands_mesh_and_bounding_box #test :: fn(t : ptr[mut testing.T]) 
     cmd :: source.dl.cmd_buffer[0]
     testing.expect_eq(t, cmd.elem_count, 6, "two triangles")
     flags_before :: out.dl.flags
-    debug_node_draw_cmd_show_mesh_and_bounding_box(ui.g, &out.dl, &source.dl, &cmd, true, false)
+    debug_node_draw_cmd_show_mesh_and_bounding_box(&out.dl, &source.dl, &cmd, true, false)
     mesh_only :: out.dl.idx_buffer.count
     testing.expect(t, mesh_only > 0, "the mesh's two triangles are outlined")
     testing.expect_eq(t, out.dl.flags, flags_before, "the AA flag pushed is popped")
-    debug_node_draw_cmd_show_mesh_and_bounding_box(ui.g, &out.dl, &source.dl, &cmd, false, true)
+    debug_node_draw_cmd_show_mesh_and_bounding_box(&out.dl, &source.dl, &cmd, false, true)
     testing.expect(t, out.dl.idx_buffer.count > mesh_only, "the clip and vertex rectangles are outlined")
     testing.expect_eq(t, out.dl.flags, flags_before, "and the flag popped again")
     return .Ok

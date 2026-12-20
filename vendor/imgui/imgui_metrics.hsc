@@ -211,6 +211,12 @@ DEBUG_RENDER_KEYBOARD_PREVIEW_KEYS :: KeyLayoutData.[
 ]
 
 // Draw an arbitrary US keyboard layout to visualize translated keys
+/**
+ * DebugRenderKeyboardPreview: a dummy item the size of the board at the cursor, and, when it's visible, the keys drawn
+ * over it, red where held.
+ *
+ * @param draw_list Where the keys are drawn, clipped to the board.
+ */
 debug_render_keyboard_preview :: fn(g : ptr[mut ImGuiContext], draw_list : ptr[mut ImDrawList]) {
     scale :: get_font_size(g) / 13.0
     key_size :: f32.[35.0, 35.0] * scale
@@ -262,6 +268,13 @@ debug_render_keyboard_preview :: fn(g : ptr[mut ImGuiContext], draw_list : ptr[m
 /*
  * Helper tool to diagnose between text encoding issues and font loading issues. Pass your UTF-8 string and verify that
  * there are correct.
+ */
+/**
+ * DebugTextEncoding: the text, then a table of its characters: each one's offset, UTF-8 bytes, glyph ("[missing]"
+ * when the current font has none) and code point.
+ *
+ * @param str The text, possibly malformed UTF-8; it stops at its end or at a 0 byte. Upstream's parameter is text,
+ *     which would hide the function text here.
  */
 debug_text_encoding :: fn(g : ptr[mut ImGuiContext], str : string) {
     text(g, "Text: \"%\"", str)
@@ -324,6 +337,11 @@ debug_flash_style_color_stop :: fn(g : ptr[mut ImGuiContext]) {
 }
 
 // Flash a given style color for some + inhibit modifications of this color via PushStyleColor() calls.
+/**
+ * DebugFlashStyleColor: cycle a style color's hue for half a second, then put it back; one flashing already stops.
+ *
+ * @param idx The color, below ImGuiCol_COUNT.
+ */
 debug_flash_style_color :: fn(g : ptr[mut ImGuiContext], idx : ImGuiCol) {
     debug_flash_style_color_stop(g)
     g.debug_flash_style_color_time = 0.5
@@ -375,6 +393,12 @@ format_texture_ref_for_debug_display :: fn(buf : mut u8[], tex_ref #escaping : I
 }
 
 // [DEBUG] List fonts in a font atlas and display its texture
+/**
+ * ShowFontAtlas: the font settings, each of the atlas's fonts, its packed rectangles and its textures, in the current
+ * window, with buttons that compact, grow or clear it.
+ *
+ * @param atlas The atlas, which has a builder (a font added or the atlas built).
+ */
 show_font_atlas :: fn(g : ptr[mut ImGuiContext], atlas #escaping : ptr[mut ImFontAtlas]) {
     io :: &g.io
     style :: &g.style
@@ -1854,7 +1878,8 @@ show_metrics_window :: fn(g : ptr[mut ImGuiContext], p_open : ptr[mut bool]? = n
             g,
             "NavLastValidSelectionUserData = % (0x%{X})",
             g.nav_last_valid_selection_user_data,
-            g.nav_last_valid_selection_user_data
+            // IM_PRIX64 shows the 64 bits unsigned, so ImGuiSelectionUserData_Invalid is 0xFFFFFFFFFFFFFFFF
+            cast[u64](g.nav_last_valid_selection_user_data)
         )
         text(g, "NavActive: %{d}, NavVisible: %{d}", g.io.nav_active, g.io.nav_visible)
         text(
@@ -2043,6 +2068,13 @@ debug_break_button_tooltip :: fn(g : ptr[mut ImGuiContext], keyboard_only : bool
 /*
  * Special button that doesn't take focus, doesn't take input owner, and can be activated without a click etc.
  * In order to reduce interferences with the contents we are trying to debug into.
+ */
+/**
+ * DebugBreakButton: a small button, with debug_break_button_tooltip's tooltip.
+ *
+ * @param label The button's text and ID, cut at a "##" as a label is.
+ * @param description_of_location Where it breaks, for the tooltip, as "in BeginTable()".
+ * @return Whether it was pressed this frame while hovered: by g.debug_break_key_chord, a left click or nav activation.
  */
 debug_break_button :: fn(g : ptr[mut ImGuiContext], label : string, description_of_location : string) -> bool {
     window :: get_current_window(g)

@@ -5,8 +5,8 @@ follows upstream's code as closely as Hemera allows, so later upstream commits c
 file says which commit it matches, how to bring later ones over, and the rules for writing the port: how names
 change, what stands in for C++'s overloads, globals and printf, and what isn't ported.
 
-It's in progress: what's here so far is the spike, enough of the draw list, the font atlas, windows, Text and Button
-to measure what the whole port costs.
+The library and the demo are ported, all but what [What Isn't Ported](#what-isnt-ported) leaves out; the test suite
+runs upstream's tests over a driver of the port's own (The Test Suite).
 
 ## Where the Port Is
 
@@ -42,8 +42,8 @@ Update these and this table together whenever a sync lands, so the next one know
 | `tools` | | Scripts for the skeleton and for syncs (below) |
 | `LICENSE.txt` | | Upstream's MIT license, which the port is under too |
 
-Every function upstream has is here from the start, most as a stub (Writing the Code), so code can call what isn't
-ported yet. Each section's file has a constant named for the file, `IMGUI_POPUPS_PORTED`, false until all of it is.
+Every function upstream has is here; the few left out (What Isn't Ported) are stubs (Writing the Code). Each section's
+file has a constant named for the file, `IMGUI_POPUPS_PORTED`, false until all of it was ported and true now.
 
 Planned: `backends/vulkan` (over `vendor:vulkan`).
 
@@ -55,10 +55,6 @@ The `.cpp` files are split at their sections, one file each, named for the upstr
 case: `imgui_main.hsc` (MAIN CODE), `imgui_inputs.hsc`, `widgets_combo.hsc`, `draw_font_atlas.hsc`. Never by some
 other grouping: a section's file is where its diffs go, and several people can work on different sections at once.
 The headers' types stay in `api.hsc` and `internal.hsc`.
-
-Some structs end with a block of the spike's own fields, and some of their fields have the spike's types, marked
-`// Upstream: <its type>; the spike's, until this is ported`: the spike's code, which draws what the port does so far,
-uses them. They go as the code using them is ported as upstream's.
 
 ## Bringing Later Upstream Commits Over
 
@@ -136,7 +132,7 @@ reviewer checks against it; where it doesn't say, ask before inventing.
 | An enum's `_BEGIN`, `_END` and `_COUNT` | Numbers, not members | Upstream does arithmetic with them |
 | A name that's one of Hemera's keywords, like `type` | With `_` after it, `type_`, as `vendor:vulkan` does | |
 | A printf-style `fmt` parameter | `format_string : string, args : any...` | The name `format_string` is what has the compiler check a format written in place |
-| `IM_NEW`, `IM_DELETE`, `IM_ALLOC`, `IM_FREE` | runtime's `new` and `free`, and arrays, from the context's allocator | `SetAllocatorFunctions` isn't ported: Hemera's allocator is the context's |
+| `IM_NEW`, `IM_DELETE`, `IM_ALLOC`, `IM_FREE` | runtime's `new` and `free`, and arrays, from the context's allocator | `SetAllocatorFunctions`, `GetAllocatorFunctions`, `MemAlloc` and `MemFree` aren't ported: Hemera's allocator is the context's |
 | `IM_ASSERT` | `assert` | |
 | `IM_STATIC_ASSERT`, `IM_ARRAYSIZE`, `IM_OFFSETOF` | `#assert`, `.count`, `offset_of` | |
 
@@ -319,6 +315,11 @@ stb_textedit's hooks in `imgui_widgets.cpp` keep the names stb calls them by: `I
 * **A workaround for a problem in Hemera itself has a comment starting `// Hemera:`**, saying what it works around, so
   it can be taken out when Hemera is fixed. Only for that: a choice of the port's own (a check upstream skips, a read
   that takes more digits) is an `// Upstream` note.
+* **The OS is reached through std**, never a foreign call of the port's own, where std can do it (files, processes,
+  standard output). Where it can't and the call is small, upstream's call is declared `#foreign` beside its only
+  caller, under the `#if OS == ...` that stands for upstream's `#if defined(_WIN32)`, with a comment saying std has
+  none: `OutputDebugStringA` in `imgui_debug_log.hsc`. Anything bigger (the Win32 clipboard, IME) isn't ported, and
+  What Isn't Ported says so.
 * **A pointer is never cast to an integer and back** (`cast[ptr[T]](cast[uintptr](p) + ...)`, a node's address as
   selection user data): Hemera's checks stop at the integer, and dereferencing what comes back is undefined behavior.
   Index a `ptr[T]?` array through `view_of(p, count)`, offset a `rawptr` by adding a `usize` to it, keep an index or an
@@ -418,13 +419,18 @@ workarounds go once `X_PORTED` is true.
 * **Obsolete and deprecated API.** Names upstream keeps only for compatibility, like `IMGUI_DISABLE_OBSOLETE_*`'s,
   aren't here; the port has only the current ones.
 * **C and C++ build details**: `imconfig.h`'s options (the port is as upstream is with none set, but `ImWchar` is
-  32 bits), compiler warnings, debugger hints, `IM_ASSERT` (Hemera's `assert`), and `ImVec2`'s operators.
+  32 bits, the obsolete API is never there, as with `IMGUI_DISABLE_OBSOLETE_FUNCTIONS`, and what upstream compiles
+  only with `IMGUI_ENABLE_TEST_ENGINE` always is, its hooks null until a test engine sets them; code that differs
+  from upstream's default build for these says so in an `// Upstream` note), compiler warnings, debugger hints,
+  `IM_ASSERT` (Hemera's `assert`), and `ImVec2`'s operators.
 * **Upstream's backends.** The port has its own, over what Hemera has.
 * **Upstream's OS-specific defaults (PLATFORM DEPENDENT HELPERS) and C's stdio.** The defaults use only what Hemera's
   std has: the clipboard is upstream's in-context fallback on every OS (std has no system clipboard; a backend with one
   installs its own handlers), open-in-shell runs `xdg-open`, `open` or, for Windows' ShellExecuteW, `rundll32
-  url.dll,FileProtocolHandler` through std:os's `run_process`, and the IME handler is upstream's no-op (Win32's needs
-  Imm32). Log files are std:os's, and `log_to_tty` writes through std:io, as std:os has no file for standard output.
+  url.dll,FileProtocolHandler` through std:os's `run_process` (the path one argument, never parsed by a shell), and
+  the IME handler is upstream's no-op (Win32's needs Imm32). Log files are std:os's, and `log_to_tty` writes through
+  std:io, as std:os has no file for standard output. The one OS call std has no counterpart for, the debug log's
+  `OutputDebugStringA`, is declared `#foreign` beside its caller (Writing the Code).
 * **`stb_truetype`, and `stb_decompress` with it.** Glyphs are drawn with std/fonts and std/canvas; `stb_rect_pack` is
   ported, as the atlas's packer. The default fonts are embedded uncompressed, so `AddFontFromMemoryCompressedTTF` and
   `AddFontFromMemoryCompressedBase85TTF` stay stubs, and a section counts as ported without what this list leaves out.

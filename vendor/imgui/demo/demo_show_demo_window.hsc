@@ -176,10 +176,7 @@ show_demo_window :: fn(g : ptr[mut imgui.ImGuiContext], state : ptr[mut DemoStat
     demo_data :: &s.demo_data
     p_open := p_open_in
 
-    /*
-     * Examples Apps (accessible from the "Examples" menu)
-     * Until the Example App sections are ported, each shows only once its file's constant is true
-     */
+    // Examples Apps (accessible from the "Examples" menu)
     if demo_data.show_main_menu_bar {
         show_example_app_main_menu_bar(g, &state.show_example_menu_file)
     }

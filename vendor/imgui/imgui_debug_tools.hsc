@@ -104,6 +104,11 @@ debug_locate_item_on_hover :: fn(g : ptr[mut ImGuiContext], target_id : ImGuiID)
     }
 }
 
+/**
+ * DebugLocateItemResolveWithLastItem: item_add's, when it meets g.debug_locate_id: outline the last item in the
+ * foreground draw list, with a line to it from the mouse, and stop locating it. Traps first when the user asked to
+ * break (g.debug_break_in_locate_id).
+ */
 debug_locate_item_resolve_with_last_item :: fn(g : ptr[mut ImGuiContext]) {
     // [DEBUG] Debug break requested by user
     if g.debug_break_in_locate_id {
@@ -124,6 +129,10 @@ debug_locate_item_resolve_with_last_item :: fn(g : ptr[mut ImGuiContext]) {
     draw_list_add_line(draw_list, p1, p2, DEBUG_LOCATE_ITEM_COLOR)
 }
 
+/**
+ * DebugStartItemPicker: start the item picker; the next click on an item sets g.debug_item_picker_break_id to its ID
+ * for a frame, and Escape stops it.
+ */
 debug_start_item_picker :: fn(g : ptr[mut ImGuiContext]) {
     g.debug_item_picker_active = true
 }
@@ -135,6 +144,7 @@ DEBUG_ITEM_PICKER_MOUSE_BUTTON_NAMES :: string.["Left", "Right", "Middle"]
  * [DEBUG] Item picker tool - start with DebugStartItemPicker() - useful to visually select an item and break into its
  * call-stack.
  */
+/** UpdateDebugToolItemPicker: called by new_frame; the item picker's frame, its tooltip included, while it's on. */
 update_debug_tool_item_picker :: fn(g : ptr[mut ImGuiContext]) {
     g.debug_item_picker_break_id = 0
     if !g.debug_item_picker_active {
@@ -185,6 +195,12 @@ update_debug_tool_item_picker :: fn(g : ptr[mut ImGuiContext]) {
  * Update queries. The steps are: -1: query Stack, >= 0: query each stack item
  * We can only perform 1 ID Info query every frame. This is designed so the GetID() tests are cheap and constant-time
  */
+/**
+ * DebugItemPathQuery_UpdateAndGetHookId: move a query on a step, restarting it when the ID queried changes.
+ *
+ * @param id The item to query; 0 for none, which leaves the query inactive.
+ * @return The ID debug_hook_id_info waits for this frame (g.debug_hook_id_info_id); 0 for none.
+ */
 debug_item_path_query_update_and_get_hook_id :: fn(
     g : ptr[mut ImGuiContext],
     query : ptr[mut ImGuiDebugItemPathQuery],
@@ -227,6 +243,10 @@ debug_item_path_query_update_and_get_hook_id :: fn(
 }
 
 // [DEBUG] ID Stack Tool: update query. Called by NewFrame()
+/**
+ * UpdateDebugToolItemPathQuery: query the hovered item (else the active one) while the ID stack tool was shown last
+ * frame, and none otherwise.
+ */
 update_debug_tool_item_path_query :: fn(g : ptr[mut ImGuiContext]) {
     id : ImGuiID = 0
     if g.debug_id_stack_tool.last_active_frame + 1 == g.frame_count {
@@ -395,7 +415,10 @@ debug_item_path_query_format_level_info :: fn(
     if cast[i32](query.step) < cast[i32](query.results.count) {
         return debug_item_path_query_format_into(buf, "")
     }
-    // Source: ImGuiTestEngine's ItemInfo()
+    /*
+     * Source: ImGuiTestEngine's ItemInfo()
+     * Upstream asks it under IMGUI_ENABLE_TEST_ENGINE, as the port always has the engine's hooks
+     */
     match imgui_test_engine_find_item_debug_label(g, info.id) {
         case Some(label) => {
             return debug_item_path_query_format_into(
@@ -526,6 +549,7 @@ show_id_stack_tool_window :: fn(g : ptr[mut ImGuiContext], p_open : ptr[mut bool
     }
 
     text(g, "- Path \"%\"", if query.complete { result_path } else { "" })
+    // Upstream shows the label under IMGUI_ENABLE_TEST_ENGINE, as the port always has the engine's hooks
     label :: if query.main_id != 0 { imgui_test_engine_find_item_debug_label(g, query.main_id) or_else "" } else { "" }
     text(g, "- Label \"%\"", label)
     separator(g)
@@ -564,6 +588,11 @@ show_id_stack_tool_window :: fn(g : ptr[mut ImGuiContext], p_open : ptr[mut bool
 /*
  * Demo helper function to select among loaded fonts.
  * Here we use the regular BeginCombo()/EndCombo() api which is the more flexible one.
+ */
+/**
+ * ShowFontSelector: a combo of io.Fonts's fonts, the current one shown; picking one makes it io.FontDefault.
+ *
+ * @param label The combo's label, and its ID.
  */
 show_font_selector :: fn(g : ptr[mut ImGuiContext], label : string) {
     io :: get_io(g)
