@@ -26,10 +26,7 @@ imgui_debug_log_font :: fn(ctx : ptr[mut ImGuiContext]?, format_string : string,
     if (g.debug_log_flags & ImGuiDebugLogFlags_EventFont) == 0 {
         return void
     }
-    // Until DEBUG LOG is ported
-    if IMGUI_DEBUG_LOG_PORTED {
-        debug_log(g, format_string, args)
-    }
+    debug_log(g, format_string, args)
 }
 
 update_textures_new_frame :: fn(g : ptr[mut ImGuiContext]) {

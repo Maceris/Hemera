@@ -387,10 +387,7 @@ show_font_atlas :: fn(g : ptr[mut ImGuiContext], atlas #escaping : ptr[mut ImFon
         ImGuiBackendFlags_RendererHasTextures
     )
     end_disabled(g)
-    // Until OTHER DEBUG TOOLS is ported
-    if IMGUI_DEBUG_TOOLS_PORTED {
-        show_font_selector(g, "Font")
-    }
+    show_font_selector(g, "Font")
     // BeginDisabled((io.BackendFlags & ImGuiBackendFlags_RendererHasTextures) == 0);
     if drag_float(g, "FontSizeBase", &style.font_size_base, 0.20, 5.0, 100.0, "%{.0}") {
         // FIXME: Temporary hack until we finish remaining work.

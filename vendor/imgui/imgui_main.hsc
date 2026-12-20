@@ -1906,14 +1906,9 @@ new_frame :: fn(g : ptr[mut ImGuiContext]) {
     // Docking
     dock_context_new_frame_update_docking(g)
 
-    /*
-     * [DEBUG] Update debug features
-     * Until DEBUG TOOLS is ported
-     */
-    if IMGUI_DEBUG_TOOLS_PORTED {
-        update_debug_tool_item_picker(g)
-        update_debug_tool_item_path_query(g)
-    }
+    // [DEBUG] Update debug features
+    update_debug_tool_item_picker(g)
+    update_debug_tool_item_path_query(g)
     update_debug_tool_flash_style_color(g)
     if g.debug_locate_frames > 0 {
         g.debug_locate_frames -= 1
@@ -1925,10 +1920,7 @@ new_frame :: fn(g : ptr[mut ImGuiContext]) {
     if g.debug_log_auto_disable_frames > 0 {
         g.debug_log_auto_disable_frames -= 1
         if g.debug_log_auto_disable_frames == 0 {
-            // Until DEBUG LOG is ported
-            if IMGUI_DEBUG_LOG_PORTED {
-                debug_log(g, "(Debug Log: Auto-disabled some ImGuiDebugLogFlags after 2 frames)\n")
-            }
+            debug_log(g, "(Debug Log: Auto-disabled some ImGuiDebugLogFlags after 2 frames)\n")
             g.debug_log_flags &= ~g.debug_log_auto_disable_flags
             g.debug_log_auto_disable_flags = ImGuiDebugLogFlags_None
         }

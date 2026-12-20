@@ -277,10 +277,6 @@ new_metrics_nodes_ui :: fn() -> ptr[mut UiFixture] {
 }
 
 draws_a_window_node #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    // Until Other Debug Tools (DebugLocateItemOnHover) is ported
-    if !IMGUI_DEBUG_TOOLS_PORTED {
-        return testing.skip(t, "DebugLocateItemOnHover isn't ported yet")
-    }
     ui :: new_metrics_nodes_ui()
     defer free_ui(ui)
     closed, opened :: metrics_nodes_heights(ui.g, .Window)
@@ -391,14 +387,6 @@ draws_a_storage_node #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     ui :: new_metrics_nodes_ui()
     defer free_ui(ui)
     g :: ui.g
-    if !IMGUI_DEBUG_TOOLS_PORTED {
-        // Until Other Debug Tools (DebugLocateItemOnHover) is ported, only closed
-        frame := MetricsNodesFrame.{kind = .Storage}
-        metrics_nodes_frame(g, &frame, true)
-        metrics_nodes_frame(g, &frame, false)
-        testing.expect(t, frame.height > 0, "the closed node is a line")
-        return .Ok
-    }
     closed, opened :: metrics_nodes_heights(g, .Storage)
     testing.expect(t, opened > closed, "open, it shows its entries")
     return .Ok

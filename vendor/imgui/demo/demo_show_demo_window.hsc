@@ -247,17 +247,14 @@ show_demo_window :: fn(g : ptr[mut imgui.ImGuiContext], state : ptr[mut DemoStat
         show_example_app_window_titles(g, &demo_data.show_app_window_titles)
     }
 
-    /*
-     * Dear ImGui Tools (accessible from the "Tools" menu)
-     * Until Debug Log and the debug tools are ported, each is gated
-     */
+    // Dear ImGui Tools (accessible from the "Tools" menu)
     if demo_data.show_metrics {
         imgui.show_metrics_window(g, &demo_data.show_metrics)
     }
-    if demo_data.show_debug_log && imgui.IMGUI_DEBUG_LOG_PORTED {
+    if demo_data.show_debug_log {
         imgui.show_debug_log_window(g, &demo_data.show_debug_log)
     }
-    if demo_data.show_id_stack_tool && imgui.IMGUI_DEBUG_TOOLS_PORTED {
+    if demo_data.show_id_stack_tool {
         imgui.show_id_stack_tool_window(g, &demo_data.show_id_stack_tool)
     }
     if demo_data.show_about {

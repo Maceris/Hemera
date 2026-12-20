@@ -1941,6 +1941,10 @@ update_input_events :: fn(g : ptr[mut ImGuiContext], trickle_fast_inputs : bool)
     // [DEBUG]
     if event_n != 0 && (g.debug_log_flags & ImGuiDebugLogFlags_EventIO) != 0 {
         for n in 0..<g.input_events_queue.count {
+            // Bounds: the debug log's call in the loop forgets the queue's count
+            if n >= g.input_events_queue.count {
+                break
+            }
             debug_print_input_event(g, if n < event_n { "Processed" } else { "Remaining" }, &g.input_events_queue[n])
         }
     }

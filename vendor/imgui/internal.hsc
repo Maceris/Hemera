@@ -107,15 +107,12 @@ IMGUI_PAYLOAD_TYPE_WINDOW :: "_IMWINDOW"
  */
 
 /**
- * IMGUI_DEBUG_LOG (imgui.h's): a line to the debug log, through debug_log. Until DEBUG LOG WINDOW is ported, nothing.
+ * IMGUI_DEBUG_LOG (imgui.h's): a line to the debug log, through debug_log.
  *
  * @param format_string Hemera's format, a % for each of args.
  */
 imgui_debug_log :: fn(g : ptr[mut ImGuiContext], format_string : string, args : any...) {
-    // Until DEBUG LOG WINDOW is ported
-    if IMGUI_DEBUG_LOG_PORTED {
-        debug_log(g, format_string, args)
-    }
+    debug_log(g, format_string, args)
 }
 
 /** IMGUI_DEBUG_LOG_ERROR: logged when g.debug_log_flags has EventError, else counted in g.debug_log_skipped_errors. */

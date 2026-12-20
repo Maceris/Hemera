@@ -189,12 +189,9 @@ metrics_window_shows_the_context_and_its_tools #test :: fn(t : ptr[mut testing.T
     metrics_open_node(g, "Tools")
     metrics_open_node(g, "Popups")
     metrics_open_node(g, "Tables")
-    // The InputText node and the Inputs node locate items on hover, a debug tool
-    if IMGUI_DEBUG_TOOLS_PORTED {
-        metrics_open_node(g, "InputText")
-        metrics_open_node(g, "Inputs")
-        metrics_open_node(g, "Internal state")
-    }
+    metrics_open_node(g, "InputText")
+    metrics_open_node(g, "Inputs")
+    metrics_open_node(g, "Internal state")
     metrics_open_node(g, "TypingSelect")
     metrics_open_node(g, "MultiSelect")
     metrics_open_node(g, "Settings")

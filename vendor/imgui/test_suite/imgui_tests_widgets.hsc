@@ -5989,7 +5989,7 @@ widgets_text_unformatted_fastpath_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> 
 widgets_text_wrapped #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     needs(
         t,
-        WIDGET_TESTS_PORTED && imgui.WIDGETS_MAIN_PORTED && imgui.WIDGETS_TEXT_PORTED && imgui.IMGUI_DEBUG_TOOLS_PORTED
+        WIDGET_TESTS_PORTED && imgui.WIDGETS_MAIN_PORTED && imgui.WIDGETS_TEXT_PORTED
     )?
     return run_test(
         t,

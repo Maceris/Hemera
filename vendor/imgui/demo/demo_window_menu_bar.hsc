@@ -77,10 +77,7 @@ demo_window_menu_bar :: fn(
             is_debugger_present :: io.config_debug_is_debugger_present
             // && is_debugger_present))
             if imgui.menu_item(g, "Item Picker", "", false, has_debug_tools) {
-                // Until the debug tools are ported
-                if imgui.IMGUI_DEBUG_TOOLS_PORTED {
-                    imgui.debug_start_item_picker(g)
-                }
+                imgui.debug_start_item_picker(g)
             }
             if !is_debugger_present {
                 imgui.set_item_tooltip(

@@ -1511,6 +1511,10 @@ dock_node_update_tab_bar :: fn(
             if tab_bar.tabs.count > tabs_unsorted_start + 1 { " (will sort)" } else { "" }
         )
         for tab_n in tabs_unsorted_start..<tab_bar.tabs.count {
+            // Bounds: the debug log's calls forget the tabs' count
+            if tab_n >= tab_bar.tabs.count {
+                break
+            }
             tab :: &tab_bar.tabs[tab_n]
             imgui_debug_log_docking(
                 g,
@@ -1532,7 +1536,8 @@ dock_node_update_tab_bar :: fn(
                 case None => cast[ImGuiID](-1)
             }
         )
-        if tab_bar.tabs.count > tabs_unsorted_start + 1 {
+        // Bounds: the start's own check, which the debug log's calls before it forget
+        if tab_bar.tabs.count > tabs_unsorted_start + 1 && tabs_unsorted_start < tab_bar.tabs.count {
             im_qsort(
                 cast[mut rawptr](&tab_bar.tabs[tabs_unsorted_start]),
                 tab_bar.tabs.count - tabs_unsorted_start,

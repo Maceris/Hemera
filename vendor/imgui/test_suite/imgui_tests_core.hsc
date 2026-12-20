@@ -5993,7 +5993,6 @@ layout_baseline_and_cursormax #test :: fn(t : ptr[mut testing.T]) -> testing.Out
             && imgui.WIDGETS_TREE_NODE_PORTED
             && imgui.WIDGETS_SELECTABLE_PORTED
             && imgui.WIDGETS_LAYOUT_PORTED
-            && imgui.IMGUI_DEBUG_TOOLS_PORTED
     )?
     return run_test(
         t,
@@ -6594,7 +6593,6 @@ layout_group_endtable #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
             && imgui.TABLES_ROWS_PORTED
             && imgui.TABLES_DRAWING_PORTED
             && imgui.TABLES_SETTINGS_PORTED
-            && imgui.IMGUI_DEBUG_TOOLS_PORTED
     )?
     return run_test(
         t,
@@ -10360,14 +10358,14 @@ demo_misc_001_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
  * Extra: run Log/Capture api on whole demo window
  */
 demo_cov_auto_open #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    needs(
-        t,
-        DEMO_PORTED
-            && DRIVER_INPUT_PORTED
-            && imgui.IMGUI_LOGGING_PORTED
-            && imgui.IMGUI_DEBUG_LOG_PORTED
-            && imgui.WIDGETS_MENU_PORTED
-    )?
+    needs(t, DEMO_PORTED && DRIVER_INPUT_PORTED && imgui.IMGUI_LOGGING_PORTED && imgui.WIDGETS_MENU_PORTED)?
+    /*
+     * Until the driver's item_open_all opens items: gather_items_id copies each item's status when it's added, before
+     * ItemInfo reports Openable and Opened, so it finds nothing to open, and "Capture\/Logging" stays closed
+     */
+    if !DRIVER_ITEM_ACTION_ALL_PORTED {
+        return testing.skip(t, "the driver's item_open_all opens nothing yet (gather_items_id reads status too early)")
+    }
     return run_test(
         t,
         ImGuiTest.{
@@ -10720,7 +10718,6 @@ demo_cov_styles #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
             && imgui.WIDGETS_MENU_PORTED
             && imgui.WIDGETS_COMBO_PORTED
             && imgui.IMGUI_POPUPS_PORTED
-            && imgui.IMGUI_DEBUG_TOOLS_PORTED
     )?
     return run_test(
         t,
@@ -10849,8 +10846,6 @@ demo_cov_metrics #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
         DEMO_PORTED
             && DRIVER_INPUT_PORTED
             && imgui.IMGUI_METRICS_PORTED
-            && imgui.IMGUI_DEBUG_TOOLS_PORTED
-            && imgui.IMGUI_DEBUG_LOG_PORTED
             && imgui.WIDGETS_MENU_PORTED
             && imgui.WIDGETS_INPUT_TEXT_PORTED
             && imgui.TABLES_MAIN_PORTED

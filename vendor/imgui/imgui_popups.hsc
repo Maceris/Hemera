@@ -231,6 +231,10 @@ open_popup_ex :: fn(
          * ImGuiPopupFlags_NoReopen is not specified.
          */
         keep_existing := false
+        // Bounds: the stack is past current_stack_size, as the if says, which the debug log's call before it forgets
+        if current_stack_size >= g.open_popup_stack.count {
+            return false
+        }
         current :: &g.open_popup_stack[current_stack_size]
         if current.popup_id == id {
             if current.open_frame_count == g.frame_count - 1 || (popup_flags & ImGuiPopupFlags_NoReopen) != 0 {
@@ -379,6 +383,10 @@ close_popup_to_level :: fn(g : ptr[mut ImGuiContext], remaining : i32, restore_f
     )
     if (g.debug_log_flags & ImGuiDebugLogFlags_EventPopup) != 0 {
         for n in cast[usize](remaining)..<g.open_popup_stack.count {
+            // Bounds: the debug log's call in the loop forgets the stack's count
+            if n >= g.open_popup_stack.count {
+                break
+            }
             popup :: g.open_popup_stack[n]
             imgui_debug_log_popup(
                 g,

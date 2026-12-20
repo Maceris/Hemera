@@ -174,13 +174,7 @@ show_style_editor :: fn(
         if show_style_selector(g, &state.show_style_selector, "Colors##Selector") {
             state.ref_saved_style = style^
         }
-        // Until the debug tools are ported
-        if imgui.IMGUI_DEBUG_TOOLS_PORTED {
-            imgui.show_font_selector(g, "Fonts##Selector")
-        }
-        else {
-            imgui.text_disabled(g, "(ShowFontSelector isn't ported yet)")
-        }
+        imgui.show_font_selector(g, "Fonts##Selector")
         if imgui.drag_float(g, "FontSizeBase", &style.font_size_base, 0.20, 5.0, 100.0, "%{.0}") {
             // FIXME: Temporary hack until we finish remaining work.
             style.next_frame_font_size_base = style.font_size_base
