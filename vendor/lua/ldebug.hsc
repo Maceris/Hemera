@@ -6,7 +6,7 @@ package lua
  */
 
 /** Whether all of ldebug.c is ported. */
-LDEBUG_PORTED :: false
+LDEBUG_PORTED :: true
 
 // ldebug.h's constants
 ABSLINEINFO :: -0x80
@@ -29,17 +29,17 @@ resethookcount :: fn(L : ptr[mut lua_State]) {
     L.hookcount = L.basehookcount
 }
 
-/*
- * Upstream's strlocal, to port as a constant (README, Writing the Code):
- *
- * static const char strlocal[] = "local";
- */
+/** Whether f is a Lua closure: not null, and not a C closure (LuaClosure). */
+LuaClosure :: fn(f : ptr[mut Closure]?) -> bool {
+    return f is_some && bit_cast[ptr[mut Closure]](f).c.tt == LUA_VLCL
+}
 
 /*
- * Upstream's strupval, to port as a constant (README, Writing the Code):
- *
- * static const char strupval[] = "upvalue";
+ * What getobjname and its helpers call a local variable and an upvalue. Upstream compares these by address; the port
+ * compares them by text, which is the same, since nothing else they return says "local" or "upvalue"
  */
+strlocal :: "local"
+strupval :: "upvalue"
 
 /**
  * The index of the instruction Lua function ci is running, in its proto's code.
@@ -157,8 +157,16 @@ getcurrentline :: fn(L : ptr[mut lua_State], ci : ptr[mut CallInfo]) -> i32 {
  ** temporarily broken while inserting a new element. We simply assume it
  ** has no good reasons to do that.)
  */
-settraps :: fn(ci : ptr[mut CallInfo]) {
-    not_ported("ldebug.c's settraps isn't ported")
+/** Sets trap in every Lua call from ci down the list (previous) to the base, so luaV_execute checks for hooks. */
+settraps :: fn(ci_ : ptr[mut CallInfo]?) {
+    ci := ci_
+    loop {
+        c := ci or_break
+        if isLua(c) {
+            c.u.l.trap = 1
+        }
+        ci = c.previous
+    }
 }
 
 /*
@@ -171,118 +179,698 @@ settraps :: fn(ci : ptr[mut CallInfo]) {
  ** for all platforms where it runs). Moreover, 'hook' is always checked
  ** before being called (see 'luaD_hook').
  */
-lua_sethook :: fn(L : ptr[mut lua_State], func : lua_Hook, mask : i32, count : i32) {
-    not_ported("ldebug.c's lua_sethook isn't ported")
+/**
+ * Sets L's hook: func, called on the events mask has (LUA_MASKCALL, LUA_MASKRET, LUA_MASKLINE, LUA_MASKCOUNT), the
+ * count event every count instructions.
+ *
+ * @param func_ The hook; null, like a mask of 0, turns hooks off (both are then cleared).
+ * @param mask_ The events, as a byte: bits past the eighth are dropped, as upstream's cast_byte.
+ * @param count Instructions between count events; meaningful only with LUA_MASKCOUNT.
+ */
+lua_sethook :: fn(L : ptr[mut lua_State], func_ : lua_Hook?, mask_ : i32, count : i32) {
+    func := func_
+    mask := mask_
+    if func is_none || mask == 0 {
+        // turn off hooks?
+        mask = 0
+        func = null
+    }
+    L.hook = func
+    L.basehookcount = count
+    resethookcount(L)
+    L.hookmask = cast[i32](cast[u8](mask & 0xFF)) // Upstream: cast_byte
+    if mask != 0 {
+        settraps(L.ci) // to trace inside 'luaV_execute'
+    }
 }
 
-lua_gethook :: fn(L : ptr[mut lua_State]) -> lua_Hook {
-    not_ported("ldebug.c's lua_gethook isn't ported")
+/** L's hook; null when none is set. */
+lua_gethook :: fn(L : ptr[mut lua_State]) -> lua_Hook? {
+    return L.hook
 }
 
+/** L's hook's events (LUA_MASKCALL and the rest); 0 when no hook is set. */
 lua_gethookmask :: fn(L : ptr[mut lua_State]) -> i32 {
-    not_ported("ldebug.c's lua_gethookmask isn't ported")
+    return L.hookmask
 }
 
+/** The count lua_sethook was last given: instructions between count events. */
 lua_gethookcount :: fn(L : ptr[mut lua_State]) -> i32 {
-    not_ported("ldebug.c's lua_gethookcount isn't ported")
+    return L.basehookcount
 }
 
-lua_getstack :: fn(L : ptr[mut lua_State], level : i32, ar : ptr[mut lua_Debug]) -> i32 {
-    not_ported("ldebug.c's lua_getstack isn't ported")
+/**
+ * Finds the call level levels below the running one (0 the running function, 1 its caller) and keeps it in ar.i_ci
+ * for lua_getinfo and lua_getlocal.
+ *
+ * @return 1 if there's such a level; 0 if level is negative or deeper than the stack of calls (ar untouched).
+ */
+lua_getstack :: fn(L : ptr[mut lua_State], level_ : i32, ar : ptr[mut lua_Debug]) -> i32 {
+    status : i32
+    level := level_
+    if level < 0 {
+        return 0 // invalid (negative) level
+    }
+    ci := L.ci
+    loop {
+        if !(level > 0 && ci != &L.base_ci) {
+            break
+        }
+        level -= 1
+        ci = bit_cast[ptr[mut CallInfo]](ci).previous
+    }
+    if level == 0 && ci != &L.base_ci {
+        // level found?
+        status = 1
+        ar.i_ci = ci
+    }
+    else {
+        status = 0 // no such level
+    }
+    return status
 }
 
+/**
+ * Upvalue uv's name in p, for messages.
+ *
+ * @param uv An index into p's upvalues (lua_assert; ends the program past them).
+ * @return The name, lasting as long as p; "?" when p has no debug information.
+ */
 upvalname :: fn(p : ptr[Proto], uv : i32) -> string {
-    not_ported("ldebug.c's upvalname isn't ported")
+    lua_assert(uv < p.sizeupvalues) // Upstream: check_exp
+    if uv < 0 || cast[usize](uv) >= p.upvalues.count {
+        abort_state("upvalname: no such upvalue") // Bounds: sizeupvalues is upvalues' count
+    }
+    s := p.upvalues[cast[usize](uv)].name or_else {
+        return "?"
+    }
+    return getstring(s)
 }
 
-findvararg :: fn(ci : ptr[mut CallInfo], n : i32, pos : ptr[mut StkId]) -> string {
-    not_ported("ldebug.c's findvararg isn't ported")
+/**
+ * Finds vararg n of Lua call ci, when its function keeps its extra arguments below its frame (PF_VAHID).
+ *
+ * @param n The vararg's number, negative: -1 the first.
+ * @param pos Where its slot goes, when found.
+ * @return "(vararg)" if there's such a vararg; null otherwise.
+ */
+// Upstream: takes ci only; s2v needs L here
+findvararg :: fn(L : ptr[mut lua_State], ci : ptr[mut CallInfo], n : i32, pos : ptr[mut StkId]?) -> string? {
+    if (bit_cast[ptr[mut Proto]](clLvalue(s2v(L, ci.func.p)).p).flag & PF_VAHID) != 0 {
+        nextra := ci.u.l.nextraargs
+        if n >= -nextra {
+            // 'n' is negative
+            if pos is_some {
+                // Upstream: writes *pos unconditionally; its callers always give a pos with a negative n
+                bit_cast[ptr[mut StkId]](pos)^ = cast[StkId](cast[i32](ci.func.p) - nextra - (n + 1))
+            }
+            return "(vararg)" // generic name for any vararg
+        }
+    }
+    return null // no such vararg
 }
 
+/**
+ * The name of local n of call ci, and its stack slot: a named local of a Lua function active there, "(temporary)" or
+ * "(C temporary)" for another slot in ci's frame, "(vararg)" for an extra argument.
+ *
+ * @param n The local's number: from 1 the locals and slots, from -1 the varargs.
+ * @param pos Where the slot goes, when found; null when the slot isn't wanted.
+ * @return The name, lasting as long as ci's function; null when there's no such local.
+ */
 luaG_findlocal :: fn(L : ptr[mut lua_State], ci : ptr[mut CallInfo], n : i32, pos : ptr[mut StkId]?) -> string? {
-    not_ported("ldebug.c's luaG_findlocal isn't ported")
+    base := ci.func.p + 1
+    name : string? = null
+    if isLua(ci) {
+        if n < 0 {
+            // access to vararg values?
+            return findvararg(L, ci, n, pos)
+        }
+        else {
+            name = luaF_getlocalname(bit_cast[ptr[mut Proto]](ci_func(L, ci).p), n, currentpc(L, ci))
+        }
+    }
+    if name is_none {
+        // no 'standard' name?
+        limit := if L.ci == ci { L.top.p } else { bit_cast[ptr[mut CallInfo]](ci.next).func.p }
+        if cast[i64](limit) - cast[i64](base) >= cast[i64](n) && n > 0 {
+            /*
+             * is 'n' inside 'ci' stack?
+             * generic name for any valid slot
+             */
+            name = if isLua(ci) { "(temporary)" } else { "(C temporary)" }
+        }
+        else {
+            return null // no name
+        }
+    }
+    if pos is_some {
+        bit_cast[ptr[mut StkId]](pos)^ = cast[StkId](cast[i32](base) + (n - 1))
+    }
+    return name
 }
 
-lua_getlocal :: fn(L : ptr[mut lua_State], ar : ptr[lua_Debug], n : i32) -> string {
-    not_ported("ldebug.c's lua_getlocal isn't ported")
+/**
+ * Pushes local n of the call ar describes (lua_getstack), and gives its name; or, with no ar, gives the name of
+ * parameter n of the Lua function on the top of the stack, pushing nothing.
+ *
+ * @param ar The call; null for the function on the top.
+ * @param n The local's number, as luaG_findlocal's.
+ * @return The name; null (nothing pushed) when there's no such local, or the top isn't a Lua function.
+ */
+lua_getlocal :: fn(L : ptr[mut lua_State], ar : ptr[lua_Debug]?, n : i32) -> string? {
+    name : string? = null
+    if ar is_none {
+        // information about non-active function?
+        if !isLfunction(s2v(L, L.top.p - 1)) {
+            // not a Lua function?
+            name = null
+        }
+        else {
+            // consider live variables at function start (parameters)
+            name = luaF_getlocalname(bit_cast[ptr[mut Proto]](clLvalue(s2v(L, L.top.p - 1)).p), n, 0)
+        }
+    }
+    else {
+        // active function; get information through 'ar'
+        pos : StkId = 0 // to avoid warnings
+        name = luaG_findlocal(L, bit_cast[ptr[mut CallInfo]](bit_cast[ptr[lua_Debug]](ar).i_ci), n, &pos)
+        if name is_some {
+            setobjs2s(L, L.top.p, pos)
+            api_incr_top(L)
+        }
+    }
+    return name
 }
 
-lua_setlocal :: fn(L : ptr[mut lua_State], ar : ptr[lua_Debug], n : i32) -> string {
-    not_ported("ldebug.c's lua_setlocal isn't ported")
+/**
+ * Pops the value on the top of the stack into local n of the call ar describes (lua_getstack).
+ *
+ * @param n The local's number, as luaG_findlocal's.
+ * @return The local's name; null when there's no such local, and then nothing is popped.
+ */
+lua_setlocal :: fn(L : ptr[mut lua_State], ar : ptr[lua_Debug], n : i32) -> string? {
+    pos : StkId = 0 // to avoid warnings
+    name := luaG_findlocal(L, bit_cast[ptr[mut CallInfo]](ar.i_ci), n, &pos)
+    if name is_some {
+        // Upstream: lapi.h's api_checkpop(L, 1)
+        api_check(
+            L,
+            1 < cast[i64](L.top.p) - cast[i64](bit_cast[ptr[mut CallInfo]](L.ci).func.p) && L.tbclist.p < L.top.p - 1,
+            "not enough free elements in the stack"
+        )
+        setobjs2s(L, pos, L.top.p - 1)
+        L.top.p -= 1 // pop value
+    }
+    return name
 }
 
-funcinfo :: fn(ar : ptr[mut lua_Debug], cl : ptr[mut Closure]) {
-    not_ported("ldebug.c's funcinfo isn't ported")
+/** Fills ar's 'S' fields (source, srclen, short_src, linedefined, lastlinedefined, what) for closure cl, or a C one. */
+funcinfo :: fn(ar : ptr[mut lua_Debug], cl : ptr[mut Closure]?) {
+    if !LuaClosure(cl) {
+        ar.source = "=[C]"
+        ar.srclen = 4 // Upstream: LL("=[C]")
+        ar.linedefined = -1
+        ar.lastlinedefined = -1
+        ar.what = "C"
+    }
+    else {
+        p := bit_cast[ptr[mut Proto]](bit_cast[ptr[mut Closure]](cl).l.p)
+        if p.source is_some {
+            ar.source = bytes_string(getlstr(bit_cast[ptr[mut TString]](p.source), &ar.srclen))
+        }
+        else {
+            ar.source = "=?"
+            ar.srclen = 2 // Upstream: LL("=?")
+        }
+        ar.linedefined = p.linedefined
+        ar.lastlinedefined = p.lastlinedefined
+        ar.what = if ar.linedefined == 0 { "main" } else { "Lua" }
+    }
+    luaO_chunkid(ar.short_src, ar.source, ar.srclen)
 }
 
+/**
+ * The line of instruction pc of p, from currentline, the line of the instruction before it.
+ *
+ * @param pc An index into p's code, which has debug information.
+ */
 nextline :: fn(p : ptr[Proto], currentline : i32, pc : i32) -> i32 {
-    not_ported("ldebug.c's nextline isn't ported")
+    if pc < 0 || cast[usize](pc) >= p.lineinfo.count {
+        abort_state("nextline: pc past the line information") // Bounds: pc is below sizelineinfo, the count
+    }
+    if p.lineinfo[cast[usize](pc)] != ABSLINEINFO {
+        return currentline + cast[i32](p.lineinfo[cast[usize](pc)])
+    }
+    else {
+        return luaG_getfuncline(p, pc)
+    }
 }
 
-collectvalidlines :: fn(L : ptr[mut lua_State], f : ptr[mut Closure]) -> Result[void, Thrown] {
-    not_ported("ldebug.c's collectvalidlines isn't ported")
+/**
+ * Pushes the lines of f that have code, as a table with true at each (lua_getinfo's 'L'): nil for a C function (or
+ * none), an empty table for a Lua function without debug information.
+ *
+ * @return Raises a memory error.
+ */
+collectvalidlines :: fn(L : ptr[mut lua_State], f : ptr[mut Closure]?) -> Result[void, Thrown] {
+    if !LuaClosure(f) {
+        setnilvalue2s(L, L.top.p)
+        api_incr_top(L)
+    }
+    else {
+        p := bit_cast[ptr[mut Proto]](bit_cast[ptr[mut Closure]](f).l.p)
+        currentline := p.linedefined
+        t := luaH_new(L)? // new table to store active lines
+        sethvalue2s(L, L.top.p, t) // push it on stack
+        api_incr_top(L)
+        if p.lineinfo.count != 0 {
+            // proto with debug information?
+            i : i32
+            v : TValue
+            setbtvalue(&v) // boolean 'true' to be the value of all indices
+            if !isvararg(p) {
+                // regular function?
+                i = 0 // consider all instructions
+            }
+            else {
+                // vararg function
+                lua_assert(p.code.count > 0 && GET_OPCODE(p.code[0]) == .OP_VARARGPREP)
+                currentline = nextline(p, currentline, 0)
+                i = 1 // skip first instruction (OP_VARARGPREP)
+            }
+            loop {
+                if !(i < p.sizelineinfo) {
+                    break
+                }
+                // for each instruction
+                currentline = nextline(p, currentline, i) // get its line
+                luaH_setint(L, t, cast[lua_Integer](currentline), &v)? // table[line] = true
+                i += 1
+            }
+        }
+    }
+    return .Ok
 }
 
-getfuncname :: fn(L : ptr[mut lua_State], ci : ptr[mut CallInfo], name : ptr[mut string]) -> string {
-    not_ported("ldebug.c's getfuncname isn't ported")
+/**
+ * A name for the function call ci runs, from how its caller called it (funcnamefromcall), with what it is through
+ * name.
+ *
+ * @param ci The call; null (as for lua_getinfo's '>') gives no name.
+ * @return What the name is ("global", "method"...); null when there's none, as for a tail call.
+ */
+getfuncname :: fn(L : ptr[mut lua_State], ci : ptr[mut CallInfo]?, name : ptr[mut string]) -> string? {
+    // calling function is a known function?
+    if ci is_some && (bit_cast[ptr[mut CallInfo]](ci).callstatus & CIST_TAIL) == 0 {
+        return funcnamefromcall(L, bit_cast[ptr[mut CallInfo]](bit_cast[ptr[mut CallInfo]](ci).previous), name)
+    }
+    else {
+        return null // no way to find a name
+    }
 }
 
+/**
+ * Fills ar's fields for each option in what (lua_getinfo's, but 'f' and 'L', which lua_getinfo does).
+ *
+ * @param what The options; its first '\0' ends it, as upstream's C string.
+ * @param f The function; null for one that isn't a closure (a light C function).
+ * @param ci Its call; null when it isn't running ('>').
+ * @return 1, or 0 if an option is unknown (the others are still filled).
+ */
 auxgetinfo :: fn(
     L : ptr[mut lua_State],
     what : string,
     ar : ptr[mut lua_Debug],
-    f : ptr[mut Closure],
-    ci : ptr[mut CallInfo]
+    f : ptr[mut Closure]?,
+    ci : ptr[mut CallInfo]?
 ) -> i32 {
-    not_ported("ldebug.c's auxgetinfo isn't ported")
+    status : i32 = 1
+    at := 0
+    loop {
+        option := cast[char](cast[u8](cstr_at(what, at)))
+        if option == '\0' {
+            break
+        }
+        switch option {
+            case 'S': {
+                funcinfo(ar, f)
+            }
+            case 'l': {
+                ar.currentline = if ci is_some && isLua(bit_cast[ptr[mut CallInfo]](ci)) {
+                    getcurrentline(L, bit_cast[ptr[mut CallInfo]](ci))
+                }
+                else {
+                    -1
+                }
+            }
+            case 'u': {
+                ar.nups = if f is_none { 0 } else { bit_cast[ptr[mut Closure]](f).c.nupvalues }
+                if !LuaClosure(f) {
+                    ar.isvararg = 1
+                    ar.nparams = 0
+                }
+                else {
+                    p := bit_cast[ptr[mut Proto]](bit_cast[ptr[mut Closure]](f).l.p)
+                    ar.isvararg = if isvararg(p) { 1 } else { 0 }
+                    ar.nparams = p.numparams
+                }
+            }
+            case 't': {
+                if ci is_some {
+                    callstatus := bit_cast[ptr[mut CallInfo]](ci).callstatus
+                    ar.istailcall = if (callstatus & CIST_TAIL) != 0 { 1 } else { 0 }
+                    ar.extraargs = cast[u8]((callstatus & MAX_CCMT) >> CIST_CCMT)
+                }
+                else {
+                    ar.istailcall = 0
+                    ar.extraargs = 0
+                }
+            }
+            case 'n': {
+                name := ""
+                namewhat := getfuncname(L, ci, &name)
+                if namewhat is_none {
+                    ar.namewhat = "" // not found
+                    ar.name = null
+                }
+                else {
+                    ar.namewhat = namewhat or_else ""
+                    ar.name = name
+                }
+            }
+            case 'r': {
+                if ci is_none || (bit_cast[ptr[mut CallInfo]](ci).callstatus & CIST_HOOKED) == 0 {
+                    ar.ntransfer = 0
+                    ar.ftransfer = 0
+                }
+                else {
+                    ar.ftransfer = L.transferinfo.ftransfer
+                    ar.ntransfer = L.transferinfo.ntransfer
+                }
+            }
+            case 'L', 'f': {} // handled by lua_getinfo
+            case _: status = 0 // invalid option
+        }
+        at += 1
+    }
+    return status
 }
 
-lua_getinfo :: fn(L : ptr[mut lua_State], what : string, ar : ptr[mut lua_Debug]) -> Result[i32, Thrown] {
-    not_ported("ldebug.c's lua_getinfo isn't ported")
+/**
+ * Fills ar for each option in what: 'S' source, 'l' current line, 'u' upvalues and parameters, 't' tail call, 'n'
+ * name, 'r' transferred values; 'f' pushes the function, 'L' its lines (collectvalidlines). The function is the call
+ * ar.i_ci (lua_getstack), or, when what starts with '>', the function on the top of the stack, popped.
+ *
+ * @param what_ The options; its first '\0' ends it, as upstream's C string.
+ * @return 1, or 0 if an option is unknown. Raises a memory error ('L').
+ */
+lua_getinfo :: fn(L : ptr[mut lua_State], what_ : string, ar : ptr[mut lua_Debug]) -> Result[i32, Thrown] {
+    what := what_
+    ci : ptr[mut CallInfo]? = null
+    func : ptr[mut TValue]
+    if cstr_at(what, 0) == cast[i32]('>') {
+        ci = null
+        func = s2v(L, L.top.p - 1)
+        api_check(L, ttisfunction(func), "function expected")
+        whatbytes := string_bytes(what)
+        if whatbytes.count > 0 {
+            what = bytes_string(whatbytes[1..]) // skip the '>'
+        }
+        L.top.p -= 1 // pop function
+    }
+    else {
+        ci = ar.i_ci
+        func = s2v(L, bit_cast[ptr[mut CallInfo]](ci).func.p)
+        lua_assert(ttisfunction(func))
+    }
+    cl : ptr[mut Closure]? = if ttisclosure(func) { clvalue(func) } else { null }
+    status := auxgetinfo(L, what, ar, cl, ci)
+    if cstr_chr(what, cast[u8]('f')) >= 0 {
+        setobj2s(L, L.top.p, func)
+        api_incr_top(L)
+    }
+    if cstr_chr(what, cast[u8]('L')) >= 0 {
+        collectvalidlines(L, cl)?
+    }
+    return .Ok(status)
 }
 
+/*
+ ** {======================================================
+ ** Symbolic Execution
+ ** =======================================================
+ */
+
+/** pc, or -1 when it's before jmptarget, inside code a jump may skip, so it may not have run. */
 filterpc :: fn(pc : i32, jmptarget : i32) -> i32 {
-    not_ported("ldebug.c's filterpc isn't ported")
+    if pc < jmptarget {
+        // is code conditional (inside a jump)?
+        return -1 // cannot know who sets that register
+    }
+    else {
+        return pc // current position sets that register
+    }
 }
 
 /*
  ** Try to find last instruction before 'lastpc' that modified register 'reg'.
  */
-findsetreg :: fn(p : ptr[Proto], lastpc : i32, reg : i32) -> i32 {
-    not_ported("ldebug.c's findsetreg isn't ported")
+/**
+ * @param lastpc_ An index into p's code.
+ * @return The instruction's index; -1 when none is found, or the last one is conditional (filterpc).
+ */
+findsetreg :: fn(p : ptr[Proto], lastpc_ : i32, reg : i32) -> i32 {
+    lastpc := lastpc_
+    setreg : i32 = -1 // keep last instruction that changed 'reg'
+    jmptarget : i32 = 0 // any code before this address is conditional
+    if lastpc < 0 || cast[usize](lastpc) >= p.code.count {
+        abort_state("findsetreg: lastpc past the code") // Bounds: lastpc is an instruction of p
+    }
+    if testMMMode(GET_OPCODE(p.code[cast[usize](lastpc)])) {
+        lastpc -= 1 // previous instruction was not actually executed
+    }
+    pc : i32 = 0
+    loop {
+        if !(pc < lastpc) {
+            break
+        }
+        i := p.code[cast[usize](pc)] // Bounds: pc is below lastpc, an index into the code
+        op := GET_OPCODE(i)
+        a := GETARG_A(i)
+        change : bool // true if current instruction changed 'reg'
+        switch op {
+            case .OP_LOADNIL: {
+                // set registers from 'a' to 'a+b'
+                b := GETARG_B(i)
+                change = a <= reg && reg <= a + b
+            }
+            case .OP_TFORCALL: {
+                // affect all regs above its base
+                change = reg >= a + 2
+            }
+            case .OP_CALL, .OP_TAILCALL: {
+                // affect all registers above base
+                change = reg >= a
+            }
+            case .OP_JMP: {
+                // doesn't change registers, but changes 'jmptarget'
+                b := GETARG_sJ(i)
+                dest := pc + 1 + b
+                // jump does not skip 'lastpc' and is larger than current one?
+                if dest <= lastpc && dest > jmptarget {
+                    jmptarget = dest // update 'jmptarget'
+                }
+                change = false
+            }
+            case _: {
+                // any instruction that sets A
+                change = testAMode(op) && reg == a
+            }
+        }
+        if change {
+            setreg = filterpc(pc, jmptarget)
+        }
+        pc += 1
+    }
+    return setreg
 }
 
 /*
  ** Find a "name" for the constant 'c'.
  */
-kname :: fn(p : ptr[Proto], index : i32, name : ptr[mut string]) -> string {
-    not_ported("ldebug.c's kname isn't ported")
+/**
+ * @param index An index into p's constants.
+ * @param name Set to the constant's text, or "?" when it isn't a string.
+ * @return "constant" when it's a string; null otherwise.
+ */
+kname :: fn(p : ptr[Proto], index : i32, name : ptr[mut string]) -> string? {
+    if index < 0 || cast[usize](index) >= p.k.count {
+        abort_state("kname: no such constant") // Bounds: the code generator gives indexes into k
+    }
+    kvalue := &p.k[cast[usize](index)]
+    if ttisstring(kvalue) {
+        name^ = getstring(tsvalue(kvalue))
+        return "constant"
+    }
+    else {
+        name^ = "?"
+        return null
+    }
 }
 
-basicgetobjname :: fn(p : ptr[Proto], ppc : ptr[mut i32], reg : i32, name : ptr[mut string]) -> string {
-    not_ported("ldebug.c's basicgetobjname isn't ported")
+/**
+ * Names register reg at instruction ppc^ of p: a local active there, or, by symbolic execution, the upvalue or
+ * constant last loaded into it, following moves.
+ *
+ * @param ppc The instruction; set to the one that set the register (findsetreg: -1 for none) unless it's a local.
+ * @param name Set to the name when one is found.
+ * @return strlocal, strupval or "constant"; null when nothing names it.
+ */
+basicgetobjname :: fn(p : ptr[Proto], ppc : ptr[mut i32], reg : i32, name : ptr[mut string]) -> string? {
+    pc := ppc^
+    localname := luaF_getlocalname(p, reg + 1, pc)
+    if localname is_some {
+        // is a local?
+        name^ = localname or_else ""
+        return strlocal
+    }
+    /*
+     * Upstream: sets *name to NULL here; every caller sets it again before reading it after a null result
+     * else try symbolic execution
+     */
+    pc = findsetreg(p, pc, reg)
+    ppc^ = pc
+    if pc != -1 {
+        // could find instruction?
+        if pc < 0 || cast[usize](pc) >= p.code.count {
+            abort_state("basicgetobjname: pc past the code") // Bounds: findsetreg gives an index into the code
+        }
+        i := p.code[cast[usize](pc)]
+        op := GET_OPCODE(i)
+        switch op {
+            case .OP_MOVE: {
+                b := GETARG_B(i) // move from 'b' to 'a'
+                if b < GETARG_A(i) {
+                    return basicgetobjname(p, ppc, b, name) // get name for 'b'
+                }
+            }
+            case .OP_GETUPVAL: {
+                name^ = upvalname(p, GETARG_B(i))
+                return strupval
+            }
+            case .OP_LOADK: return kname(p, GETARG_Bx(i), name)
+            case .OP_LOADKX: {
+                next := cast[usize](pc) + 1
+                if next >= p.code.count {
+                    abort_state("basicgetobjname: LOADKX without EXTRAARG") // Bounds: an EXTRAARG follows a LOADKX
+                }
+                return kname(p, GETARG_Ax(p.code[next]), name)
+            }
+            case _: {}
+        }
+    }
+    return null // could not find reasonable name
 }
 
 /*
  ** Find a "name" for the register 'c'.
  */
-rname :: fn(p : ptr[Proto], pc : i32, c : i32, name : ptr[mut string]) {
-    not_ported("ldebug.c's rname isn't ported")
+/** Sets name to the constant's text register c holds at instruction pc of p, or "?" when it isn't a constant string. */
+rname :: fn(p : ptr[Proto], pc_ : i32, c : i32, name : ptr[mut string]) {
+    pc := pc_
+    what := basicgetobjname(p, &pc, c, name) // search for 'c'
+    if !(what is_some && cstr_at(what or_else "", 0) == cast[i32]('c')) {
+        // did not find a constant name?
+        name^ = "?"
+    }
 }
 
 /*
  ** Check whether table being indexed by instruction 'i' is the
  ** environment '_ENV'
  */
-isEnv :: fn(p : ptr[Proto], pc : i32, i : Instruction, isup : i32) -> string {
-    not_ported("ldebug.c's isEnv isn't ported")
+/**
+ * @param pc_ Instruction i's index in p's code.
+ * @param isup Whether i's B is an upvalue (OP_GETTABUP) rather than a register.
+ * @return "global" when the table is a local or upvalue named _ENV; "field" otherwise.
+ */
+isEnv :: fn(p : ptr[Proto], pc_ : i32, i : Instruction, isup : i32) -> string {
+    pc := pc_
+    t := GETARG_B(i) // table index
+    name : string? = null // name of indexed variable
+    if isup != 0 {
+        // is 't' an upvalue?
+        name = upvalname(p, t)
+    }
+    else {
+        // 't' is a register
+        found := ""
+        what := basicgetobjname(p, &pc, t, &found)
+        name = found
+        /*
+         * 'name' must be the name of a local variable (at the current
+         * level or an upvalue)
+         */
+        kind := what or_else ""
+        if kind != strlocal && kind != strupval {
+            name = null // cannot be the variable _ENV
+        }
+    }
+    return if name is_some && (name or_else "") == LUA_ENV { "global" } else { "field" }
 }
 
 /*
  ** Extend 'basicgetobjname' to handle table accesses
  */
-getobjname :: fn(p : ptr[Proto], lastpc : i32, reg : i32, name : ptr[mut string]) -> string {
-    not_ported("ldebug.c's getobjname isn't ported")
+/**
+ * Names register reg at instruction lastpc of p, as basicgetobjname, and also by the table access that loaded it.
+ *
+ * @param name Set to the name when one is found.
+ * @return What the name is: "local", "upvalue", "constant", "global", "field", "method"; null when nothing names it.
+ */
+getobjname :: fn(p : ptr[Proto], lastpc_ : i32, reg : i32, name : ptr[mut string]) -> string? {
+    lastpc := lastpc_
+    kind := basicgetobjname(p, &lastpc, reg, name)
+    if kind is_some {
+        return kind
+    }
+    else if lastpc != -1 {
+        // could find instruction?
+        if lastpc < 0 || cast[usize](lastpc) >= p.code.count {
+            abort_state("getobjname: pc past the code") // Bounds: findsetreg gives an index into the code
+        }
+        i := p.code[cast[usize](lastpc)]
+        op := GET_OPCODE(i)
+        switch op {
+            case .OP_GETTABUP: {
+                k := GETARG_C(i) // key index
+                _ = kname(p, k, name)
+                return isEnv(p, lastpc, i, 1)
+            }
+            case .OP_GETTABLE, .OP_GETVARG: {
+                k := GETARG_C(i) // key index
+                rname(p, lastpc, k, name)
+                return isEnv(p, lastpc, i, 0)
+            }
+            case .OP_GETI: {
+                name^ = "integer index"
+                return "field"
+            }
+            case .OP_GETFIELD: {
+                k := GETARG_C(i) // key index
+                _ = kname(p, k, name)
+                return isEnv(p, lastpc, i, 0)
+            }
+            case .OP_SELF: {
+                k := GETARG_C(i) // key index
+                _ = kname(p, k, name)
+                return "method"
+            }
+            case _: {} // go through to return NULL
+        }
+    }
+    return null // could not find reasonable name
 }
 
 /*
@@ -291,16 +879,80 @@ getobjname :: fn(p : ptr[Proto], lastpc : i32, reg : i32, name : ptr[mut string]
  ** Returns what the name is (e.g., "for iterator", "method",
  ** "metamethod") and sets '*name' to point to the name.
  */
-funcnamefromcode :: fn(L : ptr[mut lua_State], p : ptr[Proto], pc : i32, name : ptr[mut string]) -> string {
-    not_ported("ldebug.c's funcnamefromcode isn't ported")
+/**
+ * @param pc The calling instruction's index in p's code.
+ * @return Null when the instruction calls nothing that can be named.
+ */
+funcnamefromcode :: fn(L : ptr[mut lua_State], p : ptr[Proto], pc : i32, name : ptr[mut string]) -> string? {
+    tm := TMS.TM_INDEX // (initial value avoids warnings)
+    if pc < 0 || cast[usize](pc) >= p.code.count {
+        abort_state("funcnamefromcode: pc past the code") // Bounds: pc is the running instruction
+    }
+    i := p.code[cast[usize](pc)] // calling instruction
+    op := GET_OPCODE(i)
+    switch op {
+        case .OP_CALL, .OP_TAILCALL: return getobjname(p, pc, GETARG_A(i), name) // get function name
+        case .OP_TFORCALL: {
+            // for iterator
+            name^ = "for iterator"
+            return "for iterator"
+        }
+        // other instructions can do calls through metamethods
+        case .OP_SELF, .OP_GETTABUP, .OP_GETTABLE, .OP_GETI, .OP_GETFIELD: tm = .TM_INDEX
+        case .OP_SETTABUP, .OP_SETTABLE, .OP_SETI, .OP_SETFIELD: tm = .TM_NEWINDEX
+        case .OP_MMBIN, .OP_MMBINI, .OP_MMBINK: {
+            c := GETARG_C(i)
+            if c >= cast[i32](TMS.TM_N) {
+                abort_state("funcnamefromcode: MMBIN's event isn't one") // Bounds: the code generator writes events
+            }
+            tm = cast[TMS](cast[u8](c))
+        }
+        case .OP_UNM: tm = .TM_UNM
+        case .OP_BNOT: tm = .TM_BNOT
+        case .OP_LEN: tm = .TM_LEN
+        case .OP_CONCAT: tm = .TM_CONCAT
+        case .OP_EQ: tm = .TM_EQ
+        // no cases for OP_EQI and OP_EQK, as they don't call metamethods
+        case .OP_LT, .OP_LTI, .OP_GTI: tm = .TM_LT
+        case .OP_LE, .OP_LEI, .OP_GEI: tm = .TM_LE
+        case .OP_CLOSE, .OP_RETURN: tm = .TM_CLOSE
+        case _: return null // cannot find a reasonable name
+    }
+    event := getstr(gtmname(G(L), tm))
+    if event.count < 2 {
+        abort_state("funcnamefromcode: an event's name without its '__'") // Bounds: luaT_init's names start "__"
+    }
+    name^ = bytes_string(event[2..]) // Upstream: getshrstr(...) + 2
+    return "metamethod"
 }
 
 /*
  ** Try to find a name for a function based on how it was called.
  */
-funcnamefromcall :: fn(L : ptr[mut lua_State], ci : ptr[mut CallInfo], name : ptr[mut string]) -> string {
-    not_ported("ldebug.c's funcnamefromcall isn't ported")
+/**
+ * @param ci The caller's call.
+ * @return What the name is ("hook", "metamethod", or funcnamefromcode's); null when there's none, as for a C caller.
+ */
+funcnamefromcall :: fn(L : ptr[mut lua_State], ci : ptr[mut CallInfo], name : ptr[mut string]) -> string? {
+    if (ci.callstatus & CIST_HOOKED) != 0 {
+        // was it called inside a hook?
+        name^ = "?"
+        return "hook"
+    }
+    else if (ci.callstatus & CIST_FIN) != 0 {
+        // was it called as a finalizer?
+        name^ = "__gc"
+        return "metamethod" // report it as such
+    }
+    else if isLua(ci) {
+        return funcnamefromcode(L, bit_cast[ptr[mut Proto]](ci_func(L, ci).p), currentpc(L, ci), name)
+    }
+    else {
+        return null
+    }
 }
+
+/* }====================================================== */
 
 /*
  ** Check whether pointer 'o' points to some value in the stack frame of
@@ -308,8 +960,21 @@ funcnamefromcall :: fn(L : ptr[mut lua_State], ci : ptr[mut CallInfo], name : pt
  ** not point to a value in this stack, we cannot compare it with the
  ** region boundaries (undefined behavior in ISO C).
  */
-instack :: fn(ci : ptr[mut CallInfo], o : ptr[TValue]) -> i32 {
-    not_ported("ldebug.c's instack isn't ported")
+/** @return o's register in ci's frame, from 0; -1 when o isn't a slot of it. */
+// Upstream: takes ci only; s2v needs L here
+instack :: fn(L : ptr[mut lua_State], ci : ptr[mut CallInfo], o : ptr[TValue]) -> i32 {
+    base := ci.func.p + 1
+    pos : i32 = 0
+    loop {
+        if !(cast[i64](base) + cast[i64](pos) < cast[i64](ci.top.p)) {
+            break
+        }
+        if cast[rawptr](o) == cast[rawptr](s2v(L, base + cast[StkId](pos))) {
+            return pos
+        }
+        pos += 1
+    }
+    return -1 // not found
 }
 
 /*
@@ -317,35 +982,97 @@ instack :: fn(ci : ptr[mut CallInfo], o : ptr[TValue]) -> i32 {
  ** with instructions OP_GETTABUP/OP_SETTABUP, which operate directly on
  ** upvalues.)
  */
-getupvalname :: fn(ci : ptr[mut CallInfo], o : ptr[TValue], name : ptr[mut string]) -> string {
-    not_ported("ldebug.c's getupvalname isn't ported")
+/**
+ * @param ci A Lua function's call.
+ * @param name Set to the upvalue's name when o is one.
+ * @return strupval when o is the value of one of ci's function's upvalues; null otherwise.
+ */
+// Upstream: takes ci only; ci_func needs L here
+getupvalname :: fn(L : ptr[mut lua_State], ci : ptr[mut CallInfo], o : ptr[TValue], name : ptr[mut string]) -> string? {
+    c := ci_func(L, ci)
+    upvals := lclosure_upvals(c)
+    for i in 0..<upvals.count {
+        up := bit_cast[ptr[mut UpVal]](upvals[i])
+        if bit_cast[rawptr](up.v.p) == cast[rawptr](o) {
+            name^ = upvalname(bit_cast[ptr[mut Proto]](c.p), cast[i32](i))
+            return strupval
+        }
+    }
+    return null
 }
 
-formatvarinfo :: fn(L : ptr[mut lua_State], kind : string, name : string) -> Result[string, Thrown] {
-    not_ported("ldebug.c's formatvarinfo isn't ported")
+/**
+ * Pushes " (kind 'name')" for messages, and gives its text; gives "" for no kind, pushing nothing.
+ *
+ * @return Raises a memory error.
+ */
+formatvarinfo :: fn(L : ptr[mut lua_State], kind : string?, name : string) -> Result[string, Thrown] {
+    if kind is_none {
+        return .Ok("") // no information
+    }
+    else {
+        return luaO_pushfstring(L, " (%s '%s')", kind or_else "", name)
+    }
 }
 
 /*
  ** Build a string with a "description" for the value 'o', such as
  ** "variable 'x'" or "upvalue 'y'".
  */
+/**
+ * @param o A value the running function reads: when it's a Lua function's register or upvalue, the text names it.
+ * @return " (kind 'name')", pushed, or "" when nothing names o. Raises a memory error.
+ */
 varinfo :: fn(L : ptr[mut lua_State], o : ptr[TValue]) -> Result[string, Thrown] {
-    not_ported("ldebug.c's varinfo isn't ported")
+    ci := bit_cast[ptr[mut CallInfo]](L.ci)
+    name := "" // to avoid warnings
+    kind : string? = null
+    if isLua(ci) {
+        kind = getupvalname(L, ci, o, &name) // check whether 'o' is an upvalue
+        if kind is_none {
+            // not an upvalue?
+            reg := instack(L, ci, o) // try a register
+            if reg >= 0 {
+                // is 'o' a register?
+                kind = getobjname(bit_cast[ptr[mut Proto]](ci_func(L, ci).p), currentpc(L, ci), reg, &name)
+            }
+        }
+    }
+    return formatvarinfo(L, kind, name)
 }
 
 /*
  ** Raise a type error
  */
+/**
+ * Raises "attempt to <op> a <type> value<extra>".
+ *
+ * @return The raise: LUA_ERRRUN, or a memory error.
+ */
 typeerror :: fn(L : ptr[mut lua_State], o : ptr[TValue], op : string, extra : string) -> Thrown {
-    not_ported("ldebug.c's typeerror isn't ported")
+    t := ""
+    match luaT_objtypename(L, o) {
+        case Ok(name) => t = name
+        case Error(thrown) => return thrown
+    }
+    return luaG_runerror(L, "attempt to %s a %s value%s", op, t, extra)
 }
 
 /*
  ** Raise a type error with "standard" information about the faulty
  ** object 'o' (using 'varinfo').
  */
+/**
+ * Raises "attempt to <op> a <type> value", with what names o (varinfo) after it.
+ *
+ * @param op The operation, as "index" or "perform arithmetic on".
+ * @return The raise: LUA_ERRRUN, or a memory error.
+ */
 luaG_typeerror :: fn(L : ptr[mut lua_State], o : ptr[TValue], op : string) -> Thrown {
-    not_ported("ldebug.c's luaG_typeerror isn't ported")
+    match varinfo(L, o) {
+        case Ok(extra) => return typeerror(L, o, op, extra)
+        case Error(thrown) => return thrown
+    }
 }
 
 /*
@@ -353,35 +1080,124 @@ luaG_typeerror :: fn(L : ptr[mut lua_State], o : ptr[TValue], op : string) -> Th
  ** for the object based on how it was called ('funcnamefromcall'); if it
  ** cannot get a name there, try 'varinfo'.
  */
+/** @return The raise: LUA_ERRRUN, or a memory error. */
 luaG_callerror :: fn(L : ptr[mut lua_State], o : ptr[TValue]) -> Thrown {
-    not_ported("ldebug.c's luaG_callerror isn't ported")
+    ci := bit_cast[ptr[mut CallInfo]](L.ci)
+    name := "" // to avoid warnings
+    kind := funcnamefromcall(L, ci, &name)
+    extra := ""
+    if kind is_some {
+        match formatvarinfo(L, kind, name) {
+            case Ok(text) => extra = text
+            case Error(thrown) => return thrown
+        }
+    }
+    else {
+        match varinfo(L, o) {
+            case Ok(text) => extra = text
+            case Error(thrown) => return thrown
+        }
+    }
+    return typeerror(L, o, "call", extra)
 }
 
+/**
+ * Raises "bad 'for' <what> (number expected, got <type>)".
+ *
+ * @param what The loop's part: "initial value", "limit" or "step".
+ * @return The raise: LUA_ERRRUN, or a memory error.
+ */
 luaG_forerror :: fn(L : ptr[mut lua_State], o : ptr[TValue], what : string) -> Thrown {
-    not_ported("ldebug.c's luaG_forerror isn't ported")
+    match luaT_objtypename(L, o) {
+        case Ok(t) => return luaG_runerror(L, "bad 'for' %s (number expected, got %s)", what, t)
+        case Error(thrown) => return thrown
+    }
 }
 
-luaG_concaterror :: fn(L : ptr[mut lua_State], p1 : ptr[TValue], p2 : ptr[TValue]) -> Thrown {
-    not_ported("ldebug.c's luaG_concaterror isn't ported")
+/**
+ * Raises a type error for concatenating p1 and p2, naming the first that's neither a string nor a number.
+ *
+ * @return The raise: LUA_ERRRUN, or a memory error.
+ */
+luaG_concaterror :: fn(L : ptr[mut lua_State], p1_ : ptr[TValue], p2 : ptr[TValue]) -> Thrown {
+    p1 := p1_
+    if ttisstring(p1) || cvt2str(p1) {
+        p1 = p2
+    }
+    return luaG_typeerror(L, p1, "concatenate")
 }
 
-luaG_opinterror :: fn(L : ptr[mut lua_State], p1 : ptr[TValue], p2 : ptr[TValue], msg : string) -> Thrown {
-    not_ported("ldebug.c's luaG_opinterror isn't ported")
+/**
+ * Raises a type error for operation msg on p1 and p2, naming p1 if it isn't a number, else p2.
+ *
+ * @param msg The operation, as "perform arithmetic on".
+ * @return The raise: LUA_ERRRUN, or a memory error.
+ */
+luaG_opinterror :: fn(L : ptr[mut lua_State], p1 : ptr[TValue], p2_ : ptr[TValue], msg : string) -> Thrown {
+    p2 := p2_
+    if !ttisnumber(p1) {
+        // first operand is wrong?
+        p2 = p1 // now second is wrong
+    }
+    return luaG_typeerror(L, p2, msg)
 }
 
 /*
  ** Error when both values are convertible to numbers, but not to integers
  */
-luaG_tointerror :: fn(L : ptr[mut lua_State], p1 : ptr[TValue], p2 : ptr[TValue]) -> Thrown {
-    not_ported("ldebug.c's luaG_tointerror isn't ported")
+/**
+ * Raises "number has no integer representation", naming p1 if it doesn't convert, else p2.
+ *
+ * @return The raise: LUA_ERRRUN, or a memory error.
+ */
+luaG_tointerror :: fn(L : ptr[mut lua_State], p1 : ptr[TValue], p2_ : ptr[TValue]) -> Thrown {
+    p2 := p2_
+    temp : lua_Integer
+    if luaV_tointegerns(p1, &temp, LUA_FLOORN2I) == 0 {
+        p2 = p1
+    }
+    match varinfo(L, p2) {
+        case Ok(extra) => return luaG_runerror(L, "number%s has no integer representation", extra)
+        case Error(thrown) => return thrown
+    }
 }
 
+/**
+ * Raises "attempt to compare two <type> values", or "attempt to compare <type1> with <type2>".
+ *
+ * @return The raise: LUA_ERRRUN, or a memory error.
+ */
 luaG_ordererror :: fn(L : ptr[mut lua_State], p1 : ptr[TValue], p2 : ptr[TValue]) -> Thrown {
-    not_ported("ldebug.c's luaG_ordererror isn't ported")
+    t1 := ""
+    t2 := ""
+    match luaT_objtypename(L, p1) {
+        case Ok(name) => t1 = name
+        case Error(thrown) => return thrown
+    }
+    match luaT_objtypename(L, p2) {
+        case Ok(name) => t2 = name
+        case Error(thrown) => return thrown
+    }
+    if t1 == t2 {
+        return luaG_runerror(L, "attempt to compare two %s values", t1)
+    }
+    else {
+        return luaG_runerror(L, "attempt to compare %s with %s", t1, t2)
+    }
 }
 
+/**
+ * Raises "global '<name>' already defined", for a global declaration of a name already set.
+ *
+ * @param k The name's constant in cl's proto, plus 1; 0 for none, which names it "?".
+ * @return The raise: LUA_ERRRUN, or a memory error.
+ */
 luaG_errnnil :: fn(L : ptr[mut lua_State], cl : ptr[mut LClosure], k : i32) -> Thrown {
-    not_ported("ldebug.c's luaG_errnnil isn't ported")
+    globalname := "?" // default name if k == 0
+    if k > 0 {
+        _ = kname(bit_cast[ptr[mut Proto]](cl.p), k - 1, &globalname)
+    }
+    return luaG_runerror(L, "global '%s' already defined", globalname)
 }
 
 /* add src:line information to 'msg' */
@@ -489,8 +1305,40 @@ luaG_runerror :: fn(L : ptr[mut lua_State], fmt : string, args : any...) -> Thro
  ** too far apart, there is a good chance of a ABSLINEINFO in the way,
  ** so it goes directly to 'luaG_getfuncline'.
  */
+/**
+ * @param oldpc An index into p's code, before newpc.
+ * @param newpc An index into p's code.
+ * @return 1 if the two instructions are on different lines; 0 if not, or p has no debug information.
+ */
 changedline :: fn(p : ptr[Proto], oldpc : i32, newpc : i32) -> i32 {
-    not_ported("ldebug.c's changedline isn't ported")
+    if p.lineinfo.count == 0 {
+        // no debug information?
+        return 0
+    }
+    if newpc - oldpc < MAXIWTHABS / 2 {
+        // not too far apart?
+        delta : i32 = 0 // line difference
+        pc := oldpc
+        loop {
+            pc += 1
+            if pc < 0 || cast[usize](pc) >= p.lineinfo.count {
+                abort_state("changedline: pc past the line information") // Bounds: pc goes no further than newpc
+            }
+            lineinfo := cast[i32](p.lineinfo[cast[usize](pc)])
+            if lineinfo == ABSLINEINFO {
+                break // cannot compute delta; fall through
+            }
+            delta += lineinfo
+            if pc == newpc {
+                return if delta != 0 { 1 } else { 0 } // delta computed successfully
+            }
+        }
+    }
+    /*
+     * either instructions are too far apart or there is an absolute line
+     * info in the way; compute line difference explicitly
+     */
+    return if luaG_getfuncline(p, oldpc) != luaG_getfuncline(p, newpc) { 1 } else { 0 }
 }
 
 /*
@@ -501,8 +1349,27 @@ changedline :: fn(p : ptr[Proto], oldpc : i32, newpc : i32) -> i32 {
  ** a line/count hook before the call hook. Functions coming from
  ** an yield already called 'luaD_hookcall' before yielding.)
  */
+/**
+ * Called by luaV_execute on entering a Lua function while hooks are on (L.hookmask).
+ *
+ * @return 1, to keep the call's trap on; 0 for a vararg function at its start, whose OP_VARARGPREP calls the hook.
+ *     Raises what the call hook raises.
+ */
 luaG_tracecall :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
-    not_ported("ldebug.c's luaG_tracecall isn't ported")
+    ci := bit_cast[ptr[mut CallInfo]](L.ci)
+    p := bit_cast[ptr[mut Proto]](ci_func(L, ci).p)
+    ci.u.l.trap = 1 // ensure hooks will be checked
+    if ci.u.l.savedpc == 0 {
+        // first instruction (not resuming)?
+        if isvararg(p) {
+            return .Ok(0) // hooks will start at VARARGPREP instruction
+        }
+        else if (ci.callstatus & CIST_HOOKYIELD) == 0 {
+            // not yielded?
+            luaD_hookcall(L, ci)? // check 'call' hook
+        }
+    }
+    return .Ok(1) // keep 'trap' on
 }
 
 /*
@@ -517,6 +1384,74 @@ luaG_tracecall :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
  ** This function is not "Protected" when called, so it should correct
  ** 'L->top.p' before calling anything that can run the GC.
  */
-luaG_traceexec :: fn(L : ptr[mut lua_State], pc : ptr[Instruction]) -> Result[i32, Thrown] {
-    not_ported("ldebug.c's luaG_traceexec isn't ported")
+/**
+ * Runs the count and line hooks before an instruction of the running Lua function, and saves its pc.
+ *
+ * @param pc_ The index in the function's code of the instruction about to run, as luaV_execute's pc before its fetch
+ *     (Upstream: the pointer to it); savedpc becomes pc + 1.
+ * @return 0 to turn the call's trap off (no line or count hook); 1 to keep it. Raises what a hook raises, and
+ *     LUA_YIELD when a hook yielded.
+ */
+// Upstream: pc is a const Instruction *; an index into the code here
+luaG_traceexec :: fn(L : ptr[mut lua_State], pc_ : u32) -> Result[i32, Thrown] {
+    ci := bit_cast[ptr[mut CallInfo]](L.ci)
+    mask := cast[u8](L.hookmask & 0xFF) // Upstream: cast_byte
+    p := bit_cast[ptr[mut Proto]](ci_func(L, ci).p)
+    if (cast[i32](mask) & (LUA_MASKLINE | LUA_MASKCOUNT)) == 0 {
+        // no hooks?
+        ci.u.l.trap = 0 // don't need to stop again
+        return .Ok(0) // turn off 'trap'
+    }
+    pc := pc_ + 1 // reference is always next instruction
+    ci.u.l.savedpc = pc // save 'pc'
+    counthook := false
+    if (cast[i32](mask) & LUA_MASKCOUNT) != 0 {
+        L.hookcount -= 1
+        counthook = L.hookcount == 0
+    }
+    if counthook {
+        resethookcount(L) // reset count
+    }
+    else if (cast[i32](mask) & LUA_MASKLINE) == 0 {
+        return .Ok(1) // no line hook and count != 0; nothing to be done now
+    }
+    if (ci.callstatus & CIST_HOOKYIELD) != 0 {
+        // hook yielded last time?
+        ci.callstatus &= ~CIST_HOOKYIELD // erase mark
+        return .Ok(1) // do not call hook again (VM yielded, so it did not move)
+    }
+    previous := ci.u.l.savedpc - 1
+    if cast[usize](previous) >= p.code.count {
+        abort_state("luaG_traceexec: pc past the code") // Bounds: pc is an instruction of p
+    }
+    if !luaP_isIT(p.code[cast[usize](previous)]) {
+        // top not being used?
+        L.top.p = ci.top.p // correct top
+    }
+    if counthook {
+        luaD_hook(L, LUA_HOOKCOUNT, -1, 0, 0)? // call count hook
+    }
+    if (cast[i32](mask) & LUA_MASKLINE) != 0 {
+        // 'L->oldpc' may be invalid; use zero in this case
+        oldpc := if L.oldpc < p.sizecode { L.oldpc } else { 0 }
+        npci := pcRel(pc, p)
+        if npci <= oldpc || changedline(p, oldpc, npci) != 0 {
+            /*
+             * call hook when jump back (loop),
+             * or when enter new line
+             */
+            newline := luaG_getfuncline(p, npci)
+            luaD_hook(L, LUA_HOOKLINE, newline, 0, 0)? // call line hook
+        }
+        L.oldpc = npci // 'pc' of last call to line hook
+    }
+    if L.status == LUA_YIELD {
+        // did hook yield?
+        if counthook {
+            L.hookcount = 1 // undo decrement to zero
+        }
+        ci.callstatus |= CIST_HOOKYIELD // mark that it yielded
+        return .Error(luaD_throw(L, LUA_YIELD))
+    }
+    return .Ok(1) // keep 'trap' on
 }
