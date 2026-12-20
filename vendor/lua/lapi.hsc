@@ -1,12 +1,14 @@
 package lua
 
+import runtime from "base:runtime"
+
 /*
  * lapi.c from Lua 5.5.1, translated to Hemera (README.md). Under LICENSE.txt, as upstream is.
  * Lua API
  */
 
 /** Whether all of lapi.c is ported. */
-LAPI_PORTED :: false
+LAPI_PORTED :: true
 
 lua_Debug :: struct {
     event           : i32,
@@ -27,11 +29,6 @@ lua_Debug :: struct {
     ntransfer       : i32,
     short_src       : u8[60],
     i_ci            : ptr[mut CallInfo]?,
-}
-
-CallS :: struct {
-    func : StkId,
-    nresults : i32,
 }
 
 lua_Number :: alias f64
@@ -154,50 +151,184 @@ lua_yield :: fn(L : ptr[mut lua_State], nresults : i32) -> Result[i32, Thrown] {
 }
 
 /*
- * lua.h's macros, to port as functions or constants (README, Names):
- *
- * #define LUA_COPYRIGHT LUA_RELEASE "  Copyright (C) 1994-2026 Lua.org, PUC-Rio"
- * #define LUA_AUTHORS "R. Ierusalimschy, L. H. de Figueiredo, W. Celes"
- * #define LUA_VERSION_NUM (LUA_VERSION_MAJOR_N * 100 + LUA_VERSION_MINOR_N)
- * #define LUA_VERSION_RELEASE_NUM (LUA_VERSION_NUM * 100 + LUA_VERSION_RELEASE_N)
- * #define LUA_REGISTRYINDEX (-(INT_MAX/2 + 1000))
- * #define lua_upvalueindex(i) (LUA_REGISTRYINDEX - (i))
- * #define lua_call(L,n,r) lua_callk(L, (n), (r), 0, NULL)
- * #define lua_pcall(L,n,r,f) lua_pcallk(L, (n), (r), (f), 0, NULL)
- * #define lua_getextraspace(L) ((void *)((char *)(L) - LUA_EXTRASPACE))
- * #define lua_tonumber(L,i) lua_tonumberx(L,(i),NULL)
- * #define lua_tointeger(L,i) lua_tointegerx(L,(i),NULL)
- * #define lua_pop(L,n) lua_settop(L, -(n)-1)
- * #define lua_newtable(L) lua_createtable(L, 0, 0)
- * #define lua_register(L,n,f) (lua_pushcfunction(L, (f)), lua_setglobal(L, (n)))
- * #define lua_pushcfunction(L,f) lua_pushcclosure(L, (f), 0)
- * #define lua_isfunction(L,n) (lua_type(L, (n)) == LUA_TFUNCTION)
- * #define lua_istable(L,n) (lua_type(L, (n)) == LUA_TTABLE)
- * #define lua_islightuserdata(L,n) (lua_type(L, (n)) == LUA_TLIGHTUSERDATA)
- * #define lua_isnil(L,n) (lua_type(L, (n)) == LUA_TNIL)
- * #define lua_isboolean(L,n) (lua_type(L, (n)) == LUA_TBOOLEAN)
- * #define lua_isthread(L,n) (lua_type(L, (n)) == LUA_TTHREAD)
- * #define lua_isnone(L,n) (lua_type(L, (n)) == LUA_TNONE)
- * #define lua_isnoneornil(L, n) (lua_type(L, (n)) <= 0)
- * #define lua_pushliteral(L, s) lua_pushstring(L, "" s)
- * #define lua_pushglobaltable(L) \
- * 	((void)lua_rawgeti(L, LUA_REGISTRYINDEX, LUA_RIDX_GLOBALS))
- * #define lua_tostring(L,i) lua_tolstring(L, (i), NULL)
- * #define lua_insert(L,idx) lua_rotate(L, (idx), 1)
- * #define lua_remove(L,idx) (lua_rotate(L, (idx), -1), lua_pop(L, 1))
- * #define lua_replace(L,idx) (lua_copy(L, -1, (idx)), lua_pop(L, 1))
- * #define lua_newuserdata(L,s) lua_newuserdatauv(L,s,1)
- * #define lua_getuservalue(L,idx) lua_getiuservalue(L,idx,1)
- * #define lua_setuservalue(L,idx) lua_setiuservalue(L,idx,1)
- * #define lua_resetthread(L) lua_closethread(L,NULL)
- * #define LUAI_TOSTRAUX(x) #x
- * #define LUAI_TOSTR(x) LUAI_TOSTRAUX(x)
- * #define LUA_VERSION_MAJOR LUAI_TOSTR(LUA_VERSION_MAJOR_N)
- * #define LUA_VERSION_MINOR LUAI_TOSTR(LUA_VERSION_MINOR_N)
- * #define LUA_VERSION_RELEASE LUAI_TOSTR(LUA_VERSION_RELEASE_N)
- * #define LUA_VERSION "Lua " LUA_VERSION_MAJOR "." LUA_VERSION_MINOR
- * #define LUA_RELEASE LUA_VERSION "." LUA_VERSION_RELEASE
+ * -------------------------------------------------------------------------------------------------
+ * lua.h's macros
  */
+
+LUA_VERSION_MAJOR :: "5"
+LUA_VERSION_MINOR :: "5"
+LUA_VERSION_RELEASE :: "1"
+
+/** The version as a number: major * 100 + minor (505). */
+LUA_VERSION_NUM :: LUA_VERSION_MAJOR_N * 100 + LUA_VERSION_MINOR_N
+
+/** The release as a number: LUA_VERSION_NUM * 100 + release (50501). */
+LUA_VERSION_RELEASE_NUM :: LUA_VERSION_NUM * 100 + LUA_VERSION_RELEASE_N
+
+LUA_VERSION :: "Lua 5.5"
+
+/*
+ * Upstream's LUA_RELEASE is "Lua 5.5.1"; package_info.hsc's LUA_RELEASE, the release the port follows, is "5.5.1", so
+ * the full name is written into LUA_COPYRIGHT below.
+ */
+LUA_COPYRIGHT :: "Lua 5.5.1  Copyright (C) 1994-2026 Lua.org, PUC-Rio"
+LUA_AUTHORS :: "R. Ierusalimschy, L. H. de Figueiredo, W. Celes"
+
+/*
+ * Pseudo-indices
+ * (-LUAI_MAXSTACK is the minimum valid index; we keep some free empty
+ * space after that to help overflow detection)
+ */
+/** The registry's pseudo-index: -(INT_MAX / 2 + 1000), below every stack index. */
+LUA_REGISTRYINDEX : i32 : -(0x7FFF_FFFF / 2 + 1000)
+
+/** The pseudo-index of the running C function's upvalue i, from 1 (lua_upvalueindex). */
+lua_upvalueindex :: fn(i : i32) -> i32 {
+    return LUA_REGISTRYINDEX - i
+}
+
+/** lua_callk with no continuation (lua_call). */
+lua_call :: fn(L : ptr[mut lua_State], n : i32, r : i32) -> Result[void, Thrown] {
+    return lua_callk(L, n, r, 0, null)
+}
+
+/** lua_pcallk with no continuation (lua_pcall). */
+lua_pcall :: fn(L : ptr[mut lua_State], n : i32, r : i32, f : i32) -> Result[i32, Thrown] {
+    return lua_pcallk(L, n, r, f, 0, null)
+}
+
+/**
+ * The LUA_EXTRASPACE bytes kept before thread L, free for the host's use (lua_getextraspace). A new thread's start
+ * as a copy of the main thread's.
+ */
+lua_getextraspace :: fn(L : ptr[mut lua_State]) -> rawptr {
+    return cast[rawptr](L) - cast[usize](LUA_EXTRASPACE)
+}
+
+/** The number at idx, converted as lua_tonumberx does; 0 when it isn't one (lua_tonumber). */
+lua_tonumber :: fn(L : ptr[mut lua_State], i : i32) -> lua_Number {
+    return lua_tonumberx(L, i, null)
+}
+
+/** The integer at idx, converted as lua_tointegerx does; 0 when it isn't one (lua_tointeger). */
+lua_tointeger :: fn(L : ptr[mut lua_State], i : i32) -> lua_Integer {
+    return lua_tointegerx(L, i, null)
+}
+
+/** Pops n values (lua_pop). Raises what closing a to-be-closed value among them raises. */
+lua_pop :: fn(L : ptr[mut lua_State], n : i32) -> Result[void, Thrown] {
+    return lua_settop(L, -n - 1)
+}
+
+/** Pushes a new empty table (lua_newtable). Raises a memory error. */
+lua_newtable :: fn(L : ptr[mut lua_State]) -> Result[void, Thrown] {
+    return lua_createtable(L, 0, 0)
+}
+
+/** Sets global n to C function f (lua_register). Raises what setting the global raises. */
+lua_register :: fn(L : ptr[mut lua_State], n : string, f : lua_CFunction) -> Result[void, Thrown] {
+    lua_pushcfunction(L, f)
+    return lua_setglobal(L, n)
+}
+
+/** Pushes C function f, with no upvalues: a light C function (lua_pushcfunction). Never raises. */
+lua_pushcfunction :: fn(L : ptr[mut lua_State], f : lua_CFunction) {
+    setfvalue(s2v(L, L.top.p), f)
+    api_incr_top(L)
+    // Upstream: lua_pushcclosure(L, f, 0), which can't raise with no upvalues; written out so this doesn't either
+}
+
+/** Whether the value at n is a function (lua_isfunction). */
+lua_isfunction :: fn(L : ptr[mut lua_State], n : i32) -> bool {
+    return lua_type(L, n) == LUA_TFUNCTION
+}
+
+/** Whether the value at n is a table (lua_istable). */
+lua_istable :: fn(L : ptr[mut lua_State], n : i32) -> bool {
+    return lua_type(L, n) == LUA_TTABLE
+}
+
+/** Whether the value at n is a light userdata (lua_islightuserdata). */
+lua_islightuserdata :: fn(L : ptr[mut lua_State], n : i32) -> bool {
+    return lua_type(L, n) == LUA_TLIGHTUSERDATA
+}
+
+/** Whether the value at n is nil (lua_isnil); false for a non-valid index. */
+lua_isnil :: fn(L : ptr[mut lua_State], n : i32) -> bool {
+    return lua_type(L, n) == LUA_TNIL
+}
+
+/** Whether the value at n is a boolean (lua_isboolean). */
+lua_isboolean :: fn(L : ptr[mut lua_State], n : i32) -> bool {
+    return lua_type(L, n) == LUA_TBOOLEAN
+}
+
+/** Whether the value at n is a thread (lua_isthread). */
+lua_isthread :: fn(L : ptr[mut lua_State], n : i32) -> bool {
+    return lua_type(L, n) == LUA_TTHREAD
+}
+
+/** Whether n is a non-valid index: past the top (lua_isnone). */
+lua_isnone :: fn(L : ptr[mut lua_State], n : i32) -> bool {
+    return lua_type(L, n) == LUA_TNONE
+}
+
+/** Whether n is a non-valid index or holds nil (lua_isnoneornil). */
+lua_isnoneornil :: fn(L : ptr[mut lua_State], n : i32) -> bool {
+    return lua_type(L, n) <= 0
+}
+
+/** Pushes string s (lua_pushliteral, upstream's for literals: lua_pushstring). Raises a memory error. */
+lua_pushliteral :: fn(L : ptr[mut lua_State], s : string) -> Result[string, Thrown] {
+    return .Ok(lua_pushstring(L, s)? or_else "")
+}
+
+/** Pushes the global table (lua_pushglobaltable). */
+lua_pushglobaltable :: fn(L : ptr[mut lua_State]) {
+    lua_rawgeti(L, LUA_REGISTRYINDEX, LUA_RIDX_GLOBALS)
+}
+
+/** The value at i as a string, as lua_tolstring with no length (lua_tostring). */
+lua_tostring :: fn(L : ptr[mut lua_State], i : i32) -> Result[string?, Thrown] {
+    return lua_tolstring(L, i, null)
+}
+
+/** Moves the top value to idx, shifting those above it up (lua_insert). */
+lua_insert :: fn(L : ptr[mut lua_State], idx : i32) {
+    lua_rotate(L, idx, 1)
+}
+
+/** Removes the value at idx, shifting those above it down (lua_remove). Raises only as lua_pop does. */
+lua_remove :: fn(L : ptr[mut lua_State], idx : i32) -> Result[void, Thrown] {
+    lua_rotate(L, idx, -1)
+    return lua_pop(L, 1)
+}
+
+/** Pops the top value into idx (lua_replace). Raises only as lua_pop does. */
+lua_replace :: fn(L : ptr[mut lua_State], idx : i32) -> Result[void, Thrown] {
+    lua_copy(L, -1, idx)
+    return lua_pop(L, 1)
+}
+
+/** A new full userdata of s bytes with one user value (lua_newuserdata); see lua_newuserdatauv. */
+lua_newuserdata :: fn(L : ptr[mut lua_State], s : usize) -> Result[(mut u8[]), Thrown] {
+    return lua_newuserdatauv(L, s, 1)
+}
+
+/** Pushes the full userdata at idx's first user value (lua_getuservalue); see lua_getiuservalue. */
+lua_getuservalue :: fn(L : ptr[mut lua_State], idx : i32) -> i32 {
+    return lua_getiuservalue(L, idx, 1)
+}
+
+/** Pops a value into the full userdata at idx's first user value (lua_setuservalue); see lua_setiuservalue. */
+lua_setuservalue :: fn(L : ptr[mut lua_State], idx : i32) -> i32 {
+    return lua_setiuservalue(L, idx, 1)
+}
+
+/** Resets thread L: closes its to-be-closed values and empties its stack (lua_resetthread); see lua_closethread. */
+lua_resetthread :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
+    return lua_closethread(L, null)
+}
 
 /*
  * lapi.h's lua_lock and lua_unlock are empty (plan 2.1: a state belongs to one thread at a time), so their calls
@@ -253,62 +384,235 @@ api_incr_top :: fn(L : ptr[mut lua_State]) {
     api_check(L, L.top.p <= bit_cast[ptr[mut CallInfo]](L.ci).top.p, "stack overflow")
 }
 
+/** Upstream's lua_ident: the version and authors, for what(1) to find in a binary. */
+lua_ident :: "$LuaVersion: Lua 5.5.1  Copyright (C) 1994-2026 Lua.org, PUC-Rio $$LuaAuthors: R. Ierusalimschy, L. H. de Figueiredo, W. Celes $"
+
 /*
- * Upstream's lua_ident, to port as a constant (README, Writing the Code):
- *
- * const char lua_ident[] =
- *   "$LuaVersion: " LUA_COPYRIGHT " $"
- *   "$LuaAuthors: " LUA_AUTHORS " $";
+ ** Test for a valid index (one that is not the 'nilvalue').
  */
+/** Whether o, from index2value, is a value rather than the nil a non-valid index gives (isvalid). */
+isvalid :: fn(L : ptr[mut lua_State], o : ptr[TValue]) -> bool {
+    return cast[rawptr](o) != cast[rawptr](&G(L).nilvalue)
+}
+
+/* test for pseudo index */
+/** Whether i is a pseudo-index: the registry or an upvalue (ispseudo). */
+ispseudo :: fn(i : i32) -> bool {
+    return i <= LUA_REGISTRYINDEX
+}
+
+/* test for upvalue */
+/** Whether i is an upvalue's pseudo-index (isupvalue). */
+isupvalue :: fn(i : i32) -> bool {
+    return i < LUA_REGISTRYINDEX
+}
+
+/** Stack slot o moved by n slots, n negative to move down (upstream's pointer arithmetic on a StkId). */
+stkadd :: fn(o : StkId, n : i64) -> StkId {
+    return cast[StkId](cast[i64](o) + n)
+}
+
+/** The current call's CallInfo, which a running thread always has (L->ci). */
+curci :: fn(L : ptr[lua_State]) -> ptr[mut CallInfo] {
+    return bit_cast[ptr[mut CallInfo]](L.ci)
+}
 
 /*
  ** Convert an acceptable index to a pointer to its respective value.
  ** Non-valid indices return the special nil value 'G(L)->nilvalue'.
  */
+/**
+ * The value at acceptable index idx: a stack index (positive from the frame's function, negative from the top), the
+ * registry, or an upvalue of the running C closure. An acceptable index past the top, or an upvalue the function
+ * doesn't have, gives G(L).nilvalue (isvalid is then false); an unacceptable one ends the program (api_check).
+ */
 index2value :: fn(L : ptr[mut lua_State], idx : i32) -> ptr[mut TValue] {
-    not_ported("lapi.c's index2value isn't ported")
+    ci := curci(L)
+    if idx > 0 {
+        o := stkadd(ci.func.p, cast[i64](idx))
+        api_check(L, cast[i64](idx) <= cast[i64](ci.top.p) - cast[i64](ci.func.p + 1), "unacceptable index")
+        if o >= L.top.p {
+            return &G(L).nilvalue
+        }
+        else {
+            return s2v(L, o)
+        }
+    }
+    else if !ispseudo(idx) {
+        // negative index
+        api_check(L, idx != 0 && -cast[i64](idx) <= cast[i64](L.top.p) - cast[i64](ci.func.p + 1), "invalid index")
+        return s2v(L, stkadd(L.top.p, cast[i64](idx)))
+    }
+    else if idx == LUA_REGISTRYINDEX {
+        return &G(L).l_registry
+    }
+    else {
+        // upvalues
+        uidx := LUA_REGISTRYINDEX - idx
+        api_check(L, uidx <= MAXUPVAL + 1, "upvalue index too large")
+        fo := s2v(L, ci.func.p)
+        if ttisCclosure(fo) {
+            // C closure?
+            func := clCvalue(fo)
+            upvalue := cclosure_upvalue(func)
+            k := uidx - 1
+            // Upstream: idx <= func->nupvalues; uidx >= 1 here, and the view's count is nupvalues
+            if k >= 0 && cast[usize](k) < upvalue.count {
+                return &upvalue[k]
+            }
+            return &G(L).nilvalue
+        }
+        else {
+            // light C function or Lua function (through a hook)?)
+            api_check(L, ttislcf(fo), "caller not a C function")
+            return &G(L).nilvalue // no upvalues
+        }
+    }
 }
 
 /*
  ** Convert a valid actual index (not a pseudo-index) to its address.
  */
+/** The stack slot of valid index idx: below the top, and not a pseudo-index (api_check). */
 index2stack :: fn(L : ptr[mut lua_State], idx : i32) -> StkId {
-    not_ported("lapi.c's index2stack isn't ported")
+    ci := curci(L)
+    if idx > 0 {
+        o := stkadd(ci.func.p, cast[i64](idx))
+        api_check(L, o < L.top.p, "invalid index")
+        return o
+    }
+    else {
+        // non-positive index
+        api_check(L, idx != 0 && -cast[i64](idx) <= cast[i64](L.top.p) - cast[i64](ci.func.p + 1), "invalid index")
+        api_check(L, !ispseudo(idx), "invalid index")
+        return stkadd(L.top.p, cast[i64](idx))
+    }
 }
 
+/**
+ * Makes sure the stack has room for n more values, growing it if needed, and lets the current frame use them.
+ *
+ * @param n At least 0.
+ * @return 1 if there's room, 0 if the stack can't grow that far (LUAI_MAXSTACK) or there's no memory for it.
+ */
 lua_checkstack :: fn(L : ptr[mut lua_State], n : i32) -> Result[i32, Thrown] {
-    not_ported("lapi.c's lua_checkstack isn't ported")
+    res : i32
+    ci := curci(L)
+    api_check(L, n >= 0, "negative 'n'")
+    if cast[i64](L.stack_last.p) - cast[i64](L.top.p) > cast[i64](n) {
+        // stack large enough?
+        res = 1 // yes; check is OK
+    }
+    else {
+        // need to grow stack
+        res = luaD_growstack(L, n, 0)?
+    }
+    if res != 0 && cast[i64](ci.top.p) < cast[i64](L.top.p) + cast[i64](n) {
+        ci.top.p = L.top.p + cast[u32](n) // adjust frame top
+    }
+    return .Ok(res)
 }
 
+/**
+ * Pops n values from from and pushes them, in order, on to: two threads of one state. to's frame must have room for
+ * them (api_check). Nothing happens when from is to.
+ */
 lua_xmove :: fn(from : ptr[mut lua_State], to : ptr[mut lua_State], n : i32) {
-    not_ported("lapi.c's lua_xmove isn't ported")
+    if cast[rawptr](from) == cast[rawptr](to) {
+        return void
+    }
+    api_checkpop(from, n)
+    api_check(from, cast[rawptr](G(from)) == cast[rawptr](G(to)), "moving among independent states")
+    api_check(from, cast[i64](curci(to).top.p) - cast[i64](to.top.p) >= cast[i64](n), "stack overflow")
+    from.top.p -= cast[u32](n)
+    for i in 0..<n {
+        // Upstream: setobjs2s(to, ...), reading from's slot as to's; each thread's own here (README, Types)
+        setobj2s(to, to.top.p, s2v(from, from.top.p + cast[u32](i)))
+        to.top.p += 1 // stack already checked by previous 'api_check'
+    }
 }
 
-lua_atpanic :: fn(L : ptr[mut lua_State], panicf : lua_CFunction) -> lua_CFunction {
-    not_ported("lapi.c's lua_atpanic isn't ported")
+/**
+ * Sets the function called on an error outside any protected call, returning the one it replaces; null for none.
+ *
+ * Upstream: such errors return to the host as a Thrown (README, Errors and Yields), so the port never calls it; it is
+ * kept for hosts that read it.
+ */
+lua_atpanic :: fn(L : ptr[mut lua_State], panicf : lua_CFunction?) -> lua_CFunction? {
+    g := G(L)
+    old := g.panic
+    g.panic = panicf
+    return old
 }
 
+/** The version of Lua the state runs: LUA_VERSION_NUM, 505. */
 lua_version :: fn(L : ptr[mut lua_State]) -> lua_Number {
-    not_ported("lapi.c's lua_version isn't ported")
+    return LUA_VERSION_NUM
 }
+
+/*
+ ** basic stack manipulation
+ */
 
 /*
  ** convert an acceptable stack index into an absolute index
  */
+/** idx as a positive stack index, unchanged when it's positive or a pseudo-index; idx must be acceptable. */
 lua_absindex :: fn(L : ptr[mut lua_State], idx : i32) -> i32 {
-    not_ported("lapi.c's lua_absindex isn't ported")
+    return if idx > 0 || ispseudo(idx) { idx } else { cast[i32](L.top.p - curci(L).func.p) + idx }
 }
 
+/** How many values the current frame holds: the index of its top value, 0 when it's empty. */
 lua_gettop :: fn(L : ptr[mut lua_State]) -> i32 {
-    not_ported("lapi.c's lua_gettop isn't ported")
+    return cast[i32](L.top.p - (curci(L).func.p + 1))
 }
 
+/**
+ * Sets the top to idx: an index from the bottom (0 empties the frame; values past the old top are nil), or a negative
+ * one from the top (-1 keeps it). To-be-closed values popped are closed, from the top down.
+ *
+ * @return Raises what a value's __close raises.
+ */
 lua_settop :: fn(L : ptr[mut lua_State], idx : i32) -> Result[void, Thrown] {
-    not_ported("lapi.c's lua_settop isn't ported")
+    ci := curci(L)
+    func := ci.func.p
+    diff : i64 // difference for new top
+    if idx >= 0 {
+        api_check(L, cast[i64](idx) <= cast[i64](ci.top.p) - cast[i64](func + 1), "new top too large")
+        diff = (cast[i64](func + 1) + cast[i64](idx)) - cast[i64](L.top.p)
+        loop {
+            if diff <= 0 {
+                break
+            }
+            setnilvalue2s(L, L.top.p) // clear new slots
+            L.top.p += 1
+            diff -= 1
+        }
+    }
+    else {
+        api_check(L, -(cast[i64](idx) + 1) <= cast[i64](L.top.p) - cast[i64](func + 1), "invalid new top")
+        diff = cast[i64](idx) + 1 // will "subtract" index (as it is negative)
+    }
+    newtop := stkadd(L.top.p, diff)
+    if diff < 0 && L.tbclist.p >= newtop {
+        lua_assert((ci.callstatus & CIST_TBC) != 0)
+        newtop = luaF_close(L, newtop, CLOSEKTOP, 0)?
+    }
+    L.top.p = newtop // correct top only after closing any upvalue
+    return .Ok
 }
 
+/**
+ * Closes the to-be-closed value at idx, the newest one, and sets its slot nil (lua_closeslot).
+ *
+ * @return Raises what its __close raises.
+ */
 lua_closeslot :: fn(L : ptr[mut lua_State], idx : i32) -> Result[void, Thrown] {
-    not_ported("lapi.c's lua_closeslot isn't ported")
+    level := index2stack(L, idx)
+    api_check(L, (curci(L).callstatus & CIST_TBC) != 0 && L.tbclist.p == level, "no variable to close at given level")
+    level = luaF_close(L, level, CLOSEKTOP, 0)?
+    setnilvalue2s(L, level)
+    return .Ok
 }
 
 /*
@@ -317,108 +621,335 @@ lua_closeslot :: fn(L : ptr[mut lua_State], idx : i32) -> Result[void, Thrown] {
  ** Note that we move(copy) only the value inside the stack.
  ** (We do not move additional fields that may exist.)
  */
+/** Reverses the stack slots from from to to, both included; nothing when from >= to. */
 reverse :: fn(L : ptr[mut lua_State], from : StkId, to : StkId) {
-    not_ported("lapi.c's reverse isn't ported")
+    f := cast[i64](from)
+    t := cast[i64](to)
+    loop {
+        if f >= t {
+            break
+        }
+        temp : TValue
+        setobj(L, &temp, s2v(L, cast[StkId](f)))
+        setobjs2s(L, cast[StkId](f), cast[StkId](t))
+        setobj2s(L, cast[StkId](t), &temp)
+        f += 1
+        t -= 1
+    }
 }
 
 /*
  ** Let x = AB, where A is a prefix of length 'n'. Then,
  ** rotate x n == BA. But BA == (A^r . B^r)^r.
  */
+/**
+ * Rotates the values from idx to the top by n places toward the top (n positive) or the bottom (n negative); |n| is at
+ * most the number of values rotated, and no to-be-closed slot may be among them (api_check).
+ */
 lua_rotate :: fn(L : ptr[mut lua_State], idx : i32, n : i32) {
-    not_ported("lapi.c's lua_rotate isn't ported")
+    t := L.top.p - 1 // end of stack segment being rotated
+    p := index2stack(L, idx) // start of segment
+    api_check(L, L.tbclist.p < p, "moving a to-be-closed slot")
+    api_check(L, cast[i64](if n >= 0 { n } else { -n }) <= cast[i64](t) - cast[i64](p) + 1, "invalid 'n'")
+    m := if n >= 0 { stkadd(t, -cast[i64](n)) } else { stkadd(p, -cast[i64](n) - 1) } // end of prefix
+    reverse(L, p, m) // reverse the prefix with length 'n'
+    reverse(L, m + 1, t) // reverse the suffix
+    reverse(L, p, t) // reverse the entire segment
 }
 
+/** Copies the value at fromidx into valid index toidx, which may be an upvalue or the registry. */
 lua_copy :: fn(L : ptr[mut lua_State], fromidx : i32, toidx : i32) {
-    not_ported("lapi.c's lua_copy isn't ported")
+    fr := index2value(L, fromidx)
+    to := index2value(L, toidx)
+    api_check(L, isvalid(L, to), "invalid index")
+    setobj(L, to, fr)
+    if isupvalue(toidx) {
+        // function upvalue?
+        luaC_barrier(L, obj2gco(clCvalue(s2v(L, curci(L).func.p))), fr)
+    }
+    /*
+     * LUA_REGISTRYINDEX does not need gc barrier
+     * (collector revisits it before finishing collection)
+     */
 }
 
+/** Pushes a copy of the value at idx (nil for an acceptable index past the top). */
 lua_pushvalue :: fn(L : ptr[mut lua_State], idx : i32) {
-    not_ported("lapi.c's lua_pushvalue isn't ported")
+    setobj2s(L, L.top.p, index2value(L, idx))
+    api_incr_top(L)
 }
 
+/*
+ ** access functions (stack -> C)
+ */
+
+/** The type of the value at idx, a LUA_T constant; LUA_TNONE for a non-valid index. */
 lua_type :: fn(L : ptr[mut lua_State], idx : i32) -> i32 {
-    not_ported("lapi.c's lua_type isn't ported")
+    o := index2value(L, idx)
+    return if isvalid(L, o) { ttype(o) } else { LUA_TNONE }
 }
 
+/** The name of type t, LUA_TNONE ("no value") to LUA_TTHREAD; another t ends the program (api_check). */
 lua_typename :: fn(L : ptr[mut lua_State], t : i32) -> string {
-    not_ported("lapi.c's lua_typename isn't ported")
+    api_check(L, LUA_TNONE <= t && t < LUA_NUMTYPES, "invalid type")
+    return ttypename(t)
 }
 
+/** 1 if the value at idx is a C function, light or a closure, else 0. */
 lua_iscfunction :: fn(L : ptr[mut lua_State], idx : i32) -> i32 {
-    not_ported("lapi.c's lua_iscfunction isn't ported")
+    o := index2value(L, idx)
+    return if ttislcf(o) || ttisCclosure(o) { 1 } else { 0 }
 }
 
+/** 1 if the value at idx is an integer (not a float, nor a string), else 0. */
 lua_isinteger :: fn(L : ptr[mut lua_State], idx : i32) -> i32 {
-    not_ported("lapi.c's lua_isinteger isn't ported")
+    o := index2value(L, idx)
+    return if ttisinteger(o) { 1 } else { 0 }
 }
 
+/** 1 if the value at idx is a number or a string convertible to one, else 0. */
 lua_isnumber :: fn(L : ptr[mut lua_State], idx : i32) -> i32 {
-    not_ported("lapi.c's lua_isnumber isn't ported")
+    n : lua_Number
+    o := index2value(L, idx)
+    return if tonumber(o, &n) { 1 } else { 0 }
 }
 
+/** 1 if the value at idx is a string or a number (convertible to a string), else 0. */
 lua_isstring :: fn(L : ptr[mut lua_State], idx : i32) -> i32 {
-    not_ported("lapi.c's lua_isstring isn't ported")
+    o := index2value(L, idx)
+    return if ttisstring(o) || cvt2str(o) { 1 } else { 0 }
 }
 
+/** 1 if the value at idx is a userdata, full or light, else 0. */
 lua_isuserdata :: fn(L : ptr[mut lua_State], idx : i32) -> i32 {
-    not_ported("lapi.c's lua_isuserdata isn't ported")
+    o := index2value(L, idx)
+    return if ttisfulluserdata(o) || ttislightuserdata(o) { 1 } else { 0 }
 }
 
-lua_rawequal :: fn(L : ptr[mut lua_State], index1 : i32, index2 : i32) -> Result[i32, Thrown] {
-    not_ported("lapi.c's lua_rawequal isn't ported")
+/** 1 if the values at index1 and index2 are primitively equal (no __eq), else 0; 0 when either index is non-valid. */
+lua_rawequal :: fn(L : ptr[mut lua_State], index1 : i32, index2 : i32) -> i32 {
+    o1 := index2value(L, index1)
+    o2 := index2value(L, index2)
+    return if isvalid(L, o1) && isvalid(L, o2) { luaV_rawequalobj(o1, o2) } else { 0 }
 }
 
+/**
+ * Does arithmetic or bitwise operation op (LUA_OPADD...) on the top two values, or the top one for LUA_OPUNM and
+ * LUA_OPBNOT, popping them and pushing the result, with metamethods as Lua does.
+ *
+ * @return Raises what the operation raises: a type error, integer division by zero, a metamethod's error.
+ */
 lua_arith :: fn(L : ptr[mut lua_State], op : i32) -> Result[void, Thrown] {
-    not_ported("lapi.c's lua_arith isn't ported")
+    if op != LUA_OPUNM && op != LUA_OPBNOT {
+        api_checkpop(L, 2) // all other operations expect two operands
+    }
+    else {
+        // for unary operations, add fake 2nd operand
+        api_checkpop(L, 1)
+        setobjs2s(L, L.top.p, L.top.p - 1)
+        api_incr_top(L)
+    }
+    // first operand at top - 2, second at top - 1; result go to top - 2
+    luaO_arith(L, op, s2v(L, L.top.p - 2), s2v(L, L.top.p - 1), L.top.p - 2)?
+    L.top.p -= 1 // pop second operand
+    return .Ok
 }
 
+/**
+ * Compares the values at index1 and index2 with op, LUA_OPEQ, LUA_OPLT or LUA_OPLE, with metamethods as Lua does.
+ *
+ * @return 1 if the comparison holds, 0 if not or if either index is non-valid; raises what the comparison raises.
+ */
 lua_compare :: fn(L : ptr[mut lua_State], index1 : i32, index2 : i32, op : i32) -> Result[i32, Thrown] {
-    not_ported("lapi.c's lua_compare isn't ported")
+    i : i32 = 0
+    o1 := index2value(L, index1) // may call tag method
+    o2 := index2value(L, index2)
+    if isvalid(L, o1) && isvalid(L, o2) {
+        // Upstream: a switch on op; an if-chain here, as a switch takes no named constants as cases
+        if op == LUA_OPEQ {
+            i = luaV_equalobj(L, o1, o2)?
+        }
+        else if op == LUA_OPLT {
+            i = luaV_lessthan(L, o1, o2)?
+        }
+        else if op == LUA_OPLE {
+            i = luaV_lessequal(L, o1, o2)?
+        }
+        else {
+            api_check(L, false, "invalid option")
+        }
+    }
+    return .Ok(i)
 }
 
+/**
+ * Writes the number at idx into buff as Lua writes numbers, with a '\0' after it.
+ *
+ * @param buff At least LUA_N2SBUFFSZ bytes.
+ * @return The bytes written, the '\0' counted; 0, and nothing written, when the value isn't a number.
+ */
 lua_numbertocstring :: fn(L : ptr[mut lua_State], idx : i32, buff : mut u8[]) -> u32 {
-    not_ported("lapi.c's lua_numbertocstring isn't ported")
+    o := index2value(L, idx)
+    if ttisnumber(o) {
+        len := luaO_tostringbuff(o, buff)
+        // Bounds: luaO_tostringbuff writes fewer than LUA_N2SBUFFSZ bytes
+        if cast[usize](len) < buff.count {
+            buff[len] = 0 // add final zero
+        }
+        len += 1
+        return len
+    }
+    else {
+        return 0
+    }
 }
 
+/**
+ * Pushes the number numeral s denotes, converted as Lua's lexer converts it (an integer, or a float).
+ *
+ * @return The numeral's size plus one (upstream's '\0' counted); 0, and nothing pushed, when s isn't a numeral.
+ */
 lua_stringtonumber :: fn(L : ptr[mut lua_State], s : string) -> usize {
-    not_ported("lapi.c's lua_stringtonumber isn't ported")
+    sz := luaO_str2num(s, s2v(L, L.top.p))
+    if sz != 0 {
+        api_incr_top(L)
+    }
+    return sz
 }
 
-lua_tonumberx :: fn(L : ptr[mut lua_State], idx : i32, pisnum : ptr[mut i32]) -> lua_Number {
-    not_ported("lapi.c's lua_tonumberx isn't ported")
+/**
+ * The value at idx as a float: a number, or a string convertible to one.
+ *
+ * @param pisnum When given, set to whether it converted.
+ * @return The float; 0 when it doesn't convert.
+ */
+lua_tonumberx :: fn(L : ptr[mut lua_State], idx : i32, pisnum : ptr[mut i32]?) -> lua_Number {
+    n : lua_Number = 0
+    o := index2value(L, idx)
+    isnum := tonumber(o, &n)
+    if pisnum is_some {
+        bit_cast[ptr[mut i32]](pisnum)^ = if isnum { 1 } else { 0 }
+    }
+    return n
 }
 
-lua_tointegerx :: fn(L : ptr[mut lua_State], idx : i32, pisnum : ptr[mut i32]) -> lua_Integer {
-    not_ported("lapi.c's lua_tointegerx isn't ported")
+/**
+ * The value at idx as an integer: an integer, a float with an integral value in range, or a string convertible to
+ * either.
+ *
+ * @param pisnum When given, set to whether it converted.
+ * @return The integer; 0 when it doesn't convert.
+ */
+lua_tointegerx :: fn(L : ptr[mut lua_State], idx : i32, pisnum : ptr[mut i32]?) -> lua_Integer {
+    res : lua_Integer = 0
+    o := index2value(L, idx)
+    isnum := tointeger(o, &res)
+    if pisnum is_some {
+        bit_cast[ptr[mut i32]](pisnum)^ = if isnum { 1 } else { 0 }
+    }
+    return res
 }
 
+/** 0 if the value at idx is false or nil (or idx is non-valid), else 1. */
 lua_toboolean :: fn(L : ptr[mut lua_State], idx : i32) -> i32 {
-    not_ported("lapi.c's lua_toboolean isn't ported")
+    o := index2value(L, idx)
+    return if !l_isfalse(o) { 1 } else { 0 }
 }
 
-lua_tolstring :: fn(L : ptr[mut lua_State], idx : i32, len : ptr[mut usize]) -> Result[string, Thrown] {
-    not_ported("lapi.c's lua_tolstring isn't ported")
+/**
+ * The value at idx as a string. A number is converted, and replaced in its slot by the string (which confuses lua_next
+ * when it's a key being traversed).
+ *
+ * @param len When given, set to the string's length; 0 when it isn't one.
+ * @return The string's bytes, valid while the string is on the stack; null when the value is neither a string nor a
+ *     number. Raises a memory error.
+ */
+lua_tolstring :: fn(L : ptr[mut lua_State], idx : i32, len : ptr[mut usize]?) -> Result[string?, Thrown] {
+    o := index2value(L, idx)
+    if !ttisstring(o) {
+        if !cvt2str(o) {
+            // not convertible?
+            if len is_some {
+                bit_cast[ptr[mut usize]](len)^ = 0
+            }
+            return .Ok(null)
+        }
+        luaO_tostring(L, o)?
+        luaC_checkGC(L)?
+        o = index2value(L, idx) // previous call may reallocate the stack
+    }
+    if len is_some {
+        return .Ok(bytes_string(getlstr(tsvalue(o), bit_cast[ptr[mut usize]](len))))
+    }
+    else {
+        return .Ok(bytes_string(getstr(tsvalue(o))))
+    }
 }
 
+/**
+ * The raw length of the value at idx: a string's bytes, a full userdata's bytes, a table's border without __len; 0 for
+ * anything else.
+ */
 lua_rawlen :: fn(L : ptr[mut lua_State], idx : i32) -> lua_Unsigned {
-    not_ported("lapi.c's lua_rawlen isn't ported")
+    o := index2value(L, idx)
+    tag := cast[lu_byte](ttypetag(o))
+    // Upstream: a switch on the tag; an if-chain here, as a switch takes no named constants as cases
+    if tag == LUA_VSHRSTR {
+        return cast[lua_Unsigned](tsvalue(o).shrlen)
+    }
+    else if tag == LUA_VLNGSTR {
+        return cast[lua_Unsigned](tsvalue(o).u.lnglen)
+    }
+    else if tag == LUA_VUSERDATA {
+        return cast[lua_Unsigned](uvalue(o).len)
+    }
+    else if tag == LUA_VTABLE {
+        return luaH_getn(L, hvalue(o))
+    }
+    else {
+        return 0
+    }
 }
 
-lua_tocfunction :: fn(L : ptr[mut lua_State], idx : i32) -> lua_CFunction {
-    not_ported("lapi.c's lua_tocfunction isn't ported")
+/** The C function at idx, light or a closure's; null when the value isn't one. */
+lua_tocfunction :: fn(L : ptr[mut lua_State], idx : i32) -> lua_CFunction? {
+    o := index2value(L, idx)
+    if ttislcf(o) {
+        return fvalue(o)
+    }
+    else if ttisCclosure(o) {
+        return clCvalue(o).f
+    }
+    else {
+        return null // not a C function
+    }
 }
 
+/** A full userdata's memory, or a light userdata's pointer; null for anything else. */
 touserdata :: fn(o : ptr[TValue]) -> rawptr {
-    not_ported("lapi.c's touserdata isn't ported")
+    t := ttype(o)
+    // Upstream: a switch on the type; an if-chain here, as a switch takes no named constants as cases
+    if t == LUA_TUSERDATA {
+        return cast[rawptr](getudatamem(uvalue(o)).data)
+    }
+    else if t == LUA_TLIGHTUSERDATA {
+        return pvalue(o)
+    }
+    else {
+        return null
+    }
 }
 
+/** The value at idx's memory, for a full userdata, or pointer, for a light one; null for anything else. */
 lua_touserdata :: fn(L : ptr[mut lua_State], idx : i32) -> rawptr {
-    not_ported("lapi.c's lua_touserdata isn't ported")
+    o := index2value(L, idx)
+    return touserdata(o)
 }
 
-lua_tothread :: fn(L : ptr[mut lua_State], idx : i32) -> ptr[mut lua_State] {
-    not_ported("lapi.c's lua_tothread isn't ported")
+/** The thread at idx; null when the value isn't one. */
+lua_tothread :: fn(L : ptr[mut lua_State], idx : i32) -> ptr[mut lua_State]? {
+    o := index2value(L, idx)
+    return if !ttisthread(o) { null } else { thvalue(o) }
 }
 
 /*
@@ -428,20 +959,51 @@ lua_tothread :: fn(L : ptr[mut lua_State], idx : i32) -> ptr[mut lua_State] {
  ** a 'size_t'. (As the returned pointer is only informative, this
  ** conversion should not be a problem.)
  */
+/**
+ * An address identifying the value at idx, only to tell values apart or print them: a light C function's code, a
+ * userdata's memory, an object's address; null for a value that isn't an object.
+ */
 lua_topointer :: fn(L : ptr[mut lua_State], idx : i32) -> rawptr {
-    not_ported("lapi.c's lua_topointer isn't ported")
+    o := index2value(L, idx)
+    tag := cast[lu_byte](ttypetag(o))
+    // Upstream: a switch on the tag; an if-chain here, as a switch takes no named constants as cases
+    if tag == LUA_VLCF {
+        f := fvalue(o)
+        return bit_cast[rawptr](f)
+    }
+    else if tag == LUA_VUSERDATA || tag == LUA_VLIGHTUSERDATA {
+        return touserdata(o)
+    }
+    else {
+        if iscollectable(o) {
+            return cast[rawptr](gcvalue(o))
+        }
+        else {
+            return null
+        }
+    }
 }
 
+/*
+ ** push functions (C -> stack)
+ */
+
+/** Pushes nil. */
 lua_pushnil :: fn(L : ptr[mut lua_State]) {
-    not_ported("lapi.c's lua_pushnil isn't ported")
+    setnilvalue2s(L, L.top.p)
+    api_incr_top(L)
 }
 
+/** Pushes float n. */
 lua_pushnumber :: fn(L : ptr[mut lua_State], n : lua_Number) {
-    not_ported("lapi.c's lua_pushnumber isn't ported")
+    setfltvalue(s2v(L, L.top.p), n)
+    api_incr_top(L)
 }
 
+/** Pushes integer n. */
 lua_pushinteger :: fn(L : ptr[mut lua_State], n : lua_Integer) {
-    not_ported("lapi.c's lua_pushinteger isn't ported")
+    setivalue(s2v(L, L.top.p), n)
+    api_incr_top(L)
 }
 
 /*
@@ -449,50 +1011,169 @@ lua_pushinteger :: fn(L : ptr[mut lua_State], n : lua_Integer) {
  ** 'len' == 0 (as 's' can be NULL in that case), due to later use of
  ** 'memcmp' and 'memcpy'.
  */
+/**
+ * Pushes a Lua string of s's first len bytes, which may hold '\0's; len must be at most s's count.
+ *
+ * @return The new string's bytes, valid while it's on the stack; raises a memory error.
+ */
 lua_pushlstring :: fn(L : ptr[mut lua_State], s : string, len : usize) -> Result[string, Thrown] {
-    not_ported("lapi.c's lua_pushlstring isn't ported")
+    ts := if len == 0 { luaS_new(L, "")? } else { luaS_newlstr(L, s, len)? }
+    setsvalue2s(L, L.top.p, ts)
+    api_incr_top(L)
+    luaC_checkGC(L)?
+    return .Ok(bytes_string(getstr(ts)))
 }
 
+/**
+ * Pushes an external string: s's first len bytes, which Lua uses in place, without copying, and gives back through
+ * falloc(ud, s, len + 1, 0) once it no longer needs them (a short one is copied and given back at once).
+ *
+ * @param s The bytes, with a '\0' at s[len] (api_check), so s's count is more than len.
+ * @param falloc What frees s; null when s must never be freed (a constant).
+ * @return The string's bytes; raises a memory error.
+ */
 lua_pushexternalstring :: fn(
     L : ptr[mut lua_State],
-    s : string,
+    s #escaping : string,
     len : usize,
-    falloc : lua_Alloc,
-    ud : rawptr
+    falloc : lua_Alloc?,
+    ud #escaping : rawptr
 ) -> Result[string, Thrown] {
-    not_ported("lapi.c's lua_pushexternalstring isn't ported")
+    api_check(L, len <= MAX_SIZE, "string too large")
+    bytes := string_bytes(s)
+    api_check(L, len < bytes.count && bytes[len] == 0, "string not ending with zero")
+    ts := luaS_newextlstr(L, s, len, falloc, ud)?
+    setsvalue2s(L, L.top.p, ts)
+    api_incr_top(L)
+    luaC_checkGC(L)?
+    return .Ok(bytes_string(getstr(ts)))
 }
 
-lua_pushstring :: fn(L : ptr[mut lua_State], s : string) -> Result[string, Thrown] {
-    not_ported("lapi.c's lua_pushstring isn't ported")
+/**
+ * Pushes s as a Lua string, or nil when s is null.
+ *
+ * Upstream: s ends at its first '\0', as a C string; a Hemera string's bytes are all pushed, as lua_pushlstring.
+ *
+ * @return The new string's bytes; null when nil was pushed. Raises a memory error.
+ */
+lua_pushstring :: fn(L : ptr[mut lua_State], s : string?) -> Result[string?, Thrown] {
+    ret : string? = null
+    if s is_none {
+        setnilvalue2s(L, L.top.p)
+    }
+    else {
+        ts := luaS_new(L, s or_else "")?
+        setsvalue2s(L, L.top.p, ts)
+        ret = bytes_string(getstr(ts)) // internal copy's address
+    }
+    api_incr_top(L)
+    luaC_checkGC(L)?
+    return .Ok(ret)
 }
 
-lua_pushvfstring :: fn(L : ptr[mut lua_State], fmt : string, argp : any[]) -> Result[string, Thrown] {
-    not_ported("lapi.c's lua_pushvfstring isn't ported")
+/**
+ * Pushes fmt with its conversions replaced by argp's values, as luaO_pushvfstring.
+ *
+ * @return The new string's bytes; null on a memory error, whose message is then pushed instead (5.5 reports rather
+ *     than raises it). Raises only what a collection raises.
+ */
+lua_pushvfstring :: fn(L : ptr[mut lua_State], fmt : string, argp : any[]) -> Result[string?, Thrown] {
+    ret := luaO_pushvfstring(L, fmt, argp)?
+    luaC_checkGC(L)?
+    return .Ok(ret)
 }
 
+/**
+ * Pushes fmt with its conversions replaced by args, as luaO_pushvfstring: %s, %c, %d, %I, %f, %p, %U and %%.
+ *
+ * @return The new string's bytes; raises a memory error.
+ */
 lua_pushfstring :: fn(L : ptr[mut lua_State], fmt : string, args : any...) -> Result[string, Thrown] {
-    not_ported("lapi.c's lua_pushfstring isn't ported")
+    // Upstream: lobject.h's pushvfstring macro, which raises when luaO_pushvfstring fails
+    ret := luaO_pushvfstring(L, fmt, args)?
+    if ret is_none {
+        return .Error(luaD_throw(L, LUA_ERRMEM))
+    }
+    luaC_checkGC(L)?
+    return .Ok(ret or_else "")
 }
 
+/**
+ * Pushes C function fn_ with the top n values as its upvalues, popping them; with n 0, a light C function.
+ *
+ * @param n 0 to MAXUPVAL (255).
+ * @return Raises a memory error.
+ */
 lua_pushcclosure :: fn(L : ptr[mut lua_State], fn_ : lua_CFunction, n : i32) -> Result[void, Thrown] {
-    not_ported("lapi.c's lua_pushcclosure isn't ported")
+    if n == 0 {
+        setfvalue(s2v(L, L.top.p), fn_)
+        api_incr_top(L)
+    }
+    else {
+        api_checkpop(L, n)
+        api_check(L, n <= MAXUPVAL, "upvalue index too large")
+        cl := luaF_newCclosure(L, n)?
+        cl.f = fn_
+        upvalue := cclosure_upvalue(cl)
+        for i in 0..<upvalue.count {
+            setobj2n(L, &upvalue[i], s2v(L, L.top.p - cast[u32](n) + cast[u32](i)))
+            // does not need barrier because closure is white
+            lua_assert(iswhite(obj2gco(cl)))
+        }
+        L.top.p -= cast[u32](n)
+        setclCvalue(L, s2v(L, L.top.p), cl)
+        api_incr_top(L)
+        luaC_checkGC(L)?
+    }
+    return .Ok
 }
 
+/** Pushes true when b isn't 0, else false. */
 lua_pushboolean :: fn(L : ptr[mut lua_State], b : i32) {
-    not_ported("lapi.c's lua_pushboolean isn't ported")
+    if b != 0 {
+        setbtvalue(s2v(L, L.top.p))
+    }
+    else {
+        setbfvalue(s2v(L, L.top.p))
+    }
+    api_incr_top(L)
 }
 
-lua_pushlightuserdata :: fn(L : ptr[mut lua_State], p : rawptr) {
-    not_ported("lapi.c's lua_pushlightuserdata isn't ported")
+/** Pushes light userdata p, which Lua only keeps and compares. */
+lua_pushlightuserdata :: fn(L : ptr[mut lua_State], p #escaping : rawptr) {
+    setpvalue(s2v(L, L.top.p), p)
+    api_incr_top(L)
 }
 
+/** Pushes thread L itself; 1 if it's its state's main thread, else 0. */
 lua_pushthread :: fn(L : ptr[mut lua_State]) -> i32 {
-    not_ported("lapi.c's lua_pushthread isn't ported")
+    setthvalue(L, s2v(L, L.top.p), cast[ptr[mut lua_State]](onheap(L)))
+    api_incr_top(L)
+    return if cast[rawptr](mainthread(G(L))) == cast[rawptr](L) { 1 } else { 0 }
 }
 
+/*
+ ** get functions (Lua -> stack)
+ */
+
+/** Pushes t[k] for string k, with metamethods; its type, a LUA_T constant. */
 auxgetstr :: fn(L : ptr[mut lua_State], t : ptr[TValue], k : string) -> Result[i32, Thrown] {
-    not_ported("lapi.c's auxgetstr isn't ported")
+    tag : lu_byte
+    str := luaS_new(L, k)?
+    /*
+     * Upstream: luaV_fastget(t, str, s2v(L->top.p), luaH_getstr, tag), written out: luaH_getstr's key is #escaping,
+     * which the generic luaV_fastget can't pass on
+     */
+    tag = if !ttistable(t) { LUA_VNOTABLE } else { luaH_getstr(hvalue(t), str, s2v(L, L.top.p)) }
+    if !tagisempty(tag) {
+        api_incr_top(L)
+    }
+    else {
+        setsvalue2s(L, L.top.p, str)
+        api_incr_top(L)
+        tag = luaV_finishget(L, t, s2v(L, L.top.p - 1), L.top.p - 1, tag)?
+    }
+    return .Ok(novariant(cast[i32](tag)))
 }
 
 /*
@@ -500,186 +1181,753 @@ auxgetstr :: fn(L : ptr[mut lua_State], t : ptr[TValue], k : string) -> Result[i
  ** table; so, an emergency collection while using the global table
  ** cannot collect it.
  */
+/** Copies the global table, the registry's LUA_RIDX_GLOBALS, into gt. */
 getGlobalTable :: fn(L : ptr[mut lua_State], gt : ptr[mut TValue]) {
-    not_ported("lapi.c's getGlobalTable isn't ported")
+    registry := hvalue(&G(L).l_registry)
+    tag := luaH_getint(registry, LUA_RIDX_GLOBALS, gt)
+    api_check(L, novariant(cast[i32](tag)) == LUA_TTABLE, "global table must exist")
 }
 
+/** Pushes global name's value; its type. Raises what an __index of the globals raises. */
 lua_getglobal :: fn(L : ptr[mut lua_State], name : string) -> Result[i32, Thrown] {
-    not_ported("lapi.c's lua_getglobal isn't ported")
+    gt : TValue
+    getGlobalTable(L, &gt)
+    return auxgetstr(L, &gt, name)
 }
 
+/**
+ * Replaces the key on top with t[key], t the value at idx, with metamethods; its type. Raises what indexing raises.
+ */
 lua_gettable :: fn(L : ptr[mut lua_State], idx : i32) -> Result[i32, Thrown] {
-    not_ported("lapi.c's lua_gettable isn't ported")
+    tag : lu_byte
+    api_checkpop(L, 1)
+    t := index2value(L, idx)
+    tag = luaV_fastget(t, s2v(L, L.top.p - 1), s2v(L, L.top.p - 1), luaH_get)
+    if tagisempty(tag) {
+        tag = luaV_finishget(L, t, s2v(L, L.top.p - 1), L.top.p - 1, tag)?
+    }
+    return .Ok(novariant(cast[i32](tag)))
 }
 
+/** Pushes t[k], t the value at idx, with metamethods; its type. Raises what indexing raises. */
 lua_getfield :: fn(L : ptr[mut lua_State], idx : i32, k : string) -> Result[i32, Thrown] {
-    not_ported("lapi.c's lua_getfield isn't ported")
+    return auxgetstr(L, index2value(L, idx), k)
 }
 
+/** Pushes t[n], t the value at idx, with metamethods; its type. Raises what indexing raises. */
 lua_geti :: fn(L : ptr[mut lua_State], idx : i32, n : lua_Integer) -> Result[i32, Thrown] {
-    not_ported("lapi.c's lua_geti isn't ported")
+    tag : lu_byte
+    t := index2value(L, idx)
+    tag = luaV_fastgeti(t, n, s2v(L, L.top.p))
+    if tagisempty(tag) {
+        key : TValue
+        setivalue(&key, n)
+        tag = luaV_finishget(L, t, &key, L.top.p, tag)?
+    }
+    api_incr_top(L)
+    return .Ok(novariant(cast[i32](tag)))
 }
 
+/** Finishes a raw get whose value is in the top slot, or absent (tag empty): pushes it, or nil; its type. */
 finishrawget :: fn(L : ptr[mut lua_State], tag : lu_byte) -> i32 {
-    not_ported("lapi.c's finishrawget isn't ported")
+    if tagisempty(tag) {
+        // avoid copying empty items to the stack
+        setnilvalue2s(L, L.top.p)
+    }
+    api_incr_top(L)
+    return novariant(cast[i32](tag))
 }
 
+/** The table at idx, which must be one (api_check). */
 gettable :: fn(L : ptr[mut lua_State], idx : i32) -> ptr[mut Table] {
-    not_ported("lapi.c's gettable isn't ported")
+    t := index2value(L, idx)
+    api_check(L, ttistable(t), "table expected")
+    return hvalue(t)
 }
 
+/** Replaces the key on top with t[key], t the table at idx, without metamethods; its type. */
 lua_rawget :: fn(L : ptr[mut lua_State], idx : i32) -> i32 {
-    not_ported("lapi.c's lua_rawget isn't ported")
+    api_checkpop(L, 1)
+    t := gettable(L, idx)
+    tag := luaH_get(t, s2v(L, L.top.p - 1), s2v(L, L.top.p - 1))
+    L.top.p -= 1 // pop key
+    return finishrawget(L, tag)
 }
 
+/** Pushes t[n], t the table at idx, without metamethods; its type. */
 lua_rawgeti :: fn(L : ptr[mut lua_State], idx : i32, n : lua_Integer) -> i32 {
-    not_ported("lapi.c's lua_rawgeti isn't ported")
+    t := gettable(L, idx)
+    tag := luaH_fastgeti(t, n, s2v(L, L.top.p))
+    return finishrawget(L, tag)
 }
 
-lua_rawgetp :: fn(L : ptr[mut lua_State], idx : i32, p : rawptr) -> i32 {
-    not_ported("lapi.c's lua_rawgetp isn't ported")
+/** Pushes t[p], t the table at idx and p a light userdata, without metamethods; its type. */
+lua_rawgetp :: fn(L : ptr[mut lua_State], idx : i32, p #escaping : rawptr) -> i32 {
+    k : TValue
+    t := gettable(L, idx)
+    setpvalue(&k, p)
+    return finishrawget(L, luaH_get(t, &k, s2v(L, L.top.p)))
 }
 
+/**
+ * Pushes a new table with room for narray array elements and nrec others, as hints.
+ *
+ * @return Raises a memory error, or "table overflow" for sizes past a table's limits.
+ */
 lua_createtable :: fn(L : ptr[mut lua_State], narray : i32, nrec : i32) -> Result[void, Thrown] {
-    not_ported("lapi.c's lua_createtable isn't ported")
+    t := luaH_new(L)?
+    sethvalue2s(L, L.top.p, t)
+    api_incr_top(L)
+    if narray > 0 || nrec > 0 {
+        luaH_resize(L, t, cast[u32](narray), cast[u32](nrec))?
+    }
+    luaC_checkGC(L)?
+    return .Ok
 }
 
+/** Pushes the metatable of the value at objindex and gives 1; gives 0, pushing nothing, when it has none. */
 lua_getmetatable :: fn(L : ptr[mut lua_State], objindex : i32) -> i32 {
-    not_ported("lapi.c's lua_getmetatable isn't ported")
+    mt : ptr[mut Table]?
+    res : i32 = 0
+    obj := index2value(L, objindex)
+    t := ttype(obj)
+    // Upstream: a switch on the type; an if-chain here, as a switch takes no named constants as cases
+    if t == LUA_TTABLE {
+        mt = hvalue(obj).metatable
+    }
+    else if t == LUA_TUSERDATA {
+        mt = uvalue(obj).metatable
+    }
+    else {
+        // Bounds: a value's type is below LUA_NUMTYPES
+        if t < 0 || t >= LUA_NUMTYPES {
+            abort_state("lua_getmetatable: a value of no type")
+        }
+        mt = G(L).mt[t]
+    }
+    if mt is_some {
+        sethvalue2s(L, L.top.p, bit_cast[ptr[mut Table]](mt))
+        api_incr_top(L)
+        res = 1
+    }
+    return res
 }
 
+/**
+ * Pushes user value n, from 1, of the full userdata at idx; its type, or LUA_TNONE (pushing nil) when the userdata
+ * hasn't that many.
+ */
 lua_getiuservalue :: fn(L : ptr[mut lua_State], idx : i32, n : i32) -> i32 {
-    not_ported("lapi.c's lua_getiuservalue isn't ported")
+    t : i32
+    o := index2value(L, idx)
+    api_check(L, ttisfulluserdata(o), "full userdata expected")
+    uv := udata_uv(uvalue(o))
+    if n <= 0 || cast[usize](n) > uv.count {
+        setnilvalue2s(L, L.top.p)
+        t = LUA_TNONE
+    }
+    else {
+        setobj2s(L, L.top.p, &uv[n - 1].uv)
+        t = ttype(s2v(L, L.top.p))
+    }
+    api_incr_top(L)
+    return t
 }
+
+/*
+ ** set functions (stack -> Lua)
+ */
 
 /*
  ** t[k] = value at the top of the stack (where 'k' is a string)
  */
+/** Sets t[k] for string k to the top value, with metamethods, popping it. Raises what the assignment raises. */
 auxsetstr :: fn(L : ptr[mut lua_State], t : ptr[TValue], k : string) -> Result[void, Thrown] {
-    not_ported("lapi.c's auxsetstr isn't ported")
+    hres : i32
+    str := luaS_new(L, k)?
+    api_checkpop(L, 1)
+    hres = luaV_fastset(t, str, s2v(L, L.top.p - 1), luaH_psetstr)
+    if hres == HOK {
+        luaV_finishfastset(L, t, s2v(L, L.top.p - 1))
+        L.top.p -= 1 // pop value
+    }
+    else {
+        setsvalue2s(L, L.top.p, str) // push 'str' (to make it a TValue)
+        api_incr_top(L)
+        luaV_finishset(L, t, s2v(L, L.top.p - 1), s2v(L, L.top.p - 2), hres)?
+        L.top.p -= 2 // pop value and key
+    }
+    return .Ok
 }
 
+/** Sets global name to the top value, popping it. Raises what a __newindex of the globals raises. */
 lua_setglobal :: fn(L : ptr[mut lua_State], name : string) -> Result[void, Thrown] {
-    not_ported("lapi.c's lua_setglobal isn't ported")
+    gt : TValue
+    getGlobalTable(L, &gt)
+    return auxsetstr(L, &gt, name)
 }
 
+/**
+ * Sets t[k] = v, t the value at idx, k and v the two top values, with metamethods, popping both. Raises what the
+ * assignment raises.
+ */
 lua_settable :: fn(L : ptr[mut lua_State], idx : i32) -> Result[void, Thrown] {
-    not_ported("lapi.c's lua_settable isn't ported")
+    hres : i32
+    api_checkpop(L, 2)
+    t := index2value(L, idx)
+    hres = luaV_fastset(t, s2v(L, L.top.p - 2), s2v(L, L.top.p - 1), luaH_pset)
+    if hres == HOK {
+        luaV_finishfastset(L, t, s2v(L, L.top.p - 1))
+    }
+    else {
+        luaV_finishset(L, t, s2v(L, L.top.p - 2), s2v(L, L.top.p - 1), hres)?
+    }
+    L.top.p -= 2 // pop index and value
+    return .Ok
 }
 
+/** Sets t[k] to the top value, t the value at idx, with metamethods, popping it. Raises what the assignment raises. */
 lua_setfield :: fn(L : ptr[mut lua_State], idx : i32, k : string) -> Result[void, Thrown] {
-    not_ported("lapi.c's lua_setfield isn't ported")
+    return auxsetstr(L, index2value(L, idx), k)
 }
 
+/** Sets t[n] to the top value, t the value at idx, with metamethods, popping it. Raises what the assignment raises. */
 lua_seti :: fn(L : ptr[mut lua_State], idx : i32, n : lua_Integer) -> Result[void, Thrown] {
-    not_ported("lapi.c's lua_seti isn't ported")
+    hres : i32
+    api_checkpop(L, 1)
+    t := index2value(L, idx)
+    hres = luaV_fastseti(t, n, s2v(L, L.top.p - 1))
+    if hres == HOK {
+        luaV_finishfastset(L, t, s2v(L, L.top.p - 1))
+    }
+    else {
+        temp : TValue
+        setivalue(&temp, n)
+        luaV_finishset(L, t, &temp, s2v(L, L.top.p - 1), hres)?
+    }
+    L.top.p -= 1 // pop value
+    return .Ok
 }
 
+/**
+ * Sets t[key] to the top value, t the table at idx, without metamethods, popping n values (the value, and the key when
+ * it's on the stack). Raises "index is nil", "index is NaN", or a memory error.
+ */
 aux_rawset :: fn(L : ptr[mut lua_State], idx : i32, key : ptr[mut TValue], n : i32) -> Result[void, Thrown] {
-    not_ported("lapi.c's aux_rawset isn't ported")
+    api_checkpop(L, n)
+    t := gettable(L, idx)
+    luaH_set(L, t, key, s2v(L, L.top.p - 1))?
+    invalidateTMcache(t)
+    luaC_barrierback(L, obj2gco(t), s2v(L, L.top.p - 1))
+    L.top.p -= cast[u32](n)
+    return .Ok
 }
 
+/** Sets t[k] = v raw, t the table at idx, k and v the two top values, popping both. Raises as aux_rawset. */
 lua_rawset :: fn(L : ptr[mut lua_State], idx : i32) -> Result[void, Thrown] {
-    not_ported("lapi.c's lua_rawset isn't ported")
+    return aux_rawset(L, idx, s2v(L, L.top.p - 2), 2)
 }
 
-lua_rawsetp :: fn(L : ptr[mut lua_State], idx : i32, p : rawptr) -> Result[void, Thrown] {
-    not_ported("lapi.c's lua_rawsetp isn't ported")
+/** Sets t[p] raw to the top value, t the table at idx and p a light userdata, popping it. Raises a memory error. */
+lua_rawsetp :: fn(L : ptr[mut lua_State], idx : i32, p #escaping : rawptr) -> Result[void, Thrown] {
+    k : TValue
+    setpvalue(&k, p)
+    return aux_rawset(L, idx, &k, 1)
 }
 
+/** Sets t[n] raw to the top value, t the table at idx, popping it. Raises a memory error. */
 lua_rawseti :: fn(L : ptr[mut lua_State], idx : i32, n : lua_Integer) -> Result[void, Thrown] {
-    not_ported("lapi.c's lua_rawseti isn't ported")
+    api_checkpop(L, 1)
+    t := gettable(L, idx)
+    luaH_setint(L, t, n, s2v(L, L.top.p - 1))?
+    luaC_barrierback(L, obj2gco(t), s2v(L, L.top.p - 1))
+    L.top.p -= 1
+    return .Ok
 }
 
+/**
+ * Pops a table, or nil, and makes it the metatable of the value at objindex: a table's or a full userdata's own, or
+ * else the one all values of its type share.
+ *
+ * @return 1; raises what marking the object for finalization raises.
+ */
 lua_setmetatable :: fn(L : ptr[mut lua_State], objindex : i32) -> Result[i32, Thrown] {
-    not_ported("lapi.c's lua_setmetatable isn't ported")
+    mt : ptr[mut Table]?
+    api_checkpop(L, 1)
+    obj := index2value(L, objindex)
+    if ttisnil(s2v(L, L.top.p - 1)) {
+        mt = null
+    }
+    else {
+        api_check(L, ttistable(s2v(L, L.top.p - 1)), "table expected")
+        mt = hvalue(s2v(L, L.top.p - 1))
+    }
+    t := ttype(obj)
+    // Upstream: a switch on the type; an if-chain here, as a switch takes no named constants as cases
+    if t == LUA_TTABLE {
+        hvalue(obj).metatable = mt
+        if mt is_some {
+            m := bit_cast[ptr[mut Table]](mt)
+            luaC_objbarrier(L, gcvalue(obj), obj2gco(m))
+            luaC_checkfinalizer(L, gcvalue(obj), m)?
+        }
+    }
+    else if t == LUA_TUSERDATA {
+        uvalue(obj).metatable = mt
+        if mt is_some {
+            m := bit_cast[ptr[mut Table]](mt)
+            luaC_objbarrier(L, obj2gco(uvalue(obj)), obj2gco(m))
+            luaC_checkfinalizer(L, gcvalue(obj), m)?
+        }
+    }
+    else {
+        // Bounds: a value's type is below LUA_NUMTYPES
+        if t < 0 || t >= LUA_NUMTYPES {
+            abort_state("lua_setmetatable: a value of no type")
+        }
+        G(L).mt[t] = mt
+    }
+    L.top.p -= 1
+    return .Ok(1)
 }
 
+/**
+ * Pops a value into user value n, from 1, of the full userdata at idx.
+ *
+ * @return 1, or 0 (still popping) when the userdata hasn't that many user values.
+ */
 lua_setiuservalue :: fn(L : ptr[mut lua_State], idx : i32, n : i32) -> i32 {
-    not_ported("lapi.c's lua_setiuservalue isn't ported")
+    res : i32
+    api_checkpop(L, 1)
+    o := index2value(L, idx)
+    api_check(L, ttisfulluserdata(o), "full userdata expected")
+    uv := udata_uv(uvalue(o))
+    k := cast[u32](n) - 1
+    if !(cast[usize](k) < uv.count) {
+        res = 0 // 'n' not in [1, uvalue(o)->nuvalue]
+    }
+    else {
+        setobj(L, &uv[k].uv, s2v(L, L.top.p - 1))
+        luaC_barrierback(L, gcvalue(o), s2v(L, L.top.p - 1))
+        res = 1
+    }
+    L.top.p -= 1
+    return res
 }
 
+/*
+ ** 'load' and 'call' functions (run Lua code)
+ */
+
+/** Checks that a call of na arguments wanting nr results fits the frame, and nr is valid (checkresults). */
+checkresults :: fn(L : ptr[mut lua_State], na : i32, nr : i32, location := #caller_location) {
+    api_check(
+        L,
+        nr == LUA_MULTRET || cast[i64](curci(L).top.p) - cast[i64](L.top.p) >= cast[i64](nr) - cast[i64](na),
+        "results from function overflow current stack size",
+        location
+    )
+    api_check(L, LUA_MULTRET <= nr && nr <= MAXRESULTS, "invalid number of results", location)
+}
+
+/**
+ * Calls the function below the top nargs values with them, popping it and them and pushing nresults results
+ * (LUA_MULTRET for all). With k given and L yieldable, a yield in the call resumes into k(L, LUA_YIELD, ctx) in place
+ * of returning here.
+ *
+ * @return Raises what the call raises; a yield, when it may.
+ */
 lua_callk :: fn(
     L : ptr[mut lua_State],
     nargs : i32,
     nresults : i32,
     ctx : lua_KContext,
-    k : lua_KFunction
+    k : lua_KFunction?
 ) -> Result[void, Thrown] {
-    not_ported("lapi.c's lua_callk isn't ported")
+    api_check(L, k is_none || !isLua(curci(L)), "cannot use continuations inside hooks")
+    api_checkpop(L, nargs + 1)
+    api_check(L, L.status == LUA_OK, "cannot do calls on non-normal thread")
+    checkresults(L, nargs, nresults)
+    func := L.top.p - cast[u32](nargs + 1)
+    if k is_some && yieldable(L) {
+        // need to prepare continuation?
+        ci := curci(L)
+        ci.u.c.k = k // save continuation
+        ci.u.c.ctx = ctx // save context
+        luaD_call(L, func, nresults)? // do the call
+    }
+    else {
+        // no continuation or no yieldable
+        luaD_callnoyield(L, func, nresults)? // just do the call
+    }
+    adjustresults(L, nresults)
+    return .Ok
 }
 
+/*
+ ** Execute a protected call.
+ */
+/** f_call's data: the function to call and the results it wants. */
+CallS :: struct {
+    // data to 'f_call'
+    func : StkId,
+    nresults : i32,
+}
+
+/** lua_pcallk's protected function: calls c.func, c a CallS, as a non-yieldable call. */
 // Upstream: a Pfunc; its type is that function type's
 f_call :: fn(L : ptr[mut lua_State], ud : rawptr) -> Result[void, Thrown] {
-    not_ported("lapi.c's f_call isn't ported")
+    c := cast[ptr[mut CallS]](ud)
+    return luaD_callnoyield(L, c.func, c.nresults)
 }
 
+/**
+ * lua_callk in protected mode: an error in the call is caught, its stack unwound, and the error object (passed through
+ * the message handler at errfunc first, when it isn't 0) pushed in place of the results.
+ *
+ * @param errfunc 0, or the stack index of a message handler.
+ * @return LUA_OK or the error's status (LUA_ERRRUN, LUA_ERRMEM, LUA_ERRERR); raises only a yield, with k given and L
+ *     yieldable, which resumes into k.
+ */
 lua_pcallk :: fn(
     L : ptr[mut lua_State],
     nargs : i32,
     nresults : i32,
     errfunc : i32,
     ctx : lua_KContext,
-    k : lua_KFunction
+    k : lua_KFunction?
 ) -> Result[i32, Thrown] {
-    not_ported("lapi.c's lua_pcallk isn't ported")
+    c : CallS
+    status : TStatus
+    func : int
+    api_check(L, k is_none || !isLua(curci(L)), "cannot use continuations inside hooks")
+    api_checkpop(L, nargs + 1)
+    api_check(L, L.status == LUA_OK, "cannot do calls on non-normal thread")
+    checkresults(L, nargs, nresults)
+    if errfunc == 0 {
+        func = 0
+    }
+    else {
+        o := index2stack(L, errfunc)
+        api_check(L, ttisfunction(s2v(L, o)), "error handler must be a function")
+        func = cast[int](savestack(L, o))
+    }
+    c.func = L.top.p - cast[u32](nargs + 1) // function to be called
+    if k is_none || !yieldable(L) {
+        // no continuation or no yieldable?
+        c.nresults = nresults // do a 'conventional' protected call
+        status = luaD_pcall(L, f_call, cast[rawptr](&c), cast[int](savestack(L, c.func)), func)?
+    }
+    else {
+        // prepare continuation (call is already protected by 'resume')
+        ci := curci(L)
+        ci.u.c.k = k // save continuation
+        ci.u.c.ctx = ctx // save context
+        // save information for error recovery
+        ci.u2.funcidx = cast[i32](savestack(L, c.func))
+        ci.u.c.old_errfunc = L.errfunc
+        L.errfunc = func
+        setoah(ci, L.allowhook != 0) // save value of 'allowhook'
+        ci.callstatus |= CIST_YPCALL // function can do error recovery
+        luaD_call(L, c.func, nresults)? // do the call
+        ci.callstatus &= ~CIST_YPCALL
+        L.errfunc = ci.u.c.old_errfunc
+        status = LUA_OK // if it is here, there were no errors
+    }
+    adjustresults(L, nresults)
+    return .Ok(APIstatus(status))
 }
 
+/** chunkname up to its first '\0', as upstream reads the C string; all of it when it has none. */
+cut_at_nul :: fn(s : string) -> string {
+    bytes := string_bytes(s)
+    for i in 0..<bytes.count {
+        if bytes[i] == 0 {
+            return bytes_string(bytes[..<i])
+        }
+    }
+    return s
+}
+
+/**
+ * Compiles a chunk read through reader, pushing it as a function whose first upvalue (when it has one, _ENV) is the
+ * global table; or, when it fails, pushing the error message.
+ *
+ * @param chunkname The chunk's name for messages ("=name", "@file" or source text), up to its first '\0'; null for
+ *     "?".
+ * @param mode The kinds of chunk allowed: "b" binary, "t" text, "bt" both; null for both.
+ * @return LUA_OK, LUA_ERRSYNTAX or LUA_ERRMEM. Raises only what a collection raises.
+ */
 lua_load :: fn(
     L : ptr[mut lua_State],
     reader : lua_Reader,
-    data : rawptr,
-    chunkname : string,
-    mode : string
+    data #escaping : rawptr,
+    chunkname #escaping : string?,
+    mode #escaping : string?
 ) -> Result[i32, Thrown] {
-    not_ported("lapi.c's lua_load isn't ported")
+    z : ZIO
+    status : TStatus
+    luaC_checkGC(L)?
+    name := cut_at_nul(chunkname or_else "?")
+    luaZ_init(L, &z, reader, data)
+    status = luaD_protectedparser(L, &z, name, mode)?
+    if status == LUA_OK {
+        // no errors?
+        f := clLvalue(s2v(L, L.top.p - 1)) // get new function
+        if f.nupvalues >= 1 {
+            /*
+             * does it have an upvalue?
+             * get global table from registry
+             */
+            gt : TValue
+            getGlobalTable(L, &gt)
+            // set global table as 1st upvalue of 'f' (may be LUA_ENV)
+            upvals := lclosure_upvals(f)
+            // Bounds: nupvalues >= 1, the view's count
+            if upvals.count == 0 {
+                abort_state("lua_load: a closure with no upvalues")
+            }
+            uv := bit_cast[ptr[mut UpVal]](upvals[0])
+            setobj(L, bit_cast[ptr[mut TValue]](uv.v.p), &gt)
+            luaC_barrier(L, obj2gco(uv), &gt)
+        }
+    }
+    return .Ok(APIstatus(status))
 }
 
 /*
  ** Dump a Lua function, calling 'writer' to write its parts. Ensure
  ** the stack returns with its original size.
  */
+/**
+ * Writes the Lua function on top as a binary chunk through writer, without debug information when strip isn't 0.
+ *
+ * @return 0, or the first non-zero result of writer, which stops the dump. Raises what writer raises.
+ */
 lua_dump :: fn(L : ptr[mut lua_State], writer : lua_Writer, data : rawptr, strip : i32) -> Result[i32, Thrown] {
-    not_ported("lapi.c's lua_dump isn't ported")
+    otop := savestack(L, L.top.p) // original top
+    f := s2v(L, L.top.p - 1) // function to be dumped
+    api_checkpop(L, 1)
+    api_check(L, isLfunction(f), "Lua function expected")
+    status := luaU_dump(L, getproto(f), writer, data, strip)?
+    L.top.p = restorestack(L, otop) // restore top
+    return .Ok(status)
 }
 
+/** L's status: LUA_OK, LUA_YIELD while suspended, or the error that killed it. */
 lua_status :: fn(L : ptr[mut lua_State]) -> i32 {
-    not_ported("lapi.c's lua_status isn't ported")
+    return APIstatus(L.status)
 }
 
 /*
  ** Garbage-collection function
  */
+/**
+ * Controls the collector: what is a LUA_GC* option. LUA_GCSTEP takes a size_t-like integer (bytes of work, 0 for a
+ * basic step); LUA_GCPARAM two integers, the parameter (LUA_GCP*) and its new value (negative to leave it).
+ *
+ * @return The option's result: the count (LUA_GCCOUNT in KiB, LUA_GCCOUNTB the bytes left over), 1 when a step ended a
+ *     cycle, whether it's running, the previous mode, the parameter's old value; -1 for an unknown option, and for
+ *     every option while the collector is stopped internally. Raises what a collection raises.
+ */
 lua_gc :: fn(L : ptr[mut lua_State], what : i32, args : any...) -> Result[i32, Thrown] {
-    not_ported("lapi.c's lua_gc isn't ported")
+    next : usize = 0 // Upstream: the va_list's place
+    res : i32 = 0
+    g := G(L)
+    if (g.gcstp & (GCSTPGC | GCSTPCLS)) != 0 {
+        // internal stop?
+        return .Ok(-1) // all options are invalid when stopped
+    }
+    // Upstream: a switch on what; an if-chain here, as a switch takes no named constants as cases
+    if what == LUA_GCSTOP {
+        g.gcstp = GCSTPUSR // stopped by the user
+    }
+    else if what == LUA_GCRESTART {
+        luaE_setdebt(g, 0)
+        g.gcstp = 0 // (other bits must be zero here)
+    }
+    else if what == LUA_GCCOLLECT {
+        luaC_fullgc(L, 0)?
+    }
+    else if what == LUA_GCCOUNT {
+        // GC values are expressed in Kbytes: #bytes/2^10
+        res = cast[i32](gettotalbytes(g) >> 10)
+    }
+    else if what == LUA_GCCOUNTB {
+        res = cast[i32](gettotalbytes(g) & 0x3ff)
+    }
+    else if what == LUA_GCSTEP {
+        oldstp := g.gcstp
+        n := cast[l_mem](fmtarg_integer(fmtarg(args, &next)))
+        newdebt : l_mem
+        work : i32 = 0 // true if GC did some work
+        g.gcstp = 0 // allow GC to run (other bits must be zero here)
+        if n <= 0 {
+            newdebt = 0 // force to run one basic step
+        }
+        else if g.GCdebt >= n - MAX_LMEM {
+            // no overflow?
+            newdebt = g.GCdebt - n
+        }
+        else {
+            // overflow
+            newdebt = -MAX_LMEM // set debt to mininum value
+        }
+        luaE_setdebt(g, newdebt)
+        // Upstream: luaC_condGC(L, (void)0, work = 1), written out; no collector before L4, as luaC_checkGC
+        if LGC_PORTED && g.GCdebt <= 0 {
+            luaC_step(L)?
+            work = 1
+        }
+        if work != 0 && g.gcstate == GCSpause {
+            // end of cycle?
+            res = 1 // signal it
+        }
+        g.gcstp = oldstp // restore previous state
+    }
+    else if what == LUA_GCISRUNNING {
+        res = if gcrunning(g) { 1 } else { 0 }
+    }
+    else if what == LUA_GCGEN {
+        res = if g.gckind == KGC_INC { LUA_GCINC } else { LUA_GCGEN }
+        luaC_changemode(L, KGC_GENMINOR)?
+    }
+    else if what == LUA_GCINC {
+        res = if g.gckind == KGC_INC { LUA_GCINC } else { LUA_GCGEN }
+        luaC_changemode(L, KGC_INC)?
+    }
+    else if what == LUA_GCPARAM {
+        param := cast[i32](fmtarg_integer(fmtarg(args, &next)))
+        value := cast[i32](fmtarg_integer(fmtarg(args, &next)))
+        api_check(L, 0 <= param && param < LUA_GCPN, "invalid parameter")
+        // Bounds: param is checked above only under LUAI_ASSERT
+        if param < 0 || param >= LUA_GCPN {
+            abort_state("lua_gc: invalid parameter")
+        }
+        res = cast[i32](luaO_applyparam(g.gcparams[param], 100))
+        if value >= 0 {
+            g.gcparams[param] = luaO_codeparam(cast[u32](value))
+        }
+    }
+    else {
+        res = -1 // invalid option
+    }
+    return .Ok(res)
 }
 
+/*
+ ** miscellaneous functions
+ */
+
+/**
+ * Raises the value on top as an error: a memory error when it's the state's memory-error message, else a runtime
+ * error (luaG_errormsg, which calls the message handler).
+ *
+ * @return Always the error.
+ */
 lua_error :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
-    not_ported("lapi.c's lua_error isn't ported")
+    errobj := s2v(L, L.top.p - 1)
+    api_checkpop(L, 1)
+    // error object is the memory error message?
+    if ttisshrstring(errobj) && eqshrstr(tsvalue(errobj), bit_cast[ptr[mut TString]](G(L).memerrmsg)) {
+        return .Error(luaM_error(L)) // raise a memory error
+    }
+    else {
+        return .Error(luaG_errormsg(L)) // raise a regular error
+    }
 }
 
+/**
+ * Pops a key and pushes the next key and value of the table at idx after it (nil: the first).
+ *
+ * @return 1 when there's a next pair, 0 (pushing nothing) at the end; raises "invalid key to 'next'" for a key not in
+ *     the table.
+ */
 lua_next :: fn(L : ptr[mut lua_State], idx : i32) -> Result[i32, Thrown] {
-    not_ported("lapi.c's lua_next isn't ported")
+    api_checkpop(L, 1)
+    t := gettable(L, idx)
+    more := luaH_next(L, t, L.top.p - 1)?
+    if more != 0 {
+        api_incr_top(L)
+    }
+    else {
+        // no more elements
+        L.top.p -= 1 // pop key
+    }
+    return .Ok(more)
 }
 
+/**
+ * Marks the value at idx, above any marked before, as to be closed: its __close runs when it leaves the stack
+ * (lua_settop, lua_closeslot, the function's return or an error).
+ *
+ * @return Raises "variable '?' got a non-closable value" when it has no __close (false and nil are fine).
+ */
 lua_toclose :: fn(L : ptr[mut lua_State], idx : i32) -> Result[void, Thrown] {
-    not_ported("lapi.c's lua_toclose isn't ported")
+    o := index2stack(L, idx)
+    api_check(L, L.tbclist.p < o, "given index below or equal a marked one")
+    luaF_newtbcupval(L, o)? // create new to-be-closed upvalue
+    curci(L).callstatus |= CIST_TBC // mark that function has TBC slots
+    return .Ok
 }
 
+/**
+ * Replaces the top n values with their concatenation, with metamethods, as Lua's ..; n 0 pushes "", n 1 leaves the
+ * value. Raises what concatenation raises.
+ */
 lua_concat :: fn(L : ptr[mut lua_State], n : i32) -> Result[void, Thrown] {
-    not_ported("lapi.c's lua_concat isn't ported")
+    if n > 0 {
+        api_checkpop(L, n)
+        luaV_concat(L, n)?
+        luaC_checkGC(L)?
+    }
+    else {
+        // nothing to concatenate
+        setsvalue2s(L, L.top.p, luaS_newlstr(L, "", 0)?) // push empty string
+        api_incr_top(L)
+    }
+    return .Ok
 }
 
+/** Pushes the length of the value at idx, as Lua's # (with __len). Raises what # raises. */
 lua_len :: fn(L : ptr[mut lua_State], idx : i32) -> Result[void, Thrown] {
-    not_ported("lapi.c's lua_len isn't ported")
+    t := index2value(L, idx)
+    luaV_objlen(L, L.top.p, t)?
+    api_incr_top(L)
+    return .Ok
 }
 
-lua_getallocf :: fn(L : ptr[mut lua_State], ud : ptr[mut rawptr]) -> lua_Alloc {
-    not_ported("lapi.c's lua_getallocf isn't ported")
+/**
+ * A lua_Alloc over a state's allocator, ud the global_State: upstream's frealloc for code that allocates outside the
+ * collector's count (lauxlib's buffer box). Frees when nsize is 0; fails (null) past memlimit.
+ *
+ * Upstream: none; the state's own lua_Alloc.
+ */
+l_stateallocf :: fn(ud : rawptr, ptr_ : rawptr, osize : usize, nsize : usize) -> rawptr {
+    return callfrealloc(cast[ptr[mut global_State]](ud), ptr_, osize, nsize)
 }
 
-lua_setallocf :: fn(L : ptr[mut lua_State], f : lua_Alloc, ud : rawptr) {
-    not_ported("lapi.c's lua_setallocf isn't ported")
+/**
+ * The state's memory function: l_stateallocf, over its runtime.Allocator.
+ *
+ * Upstream: the lua_Alloc the state was made with.
+ *
+ * @param ud When given, set to the function's ud, the state's global_State.
+ */
+lua_getallocf :: fn(L : ptr[mut lua_State], ud : ptr[mut rawptr]?) -> lua_Alloc {
+    if ud is_some {
+        bit_cast[ptr[mut rawptr]](ud)^ = cast[rawptr](G(L))
+    }
+    return l_stateallocf
+}
+
+/**
+ * Replaces the state's allocator, which must be able to resize and free every block the old one gave.
+ *
+ * Upstream: takes a lua_Alloc and its ud; the state's memory is a runtime.Allocator here.
+ */
+lua_setallocf :: fn(L : ptr[mut lua_State], a : runtime.Allocator) {
+    G(L).allocator = a
 }
 
 /**
@@ -692,48 +1940,202 @@ lua_setwritef :: fn(L : ptr[mut lua_State], f : lua_WriteFunction?, ud #escaping
     g.ud_write = ud
 }
 
-lua_setwarnf :: fn(L : ptr[mut lua_State], f : lua_WarnFunction, ud : rawptr) {
-    not_ported("lapi.c's lua_setwarnf isn't ported")
+/** Sets the function warnings go to, with ud passed to it; null turns warnings off. */
+lua_setwarnf :: fn(L : ptr[mut lua_State], f : lua_WarnFunction?, ud #escaping : rawptr) {
+    g := G(L)
+    g.ud_warn = ud
+    g.warnf = f
 }
 
+/** Emits warning msg, continued by the next call when tocont isn't 0. */
 lua_warning :: fn(L : ptr[mut lua_State], msg : string, tocont : i32) {
-    not_ported("lapi.c's lua_warning isn't ported")
+    luaE_warning(L, msg, tocont)
 }
 
-lua_newuserdatauv :: fn(L : ptr[mut lua_State], size : usize, nuvalue : i32) -> Result[rawptr, Thrown] {
-    not_ported("lapi.c's lua_newuserdatauv isn't ported")
+/**
+ * Pushes a new full userdata of size bytes with nuvalue user values (nil), its memory zeroed.
+ *
+ * Upstream: returns the memory's address; its bytes as a view here.
+ *
+ * @param nuvalue 0 up to SHRT_MAX - 1.
+ * @return The userdata's memory, as long as it lives; raises a memory error.
+ */
+lua_newuserdatauv :: fn(L : ptr[mut lua_State], size : usize, nuvalue : i32) -> Result[(mut u8[]), Thrown] {
+    api_check(L, 0 <= nuvalue && nuvalue < 0x7FFF, "invalid value")
+    u := luaS_newudata(L, size, cast[u16](nuvalue))?
+    setuvalue(L, s2v(L, L.top.p), u)
+    api_incr_top(L)
+    luaC_checkGC(L)?
+    return .Ok(getudatamem(u))
 }
 
+/**
+ * Upvalue n, from 1, of closure fi: its value's slot through val and, when owner is given, the object holding it.
+ *
+ * @return Its name: "" for a C closure's, "(no name)" for a stripped Lua one's; null when fi isn't a closure or hasn't
+ *     upvalue n.
+ */
 aux_upvalue :: fn(
     fi : ptr[mut TValue],
     n : i32,
     val : ptr[mut ptr[mut TValue]],
-    owner : ptr[mut ptr[mut GCObject]]
-) -> string {
-    not_ported("lapi.c's aux_upvalue isn't ported")
+    owner : ptr[mut ptr[mut GCObject]]?
+) -> string? {
+    tag := cast[lu_byte](ttypetag(fi))
+    // Upstream: a switch on the tag; an if-chain here, as a switch takes no named constants as cases
+    if tag == LUA_VCCL {
+        // C closure
+        f := clCvalue(fi)
+        upvalue := cclosure_upvalue(f)
+        k := cast[u32](n) - 1
+        if !(cast[usize](k) < upvalue.count) {
+            return null // 'n' not in [1, f->nupvalues]
+        }
+        val^ = &upvalue[k]
+        if owner is_some {
+            bit_cast[ptr[mut ptr[mut GCObject]]](owner)^ = obj2gco(f)
+        }
+        return ""
+    }
+    else if tag == LUA_VLCL {
+        // Lua closure
+        f := clLvalue(fi)
+        p := bit_cast[ptr[mut Proto]](f.p)
+        k := cast[u32](n) - 1
+        upvals := lclosure_upvals(f)
+        // Upstream: checks k against p->sizeupvalues, which nupvalues equals; both here, for the views' bounds
+        if !(cast[i64](k) < cast[i64](p.sizeupvalues)) {
+            return null // 'n' not in [1, p->sizeupvalues]
+        }
+        // Bounds: sizeupvalues is the count of upvalues and of the closure's upvals (nupvalues)
+        if cast[usize](k) >= upvals.count {
+            return null
+        }
+        uv := bit_cast[ptr[mut UpVal]](upvals[k])
+        val^ = bit_cast[ptr[mut TValue]](uv.v.p)
+        if owner is_some {
+            bit_cast[ptr[mut ptr[mut GCObject]]](owner)^ = obj2gco(uv)
+        }
+        upvalues := p.upvalues
+        if cast[usize](k) >= upvalues.count {
+            return null
+        }
+        name := upvalues[k].name
+        return if name is_none { "(no name)" } else { getstring(bit_cast[ptr[mut TString]](name)) }
+    }
+    else {
+        return null // not a closure
+    }
 }
 
-lua_getupvalue :: fn(L : ptr[mut lua_State], funcindex : i32, n : i32) -> string {
-    not_ported("lapi.c's lua_getupvalue isn't ported")
+/**
+ * Pushes upvalue n, from 1, of the function at funcindex.
+ *
+ * @return Its name ("" for a C function's); null, pushing nothing, when the function hasn't upvalue n.
+ */
+lua_getupvalue :: fn(L : ptr[mut lua_State], funcindex : i32, n : i32) -> string? {
+    val : ptr[mut TValue] = &G(L).nilvalue // to avoid warnings
+    name := aux_upvalue(index2value(L, funcindex), n, &val, null)
+    if name is_some {
+        setobj2s(L, L.top.p, val)
+        api_incr_top(L)
+    }
+    return name
 }
 
-lua_setupvalue :: fn(L : ptr[mut lua_State], funcindex : i32, n : i32) -> string {
-    not_ported("lapi.c's lua_setupvalue isn't ported")
+/**
+ * Pops a value into upvalue n, from 1, of the function at funcindex.
+ *
+ * @return Its name ("" for a C function's); null, popping nothing, when the function hasn't upvalue n.
+ */
+lua_setupvalue :: fn(L : ptr[mut lua_State], funcindex : i32, n : i32) -> string? {
+    val : ptr[mut TValue] = &G(L).nilvalue // to avoid warnings
+    owner : ptr[mut GCObject] = obj2gco(mainthread(G(L))) // to avoid warnings
+    fi := index2value(L, funcindex)
+    api_checkpop(L, 1)
+    name := aux_upvalue(fi, n, &val, &owner)
+    if name is_some {
+        L.top.p -= 1
+        setobj(L, val, s2v(L, L.top.p))
+        luaC_barrier(L, owner, val)
+    }
+    return name
 }
 
+/**
+ * The slot holding upvalue n, from 1, of the Lua function at fidx (api_check), and the function through pf when given.
+ *
+ * Upstream: a pointer to a static NULL for an n out of range; null here.
+ */
 getupvalref :: fn(
     L : ptr[mut lua_State],
     fidx : i32,
     n : i32,
-    pf : ptr[mut ptr[mut LClosure]]
-) -> ptr[mut ptr[mut UpVal]] {
-    not_ported("lapi.c's getupvalref isn't ported")
+    pf : ptr[mut ptr[mut LClosure]]?
+) -> ptr[mut Optional[ptr[mut UpVal]]]? {
+    fi := index2value(L, fidx)
+    api_check(L, ttisLclosure(fi), "Lua function expected")
+    f := clLvalue(fi)
+    if pf is_some {
+        bit_cast[ptr[mut ptr[mut LClosure]]](pf)^ = f
+    }
+    upvals := lclosure_upvals(f)
+    p := bit_cast[ptr[mut Proto]](f.p)
+    if 1 <= n && n <= p.sizeupvalues && cast[usize](n - 1) < upvals.count {
+        return &upvals[n - 1] // get its upvalue pointer
+    }
+    else {
+        return null
+    }
 }
 
+/**
+ * An address identifying upvalue n, from 1, of the function at fidx: shared upvalues give the same one.
+ *
+ * @return null for a light C function, or an n out of range.
+ */
 lua_upvalueid :: fn(L : ptr[mut lua_State], fidx : i32, n : i32) -> rawptr {
-    not_ported("lapi.c's lua_upvalueid isn't ported")
+    fi := index2value(L, fidx)
+    tag := cast[lu_byte](ttypetag(fi))
+    // Upstream: a switch on the tag, the C closure's case falling through; an if-chain here
+    if tag == LUA_VLCL {
+        // lua closure
+        ref := getupvalref(L, fidx, n, null)
+        if ref is_none {
+            return null
+        }
+        up := bit_cast[ptr[mut Optional[ptr[mut UpVal]]]](ref)^
+        return if up is_none { null } else { cast[rawptr](bit_cast[ptr[mut UpVal]](up)) }
+    }
+    else if tag == LUA_VCCL {
+        // C closure
+        f := clCvalue(fi)
+        upvalue := cclosure_upvalue(f)
+        if 1 <= n && cast[usize](n - 1) < upvalue.count {
+            return cast[rawptr](&upvalue[n - 1])
+        }
+        return null
+    }
+    else if tag == LUA_VLCF {
+        return null // light C functions have no upvalues
+    }
+    else {
+        api_check(L, false, "function expected")
+        return null
+    }
 }
 
+/** Makes upvalue n1 of the Lua function at fidx1 refer to upvalue n2 of the one at fidx2. */
 lua_upvaluejoin :: fn(L : ptr[mut lua_State], fidx1 : i32, n1 : i32, fidx2 : i32, n2 : i32) {
-    not_ported("lapi.c's lua_upvaluejoin isn't ported")
+    f1 : ptr[mut LClosure] = clLvalue(index2value(L, fidx1))
+    up1 := getupvalref(L, fidx1, n1, &f1)
+    up2 := getupvalref(L, fidx2, n2, null)
+    api_check(L, up1 is_some && up2 is_some, "invalid upvalue index")
+    // Bounds: the check above is there only under LUAI_ASSERT
+    if up1 is_none || up2 is_none {
+        abort_state("lua_upvaluejoin: invalid upvalue index")
+    }
+    slot1 := bit_cast[ptr[mut Optional[ptr[mut UpVal]]]](up1)
+    slot1^ = bit_cast[ptr[mut Optional[ptr[mut UpVal]]]](up2)^
+    luaC_objbarrier(L, obj2gco(f1), obj2gco(bit_cast[ptr[mut UpVal]](slot1^)))
 }
