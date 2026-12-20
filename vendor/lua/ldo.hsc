@@ -123,7 +123,7 @@ luaD_throw :: fn(L : ptr[mut lua_State], errcode : TStatus) -> Thrown {
     L.status = status
     if mainth.nerrorJmp > 0 {
         // main thread has a handler?
-        setobjs2s(L, mainth.top.p, L.top.p - 1) // copy error obj.
+        setobj2s(mainth, mainth.top.p, s2v(L, L.top.p - 1)) // copy error obj. (two stacks: each slot names its thread)
         mainth.top.p += 1
         return luaD_throw(mainth, status) // re-throw in main thread
     }

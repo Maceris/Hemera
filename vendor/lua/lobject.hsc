@@ -1316,7 +1316,7 @@ luaO_pushvfstring :: fn(L : ptr[mut lua_State], fmt : string, argp : any[]) -> R
             case 's':
                 // zero-terminated string
                 s := fmtarg_string(fmtarg(argp, &next)) or_else "(null)"
-                addstr2buff(&buff, s, s.count)?
+                addstr2buff(&buff, s, cstr_len(s))? // up to its first '\0', as strlen
             case 'c':
                 // an 'int' as a character
                 c : u8[1]
