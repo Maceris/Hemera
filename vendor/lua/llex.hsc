@@ -5,8 +5,8 @@ package lua
  * Lexical Analyzer
  *
  * Upstream's LexState fields z, buff, L and h are pointers it assumes set; they're optionals here, and each function
- * unwraps the ones it reads with bit_cast, as upstream assumes them set: luaX_setinput sets z and L, luaY_parser buff,
- * dyd and h.
+ * unwraps the ones it reads with bit_cast, as upstream assumes them set: luaY_parser sets L, buff, dyd and h, then
+ * luaX_setinput z, and L again.
  */
 
 /** Whether all of llex.c is ported. */
@@ -361,8 +361,7 @@ inclinenumber :: fn(ls : ptr[mut LexState]) -> Result[void, Thrown] {
         next(ls)? // skip '\n\r' or '\r\n'
     }
     ls.linenumber += 1
-    if ls.linenumber >= 0x7FFF_FFFF {
-        // Upstream: INT_MAX
+    if ls.linenumber >= INT_MAX {
         return .Error(lexerror(ls, "chunk has too many lines", 0))
     }
     return .Ok
@@ -720,7 +719,7 @@ readdecesc :: fn(ls : ptr[mut LexState]) -> Result[i32, Thrown] {
         save_and_next(ls)?
         i += 1
     }
-    esccheck(ls, r <= 255, "decimal escape too large")? // Upstream: UCHAR_MAX
+    esccheck(ls, r <= 255, "decimal escape too large")? // 255: C's UCHAR_MAX
     luaZ_buffremove(bit_cast[ptr[mut Mbuffer]](ls.buff), cast[usize](i)) // remove read digits from buffer
     return .Ok(r)
 }

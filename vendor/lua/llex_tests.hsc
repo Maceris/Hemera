@@ -291,6 +291,12 @@ reports_malformed_numbers #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome
     expect_lex(t, "x = 0x1p", "@1 <name:x> = error test:1: malformed number near '0x1p'")
     expect_lex(t, "x = 3_", "@1 <name:x> = error test:1: malformed number near '3_'")
     expect_lex(t, "x = 0xg", "@1 <name:x> = error test:1: malformed number near '0xg'")
+    // an exponent mark needs digits after it, a second exponent ends nothing, and "0x." has no digits
+    expect_lex(t, "x = .5e", "@1 <name:x> = error test:1: malformed number near '.5e'")
+    expect_lex(t, "x = 1e1e1", "@1 <name:x> = error test:1: malformed number near '1e1e1'")
+    expect_lex(t, "x = 0x.p1", "@1 <name:x> = error test:1: malformed number near '0x.p1'")
+    // a leading 0 isn't octal, and a hexadecimal numeral may end at its '.'
+    expect_lex(t, "08 0x1.", "@1 <integer:8> <number:1> <eof> ")
     return .Ok
 }
 
@@ -340,6 +346,32 @@ reports_string_errors #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     expect_lex(t, "x = \"\\u{7FFFFFF0", "@1 <name:x> = error test:1: missing '}' near '\"\\u{7FFFFFF0'")
     expect_lex(t, "x = \"\\u12\"", "@1 <name:x> = error test:1: missing '{' near '\"\\u1'")
     expect_lex(t, "x = \"\\u{}\"", "@1 <name:x> = error test:1: hexadecimal digit expected near '\"\\u{}'")
+    // an escape cut short: by the string's end, by the text's end; '\z' skipping to the end leaves it unfinished
+    expect_lex(t, "x = \"\\u{\"", "@1 <name:x> = error test:1: hexadecimal digit expected near '\"\\u{\"'")
+    expect_lex(t, "x = '\\u", "@1 <name:x> = error test:1: missing '{' near ''\\u'")
+    expect_lex(t, "x = 'abc\\z", "@1 <name:x> = error test:1: unfinished string near <eof>")
+    // esccheck saves the character after the escape's digits before raising, so the quote ends past it
+    expect_lex(t, "x = \"\\300a\"", "@1 <name:x> = error test:1: decimal escape too large near '\"\\300a'")
+    return .Ok
+}
+
+/*
+ * A '\0' byte is an ordinary character to the lexer, but upstream quotes a token's text with %s, which stops at it,
+ * and token 0 is falsy to lexerror, which then names no token to be near.
+ */
+reads_nul_bytes_as_upstream #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    expect_lex(t, "x = 'a\u{00}b\n", "@1 <name:x> = error test:1: unfinished string near ''a'")
+    expect_lex(t, "x = 0x1p\u{00}", "@1 <name:x> = error test:1: malformed number near '0x1p'")
+    expect_lex(
+        t,
+        "x = [==[a\u{00}b",
+        "@1 <name:x> = error test:1: unfinished long string (starting at line 1) near <eof>"
+    )
+    // outside a token it's a token of its own, 0
+    expect_lex(t, "x = 1\u{00}", "@1 <name:x> = <integer:1> \\0 <eof> ")
+    expect_parse_error(t, "x = 1\u{00}", "test:1: unexpected symbol")?
+    // a byte past 127 is a token too, named by its number ("\u{FF}" is UTF-8: C3 BF)
+    expect_parse_error(t, "\u{FF}", "test:1: unexpected symbol near '<\\195>'")?
     return .Ok
 }
 
@@ -369,6 +401,8 @@ skips_comments #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     )
     expect_lex(t, "x -- to the end", "@1 <name:x> <eof> ")
     expect_lex(t, "x --[[ to the end ]]", "@1 <name:x> <eof> ")
+    // a long comment counts its line breaks, a "\r\n" as one
+    expect_lex(t, "--[==[ \r\n\n ]==] x = ]", "@3 <name:x> = ] <eof> ")
     expect_lex(t, "\n--[==[abc", "error test:2: unfinished long comment (starting at line 2) near <eof>")
     expect_lex(
         t,
@@ -398,7 +432,7 @@ counts_every_line_break #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
 reports_too_many_lines #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     // the line counter reaching INT_MAX is an error, with no token to be near
     run := new_lexrun("a\nb")
-    run.firstline = 0x7FFF_FFFE
+    run.firstline = INT_MAX - 1
     expect_run(t, run, "@2147483646 <name:a> error test:2147483647: chunk has too many lines")
     return .Ok
 }
@@ -494,5 +528,81 @@ fails_cleanly_at_each_allocation_while_lexing #test :: fn(t : ptr[mut testing.T]
     }
     testing.expect(t, succeeded, "lexing ends within 200 allocations")
     testing.expect_gt(t, failures, 5, "the anchor table, the buffer and the strings each take allocations that fail")
+    return .Ok
+}
+
+/*
+ * The reader may give the text in blocks of any size, and the lexer reads across a block's end with zgetc wherever it
+ * is: so a text read in two pieces, split at every byte, or in three, with a one-byte piece at every byte, lexes as it
+ * does in one, inside every token, escape, line break pair and comment.
+ */
+lexes_the_same_split_at_every_byte #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    texts :: string.[
+        "a = [==[x\r\ny]==] .. '\\u{20AC}\\x41\\65\\z  \n b' --[[c\r\n]] 0x1.8p+1 3e-2 ... :: ~= // >>",
+        "x = '\\u{80000000}'",
+        "x = 1e+",
+        "a\n\rb\r\nc"
+    ]
+    for text in texts {
+        whole := new_lexrun(text)
+        counted := open_counted(0)
+        L := testing.require_some(t, counted.L, "a state")?
+        _ = lex_run(L, whole)
+        expected := strings.clone(strings.builder_string(&whole.out)) or_else abort_state("no memory")
+        defer strings.free_string(expected)
+        close_counted(t, counted)
+        free_lexrun(whole)
+        bytes :: string_bytes(text)
+        for k in 1..<bytes.count {
+            run := new_lexrun(bytes_string(bytes[..<k]))
+            run.pieces[1] = bytes_string(bytes[k..])
+            run.npieces = 2
+            expect_run(t, run, expected)
+            if k + 1 < bytes.count {
+                run3 := new_lexrun(bytes_string(bytes[..<k]))
+                run3.pieces[1] = bytes_string(bytes[k..<k + 1])
+                run3.pieces[2] = bytes_string(bytes[k + 1..])
+                run3.npieces = 3
+                expect_run(t, run3, expected)
+            }
+        }
+    }
+    return .Ok
+}
+
+/*
+ * Raising a syntax error allocates too: lexerror's message, luaG_addinfo's "chunk:line:" prefix, the token's text. A
+ * failure there must give LUA_ERRMEM, not a half-made message, and leak nothing: each allocation of a failing parse
+ * fails in turn, and the parse ends with ERRMEM or the syntax error, every block freed.
+ */
+fails_cleanly_at_each_allocation_while_raising #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    texts :: string.["local function f() x = 'abc\\q' end", "local function f() do x = = end end", "x = 3x"]
+    messages :: string.[
+        "test:1: invalid escape sequence near ''abc\\q'",
+        "test:1: unexpected symbol near '='",
+        "test:1: malformed number near '3x'"
+    ]
+    for i in 0..<texts.count {
+        counted := open_counted(0)
+        L := testing.require_some(t, counted.L, "a state")?
+        opened := counted.failing.allocations
+        testing.expect_eq(t, parse_chunk(L, texts[i], TEST_CHUNK), cast[TStatus](LUA_ERRSYNTAX), "fails")
+        testing.expect_eq(t, parse_message(L), messages[i], "message")
+        total := counted.failing.allocations
+        close_counted(t, counted)
+        for fail_at in (opened + 1)..=total {
+            failing := open_counted(fail_at)
+            Lf := testing.require_some(t, failing.L, "a state")?
+            status := parse_chunk(Lf, texts[i], TEST_CHUNK)
+            if status == LUA_ERRMEM {
+                testing.expect_eq(t, parse_message(Lf), "not enough memory", "memory message")
+            }
+            else {
+                testing.expect_eq(t, status, cast[TStatus](LUA_ERRSYNTAX), "else the syntax error")
+                testing.expect_eq(t, parse_message(Lf), messages[i], "its message")
+            }
+            close_counted(t, failing)
+        }
+    }
     return .Ok
 }
