@@ -6,7 +6,6 @@ import strings from "std:strings"
 import testing from "std:testing"
 import text_buffer from "std:text_buffer"
 import unicode from "std:unicode"
-import imgui_demo from "vendor:imgui/demo"
 import imgui from ".."
 
 /*
@@ -10471,7 +10470,10 @@ demo_cov_001_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
 
 /** Open misc elements which are beneficial to coverage and not covered with ItemOpenAll. */
 demo_cov_002 #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    // The demo sections are those of the windows it opens from the demo's menus
+    /*
+     * The demo sections are those of the windows it opens from the demo's menus. The style editor's Fonts tab shows
+     * the atlas only once Metrics is ported (gated there), so the test runs before
+     */
     needs(
         t,
         DEMO_PORTED
@@ -10479,8 +10481,6 @@ demo_cov_002 #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
             && imgui.WIDGETS_MENU_PORTED
             && imgui.WIDGETS_INPUT_TEXT_PORTED
             && imgui.IMGUI_POPUPS_PORTED
-            && imgui_demo.DEMO_ABOUT_WINDOW_PORTED
-            && imgui_demo.DEMO_STYLE_EDITOR_PORTED
     )?
     return run_test(
         t,
@@ -10720,7 +10720,7 @@ demo_cov_styles #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
             && imgui.WIDGETS_MENU_PORTED
             && imgui.WIDGETS_COMBO_PORTED
             && imgui.IMGUI_POPUPS_PORTED
-            && imgui_demo.DEMO_STYLE_EDITOR_PORTED
+            && imgui.IMGUI_DEBUG_TOOLS_PORTED
     )?
     return run_test(
         t,

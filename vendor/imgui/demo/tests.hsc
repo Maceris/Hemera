@@ -325,3 +325,92 @@ show_demo_window_runs_with_every_table_open #test :: fn(t : ptr[mut testing.T]) 
     }
     return .Ok
 }
+
+/** The style editor's tabs, by their labels. */
+STYLE_EDITOR_TABS :: string.["Sizes", "Colors", "Fonts", "Rendering"]
+
+about_window_and_style_editor_run #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    g :: new_demo_context()
+    defer imgui.destroy_context(g)
+    state := DemoState.{}
+    defer free_demo_state(&state)
+    demo_data :: &state.show_demo_window.demo_data
+    demo_data.show_about = true
+    demo_data.show_style_editor = true
+    state.show_about_window.show_config_info = true
+    open := true
+    for frame in 0..<3 {
+        demo_frame(g, &state, &open)
+    }
+    about :: imgui.find_window_by_name(g, "About Dear ImGui") or_else compute[ptr[mut imgui.ImGuiWindow]] {
+            return testing.require(t, false, "the about window was begun")
+        }
+    testing.expect(t, about.active, "the about window is shown")
+    testing.expect(t, demo_data.show_about && demo_data.show_style_editor, "both stay open")
+
+    // With no reference given, the editor saves the style it first saw as its own
+    editor_state :: &state.show_style_editor
+    testing.expect(t, !editor_state.init, "the editor's first call is done")
+    style :: imgui.get_style(g)
+    text_color :: style.colors[cast[usize](imgui.ImGuiCol.Text)]
+    saved_text_color :: editor_state.ref_saved_style.colors[cast[usize](imgui.ImGuiCol.Text)]
+    testing.expect(t, same_color(text_color, saved_text_color), "its reference is the style it started with")
+
+    // Each tab of the editor, selected in turn
+    editor :: imgui.find_window_by_name(g, "Dear ImGui Style Editor") or_else compute[ptr[mut imgui.ImGuiWindow]] {
+            return testing.require(t, false, "the style editor's window was begun")
+        }
+    tab_bar :: imgui.tab_bar_find_by_id(g, imgui.window_get_id(g, editor, "##tabs"))
+        or_else compute[ptr[mut imgui.ImGuiTabBar]] {
+            return testing.require(t, false, "the style editor's tab bar was begun")
+        }
+    for name in STYLE_EDITOR_TABS {
+        // A tab's ID is its label's under the tab bar's, as TabBarCalcTabID gives it inside the tab bar
+        tab_id :: imgui.im_hash_str(name, tab_bar.id)
+        tab :: imgui.tab_bar_find_tab_by_id(tab_bar, tab_id) or_else compute[ptr[mut imgui.ImGuiTabItem]] {
+                return testing.require(t, false, strings.format("the % tab is there", name) or_else "a tab is there")
+            }
+        imgui.tab_bar_queue_focus(tab_bar, tab)
+        for frame in 0..<2 {
+            demo_frame(g, &state, &open)
+        }
+        testing.expect(
+            t,
+            tab_bar.selected_tab_id == tab_id,
+            strings.format("the % tab is selected", name) or_else "a tab is selected"
+        )
+    }
+    return .Ok
+}
+
+same_color_compares_bits #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    testing.expect(t, same_color(f32.[0.5, 0.25, 1, 1], f32.[0.5, 0.25, 1, 1]), "the same color is the same")
+    testing.expect(t, !same_color(f32.[0.5, 0.25, 1, 1], f32.[0.5, 0.25, 1, 0.99]), "another alpha differs")
+    // As memcmp does
+    testing.expect(t, !same_color(f32.[0.0, 0, 0, 0], f32.[-0.0, 0, 0, 0]), "-0 differs from 0")
+    return .Ok
+}
+
+get_tree_lines_flags_name_names_each_option #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    testing.expect(
+        t,
+        strings.equal(get_tree_lines_flags_name(imgui.ImGuiTreeNodeFlags_DrawLinesFull), "DrawLinesFull"),
+        "Full"
+    )
+    testing.expect(
+        t,
+        strings.equal(get_tree_lines_flags_name(imgui.ImGuiTreeNodeFlags_DrawLinesToNodes), "DrawLinesToNodes"),
+        "ToNodes"
+    )
+    testing.expect(
+        t,
+        strings.equal(get_tree_lines_flags_name(imgui.ImGuiTreeNodeFlags_DrawLinesNone), "DrawLinesNone"),
+        "None"
+    )
+    testing.expect(
+        t,
+        strings.equal(get_tree_lines_flags_name(imgui.ImGuiTreeNodeFlags_Leaf), ""),
+        "anything else is \"\""
+    )
+    return .Ok
+}

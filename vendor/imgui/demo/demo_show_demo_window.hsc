@@ -128,6 +128,8 @@ DemoState :: struct {
     example_app_property_editor                    : ExampleAppPropertyEditor,
     show_example_app_dock_space                    : ShowExampleAppDockSpaceState,
     show_example_app_documents                     : ShowExampleAppDocumentsState,
+    show_about_window                              : ShowAboutWindowState,
+    show_style_editor                              : ShowStyleEditorState,
     /** ShowExampleAppAssetsBrowser's static, on the heap once it's first shown. */
     example_app_assets_browser : ptr[mut ExampleAssetsBrowser]?,
 }
@@ -147,6 +149,7 @@ free_demo_state :: fn(state : ptr[mut DemoState]) {
     free_show_example_app_custom_rendering_state(&state.show_example_app_custom_rendering)
     free_example_app_property_editor(&state.example_app_property_editor)
     free_show_example_app_documents_state(&state.show_example_app_documents)
+    free_show_style_editor_state(&state.show_style_editor)
     match state.example_app_assets_browser {
         case Some(browser) => free_example_assets_browser(browser)
         case None => {}
@@ -246,7 +249,7 @@ show_demo_window :: fn(g : ptr[mut imgui.ImGuiContext], state : ptr[mut DemoStat
 
     /*
      * Dear ImGui Tools (accessible from the "Tools" menu)
-     * Until Metrics, Debug Log, the debug tools, the about window and the style editor are ported, each is gated
+     * Until Metrics, Debug Log and the debug tools are ported, each is gated
      */
     if demo_data.show_metrics && imgui.IMGUI_METRICS_PORTED {
         imgui.show_metrics_window(g, &demo_data.show_metrics)
@@ -257,12 +260,12 @@ show_demo_window :: fn(g : ptr[mut imgui.ImGuiContext], state : ptr[mut DemoStat
     if demo_data.show_id_stack_tool && imgui.IMGUI_DEBUG_TOOLS_PORTED {
         imgui.show_id_stack_tool_window(g, &demo_data.show_id_stack_tool)
     }
-    if demo_data.show_about && DEMO_ABOUT_WINDOW_PORTED {
-        show_about_window(g, &demo_data.show_about)
+    if demo_data.show_about {
+        show_about_window(g, &state.show_about_window, &demo_data.show_about)
     }
-    if demo_data.show_style_editor && DEMO_STYLE_EDITOR_PORTED {
+    if demo_data.show_style_editor {
         _ = imgui.begin(g, "Dear ImGui Style Editor", &demo_data.show_style_editor)
-        show_style_editor(g)
+        show_style_editor(g, &state.show_style_editor)
         imgui.end(g)
     }
 
@@ -799,22 +802,13 @@ show_demo_window :: fn(g : ptr[mut imgui.ImGuiContext], state : ptr[mut DemoStat
                     + "a window or a block. Tree nodes can be automatically expanded.\n"
                     + "Try opening any of the contents below in this window and then click one of the \"Log To\" button."
             )
-            // Until Logging/Capture is ported
-            if imgui.IMGUI_LOGGING_PORTED {
-                imgui.log_buttons(g)
+            imgui.log_buttons(g)
 
-                help_marker(
-                    g,
-                    "You can also call ImGui::LogText() to output directly to the log without a visual output."
-                )
-                if imgui.button(g, "Copy \"Hello, world!\" to clipboard") {
-                    imgui.log_to_clipboard(g)
-                    imgui.log_text(g, "Hello, world!")
-                    imgui.log_finish(g)
-                }
-            }
-            else {
-                imgui.text_disabled(g, "(Logging/Capture isn't ported yet)")
+            help_marker(g, "You can also call ImGui::LogText() to output directly to the log without a visual output.")
+            if imgui.button(g, "Copy \"Hello, world!\" to clipboard") {
+                imgui.log_to_clipboard(g)
+                imgui.log_text(g, "Hello, world!")
+                imgui.log_finish(g)
             }
             imgui.tree_pop(g)
         }
