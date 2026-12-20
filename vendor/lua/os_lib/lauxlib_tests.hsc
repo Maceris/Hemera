@@ -251,3 +251,49 @@ refuses_a_binary_chunk_in_text_mode #test :: fn(t : ptr[mut testing.T]) -> testi
     )
     return .Ok
 }
+
+/** errfile's messages: a reason after ": " when there's one, none for a read error (upstream's errno is 0 there). */
+words_file_errors_as_upstream #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    L := testing.require_some(t, lua.lua_newstate(context.allocator, 0), "a state is made")?
+    defer lua.lua_close(L)
+    expect_errfile(t, L, "open", .NotFound, "cannot open some.lua: No such file or directory")
+    expect_errfile(t, L, "reopen", .AccessDenied, "cannot reopen some.lua: Permission denied")
+    expect_errfile(t, L, "read", null, "cannot read some.lua")
+    return .Ok
+}
+
+/** errfile's message for "@some.lua" pushed with what and err, checking the name is replaced by it. */
+expect_errfile :: fn(
+    t : ptr[mut testing.T],
+    L : ptr[mut lua.lua_State],
+    what : string,
+    err : os.OsError?,
+    expected : string,
+    location := #caller_location
+) {
+    top := lua.lua_gettop(L)
+    match errfile_after_name(L, what, err) {
+        case Ok(text) => {
+            testing.expect_eq(t, text, expected, "the message", location)
+            testing.expect_eq(t, lua.lua_gettop(L), top + 1, "the message in the name's place", location)
+            strings.free_string(text)
+        }
+        case Error(thrown) => {
+            lua.Thrown_release(thrown)
+            testing.fail(t, "errfile raised", location)
+        }
+    }
+    match lua.lua_settop(L, top) {
+        case Ok => {}
+        case Error(thrown) => lua.Thrown_release(thrown)
+    }
+}
+
+/** Pushes "@some.lua", calls errfile on it, and copies the message it leaves (the caller frees it). */
+errfile_after_name :: fn(L : ptr[mut lua.lua_State], what : string, err : os.OsError?) -> Result[string, lua.Thrown] {
+    _ = lua.lua_pushliteral(L, "@some.lua")?
+    status := errfile(L, what, lua.lua_gettop(L), err)?
+    lua.lua_assert(status == lua.LUA_ERRFILE)
+    text := lua.lua_tostring(L, -1)? or_else ""
+    return .Ok(strings.clone(text) or_else "")
+}

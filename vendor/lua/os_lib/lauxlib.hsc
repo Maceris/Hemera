@@ -96,7 +96,13 @@ getF :: fn(L : ptr[mut lua.lua_State], ud : rawptr, size : ptr[mut usize]) -> Re
 }
 
 /**
- * C's strerror for the errors std:os reports, as glibc words them, so messages read as upstream's on Linux.
+ * C's strerror for the errors std:os reports, as glibc words them, so messages read as upstream's on Linux, on every
+ * platform.
+ *
+ * Upstream: the C library's own words, which differ (the UCRT's ENOMEM is "Not enough space"). The errors themselves
+ * are std:os's, which may not be the C library's for the same failure: opening a directory is IsADirectory ("Is a
+ * directory") here, where the UCRT's fopen fails with EACCES ("Permission denied") and glibc's succeeds, so that
+ * upstream's loadfile(".") says "cannot open .: Permission denied" on Windows and "cannot read ." on Linux.
  *
  * @return The text, a constant.
  */
@@ -111,7 +117,7 @@ oserror_text :: fn(err : os.OsError) -> string {
         case .DirectoryNotEmpty => return "Directory not empty"
         case .InvalidPath => return "Invalid argument"
         case .InvalidName => return "Invalid argument"
-        case .OutOfMemory => return "Not enough space"
+        case .OutOfMemory => return "Cannot allocate memory"
         case .WrongType => return "Wrong medium type"
         case .Unsupported => return "Function not implemented"
         case .Other => return "Input/output error"
@@ -201,7 +207,9 @@ skipcomment :: fn(lf : ptr[mut LoadF], cp : ptr[mut i32]) -> i32 {
  * hold).
  *
  * Upstream: reads in text mode until it sees a binary chunk, then reopens the file in binary; here a file is always
- * read as bytes, so on Windows a "\r\n" reaches the lexer, which reads it as one line break.
+ * read as bytes, so on Windows a "\r\n" reaches the lexer, which reads it as one line break, and a Ctrl-Z ('\x1A')
+ * is a byte like any other, where Windows' text mode ends the file at it (lua.exe loads "return 1\x1A junk" as
+ * "return 1"; here the lexer sees the '\x1A').
  *
  * @param filename The file's path, or null for standard input.
  * @param mode "b", "t", "bt" or null (both), as lua_load's.
@@ -278,7 +286,8 @@ luaL_loadfilex :: fn(
     s := status?
     if readstatus is_some {
         lua.lua_settop(L, fnameindex)? // ignore results from 'lua_load'
-        return errfile(L, "read", fnameindex, readstatus)
+        // Upstream: errno = 0 before this ("no useful error number until here"), so the message has no reason
+        return errfile(L, "read", fnameindex, null)
     }
     lua.lua_remove(L, fnameindex)?
     return .Ok(s)

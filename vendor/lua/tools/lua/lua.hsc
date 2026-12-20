@@ -13,7 +13,8 @@ import lua_os from "vendor:lua/os_lib"
  * Upstream's differences, each marked where it is:
  * - No C signals: Ctrl+C ends the program rather than stopping the running chunk (lstop and laction).
  * - Its statics (progname, l_getenv, the line reader) are an Interpreter, which pmain gets where upstream's gets argv.
- * - No readline library: lines are read from standard input as C's fgets does.
+ * - No readline library, and no LUA_MAXINPUT: a line is read from standard input whole, however long, where upstream's
+ *   fgets reads at most 511 bytes at a time and takes a longer line as several (lua_readline).
  * - Standard input is taken to be a terminal (upstream's ISO C lua_stdin_is_tty), since std:os can't tell.
  * - vendor:lua's base library reads no files: lua_os's loadfile and dofile replace its own.
  */
@@ -469,7 +470,10 @@ lua_stdin_is_tty :: fn() -> bool {
 }
 
 /**
- * Shows prompt and reads a line from standard input (lua_readline over fgets, with no readline library).
+ * Shows prompt and reads a line from standard input (lua_readline with no readline library).
+ *
+ * Upstream: fgets into a LUA_MAXINPUT (512) buffer, so a line longer than 511 bytes comes as several; here the line
+ * comes whole.
  *
  * @return The line without its newline, valid until the next read; null at the end of input or on an error.
  */
@@ -571,7 +575,10 @@ checklocal :: fn(L : ptr[mut lua.lua_State], text : string) {
         }
         line = line[1..]
     }
-    if line.count > 5 && line[0..<5] == "local" && (line[5] == ' ' || line[5] == '\t') {
+    // Upstream: strchr(space, *(line + szloc)), which also matches the '\0' ending a bare "local"
+    if line.count >= 5
+        && line[0..<5] == "local"
+        && (line.count == 5 || line[5] == ' ' || line[5] == '\t' || line[5] == NUL) {
         // "local" followed by a space?
         lua.lua_writestringerror(L, "warning: locals do not survive across lines in interactive mode")
         lua.lua_writestringerror(L, "\n")

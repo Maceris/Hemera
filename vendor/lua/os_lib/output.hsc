@@ -6,6 +6,10 @@ import lua from "vendor:lua"
 /*
  * The port's own: where vendor:lua's lua_writestring and its kin write in a program, the process's standard output and
  * error, as upstream's go to C's stdout and stderr.
+ *
+ * Upstream: C's stdout and stderr are text streams, so on Windows each "\n" written becomes "\r\n". Here the bytes go
+ * out as they are, "\n" on every platform: output is the same everywhere, and matching C's would mean text mode in
+ * every writer, the io library's files included.
  */
 
 /** Bytes ProcessOutput holds for standard output before writing them. */

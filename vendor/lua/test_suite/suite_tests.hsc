@@ -15,8 +15,14 @@ import lua from "vendor:lua"
  *
  * _U skips the non-portable and memory-hungry parts, and _port what needs a Unix shell or devices. A file passes when
  * the interpreter exits with 0, which it does only if the file ran to its end (each ends by printing "OK"). A file
- * that fails must be in EXPECTED_FAILURES with its reason, and one that passes mustn't be: an entry is removed as the
- * port catches up. Each file runs in a process of its own, since a stub ends the whole program (not_ported).
+ * that fails must be in EXPECTED_FAILURES, with the cause it stops at and why, and one that passes mustn't be: an
+ * entry is removed as the port catches up. The cause is checked against the first line the run wrote to standard
+ * error, so a new, earlier failure fails the test rather than hiding behind the old entry. Each file runs in a process
+ * of its own, since a stub ends the whole program (not_ported).
+ *
+ * L3's files run with prelude.lua ahead of them (-e "dofile('prelude.lua')" after the -e above): Lua stand-ins for
+ * require, table, math and debug, which L3 doesn't have, so a file runs its L3 parts rather than stopping at its first
+ * require. A name the prelude doesn't stand in for raises an error naming it and its milestone.
  *
  * The interpreter is built from vendor/lua/tools/lua with the `hemera` on the PATH, or HEMERA_LUA_INTERPRETER names
  * one already built.
@@ -31,49 +37,66 @@ LATER_FILES :: string.[
     "utf8", "api", "memerr", "events", "math", "sort", "bitwise", "verybig", "files"
 ]
 
-/** A suite file that's expected to fail, and why: what the port doesn't do yet, and which file owns it. */
+/** A suite file that's expected to fail, where, and why: what the port doesn't do yet, and which file owns it. */
 ExpectedFailure :: struct {
     /** The file's name without ".lua". */
     file : string,
-    /** Why it fails: the first cause, and the milestone or file that removes it. */
+    /**
+     * Text the first line of the run's standard error must hold: the error the file stops at, with its file and line
+     * where the message has them. A run that stops anywhere else fails.
+     */
+    cause : string,
+    /** Why it stops there: the piece that's missing, the milestone or file that brings it, and what comes after. */
     reason : string,
 }
 
-/** The suite files that fail for now, each with its reason; remove an entry when its file passes. */
+/**
+ * The suite files that fail for now, with the prelude ahead of L3's, each with its cause and reason; remove an entry
+ * when its file passes.
+ */
 EXPECTED_FAILURES :: ExpectedFailure.[
     .{
         file = "constructs",
-        reason = "require \"debug\" at line 6: no require before loadlib (L5), no debug library before ldblib (L5); then math.sin (lmathlib, L5) and gsub's patterns (lstrlib, L5)",
+        cause = "constructs.lua:269: pattern matching is not ported yet",
+        reason = "string.gsub's patterns at line 269 (lstrlib's matcher, L5); the operators, priorities and constructs before it pass, with the prelude's require, debug and math.sin",
     },
     .{
         file = "calls",
-        reason = "require \"debug\" at line 8: loadlib and ldblib (L5); debug.getinfo is used throughout",
+        cause = "calls.lua:211: 'debug.getinfo' is not in the prelude (ldblib, L5)",
+        reason = "debug.getinfo at line 211 (ldblib, L5); the calls, varargs, closures and '__call' chains before it pass",
     },
     .{
         file = "closure",
-        reason = "collectgarbage() reaches lgc's luaC_fullgc stub (L4); past it, line 38 loops until a collection frees a weak value",
-    },
-    .{
-        file = "vararg",
-        reason = "table.unpack at line 25: no table library before ltablib (L5); with Lua stand-ins for table and math.max the file passes",
+        cause = "'luaC_fullgc' is not ported yet",
+        reason = "collectgarbage() at line 26 reaches lgc's luaC_fullgc (L4); past it, line 38 loops until a collection frees a weak value",
     },
     .{
         file = "goto",
-        reason = "collectgarbage() reaches lgc's luaC_fullgc stub (L4); then string.find's patterns at line 14 (lstrlib, L5)",
+        cause = "'luaC_fullgc' is not ported yet",
+        reason = "collectgarbage() at line 10 reaches lgc's luaC_fullgc (L4); then string.find's patterns at line 14 (lstrlib, L5)",
     },
     .{
         file = "locals",
-        reason = "require \"debug\" at line 8 and \"tracegc\" at line 10: loadlib and ldblib (L5); debug.getupvalue at line 77",
+        cause = "locals.lua:78: 'debug.getupvalue' is not in the prelude (ldblib, L5)",
+        reason = "debug.getupvalue at line 78 (ldblib, L5); the scoping, shadowing and _ENV tests before it pass",
     },
     .{
         file = "coroutine",
-        reason = "require 'debug' at line 6: loadlib and ldblib (L5); then math.fmod (lmathlib, L5) and debug.getinfo at line 241",
+        cause = "coroutine.lua:248: assertion failed!",
+        reason = "the __close at line 241 calls debug.getinfo (ldblib, L5), whose raise replaces the error 43 that line 248 checks; the resumes, yields, wraps, closes and to-be-closed variables before it pass",
     },
     .{
         file = "errors",
-        reason = "require \"debug\" at line 6: loadlib and ldblib (L5); then string.find's patterns at line 35 (lstrlib, L5)",
+        cause = "errors.lua:35: pattern matching is not ported yet",
+        reason = "string.find's patterns at line 35 (lstrlib's matcher, L5), in checksyntax, which most of the file uses",
     }
 ]
+
+/** The prelude L3's files run with: stand-ins in Lua for what L3 doesn't have (require, table, math, debug). */
+PRELUDE :: #file_data("prelude.lua")
+
+/** Where prepare writes PRELUDE in a run's folder, which the interpreter runs from. */
+PRELUDE_FILE :: "prelude.lua"
 
 /** Leaves the runs of suite files out unless a run asks: they build the interpreter, and take a while. */
 LUA_SUITE :: testing.Tag.{name = "lua_suite", by_default = .Excluded}
@@ -90,11 +113,11 @@ lua_folder :: fn() -> string {
     return info.path
 }
 
-/** The reason file is expected to fail, or null if it's expected to pass. */
-expected_failure :: fn(file : string) -> string? {
+/** file's entry in EXPECTED_FAILURES, or null if it's expected to pass. */
+expected_failure :: fn(file : string) -> ExpectedFailure? {
     for entry in EXPECTED_FAILURES {
         if entry.file == file {
-            return entry.reason
+            return entry
         }
     }
     return null
@@ -285,6 +308,9 @@ prepare :: fn(t : ptr[mut testing.T], run : ptr[mut SuiteRun]) -> testing.Outcom
         strings.free_string(patch)
         testing.end_note(t)
     }
+    prelude := strings.format("%/%", run.folder, PRELUDE_FILE) or_else ""
+    defer strings.free_string(prelude)
+    testing.require_none(t, os.write_entire_file(prelude, string_of(&PRELUDE[0], PRELUDE.count)), "the prelude writes")?
     match os.get_environment("HEMERA_LUA_INTERPRETER") {
         case Ok(given) => {
             run.interpreter = given
@@ -299,11 +325,7 @@ prepare :: fn(t : ptr[mut testing.T], run : ptr[mut SuiteRun]) -> testing.Outcom
     defer strings.free_string(package_option)
     tool := strings.format("%/tools/lua", LUA_FOLDER) or_else ""
     defer strings.free_string(tool)
-    built := testing.require_ok(
-        t,
-        os.run_process("hemera", string.[package_option, tool, "-o", run.interpreter]),
-        "hemera runs"
-    )?
+    built := run_tool(t, "hemera", string.[package_option, tool, "-o", run.interpreter], null)?
     defer strings.free_string(built.output)
     defer strings.free_string(built.error_output)
     testing.note(t, "building tools/lua: %%", built.output, built.error_output)
@@ -352,55 +374,110 @@ first_line :: fn(text : string) -> string {
 }
 
 /**
- * Runs each of files in run's folder, as `lua -e"_U=true _port=true" <file>.lua`, writing a line for each, and checks
- * each passes or fails as EXPECTED_FAILURES says.
+ * Runs program with arguments in folder (the caller's current one for null), failing the test with the reason when it
+ * can't be run. Every process the driver starts goes through here: the interpreter on each suite file, and hemera
+ * building it.
+ *
+ * A run has no time limit yet, so a file that loops (one waiting for a collection, before L4) hangs the test. This is
+ * where the limit goes once std:os's run_process takes one (l3_review.md, libs 12): the run is stopped past it, and
+ * reported as timed out.
+ *
+ * @return What the process wrote and its exit code, which the caller frees (output and error_output).
  */
-run_files :: fn(t : ptr[mut testing.T], run : ptr[mut SuiteRun], files : string[]) {
+run_tool :: fn(
+    t : ptr[mut testing.T],
+    program : string,
+    arguments : string[],
+    folder : string?
+) -> Result[os.ProcessResult, testing.Stopped] {
+    match os.run_process(program, arguments, folder) {
+        case Ok(result) => return .Ok(result)
+        case Error(error) => {
+            testing.note(t, "running %: %", program, error)
+            testing.fail(t, "the program runs")
+            testing.end_note(t)
+            return .Error(.Failed)
+        }
+    }
+}
+
+/**
+ * Checks a suite file's run against EXPECTED_FAILURES: passed (exit 0) when it has no entry; otherwise failed, with
+ * its entry's cause in the first line of its standard error. A mismatch fails, showing the expected cause and the
+ * line.
+ *
+ * @return Whether the file passed.
+ */
+check_file_run :: fn(t : ptr[mut testing.T], file : string, exit_code : int, error_output : string) -> bool {
+    entry := expected_failure(file)
+    line := first_line(error_output)
+    if exit_code == 0 {
+        io.printf("lua suite: % passes\n", file)
+        testing.note(t, "%.lua", file)
+        testing.expect(t, entry is_none, "it passes: take it out of EXPECTED_FAILURES")
+        testing.end_note(t)
+        return true
+    }
+    io.printf("lua suite: % fails (exit %): %\n", file, exit_code, line)
+    match entry {
+        case Some(expected) => {
+            testing.note(t, "%.lua, exit %: expected the cause '%', got '%'", file, exit_code, expected.cause, line)
+            testing.expect(t, strings.contains(line, expected.cause), "it fails where EXPECTED_FAILURES says")
+            testing.end_note(t)
+        }
+        case None => {
+            testing.note(t, "%.lua, exit %: %", file, exit_code, line)
+            testing.fail(t, "it fails, and isn't in EXPECTED_FAILURES")
+            testing.end_note(t)
+        }
+    }
+    return false
+}
+
+/**
+ * Runs each of files in run's folder, as `lua -e"_U=true _port=true" <file>.lua` (with `-e"dofile('prelude.lua')"`
+ * before the file when prelude is true), writing a line for each, and checks each passes or fails as
+ * EXPECTED_FAILURES says.
+ */
+run_files :: fn(t : ptr[mut testing.T], run : ptr[mut SuiteRun], files : string[], prelude : bool) {
     passed := 0
     for file in files {
         script := strings.format("%.lua", file) or_else ""
         defer strings.free_string(script)
-        match os.run_process(run.interpreter, string.["-e_U=true _port=true", script], run.folder) {
+        with_prelude := string.["-e_U=true _port=true", "-edofile('prelude.lua')", script]
+        alone := string.["-e_U=true _port=true", script]
+        arguments : string[] = if prelude { with_prelude[..] } else { alone[..] }
+        match run_tool(t, run.interpreter, arguments, run.folder) {
             case Ok(result) => {
-                reason := expected_failure(file)
-                cause := first_line(result.error_output)
-                if result.exit_code == 0 {
+                if check_file_run(t, file, result.exit_code, result.error_output) {
                     passed += 1
-                    io.printf("lua suite: % passes\n", file)
-                    testing.note(t, "%.lua", file)
-                    testing.expect(t, reason is_none, "it passes: take it out of EXPECTED_FAILURES")
-                    testing.end_note(t)
-                }
-                else {
-                    io.printf("lua suite: % fails (exit %): %\n", file, result.exit_code, cause)
-                    testing.note(t, "%.lua, exit %: %", file, result.exit_code, cause)
-                    testing.expect(t, reason is_some, "it fails, and isn't in EXPECTED_FAILURES")
-                    testing.end_note(t)
                 }
                 strings.free_string(result.output)
                 strings.free_string(result.error_output)
             }
-            case Error(error) => testing.fail(t, "the interpreter runs")
+            case Error(stopped) => {}
         }
     }
     io.printf("lua suite: % of % pass\n", passed, files.count)
 }
 
-/** L3's target files pass, or fail as EXPECTED_FAILURES says. */
+/** L3's target files, with the prelude ahead of each, pass, or fail where EXPECTED_FAILURES says. */
 runs_the_l3_files #test #tags(LUA_SUITE) :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     run : SuiteRun
     defer clean_up(&run)
     prepare(t, &run)?
-    run_files(t, &run, L3_FILES)
+    run_files(t, &run, L3_FILES, true)
     return .Ok
 }
 
-/** The rest of all.lua's files, for the milestones after L3: listed as they fail, not yet checked. */
+/**
+ * The rest of all.lua's files, for the milestones after L3, without the prelude: listed as they fail, not yet checked.
+ */
 runs_the_later_files #test #tags(LUA_SUITE_REST) :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     run : SuiteRun
     defer clean_up(&run)
     prepare(t, &run)?
-    run_files(t, &run, LATER_FILES)
+    run_files(t, &run, LATER_FILES, false)
     return .Ok
 }
 
@@ -460,9 +537,40 @@ knows_each_expected_failures_file #test :: fn(t : ptr[mut testing.T]) -> testing
         }
         testing.note(t, "%", entry.file)
         testing.expect(t, listed, "an expected failure names a suite file the driver runs")
+        testing.expect(t, entry.cause.count > 0, "and where it stops")
         testing.expect(t, entry.reason.count > 0, "and says why")
         testing.end_note(t)
     }
     testing.expect(t, LUA_FOLDER.count > 0, "vendor:lua's folder is known")
+    return .Ok
+}
+
+checks_a_failure_s_cause #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    // A pass is right only for a file with no entry, and a failure only with its entry's cause in the first line
+    inner : testing.T
+    testing.expect(t, check_file_run(&inner, "vararg", 0, ""), "vararg passes, with no entry")
+    testing.expect(t, testing.passed(&inner), "as expected")
+    cause :: "lua.exe: errors.lua:35: pattern matching is not ported yet\nstack traceback:\n"
+    testing.expect(t, !check_file_run(&inner, "errors", 1, cause), "errors fails")
+    testing.expect(t, testing.passed(&inner), "where its entry says")
+    later : testing.T
+    _ = check_file_run(&later, "errors", 1, "\nlua.exe: errors.lua:20: attempt to call a nil value\n")
+    testing.expect(t, !testing.passed(&later), "an earlier failure doesn't hide behind the entry")
+    passing : testing.T
+    _ = check_file_run(&passing, "errors", 0, "")
+    testing.expect(t, !testing.passed(&passing), "a listed file that passes is reported, to take it out")
+    unlisted : testing.T
+    _ = check_file_run(&unlisted, "vararg", 1, "lua.exe: vararg.lua:1: boom")
+    testing.expect(t, !testing.passed(&unlisted), "an unlisted file that fails is reported")
+    return .Ok
+}
+
+the_prelude_is_lua_for_the_l3_files #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    text :: string_of(&PRELUDE[0], PRELUDE.count)
+    testing.expect(t, strings.contains(text, "\nfunction require (name)\n"), "it stands in for require")
+    testing.expect(t, strings.contains(text, "\ntable = partial("), "and table")
+    testing.expect(t, strings.contains(text, "\nmath = partial("), "and math")
+    testing.expect(t, strings.contains(text, "\ndebug = partial("), "and debug")
+    testing.expect(t, !strings.contains(text, "collectgarbage ="), "but not the collector, which L4 brings")
     return .Ok
 }

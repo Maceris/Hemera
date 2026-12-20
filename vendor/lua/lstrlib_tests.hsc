@@ -276,6 +276,12 @@ finds_plain_substrings #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     testing.expect_eq(t, lmemfind("hi", 2, "hello", 5), -1, "longer than what's searched")
     testing.expect_eq(t, lmemfind("aab", 3, "ab", 2), 1, "a retry after a first byte that matched")
     testing.expect_eq(t, lmemfind("a\u{0}b", 3, "\u{0}b", 2), 1, "'\\0' is a byte like any other")
+    testing.expect_eq(t, lmemfind("hello", 5, "hello", 5), 0, "the whole string")
+    testing.expect_eq(t, lmemfind("hello", 5, "o", 1), 4, "one byte, the last")
+    testing.expect_eq(t, lmemfind("hello", 5, "z", 1), -1, "one byte that isn't there")
+    testing.expect_eq(t, lmemfind("aaaab", 5, "aab", 3), 2, "first bytes found again and again before the match")
+    testing.expect_eq(t, lmemfind("abcab", 5, "abd", 3), -1, "the first byte twice, neither a match")
+    testing.expect_eq(t, lmemfind("xxab", 3, "ab", 2), -1, "only l1's bytes are searched")
     testing.expect_eq(t, nospecials("abc", 3), 1, "no magic characters")
     testing.expect_eq(t, nospecials("a.c", 3), 0, "a '.'")
     testing.expect_eq(t, nospecials("a\u{0}%", 3), 0, "a '%' after a '\\0' counts too")
@@ -679,5 +685,42 @@ formats_past_the_buffers_first_space #test :: fn(t : ptr[mut testing.T]) -> test
     )
     expect_lua(t, L, "return #string.rep(\"abc\", 1000, \"--\")", "true,4998")
     expect_lua(t, L, "return #string.format(\"%q\", string.rep(\"\\0\\n\", 1000))", "true,4002")
+    return .Ok
+}
+
+/*
+ * The review's format edges (l3_review libs 15), where glibc's printf is the expectation where MSVC's is wrong: the
+ * UCRT writes "%#.0f" of inf as "i.nf" and "%#08.0e" of -inf as "-000.inf", where C99 has '#' and '0' no effect on
+ * an infinity
+ */
+formats_the_review_s_edges #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    if !LVM_PORTED {
+        return testing.skip(t, "needs lvm (luaV_execute)")
+    }
+    L := strlib_state()
+    defer lua_close(L)
+    expect_lua(t, L, "return string.format(\"%#.0f\", 1/0)", "true,inf")
+    expect_lua(t, L, "return string.format(\"%#.0f\", -1/0)", "true,-inf")
+    expect_lua(t, L, "return string.format(\"%#08.0e|\", -1/0)", "true,    -inf|")
+    expect_lua(t, L, "return string.format(\"%08.3f|\", 1/0)", "true,     inf|")
+    expect_lua(t, L, "return string.format(\"%5c\", 0) == \"    \\0\"", "true,true")
+    expect_lua(t, L, "return string.format(\"%-3c|\", 0) == \"\\0  |\"", "true,true")
+    expect_lua(t, L, "return string.format(\"%q\", \"\\0009\")", "true,\"\\0009\"")
+    expect_lua(t, L, "return string.format(\"%q\", \"\\0\") == \"\\\"\\\\0\\\"\"", "true,true")
+    expect_lua(t, L, "return string.format(\"%q\", \"\\r\")", "true,\"\\13\"")
+    expect_lua(t, L, "return string.format(\"%q\", \"\\r9\")", "true,\"\\0139\"")
+    expect_lua(t, L, "return string.format(\"%q\", \"\\255\") == \"\\\"\\255\\\"\"", "true,true")
+    expect_lua(t, L, "return string.format(\"%q\", \"\\127\")", "true,\"\\127\"")
+    expect_lua(t, L, "return string.format(\"%q\", 2^63)", "true,0x1p+63")
+    expect_lua(t, L, "return string.format(\"%q\", 9223372036854775807)", "true,9223372036854775807")
+    expect_lua(t, L, "return string.format(\"%s|%s\", \"a\\0b\", 1) == \"a\\0b|1\"", "true,true")
+    expect_lua(
+        t,
+        L,
+        "return string.format(\"%.1s\", \"a\\0b\")",
+        "false,strlib:1: bad argument #2 to 'format' (string contains zeros)"
+    )
+    expect_lua(t, L, "return string.format(\"%\", 1)", "false,strlib:1: invalid conversion '%' to 'format'")
+    expect_lua(t, L, "return string.format(\"abc%\", 1)", "false,strlib:1: invalid conversion '%' to 'format'")
     return .Ok
 }

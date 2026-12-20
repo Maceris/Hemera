@@ -134,6 +134,14 @@ checkHeader :: fn(S : ptr[mut LoadState]) -> Result[void, Thrown] {
 /*
  ** Load precompiled chunk.
  */
+/**
+ * Loads the binary chunk Z holds (its first byte, LUA_SIGNATURE's, already read) as a closure.
+ *
+ * Upstream: until lundump is ported (L5) it raises a LUA_ERRSYNTAX error, as a bad binary chunk does upstream, with
+ * the message "<name>: loading a binary chunk is not ported yet": load and loadfile give it back as nil and the
+ * message, rather than ending the program. name is shortened as upstream's: without its '@' or '=', or "binary
+ * string" for a name that's the chunk itself.
+ */
 luaU_undump :: fn(
     L : ptr[mut lua_State],
     Z : ptr[mut ZIO],
@@ -141,5 +149,16 @@ luaU_undump :: fn(
     name : string,
     fixed : i32
 ) -> Result[ptr[mut LClosure], Thrown] {
+    if !LUNDUMP_PORTED {
+        shown := name
+        if name.count > 0 && (name[0] == '@' || name[0] == '=') {
+            shown = name[1..]
+        }
+        else if name.count > 0 && name[0] == LUA_SIGNATURE[0] {
+            shown = "binary string"
+        }
+        _ = luaO_pushfstring(L, "%s: loading a binary chunk is not ported yet", shown)?
+        return .Error(luaD_throw(L, LUA_ERRSYNTAX))
+    }
     not_ported("lundump.c's luaU_undump isn't ported")
 }

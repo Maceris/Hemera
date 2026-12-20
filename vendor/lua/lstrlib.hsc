@@ -644,19 +644,43 @@ lmemfind :: fn(s1 : string, l1 : usize, s2 : string, l2 : usize) -> int {
         needle :: string_bytes(s2)
         // Bounds: callers pass s1's and s2's lengths, or less
         runtime.assert(l1 <= hay.count && l2 <= needle.count, "a bound upstream's callers keep")
-        // Upstream: memchr for the first byte, then memcmp for the rest; the same search by index
-        last :: l1 - l2 // 's2' cannot be found after that
-        for init in 0..=last {
-            found := true
-            for j in 0..<l2 {
+        // Upstream: memchr and memcmp over pointers; the same steps by index
+        first :: needle[0]
+        rest := l2 - 1 // 1st char will be checked by 'memchr'
+        start : usize = 0 // where the search goes on in 's1'
+        left := l1 - rest // 's2' cannot be found after that
+        loop {
+            if left == 0 {
+                break
+            }
+            // memchr: the first byte, in s1's next 'left' bytes
+            init : usize = start
+            end :: start + left
+            loop {
+                // Bounds: end is at most l1, within hay
+                if init >= end || init >= hay.count || hay[init] == first {
+                    break
+                }
+                init += 1
+            }
+            if init >= end {
+                break // no first byte left
+            }
+            // memcmp: the rest, after the first byte
+            same := true
+            for j in 1..<l2 {
+                // Bounds: init + rest < l1 <= hay.count, as init < start + left = l1 - rest
                 if init + j >= hay.count || hay[init + j] != needle[j] {
-                    found = false
+                    same = false
                     break
                 }
             }
-            if found {
+            if same {
                 return cast[int](init)
             }
+            // correct 'l1' and 's1' to try again
+            left -= init + 1 - start
+            start = init + 1
         }
         return -1 // not found
     }

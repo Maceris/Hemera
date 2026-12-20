@@ -882,7 +882,20 @@ entergen :: fn(L : ptr[mut lua_State], g : ptr[mut global_State]) -> Result[void
 /*
  ** Change collector mode to 'newmode'.
  */
+/**
+ * Changes the collector's mode to newmode (KGC_INC or KGC_GENMINOR), finishing what the old mode needs first.
+ *
+ * Upstream: until lgc is ported (L4) the collector stays incremental: asked for the mode it's in, it does nothing, as
+ * upstream's; asked for the other, it raises "'luaC_changemode' is not ported yet", an error a script can catch
+ * (collectgarbage("generational")), rather than ending the program.
+ */
 luaC_changemode :: fn(L : ptr[mut lua_State], newmode : i32) -> Result[void, Thrown] {
+    if !LGC_PORTED {
+        if newmode == cast[i32](G(L).gckind) {
+            return .Ok // does it need to change?
+        }
+        return .Error(luaG_runerror(L, "'luaC_changemode' is not ported yet"))
+    }
     not_ported("lgc.c's luaC_changemode isn't ported")
 }
 
@@ -1030,6 +1043,16 @@ fullinc :: fn(L : ptr[mut lua_State], g : ptr[mut global_State]) -> Result[void,
  ** some operations which could change the interpreter state in some
  ** unexpected ways (running finalizers and shrinking some structures).
  */
+/**
+ * Runs a full collection; an emergency one (isemergency 1) runs no finalizers and shrinks nothing.
+ *
+ * Upstream: until lgc is ported (L4) nothing is collected: it raises "'luaC_fullgc' is not ported yet", an error a
+ * script can catch (collectgarbage("collect")), rather than ending the program. Its emergency callers (lmem's
+ * tryagain, lstring's growstrtab) don't reach it before L4.
+ */
 luaC_fullgc :: fn(L : ptr[mut lua_State], isemergency : i32) -> Result[void, Thrown] {
+    if !LGC_PORTED {
+        return .Error(luaG_runerror(L, "'luaC_fullgc' is not ported yet"))
+    }
     not_ported("lgc.c's luaC_fullgc isn't ported")
 }

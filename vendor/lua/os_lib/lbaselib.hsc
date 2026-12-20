@@ -28,16 +28,15 @@ load_aux :: fn(L : ptr[mut lua.lua_State], status : i32, envidx : i32) -> Result
     }
 }
 
-/** The mode argument at idx, null when absent; raises "invalid mode" for one holding 'B' (lbaselib.c's getMode). */
+/**
+ * The mode argument at idx, null when absent; raises "invalid mode" for one holding 'B' before its first '\0' (where
+ * upstream's C string ends, and lua_load's check of the mode stops too) (lbaselib.c's getMode).
+ */
 getMode :: fn(L : ptr[mut lua.lua_State], idx : i32) -> Result[string?, lua.Thrown] {
     mode := lua.luaL_optstring(L, idx, null)?
-    if mode is_some {
-        for ch in mode or_else "" {
-            if ch == 'B' {
-                // Lua code cannot use fixed buffers
-                _ = lua.luaL_argerror(L, idx, "invalid mode")?
-            }
-        }
+    if mode is_some && lua.cstr_chr(mode or_else "", cast[u8]('B')) >= 0 {
+        // Lua code cannot use fixed buffers
+        _ = lua.luaL_argerror(L, idx, "invalid mode")?
     }
     return .Ok(mode)
 }

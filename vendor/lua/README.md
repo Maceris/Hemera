@@ -133,7 +133,10 @@ panicking`.
 * **Output goes through the state's write function.** The package reaches no files, so `lua_writestring`,
   `lua_writeline` and `lua_writestringerror` (types.hsc) write through the `lua_WriteFunction` that
   `lua_setwritef` sets; with none, output is dropped. `lua_writestringerror` takes a string, not a format: write the
-  pieces in turn.
+  pieces in turn. A line ends in `"\n"` alone on every platform, where C's text-mode stdout writes `"\r\n"` on
+  Windows: the bytes written are the bytes Lua made, the same everywhere (`os_lib/output.hsc`). `lua_writeline` doesn't
+  flush, where upstream's `fflush`es stdout: the write function flushes as it sees fit (os_lib's process write is
+  line-buffered on standard output, and flushes it before anything goes to standard error).
 * **Parser frames are on the heap.** Upstream keeps the parser's state on the C stack, each frame linked from the one
   before it: `ls->fs = fs` in `open_func`, `fs->bl = bl` in `enterblock`. Hemera can't let a frame that's older
   point at a newer one on the stack, so:
