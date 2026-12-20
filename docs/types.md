@@ -239,6 +239,10 @@ So the brackets never give the literal's own count: that's how many elements it 
 as something else, assert it, as `#assert colors.count == COLOR_COUNT`, or give the declaration its type, as
 `colors : Color[COLOR_COUNT] : Color.[...]`.
 
+Elements that may be null are written with their optional type, as `ptr[Window]?.[find("A"), find("B")]`. Where a
+static array's type is known, `.{}` is one of it with every element zero, as it is for a struct: `flags = .{}` clears
+`flags : bool[16]`.
+
 ### Arrays as Vectors
 
 A fixed array of numbers is the vector of graphics and geometry: any length, laid out as its elements with their own

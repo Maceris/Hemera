@@ -4450,9 +4450,7 @@ table_freezing #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
 table_freezing_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     g :: ctx.ui_context
     _ = imgui.begin(g, "Test Window", null, NO_SAVED | imgui.ImGuiWindowFlags_AlwaysAutoResize)
-    for n in 0..<ctx.generic_vars.bool_array.count {
-        ctx.generic_vars.bool_array[n] = false
-    }
+    ctx.generic_vars.bool_array = .{}
     column_count : i32 : 20
 
     column_00_approx_w :: imgui.calc_text_size(g, "2,22").x // For single digits columns

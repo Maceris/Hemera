@@ -590,6 +590,19 @@ namespace hemera {
 			return a->never_returns || !b->never_returns;
 		}
 		TypeInfo* held = held_value(target);
+		/*
+		 * An optional pointer as an optional of one it's assignable to, like ptr[mut T]? as ptr[T]?: both are the
+		 * pointer, null for None, so nothing changes but what can be done through it
+		 */
+		if (TypeInfoVariant::UNION == source->variant && TypeInfoVariant::UNION == target->variant
+			&& static_cast<TypeInfoUnion const*>(source)->null_is_none && static_cast<TypeInfoUnion const*>(target)->null_is_none
+			&& builtin_union(from, "Optional") != nullptr && builtin_union(to, "Optional") != nullptr) {
+			TypeInfo* given = held_value(from);
+			TypeInfo const* given_base = given != nullptr ? get_base_type_or_alias(given) : nullptr;
+			TypeInfo const* held_base = held != nullptr ? get_base_type_or_alias(held) : nullptr;
+			return given_base != nullptr && held_base != nullptr && TypeInfoVariant::POINTER == given_base->variant
+				&& TypeInfoVariant::POINTER == held_base->variant && assignable(given, held);
+		}
 		return builtin_union(target, "Optional") != nullptr && held != nullptr && assignable(from, held);
 	}
 
@@ -841,21 +854,47 @@ namespace hemera {
 	static Progress check_postfix(Checker& checker, ast::Node* node, Value& value);
 
 	// A type written in a body, like the T in x : T or cast[T]: its names are looked up first.
-	static Progress check_type(Checker& checker, ast::Node* node, Need need, TypeInfo*& result) {
-		Progress progress = walk_names(checker.walk, node, need);
-		if (progress != Progress::DONE) {
-			return progress;
+	static LocalConstant local_constant(const Checker& checker, const ast::Node* use, const LocalLimit& limit);
+
+	/*
+	 * Runs work with the function's own constants known to the walker and evaluator, as they are where the work is,
+	 * so a type in a body can use them, like COUNT in values : f32[COUNT] (docs/types.md, Static Arrays)
+	 */
+	template <typename Work>
+	static Progress with_local_constants(Checker& checker, Work work) {
+		if (checker.scopes.empty() || checker.walk.local_constant) {
+			return work();
 		}
-		return type_of(checker.walk, node, need, result);
+		const LocalLimit saved_limit = checker.walk.local_limit;
+		checker.walk.local_constant = [&checker](const ast::Node* use, const LocalLimit& limit) {
+			return local_constant(checker, use, limit);
+		};
+		checker.walk.local_limit = LocalLimit{};
+		Progress progress = work();
+		checker.walk.local_constant = nullptr;
+		checker.walk.local_limit = saved_limit;
+		return progress;
+	}
+
+	static Progress check_type(Checker& checker, ast::Node* node, Need need, TypeInfo*& result) {
+		return with_local_constants(checker, [&]() {
+			Progress progress = walk_names(checker.walk, node, need);
+			if (progress != Progress::DONE) {
+				return progress;
+			}
+			return type_of(checker.walk, node, need, result);
+		});
 	}
 
 	// A local's type, written in a body: mut only where it changes something, as in mut T[].
 	static Progress check_held_type(Checker& checker, ast::Node* node, Need need, TypeInfo*& result) {
-		Progress progress = walk_names(checker.walk, node, need);
-		if (progress != Progress::DONE) {
-			return progress;
-		}
-		return held_type_of(checker.walk, node, need, result);
+		return with_local_constants(checker, [&]() {
+			Progress progress = walk_names(checker.walk, node, need);
+			if (progress != Progress::DONE) {
+				return progress;
+			}
+			return held_type_of(checker.walk, node, need, result);
+		});
 	}
 
 	// The value a declaration is, where its name is used.
@@ -1797,8 +1836,14 @@ namespace hemera {
 		if (pattern == nullptr || actual == nullptr) {
 			return;
 		}
-		// (fn(...) -> R), parenthesized as a parameter's type usually is
-		if (ast::NodeType::PAREN_GROUP == pattern->node_type && pattern->children.size() == 1) {
+		/*
+		 * (fn(...) -> R), parenthesized as a parameter's type usually is, or mut (mut T[]), which is the group's type and
+		 * a MUTABLE: what's inside binds as it would alone
+		 */
+		if (ast::NodeType::PAREN_GROUP == pattern->node_type && !pattern->children.empty()
+			&& std::all_of(pattern->children.begin() + 1, pattern->children.end(), [](const ast::Node* part) {
+				return ast::NodeType::MUTABLE == part->node_type;
+			})) {
 			unify(checker, pattern->children[0], actual, bound, bound_values, generics);
 			return;
 		}
@@ -4156,6 +4201,26 @@ namespace hemera {
 					TokenType::KEYWORD_OR_ELSE == op ? "or_else" : "or_return", describe(left)));
 				return Progress::DONE;
 			}
+			/*
+			 * or_else { ... }: statements to run when there's nothing to unwrap. Where a value is unwrapped they must
+			 * leave, by return, break, continue or a call that never returns; on a Result[void, E] they may go on
+			 * (docs/types.md, Optionals)
+			 */
+			if (TokenType::KEYWORD_OR_ELSE == op && ast::NodeType::BLOCK == right_node->node_type) {
+				bool continues = true;
+				push_scope(checker);
+				progress = check_block(checker, right_node, continues, nullptr, nullptr);
+				pop_scope(checker);
+				if (progress != Progress::DONE) {
+					return progress;
+				}
+				if (continues && held != BUILTIN_void) {
+					error_at(checker, ErrorCode::E4015, right_node, "or_else's block runs when there's nothing to unwrap, so it "
+						"has to leave: end it with return, break, continue or a call that never returns");
+				}
+				result = held == BUILTIN_void ? nothing() : typed(held);
+				return Progress::DONE;
+			}
 			if (TokenType::KEYWORD_OR_ELSE == op) {
 				progress = check_expression(checker, right_node, held, right);
 				if (progress != Progress::DONE) {
@@ -4786,12 +4851,6 @@ namespace hemera {
 
 	// The type a struct or array literal names, like Pair[int, string] in Pair[int, string].{1, "one"}.
 	static Progress literal_type(Checker& checker, ast::Node* node, TypeInfo*& result) {
-		// An array literal's elements given as arrays, like u8[4].[...] or Pair[2, 3][2].[...], read as a type is
-		for (const ast::Node* child : node->children) {
-			if (ast::NodeType::ARRAY_DIMENSION == child->node_type) {
-				return type_of_literal(checker.walk, node, Need::RESOLVED, result);
-			}
-		}
 		// Its type's names, not its values', which are checked as values
 		Progress progress = Progress::DONE;
 		bool head_was_package = false;
@@ -4800,6 +4859,16 @@ namespace hemera {
 		progress = require_qualified(checker.walk, node, node->value.value, qualifier, Need::RESOLVED, head_was_package);
 		if (progress != Progress::DONE) {
 			return progress;
+		}
+		/*
+		 * An array literal's elements given as arrays or optionals, like u8[4].[...], lib.Flags[2].[...] or
+		 * ptr[T]?.[...], read as a type is, once its name is looked up
+		 */
+		for (const ast::Node* child : node->children) {
+			if (ast::NodeType::ARRAY_DIMENSION == child->node_type
+				|| (ast::NodeType::UNARY_OPERATOR == child->node_type && TokenType::SYM_QUESTION == child->value.type)) {
+				return type_of_literal(checker.walk, node, Need::RESOLVED, result);
+			}
 		}
 		ast::Node* binding = head_was_package ? qualifier : node;
 		TypeInfo* named = nullptr;
@@ -4901,6 +4970,15 @@ namespace hemera {
 			}
 		}
 		result = typed(type);
+		// .{} where a fixed array goes: every element zeroed, as a struct's fields are (docs/types.md, Arrays)
+		if (base != nullptr && TypeInfoVariant::ARRAY == base->variant
+			&& ArrayType::STATIC == static_cast<TypeInfoArray const*>(base)->array_type) {
+			if (list != nullptr && !list->children.empty()) {
+				result = error_at(checker, ErrorCode::E4015, node, std::format("{} is written .{{}} for zeros; give its "
+					"elements as an array literal, like T.[a, b]", to_string(type)));
+			}
+			return Progress::DONE;
+		}
 		// vector[u32, 4].{a, b, c, d}: each lane, in order, or .{} for zeros (docs/types.md, Vectors)
 		if (base != nullptr && TypeInfoVariant::VECTOR == base->variant) {
 			auto vector = static_cast<TypeInfoVector const*>(base);

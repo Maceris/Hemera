@@ -9460,6 +9460,20 @@ namespace hemera {
 				}, nullptr);
 				return held;
 			}
+			// or_else { ... }: the block's statements when there's nothing to unwrap; it leaves unless Ok holds nothing
+			if (ast::NodeType::BLOCK == right_node->node_type) {
+				emit_if(generator, tag_is(generator, address, left.type, value_variant(left.type), false), [&]() {
+					emit_scope(generator, [&]() {
+						return emit_block(generator, right_node, mlir::Value(), nullptr);
+					});
+					if (held.type == nullptr) {
+						return false;
+					}
+					LLVM::UnreachableOp::create(generator.builder, generator.loc);
+					return true;
+				}, nullptr);
+				return held;
+			}
 			// Result[void, E]: on an error, the default runs, for what it does
 			if (held.type == nullptr) {
 				emit_if(generator, tag_is(generator, address, left.type, value_variant(left.type), false), [&]() {
@@ -9905,6 +9919,10 @@ namespace hemera {
 
 	// Type.{values} or Type.{name = value}: built as a value, part by part.
 	static Emitted emit_struct_literal(Generator& generator, ast::Node* node, TypeInfo* type) {
+		// .{} as a fixed array: all its elements zero
+		if (is_variant(type, TypeInfoVariant::ARRAY)) {
+			return value(zero_of(generator, llvm_type(generator, type)), type);
+		}
 		// A matrix's elements, written row by row and stored column by column (docs/types.md, Matrices)
 		if (is_variant(type, TypeInfoVariant::MATRIX)) {
 			auto matrix = static_cast<TypeInfoMatrix const*>(base(type));

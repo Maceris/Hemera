@@ -651,14 +651,13 @@ table_begin_init_memory :: fn(g : ptr[mut ImGuiContext], table : ptr[mut ImGuiTa
     // Upstream's IM_ALLOC and memset of it: table_alloc_raw_data gives it zeroed
     table.raw_data = table_alloc_raw_data(span_allocator_get_arena_size_in_bytes(&span_allocator))
     span_allocator_set_arena_base_ptr(&span_allocator, cast[mut rawptr](table.raw_data.data))
-    // Hemera: T isn't inferred through a ptr[mut (mut T[])] parameter (E4023), so each call spells its arguments
-    span_allocator_get_span[6, ImGuiTableColumn](&span_allocator, 0, &table.columns)
-    span_allocator_get_span[6, ImGuiTableColumnIdx](&span_allocator, 1, &table.display_order_to_index)
-    span_allocator_get_span[6, ImGuiTableCellData](&span_allocator, 2, &table.row_cell_data)
+    span_allocator_get_span(&span_allocator, 0, &table.columns)
+    span_allocator_get_span(&span_allocator, 1, &table.display_order_to_index)
+    span_allocator_get_span(&span_allocator, 2, &table.row_cell_data)
     // Upstream takes each span's start as an ImU32*; a view of its words knows its count
-    span_allocator_get_span[6, u32](&span_allocator, 3, &table.enabled_mask_by_display_order)
-    span_allocator_get_span[6, u32](&span_allocator, 4, &table.enabled_mask_by_index)
-    span_allocator_get_span[6, u32](&span_allocator, 5, &table.visible_mask_by_index)
+    span_allocator_get_span(&span_allocator, 3, &table.enabled_mask_by_display_order)
+    span_allocator_get_span(&span_allocator, 4, &table.enabled_mask_by_index)
+    span_allocator_get_span(&span_allocator, 5, &table.visible_mask_by_index)
 }
 
 // Apply queued resizing/reordering/hiding requests

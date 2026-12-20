@@ -1117,7 +1117,11 @@ TEST(FrontEnd, ReportsBodyErrors)
 		{ "doc_error_not_there", hemera::ErrorCode::E4041 },
 		{ "doc_error_without_result", hemera::ErrorCode::E4041 },
 		{ "doc_return_not_named", hemera::ErrorCode::E4041 },
-		{ "doc_return_too_many", hemera::ErrorCode::E4041 }
+		{ "doc_return_too_many", hemera::ErrorCode::E4041 },
+		// docs/operators.md: or_else's block has to leave where a value is unwrapped
+		{ "or_else_block_continues", hemera::ErrorCode::E4015 },
+		// docs/types.md, Static Arrays: .{} is an array's zeros, with nothing in it
+		{ "array_zero_with_values", hemera::ErrorCode::E4015 }
 	}) {
 		StringCacheGuard string_cache;
 		FrontEndFixture fixture;

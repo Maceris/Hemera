@@ -1073,12 +1073,7 @@ demo_window_tables :: fn(g : ptr[mut imgui.ImGuiContext], state : ptr[mut DemoWi
                 imgui.push_id_int(g, cell)
                 label_buf : u8[32]
                 label :: format_to_buffer(label_buf[..], "Hello %,%", column, row)
-                /*
-                 * Hemera: `match cast[TablesSizingContentsType](s.contents_type) {` doesn't parse (E3009), so it's
-                 * bound first
-                 */
-                contents_type :: cast[TablesSizingContentsType](s.contents_type)
-                match contents_type {
+                match cast[TablesSizingContentsType](s.contents_type) {
                     case .CT_ShortText => imgui.text_unformatted(g, label)
                     case .CT_LongText => {
                         imgui.text(

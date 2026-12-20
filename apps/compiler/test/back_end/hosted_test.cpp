@@ -2190,6 +2190,16 @@ TEST(Hosted, UsesBuiltinHelpers)
 	run_hosted("builtin_helpers", hemera::TargetStackCheck::Off, 42);
 }
 
+/*
+ * docs/types.md and docs/operators.md: a generic bound through ptr[mut (mut T[])], another package's type with
+ * dimensions as a literal's elements, a function's constant as an array's count, ptr[mut T]? as ptr[T]?, .{} clearing
+ * a fixed array, match on a cast, an array literal of optional pointers, and or_else with a block that leaves.
+ */
+TEST(Hosted, CompilesLiteralAndUnwrapForms)
+{
+	run_hosted("literal_and_unwrap_forms", hemera::TargetStackCheck::Off, 42);
+}
+
 // docs/types.md, Characters: a character constant is a u8 where one is wanted, a char where nothing else decides
 TEST(Hosted, ConvertsCharactersToBytes)
 {

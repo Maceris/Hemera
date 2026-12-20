@@ -2757,6 +2757,10 @@ namespace hemera::ast {
 					left = SUM;
 					right = PRODUCT;
 				}
+				// a or_else { ... }: the block opens on the line and closes at the statement's indent, as a body does
+				if (rhs != nullptr && TokenType::KEYWORD_OR_ELSE == op && NodeType::BLOCK == rhs->node_type) {
+					return d.concat({ expression(lhs, left), text(" or_else "), block(rhs) });
+				}
 				if (rhs != nullptr && ASSIGNMENT != level && RANGE != level && NodeType::VOID != rhs->node_type) {
 					return operator_run(node, level, left, right);
 				}
@@ -3031,6 +3035,9 @@ namespace hemera::ast {
 					}
 					else if (child->node_type == NodeType::ARRAY_DIMENSION) {
 						out << dimension(child);
+					}
+					else if (child->node_type == NodeType::UNARY_OPERATOR && is_token(child, TokenType::SYM_QUESTION)) {
+						out << "?";
 					}
 					else if (child->node_type == NodeType::LIST) {
 						items = child;

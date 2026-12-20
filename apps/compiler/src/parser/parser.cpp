@@ -3533,6 +3533,10 @@ namespace hemera::parser {
 				++i;
 			} while (depth > 0);
 		}
+		// An array of optionals, like ptr[Window]?.[a, b]
+		if (TokenType::SYM_LBRACK == open && TokenType::SYM_QUESTION == next_token(state, i).type) {
+			++i;
+		}
 		return TokenType::SYM_DOT == next_token(state, i).type
 			&& open == next_token(state, i + 1).type;
 	}
@@ -3555,6 +3559,9 @@ namespace hemera::parser {
 			if (!array_dimension(state, literal)) {
 				return false;
 			}
+		}
+		if (is_array && expect(state, TokenType::SYM_QUESTION)) {
+			accept(state, TokenType::SYM_QUESTION, ast::NodeType::UNARY_OPERATOR, literal);
 		}
 		return true;
 	}
@@ -4329,13 +4336,16 @@ namespace hemera::parser {
 	ExprResult match_expression(ParserState* state) {
 		ast::Node& match_node = next_as_node(state, ast::NodeType::MATCH);
 
-		// What to match on, like value or result.state
-		if (!expect(state, TokenType::IDENTIFIER)) {
+		// What to match on, like value, result.state or cast[Kind](n)
+		const TokenType first = current_token(state).type;
+		const bool is_cast = first == TokenType::KEYWORD_CAST || first == TokenType::KEYWORD_BIT_CAST
+			|| first == TokenType::KEYWORD_AUTO_CAST;
+		if (!is_cast && !expect(state, TokenType::IDENTIFIER)) {
 			report_error_on_last_token(state, ErrorCode::E3009);
 			delete_node(state->node_alloc, &match_node);
 			return ExprResult{ false };
 		}
-		ExprResult subject = location(state);
+		ExprResult subject = is_cast ? cast_expression(state) : location(state);
 		if (!subject.success) {
 			delete_node(state->node_alloc, &match_node);
 			return ExprResult{ false };

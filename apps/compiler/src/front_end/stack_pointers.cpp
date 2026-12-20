@@ -1003,6 +1003,11 @@ namespace hemera {
 					}
 					return held(left, held_as);
 				}
+				// or_else { ... }: statements, which leave unless the result holds nothing
+				if (ast::NodeType::BLOCK == right_node->node_type) {
+					walk_block(analysis, right_node, nullptr, false);
+					return held_as == nullptr ? Evaluated{} : held(left, held_as);
+				}
 				if (held_as == nullptr) {
 					evaluate(analysis, right_node, nullptr);
 					return Evaluated{};

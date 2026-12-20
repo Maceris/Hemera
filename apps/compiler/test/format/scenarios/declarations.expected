@@ -64,3 +64,15 @@ area :: fn(width : u32, height : u32) -> u32 {
 BANNER ::
     \\first line
     \\second line
+
+// or_else's block closes at the statement's indent; match takes a cast; an array literal of optionals
+unwrap_forms :: fn(n : i32) -> i32 {
+    x :: find(n) or_else {
+        return 40
+    }
+    windows :: ptr[i32]?.[find(1), find(2)]
+    match cast[Kind](n) {
+        case .A => return 1
+        case .B => return x^
+    }
+}

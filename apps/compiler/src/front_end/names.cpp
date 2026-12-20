@@ -815,6 +815,11 @@ namespace hemera {
 		if (name == nullptr || is_local(walk, name)) {
 			return Progress::DONE;
 		}
+		// One of the function's own constants, where the checker says which there are, like COUNT in f32[COUNT]
+		if (walk.local_constant && where != nullptr && where->value.value != nullptr && *where->value.value == *name
+			&& walk.local_constant(where, walk.local_limit).value != nullptr) {
+			return Progress::DONE;
+		}
 		NameRegistry& names = walk.executor.program_info->names;
 		std::scoped_lock<std::mutex> lock(names.mutex);
 		// A type declared in the function, the innermost first

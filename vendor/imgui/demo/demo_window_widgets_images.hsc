@@ -80,7 +80,6 @@ demo_window_widgets_images :: fn(g : ptr[mut imgui.ImGuiContext], state : ptr[mu
         uv_min :: f32.[0.0, 0.0]
         // Lower-right
         uv_max :: f32.[1.0, 1.0]
-        // Hemera: max(1.0, x) with x an f32 binds the generic to f64 from the untyped constant; the cast keeps it f32
         imgui.push_style_var_float(
             g,
             imgui.ImGuiStyleVar.ImageBorderSize,

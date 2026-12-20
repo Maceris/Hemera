@@ -3004,7 +3004,13 @@ namespace hemera {
 				if (TokenType::KEYWORD_OR_ELSE == op || TokenType::KEYWORD_OR_RETURN == op) {
 					evaluate(analysis, facts, node->children[0]);
 					Facts otherwise = facts;
-					evaluate(analysis, otherwise, node->children[1]);
+					// or_else { ... }: statements, after which facts go on only if they don't leave
+					if (ast::NodeType::BLOCK == node->children[1]->node_type) {
+						walk_block(analysis, otherwise, node->children[1]);
+					}
+					else {
+						evaluate(analysis, otherwise, node->children[1]);
+					}
 					facts = join(analysis, facts, otherwise);
 					return Value{};
 				}

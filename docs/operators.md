@@ -411,6 +411,17 @@ example_2 :: fn() {
 }
 ```
 
+`or_else` also takes a block: statements to run when there's nothing to unwrap. Since the expression's value is then
+the unwrapped one, the block has to leave, by `return`, `break`, `continue` or a call that never returns. On a
+`Result[void, E]`, where nothing is unwrapped, the block may go on instead.
+
+```
+window :: find_window(name) or_else {
+    log_warn("no window named", name)
+    return void
+}
+```
+
 ## Other operators
 
 ```

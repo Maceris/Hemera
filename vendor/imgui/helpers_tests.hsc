@@ -864,7 +864,7 @@ allocates_spans #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
         "the second at 16"
     )
     words : mut i32[]
-    span_allocator_get_span[3, i32](&spans, 1, &words)
+    span_allocator_get_span(&spans, 1, &words)
     testing.expect_eq(t, words.count, 2, "two i32s in 8 bytes")
     for &word in words {
         word^ = 5
