@@ -98,6 +98,18 @@ vm_status :: fn(r : Result[i32, Thrown]) -> i32 {
     }
 }
 
+/** Whether r is Ok: a raise outside a protected call is released, and false. */
+vm_done :: fn(r : Result[void, Thrown]) -> bool {
+    held := r
+    match compiler.take(&held) {
+        case Ok => return true
+        case Error(thrown) => {
+            Thrown_release(thrown)
+            return false
+        }
+    }
+}
+
 /** Value idx of L's stack as print would write it: tostring's text for strings and numbers, else the type's name. */
 vm_text :: fn(L : ptr[mut lua_State], idx : i32) -> string {
     o := s2v(L, cast[StkId](cast[i32](bit_cast[ptr[mut CallInfo]](L.ci).func.p) + idx))
@@ -127,10 +139,14 @@ run_expect :: fn(
     chunk #escaping : string,
     status : i32,
     wanted : string,
+    libs : bool = false,
     location := #caller_location
 ) -> testing.Outcome {
     counted := open_counted(0)
     L := testing.require_some(t, counted.L, "a state", location)?
+    if libs {
+        testing.require(t, vm_done(luaL_openlibs(L)), "libraries opened", location)?
+    }
     base := lua_gettop(L)
     got := vm_status(luaL_loadstring(L, chunk))
     if got == LUA_OK {
@@ -377,5 +393,138 @@ runs_tables_and_strings #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     run_expect(t, "local s = '' for i = 1, 50 do s = s .. 'x' end return #s", LUA_OK, "50")?
     run_expect(t, "x = 5 y = x * 2 return y, z", LUA_OK, "10\tnil")?
     run_expect(t, "local t = {1, 2, 3, nil} return #t", LUA_OK, "3")?
+    return .Ok
+}
+
+/** run_expect on a state with the libraries L3 has (base, coroutine, string) opened. */
+run_expect_libs :: fn(
+    t : ptr[mut testing.T],
+    chunk #escaping : string,
+    status : i32,
+    wanted : string,
+    location := #caller_location
+) -> testing.Outcome {
+    return run_expect(t, chunk, status, wanted, true, location)
+}
+
+/** Metamethods of every kind the VM calls, through tables' metatables. */
+runs_metamethods #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    run_expect_libs(
+        t,
+        "local t = setmetatable({}, {__add = function(a, b) return 42 end}) return t + 1, 1 + t, t + t",
+        LUA_OK,
+        "42\t42\t42"
+    )?
+    run_expect_libs(
+        t,
+        "local base = {x = 1} local mid = setmetatable({}, {__index = base}) local t = setmetatable({}, {__index = mid}) return t.x, t.y, t[1]",
+        LUA_OK,
+        "1\tnil\tnil"
+    )?
+    run_expect_libs(
+        t,
+        "local t = setmetatable({}, {__index = function(t, k) return k .. '!' end}) return t.a, t[1], t[2.5]",
+        LUA_OK,
+        "a!\t1!\t2.5!"
+    )?
+    run_expect_libs(
+        t,
+        "local t = setmetatable({}, {__newindex = function(t, k, v) rawset(t, k, v * 2) end}) t.a = 5 t[1] = 6 return t.a, t[1]",
+        LUA_OK,
+        "10\t12"
+    )?
+    run_expect_libs(
+        t,
+        "local store = {} local t = setmetatable({}, {__newindex = store}) t.a = 1 t[3] = 2 return rawget(t, 'a'), store.a, store[3]",
+        LUA_OK,
+        "nil\t1\t2"
+    )?
+    run_expect_libs(
+        t,
+        "local mt = {__eq = function() return true end, __lt = function() return true end, __le = function() return false end} local a, b = setmetatable({}, mt), setmetatable({}, mt) return a == b, a < b, a <= b, a > b, a ~= b",
+        LUA_OK,
+        "true\ttrue\tfalse\ttrue\tfalse"
+    )?
+    run_expect_libs(
+        t,
+        "local mt = {__len = function() return 7 end, __concat = function(a, b) return 'cat' end, __unm = function() return 'neg' end, __bnot = function() return 'not' end, __call = function(self, x) return x + 1 end} local t = setmetatable({}, mt) return #t, t .. 'x', 'x' .. t, -t, ~t, t(4)",
+        LUA_OK,
+        "7\tcat\tcat\tneg\tnot\t5"
+    )?
+    run_expect_libs(
+        t,
+        "local t = setmetatable({}, {__add = function(a, b) return type(a) .. type(b) end, __sub = function(a, b) return type(a) .. type(b) end, __band = function(a, b) return type(a) .. type(b) end}) return t + 1, 1 + t, t - 2.5, 2.5 - t, t & 1, 1 & t",
+        LUA_OK,
+        "tablenumber\tnumbertable\ttablenumber\tnumbertable\ttablenumber\tnumbertable"
+    )?
+    run_expect_libs(
+        t,
+        "local t = setmetatable({}, {__lt = function(a, b) return type(a) == 'table' end, __le = function(a, b) return type(b) == 'table' end}) return t < 1, 1 < t, t > 1, t <= 2.5, 2.5 >= t",
+        LUA_OK,
+        "true\tfalse\tfalse\tfalse\tfalse"
+    )?
+    run_expect_libs(
+        t,
+        "local t = {} setmetatable(t, {__index = t}) return t.x",
+        LUA_ERRRUN,
+        "[string \"local t = {} setmetatable(t, {__index = t}) r...\"]:1: '__index' chain too long; possible loop"
+    )?
+    run_expect_libs(
+        t,
+        "local t = {} setmetatable(t, {__newindex = t}) t.x = 1",
+        LUA_ERRRUN,
+        "[string \"local t = {} setmetatable(t, {__newindex = t}...\"]:1: '__newindex' chain too long; possible loop"
+    )?
+    run_expect_libs(t, "return '10' + 1, '0x10' * 2, '1e1' // 1, -'2', 10 .. 20", LUA_OK, "11\t32\t10.0\t-2\t1020")?
+    run_expect_libs(
+        t,
+        "return pcall(function() local x = nil; x.y = 1 end)",
+        LUA_OK,
+        "false\t[string \"return pcall(function() local x = nil; x.y = ...\"]:1: attempt to index a nil value (local 'x')"
+    )?
+    run_expect_libs(
+        t,
+        "local function f() return 1 + f() end local ok, e = pcall(f) return ok, e",
+        LUA_OK,
+        "false\t[string \"local function f() return 1 + f() end local o...\"]:1: stack overflow"
+    )?
+    return .Ok
+}
+
+/*
+ * Yields inside metamethods, iterators and __close: the coroutine's frames are only data, and luaV_finishOp completes
+ * each interrupted opcode on the next resume.
+ */
+yields_across_metamethods #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    run_expect_libs(
+        t,
+        "local y = coroutine.yield local mt = {__index = function(t, k) return y(k) end, __add = function() return y('add') end, __lt = function() return y('lt') end, __le = function() return y('le') end, __concat = function() return y('cat') end, __eq = function() return y('eq') end, __len = function() return y('len') end, __unm = function() return y('unm') end, __newindex = function(t, k, v) y('set') end} local t, u = setmetatable({}, mt), setmetatable({}, mt) local co = coroutine.create(function() local a = t.foo local b = t + 1 local c = t < u local d = 'a' .. t .. 'b' local e = t == u local f = #t local g = -t t.z = 1 local h = 2 <= t local i = t >= 3 return a, b, c, d, e, f, g, h, i end) local log, res = '', {coroutine.resume(co)} local n = 0 while coroutine.status(co) ~= 'dead' do log = log .. tostring(res[2]) .. ';' n = n + 1 res = {coroutine.resume(co, n)} end return log, res[1], res[2], res[3], res[4], res[5], res[6], res[7], res[8], res[9], res[10]",
+        LUA_OK,
+        "foo;add;lt;cat;eq;len;unm;set;le;le;\ttrue\t1\t2\ttrue\ta4\ttrue\t6\t7\ttrue\ttrue"
+    )?
+    run_expect_libs(
+        t,
+        "local co = coroutine.wrap(function() for i in function(s, c) if c < 3 then coroutine.yield(c) return c + 1 end end, nil, 0 do end return 'end' end) return co(), co(), co(), co()",
+        LUA_OK,
+        "0\t1\t2\tend"
+    )?
+    run_expect_libs(
+        t,
+        "local co = coroutine.wrap(function() do local x <close> = setmetatable({}, {__close = function() coroutine.yield('closing') end}) end return 'done' end) return co(), co()",
+        LUA_OK,
+        "closing\tdone"
+    )?
+    run_expect_libs(
+        t,
+        "local co = coroutine.wrap(function(...) local x <close> = setmetatable({}, {__close = function() coroutine.yield('closing') end}) return ... end) return co(1, 2, 3), co()",
+        LUA_OK,
+        "closing\t1\t2\t3"
+    )?
+    run_expect_libs(
+        t,
+        "local co = coroutine.wrap(function() local t = setmetatable({}, {__concat = function(a, b) return coroutine.yield('c') end}) return 1 .. 2 .. t .. 3 .. 4 end) return co(), co('x')",
+        LUA_OK,
+        "c\t12x"
+    )?
     return .Ok
 }
