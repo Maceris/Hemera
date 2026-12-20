@@ -22,7 +22,7 @@ RENDERER_TEST_HEIGHT :: 120
 RENDERER_TEST_CLEAR :: f32.[1, 0, 1, 1]
 
 /** What a test frame's draw records: the context, its draw data, and the device whose command buffer it's in. */
-RendererTestFrame :: struct {
+RendererTestFrame :: struct #scoped {
     g : ptr[mut imgui.ImGuiContext],
     draw_data : ptr[mut imgui.ImDrawData],
     device : ptr[TestDevice],
@@ -130,7 +130,12 @@ renderer_test_drawn_pixels :: fn(pixels : u8[]) -> usize {
  */
 renderer_draws_frames #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     device :: open_test_device(t)?
-    defer close_test_device(device)
+    // end_test_device destroys the device before it looks at the messages, so what is left alive is reported
+    return end_test_device(t, device, renderer_draws_frames_on(t, device))
+}
+
+/** renderer_draws_frames on its device. */
+renderer_draws_frames_on :: fn(t : ptr[mut testing.T], device : ptr[mut TestDevice]) -> testing.Outcome {
     target := create_test_target(t, device, RENDERER_TEST_WIDTH, RENDERER_TEST_HEIGHT)?
     defer destroy_test_target(device, &target)
 
@@ -179,5 +184,5 @@ renderer_draws_frames #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     for tex in imgui.get_platform_io(g).textures {
         testing.expect(t, tex.tex_id == imgui.ImTextureID_Invalid, "shutdown() destroys the textures")
     }
-    return require_validation_clean(t, device)
+    return .Ok
 }

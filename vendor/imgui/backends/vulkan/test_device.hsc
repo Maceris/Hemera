@@ -3,6 +3,7 @@ package imgui_impl_vulkan
 import runtime from "base:runtime"
 import c_string from "std:c_string"
 import memory from "std:memory"
+import os from "std:os"
 import testing from "std:testing"
 import vulkan as vk from "vendor:vulkan"
 
@@ -37,7 +38,18 @@ TestDevice :: struct {
     validation : bool,
     physical_device : vk.VkPhysicalDevice,
     /** A queue family with graphics. */
-    queue_family   : u32,
+    queue_family : u32,
+    /** The physical device's Vulkan version, as VK_MAKE_API_VERSION makes it. */
+    api_version : u32,
+    /**
+     * Whether Vulkan 1.3's dynamicRendering feature is on: the device has it, so render_test_frame_dynamic works.
+     */
+    dynamic_rendering : bool,
+    /**
+     * Whether the instance has VK_KHR_surface and the system's surface extension, and the device VK_KHR_swapchain:
+     * only when TestDeviceOptions.surface asked.
+     */
+    surface        : bool,
     device         : vk.VkDevice,
     queue          : vk.VkQueue,
     command_pool   : vk.VkCommandPool,
@@ -48,6 +60,16 @@ TestDevice :: struct {
     /** The first of them, up to TEST_MESSAGE_BYTES, for the failure's message. */
     first_message : u8[TEST_MESSAGE_BYTES],
     first_message_count #at_most(first_message.count) : usize,
+}
+
+/** What a test device has besides its graphics queue, for open_test_device_with. */
+TestDeviceOptions :: struct {
+    /**
+     * Whether it can present to a window: the instance with VK_KHR_surface and the system's surface extension
+     * (VK_KHR_win32_surface; there's none elsewhere yet, as std:window is Windows only), the device with
+     * VK_KHR_swapchain. Without them the test is skipped.
+     */
+    surface : bool,
 }
 
 /** An offscreen colour image a test draws into, and a host-visible buffer it's copied into to be read. */
@@ -125,6 +147,56 @@ field_text :: fn(field : ptr[u8[256]]) -> string {
     return string_of(&field[0], 256)
 }
 
+/** A fixed-size C string field of an extension's name, up to its terminator. */
+extension_name :: fn(field : ptr[u8[vk.VK_MAX_EXTENSION_NAME_SIZE]]) -> string {
+    for byte, i in field^ {
+        if byte == 0 {
+            return string_of(&field[0], cast[usize](i))
+        }
+    }
+    return string_of(&field[0], field.count)
+}
+
+/** Whether the loader has an instance extension of that name, from the loader or any implicit layer. */
+has_instance_extension :: fn(name : string) -> bool {
+    count : u32 = 0
+    if vk.vkEnumerateInstanceExtensionProperties(null, &count, null) != .VK_SUCCESS || count == 0 {
+        return false
+    }
+    extensions, error :: runtime.new_array(vk.VkExtensionProperties, cast[usize](count))
+    defer runtime.free_array(extensions)
+    if error is_some || extensions.count == 0 {
+        return false
+    }
+    _ = vk.vkEnumerateInstanceExtensionProperties(null, &count, &extensions[0])
+    for &extension in extensions {
+        if extension_name(&extension.extensionName) == name {
+            return true
+        }
+    }
+    return false
+}
+
+/** Whether a physical device has a device extension of that name. */
+has_device_extension :: fn(physical_device : vk.VkPhysicalDevice, name : string) -> bool {
+    count : u32 = 0
+    if vk.vkEnumerateDeviceExtensionProperties(physical_device, null, &count, null) != .VK_SUCCESS || count == 0 {
+        return false
+    }
+    extensions, error :: runtime.new_array(vk.VkExtensionProperties, cast[usize](count))
+    defer runtime.free_array(extensions)
+    if error is_some || extensions.count == 0 {
+        return false
+    }
+    _ = vk.vkEnumerateDeviceExtensionProperties(physical_device, null, &count, &extensions[0])
+    for &extension in extensions {
+        if extension_name(&extension.extensionName) == name {
+            return true
+        }
+    }
+    return false
+}
+
 /** Whether the loader has an instance layer of that name. */
 has_instance_layer :: fn(name : string) -> bool {
     count : u32 = 0
@@ -149,29 +221,70 @@ has_instance_layer :: fn(name : string) -> bool {
  * Open a device for a test, or skip the test when there's none.
  *
  * @param t The test, skipped when the machine has no Vulkan device with graphics, and failed when making one fails.
- * @return The device, on the heap, for close_test_device; Error(Skipped) or Error(Failed) as above.
+ * @return The device, on the heap, for close_test_device or end_test_device; Error(Skipped) or Error(Failed) as above.
  */
 open_test_device :: fn(t : ptr[mut testing.T]) -> Result[ptr[mut TestDevice], testing.Stopped] {
+    return open_test_device_with(t, TestDeviceOptions.{})
+}
+
+/** The system's surface extension, which std:window's windows need; "" where there's none. */
+surface_extension :: fn() -> string {
+    #if OS == .Windows {
+        return "VK_KHR_win32_surface"
+    }
+    #else {
+        return ""
+    }
+}
+
+/**
+ * Open a device for a test, as open_test_device does, with what options ask for besides.
+ *
+ * @param t The test, skipped when the machine has no Vulkan device with graphics, or without what options ask for,
+ *     and failed when making one fails.
+ * @return The device, on the heap, for close_test_device or end_test_device; Error(Skipped) or Error(Failed).
+ */
+open_test_device_with :: fn(
+    t : ptr[mut testing.T],
+    options : TestDeviceOptions
+) -> Result[ptr[mut TestDevice], testing.Stopped] {
     frame :: memory.make_arena() or_else {
         testing.fail(t, "no memory for the arena")
         return .Error(.Failed)
     }
     defer memory.free_arena(frame)
     from_frame :: memory.arena_allocator(frame)
+    if options.surface
+        && (surface_extension() == ""
+            || !has_instance_extension("VK_KHR_surface")
+            || !has_instance_extension(surface_extension())) {
+        _ = testing.skip(t, "no Vulkan surface extension for this system's windows")
+        return .Error(.Skipped)
+    }
     device :: new(TestDevice)
 
     // The instance: Vulkan 1.3, with the validation layer and debug utils when they're there
     device.validation = has_instance_layer("VK_LAYER_KHRONOS_validation")
     application :: memory.new_value(vk.VkApplicationInfo.{apiVersion = vk.VK_API_VERSION_1_3}, from_frame)
     layers :: memory.new_value(cstring.["VK_LAYER_KHRONOS_validation"], from_frame)
-    extensions :: memory.new_value(cstring.[vk.VK_EXT_DEBUG_UTILS_EXTENSION_NAME], from_frame)
+    extensions :: memory.new_value(cstring.[vk.VK_EXT_DEBUG_UTILS_EXTENSION_NAME, "", ""], from_frame)
+    extension_count : u32 = 0
     create := vk.VkInstanceCreateInfo.{pApplicationInfo = application}
     if device.validation {
         create.enabledLayerCount = 1
         create.ppEnabledLayerNames = &layers[0]
-        create.enabledExtensionCount = 1
-        create.ppEnabledExtensionNames = &extensions[0]
+        extension_count = 1
     }
+    if options.surface {
+        extensions[extension_count] = vk.VK_KHR_SURFACE_EXTENSION_NAME
+        #if OS == .Windows {
+            extensions[extension_count + 1] = vk.VK_KHR_WIN32_SURFACE_EXTENSION_NAME
+        }
+        extension_count += 2
+        device.surface = true
+    }
+    create.enabledExtensionCount = extension_count
+    create.ppEnabledExtensionNames = &extensions[0]
     if vk.vkCreateInstance(&create, null, &device.instance) != .VK_SUCCESS {
         free(device)
         _ = testing.skip(t, "no Vulkan instance")
@@ -205,7 +318,10 @@ open_test_device :: fn(t : ptr[mut testing.T]) -> Result[ptr[mut TestDevice], te
         _ = vk.vkEnumeratePhysicalDevices(device.instance, &count, &physical_devices[0])
     }
     for physical_device in physical_devices {
-        match graphics_queue_family(physical_device) {
+        if options.surface && !has_device_extension(physical_device, "VK_KHR_swapchain") {
+            continue
+        }
+        match graphics_queue_family(physical_device, options.surface) {
             case Some(family) => {
                 device.physical_device = physical_device
                 device.queue_family = family
@@ -217,9 +333,17 @@ open_test_device :: fn(t : ptr[mut testing.T]) -> Result[ptr[mut TestDevice], te
     }
     if !found {
         close_test_device(device)
-        _ = testing.skip(t, "no Vulkan device with a graphics queue")
+        if options.surface {
+            _ = testing.skip(t, "no Vulkan device with a graphics queue that presents, and VK_KHR_swapchain")
+        }
+        else {
+            _ = testing.skip(t, "no Vulkan device with a graphics queue")
+        }
         return .Error(.Skipped)
     }
+    properties : vk.VkPhysicalDeviceProperties
+    vk.vkGetPhysicalDeviceProperties(device.physical_device, &properties)
+    device.api_version = properties.apiVersion
 
     // The device, its queue, and a command buffer and fence for the test's submissions
     priority :: memory.new_value(cast[f32](1), from_frame)
@@ -232,6 +356,24 @@ open_test_device :: fn(t : ptr[mut testing.T]) -> Result[ptr[mut TestDevice], te
         from_frame
     )
     device_info := vk.VkDeviceCreateInfo.{queueCreateInfoCount = 1, pQueueCreateInfos = queue_info}
+    // Dynamic rendering, Vulkan 1.3's, when the device has it
+    if device.api_version >= vk.VK_API_VERSION_1_3 {
+        features_13 :: memory.new_value(vk.VkPhysicalDeviceVulkan13Features.{}, from_frame)
+        features := vk.VkPhysicalDeviceFeatures2.{pNext = features_13}
+        vk.vkGetPhysicalDeviceFeatures2(device.physical_device, &features)
+        if features_13.dynamicRendering {
+            device.dynamic_rendering = true
+            device_info.pNext = memory.new_value(
+                vk.VkPhysicalDeviceVulkan13Features.{dynamicRendering = true},
+                from_frame
+            )
+        }
+    }
+    device_extensions :: memory.new_value(cstring.[vk.VK_KHR_SWAPCHAIN_EXTENSION_NAME], from_frame)
+    if options.surface {
+        device_info.enabledExtensionCount = 1
+        device_info.ppEnabledExtensionNames = &device_extensions[0]
+    }
     created :: vk.vkCreateDevice(device.physical_device, &device_info, null, &device.device)
     if created != .VK_SUCCESS {
         close_test_device(device)
@@ -255,8 +397,13 @@ open_test_device :: fn(t : ptr[mut testing.T]) -> Result[ptr[mut TestDevice], te
     return .Ok(device)
 }
 
-/** The index of a physical device's first queue family with graphics, or None. */
-graphics_queue_family :: fn(physical_device : vk.VkPhysicalDevice) -> u32? {
+/**
+ * The index of a physical device's first queue family with graphics, or None.
+ *
+ * @param presents Whether the family must also present to the system's windows (on Windows,
+ *     vkGetPhysicalDeviceWin32PresentationSupportKHR); none does where there's no surface extension.
+ */
+graphics_queue_family :: fn(physical_device : vk.VkPhysicalDevice, presents : bool = false) -> u32? {
     count : u32 = 0
     vk.vkGetPhysicalDeviceQueueFamilyProperties(physical_device, &count, null)
     families, _ :: runtime.new_array(vk.VkQueueFamilyProperties, cast[usize](count))
@@ -266,24 +413,30 @@ graphics_queue_family :: fn(physical_device : vk.VkPhysicalDevice) -> u32? {
     }
     vk.vkGetPhysicalDeviceQueueFamilyProperties(physical_device, &count, &families[0])
     for family, i in families {
-        if family.queueFlags & vk.VK_QUEUE_GRAPHICS_BIT != 0 {
+        if family.queueFlags & vk.VK_QUEUE_GRAPHICS_BIT != 0
+            && (!presents || family_presents(physical_device, cast[u32](i))) {
             return cast[u32](i)
         }
     }
     return null
 }
 
+/** Whether a queue family presents to the system's windows; false where there's no surface extension. */
+family_presents :: fn(physical_device : vk.VkPhysicalDevice, family : u32) -> bool {
+    #if OS == .Windows {
+        return cast[bool](vk.vkGetPhysicalDeviceWin32PresentationSupportKHR(physical_device, family))
+    }
+    #else {
+        return false
+    }
+}
+
 /**
  * Close a test device: wait for it, destroy what open_test_device made, and free it. What the test made on it must be
- * destroyed first, or the validation layer reports it.
+ * destroyed first, or the validation layer reports it. A device end_test_device_objects destroyed already is skipped.
  */
 close_test_device :: fn(device : ptr[mut TestDevice]) {
-    if cast[rawptr](device.device) != null {
-        _ = vk.vkDeviceWaitIdle(device.device)
-        vk.vkDestroyFence(device.device, device.fence, null)
-        vk.vkDestroyCommandPool(device.device, device.command_pool, null)
-        vk.vkDestroyDevice(device.device, null)
-    }
+    end_test_device_objects(device)
     if cast[u64](device.messenger) != 0 {
         match device.procs.vkDestroyDebugUtilsMessengerEXT {
             case Some(destroy_messenger) => destroy_messenger(device.instance, device.messenger, null)
@@ -294,6 +447,43 @@ close_test_device :: fn(device : ptr[mut TestDevice]) {
         vk.vkDestroyInstance(device.instance, null)
     }
     free(device)
+}
+
+/**
+ * Wait for a test device and destroy its VkDevice, with its fence and command pool, keeping the instance and the
+ * messenger: what the test left alive on the device is reported then, as vkDestroyDevice checks for it.
+ */
+end_test_device_objects :: fn(device : ptr[mut TestDevice]) {
+    if cast[rawptr](device.device) != null {
+        _ = vk.vkDeviceWaitIdle(device.device)
+        vk.vkDestroyFence(device.device, device.fence, null)
+        vk.vkDestroyCommandPool(device.device, device.command_pool, null)
+        vk.vkDestroyDevice(device.device, null)
+        device.device = cast[vk.VkDevice](null)
+    }
+}
+
+/**
+ * End a test on its device: destroy the VkDevice (so the validation layer reports what the test left alive on it),
+ * fail the test on anything the layer reported in all, and close the device.
+ *
+ * @param device From open_test_device, which mustn't be used after.
+ * @param outcome The test's own, from what it did on the device before.
+ * @return outcome when it's an error, or require_validation_clean's.
+ */
+end_test_device :: fn(
+    t : ptr[mut testing.T],
+    device : ptr[mut TestDevice],
+    outcome : testing.Outcome,
+    location := #caller_location
+) -> testing.Outcome {
+    end_test_device_objects(device)
+    clean :: require_validation_clean(t, device, location)
+    close_test_device(device)
+    if outcome is_error {
+        return outcome
+    }
+    return clean
 }
 
 /**
@@ -503,6 +693,81 @@ render_test_frame :: fn(
     draw : (fn(command_buffer : vk.VkCommandBuffer, user_data : rawptr))?,
     user_data : rawptr = null
 ) -> Result[u8[], testing.Stopped] {
+    return render_test_frame_with(t, device, target, clear, draw, user_data, false)
+}
+
+/**
+ * Record a frame into the target with dynamic rendering, and read it back, as render_test_frame does with its render
+ * pass: the image moved to the colour attachment layout, vkCmdBeginRendering clearing it to clear, what draw
+ * records, vkCmdEndRendering, and the image moved to be copied from.
+ *
+ * @param device One with dynamic_rendering.
+ * @return As render_test_frame's.
+ */
+render_test_frame_dynamic :: fn(
+    t : ptr[mut testing.T],
+    device : ptr[mut TestDevice],
+    target : ptr[TestTarget],
+    clear : f32[4],
+    draw : (fn(command_buffer : vk.VkCommandBuffer, user_data : rawptr))?,
+    user_data : rawptr = null
+) -> Result[u8[], testing.Stopped] {
+    assert(device.dynamic_rendering, "render_test_frame_dynamic: the device has no dynamic rendering")
+    return render_test_frame_with(t, device, target, clear, draw, user_data, true)
+}
+
+/** A barrier moving the whole of a colour image from one layout to another, in a command buffer. */
+transition_image :: fn(
+    command_buffer : vk.VkCommandBuffer,
+    image : vk.VkImage,
+    old_layout : vk.VkImageLayout,
+    new_layout : vk.VkImageLayout,
+    source_stage : vk.VkPipelineStageFlags,
+    source_access : vk.VkAccessFlags,
+    destination_stage : vk.VkPipelineStageFlags,
+    destination_access : vk.VkAccessFlags
+) {
+    barrier := vk.VkImageMemoryBarrier.{
+        srcAccessMask = source_access,
+        dstAccessMask = destination_access,
+        oldLayout = old_layout,
+        newLayout = new_layout,
+        srcQueueFamilyIndex = vk.VK_QUEUE_FAMILY_IGNORED,
+        dstQueueFamilyIndex = vk.VK_QUEUE_FAMILY_IGNORED,
+        image = image,
+        subresourceRange = vk.VkImageSubresourceRange.{
+            aspectMask = vk.VK_IMAGE_ASPECT_COLOR_BIT,
+            levelCount = 1,
+            layerCount = 1,
+        },
+    }
+    // The bindings take every array as a pointer, so the empty ones still point at something
+    no_memory_barrier := vk.VkMemoryBarrier.{}
+    no_buffer_barrier := vk.VkBufferMemoryBarrier.{}
+    vk.vkCmdPipelineBarrier(
+        command_buffer,
+        source_stage,
+        destination_stage,
+        0,
+        0,
+        &no_memory_barrier,
+        0,
+        &no_buffer_barrier,
+        1,
+        &barrier
+    )
+}
+
+/** render_test_frame and render_test_frame_dynamic: dynamic picks vkCmdBeginRendering over the render pass. */
+render_test_frame_with :: fn(
+    t : ptr[mut testing.T],
+    device : ptr[mut TestDevice],
+    target : ptr[TestTarget],
+    clear : f32[4],
+    draw : (fn(command_buffer : vk.VkCommandBuffer, user_data : rawptr))?,
+    user_data : rawptr,
+    dynamic : bool
+) -> Result[u8[], testing.Stopped] {
     frame :: memory.make_arena() or_else {
         testing.fail(t, "no memory for the arena")
         return .Error(.Failed)
@@ -515,20 +780,68 @@ render_test_frame :: fn(
     begin_info := vk.VkCommandBufferBeginInfo.{flags = vk.VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT}
     require_vk(t, vk.vkBeginCommandBuffer(command_buffer, &begin_info), "vkBeginCommandBuffer")?
 
-    clear_value :: memory.new_value(vk.VkClearValue.{color = vk.VkClearColorValue.{float32 = clear}}, from_frame)
-    pass_begin := vk.VkRenderPassBeginInfo.{
-        renderPass = target.render_pass,
-        framebuffer = target.framebuffer,
-        renderArea = vk.VkRect2D.{extent = vk.VkExtent2D.{width = target.width, height = target.height}},
-        clearValueCount = 1,
-        pClearValues = clear_value,
+    clear_value :: vk.VkClearValue.{color = vk.VkClearColorValue.{float32 = clear}}
+    render_area :: vk.VkRect2D.{extent = vk.VkExtent2D.{width = target.width, height = target.height}}
+    if dynamic {
+        transition_image(
+            command_buffer,
+            target.image,
+            .VK_IMAGE_LAYOUT_UNDEFINED,
+            .VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+            vk.VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+            0,
+            vk.VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+            vk.VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
+        )
+        attachment :: memory.new_value(
+            vk.VkRenderingAttachmentInfo.{
+                imageView = target.view,
+                imageLayout = .VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                loadOp = .VK_ATTACHMENT_LOAD_OP_CLEAR,
+                storeOp = .VK_ATTACHMENT_STORE_OP_STORE,
+                clearValue = clear_value,
+            },
+            from_frame
+        )
+        rendering := vk.VkRenderingInfo.{
+            renderArea = render_area,
+            layerCount = 1,
+            colorAttachmentCount = 1,
+            pColorAttachments = attachment,
+        }
+        vk.vkCmdBeginRendering(command_buffer, &rendering)
     }
-    vk.vkCmdBeginRenderPass(command_buffer, &pass_begin, .VK_SUBPASS_CONTENTS_INLINE)
+    else {
+        pass_begin := vk.VkRenderPassBeginInfo.{
+            renderPass = target.render_pass,
+            framebuffer = target.framebuffer,
+            renderArea = render_area,
+            clearValueCount = 1,
+            pClearValues = memory.new_value(clear_value, from_frame),
+        }
+        vk.vkCmdBeginRenderPass(command_buffer, &pass_begin, .VK_SUBPASS_CONTENTS_INLINE)
+    }
     match draw {
         case Some(record) => record(command_buffer, user_data)
         case None => {}
     }
-    vk.vkCmdEndRenderPass(command_buffer)
+    if dynamic {
+        vk.vkCmdEndRendering(command_buffer)
+        // The render pass's final layout and its dependency, by hand
+        transition_image(
+            command_buffer,
+            target.image,
+            .VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+            .VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            vk.VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+            vk.VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+            vk.VK_PIPELINE_STAGE_TRANSFER_BIT,
+            vk.VK_ACCESS_TRANSFER_READ_BIT
+        )
+    }
+    else {
+        vk.vkCmdEndRenderPass(command_buffer)
+    }
 
     region := vk.VkBufferImageCopy.{
         imageSubresource = vk.VkImageSubresourceLayers.{aspectMask = vk.VK_IMAGE_ASPECT_COLOR_BIT, layerCount = 1},
@@ -566,12 +879,7 @@ render_test_frame :: fn(
         0,
         &no_image_barrier
     )
-    require_vk(t, vk.vkEndCommandBuffer(command_buffer), "vkEndCommandBuffer")?
-
-    submit := vk.VkSubmitInfo.{commandBufferCount = 1, pCommandBuffers = memory.new_value(command_buffer, from_frame)}
-    require_vk(t, vk.vkResetFences(device.device, 1, &device.fence), "vkResetFences")?
-    require_vk(t, vk.vkQueueSubmit(device.queue, 1, &submit, device.fence), "vkQueueSubmit")?
-    require_vk(t, vk.vkWaitForFences(device.device, 1, &device.fence, true, 10_000_000_000), "vkWaitForFences")?
+    submit_test_commands(t, device)?
 
     size :: cast[usize](target.width) * cast[usize](target.height) * 4
     mapped : rawptr = null
@@ -588,14 +896,245 @@ render_test_frame :: fn(
     return .Ok(pixels)
 }
 
+/**
+ * End the device's command buffer, submit it to its queue, and wait for it, up to 10 seconds.
+ *
+ * @return Error(Failed) when a call fails, the test failed naming it.
+ */
+submit_test_commands :: fn(t : ptr[mut testing.T], device : ptr[mut TestDevice]) -> testing.Outcome {
+    frame :: memory.make_arena() or_else {
+        testing.fail(t, "no memory for the arena")
+        return .Error(.Failed)
+    }
+    defer memory.free_arena(frame)
+    from_frame :: memory.arena_allocator(frame)
+
+    require_vk(t, vk.vkEndCommandBuffer(device.command_buffer), "vkEndCommandBuffer")?
+    submit := vk.VkSubmitInfo.{
+        commandBufferCount = 1,
+        pCommandBuffers = memory.new_value(device.command_buffer, from_frame),
+    }
+    require_vk(t, vk.vkResetFences(device.device, 1, &device.fence), "vkResetFences")?
+    require_vk(t, vk.vkQueueSubmit(device.queue, 1, &submit, device.fence), "vkQueueSubmit")?
+    return require_vk(t, vk.vkWaitForFences(device.device, 1, &device.fence, true, 10_000_000_000), "vkWaitForFences")
+}
+
+/** An image a test samples, as a user texture: R8G8B8A8_UNORM, in VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL. */
+TestTexture :: struct {
+    width  : u32,
+    height : u32,
+    image  : vk.VkImage,
+    memory : vk.VkDeviceMemory,
+    view   : vk.VkImageView,
+}
+
+/**
+ * Make a texture on a test device from pixels, uploaded through a staging buffer, ready to sample.
+ *
+ * @param pixels width × height × 4 bytes, red first, top row first.
+ * @return The texture, for destroy_test_texture; Error(Failed) when a call fails.
+ */
+create_test_texture :: fn(
+    t : ptr[mut testing.T],
+    device : ptr[mut TestDevice],
+    width : u32,
+    height : u32,
+    pixels : u8[]
+) -> Result[TestTexture, testing.Stopped] {
+    size :: cast[usize](width) * cast[usize](height) * 4
+    testing.require_eq(t, pixels.count, size, "a texture's pixels are 4 bytes each")?
+    texture := TestTexture.{width = width, height = height}
+    image_info := vk.VkImageCreateInfo.{
+        imageType = .VK_IMAGE_TYPE_2D,
+        format = TEST_TARGET_FORMAT,
+        extent = vk.VkExtent3D.{width = width, height = height, depth = 1},
+        mipLevels = 1,
+        arrayLayers = 1,
+        samples = vk.VK_SAMPLE_COUNT_1_BIT,
+        tiling = .VK_IMAGE_TILING_OPTIMAL,
+        usage = vk.VK_IMAGE_USAGE_SAMPLED_BIT | vk.VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+        sharingMode = .VK_SHARING_MODE_EXCLUSIVE,
+        initialLayout = .VK_IMAGE_LAYOUT_UNDEFINED,
+    }
+    require_vk(t, vk.vkCreateImage(device.device, &image_info, null, &texture.image), "vkCreateImage")?
+    image_requirements : vk.VkMemoryRequirements
+    vk.vkGetImageMemoryRequirements(device.device, texture.image, &image_requirements)
+    image_type :: test_memory_type(device, vk.VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, image_requirements.memoryTypeBits)
+        or_else 0
+    image_allocate := vk.VkMemoryAllocateInfo.{allocationSize = image_requirements.size, memoryTypeIndex = image_type}
+    require_vk(t, vk.vkAllocateMemory(device.device, &image_allocate, null, &texture.memory), "vkAllocateMemory")?
+    require_vk(t, vk.vkBindImageMemory(device.device, texture.image, texture.memory, 0), "vkBindImageMemory")?
+    view_info := vk.VkImageViewCreateInfo.{
+        image = texture.image,
+        viewType = .VK_IMAGE_VIEW_TYPE_2D,
+        format = TEST_TARGET_FORMAT,
+        subresourceRange = vk.VkImageSubresourceRange.{
+            aspectMask = vk.VK_IMAGE_ASPECT_COLOR_BIT,
+            levelCount = 1,
+            layerCount = 1,
+        },
+    }
+    require_vk(t, vk.vkCreateImageView(device.device, &view_info, null, &texture.view), "vkCreateImageView")?
+
+    // The pixels, through a host-visible buffer
+    staging : vk.VkBuffer
+    staging_memory : vk.VkDeviceMemory
+    defer {
+        vk.vkDestroyBuffer(device.device, staging, null)
+        vk.vkFreeMemory(device.device, staging_memory, null)
+    }
+    buffer_info := vk.VkBufferCreateInfo.{
+        size = cast[vk.VkDeviceSize](size),
+        usage = vk.VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+        sharingMode = .VK_SHARING_MODE_EXCLUSIVE,
+    }
+    require_vk(t, vk.vkCreateBuffer(device.device, &buffer_info, null, &staging), "vkCreateBuffer")?
+    buffer_requirements : vk.VkMemoryRequirements
+    vk.vkGetBufferMemoryRequirements(device.device, staging, &buffer_requirements)
+    buffer_type :: test_memory_type(
+        device,
+        vk.VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | vk.VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+        buffer_requirements.memoryTypeBits
+    )
+        or_else 0
+    buffer_allocate := vk.VkMemoryAllocateInfo.{
+        allocationSize = buffer_requirements.size,
+        memoryTypeIndex = buffer_type,
+    }
+    require_vk(t, vk.vkAllocateMemory(device.device, &buffer_allocate, null, &staging_memory), "vkAllocateMemory")?
+    require_vk(t, vk.vkBindBufferMemory(device.device, staging, staging_memory, 0), "vkBindBufferMemory")?
+    mapped : rawptr = null
+    require_vk(
+        t,
+        vk.vkMapMemory(device.device, staging_memory, 0, cast[vk.VkDeviceSize](vk.VK_WHOLE_SIZE), 0, &mapped),
+        "vkMapMemory"
+    )?
+    destination :: view_of(cast[ptr[mut u8]](mapped), size)
+    for byte, i in pixels {
+        if i >= destination.count {
+            break
+        }
+        destination[i] = byte
+    }
+    vk.vkUnmapMemory(device.device, staging_memory)
+
+    command_buffer :: device.command_buffer
+    require_vk(t, vk.vkResetCommandBuffer(command_buffer, 0), "vkResetCommandBuffer")?
+    begin_info := vk.VkCommandBufferBeginInfo.{flags = vk.VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT}
+    require_vk(t, vk.vkBeginCommandBuffer(command_buffer, &begin_info), "vkBeginCommandBuffer")?
+    transition_image(
+        command_buffer,
+        texture.image,
+        .VK_IMAGE_LAYOUT_UNDEFINED,
+        .VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+        vk.VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+        0,
+        vk.VK_PIPELINE_STAGE_TRANSFER_BIT,
+        vk.VK_ACCESS_TRANSFER_WRITE_BIT
+    )
+    region := vk.VkBufferImageCopy.{
+        imageSubresource = vk.VkImageSubresourceLayers.{aspectMask = vk.VK_IMAGE_ASPECT_COLOR_BIT, layerCount = 1},
+        imageExtent = vk.VkExtent3D.{width = width, height = height, depth = 1},
+    }
+    vk.vkCmdCopyBufferToImage(command_buffer, staging, texture.image, .VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region)
+    transition_image(
+        command_buffer,
+        texture.image,
+        .VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+        .VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+        vk.VK_PIPELINE_STAGE_TRANSFER_BIT,
+        vk.VK_ACCESS_TRANSFER_WRITE_BIT,
+        vk.VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+        vk.VK_ACCESS_SHADER_READ_BIT
+    )
+    submit_test_commands(t, device)?
+    return .Ok(texture)
+}
+
+/** Destroy what create_test_texture made, waiting for the device first. */
+destroy_test_texture :: fn(device : ptr[TestDevice], texture : ptr[mut TestTexture]) {
+    _ = vk.vkDeviceWaitIdle(device.device)
+    vk.vkDestroyImageView(device.device, texture.view, null)
+    vk.vkDestroyImage(device.device, texture.image, null)
+    vk.vkFreeMemory(device.device, texture.memory, null)
+}
+
+/**
+ * Write pixels as a 32-bit BMP a person can look at, for a test's failure.
+ *
+ * @param pixels width × height × 4 bytes, top row first; red first when bgra is false, blue first when it's true.
+ * @return Whether the file was written.
+ */
+write_test_bmp :: fn(path : string, pixels : u8[], width : usize, height : usize, bgra : bool) -> bool {
+    put32 :: fn(into : ptr[mut u8[..]], value : u32) {
+        runtime.array_add(into, cast[u8](value & 0xFF))
+        runtime.array_add(into, cast[u8]((value >> 8) & 0xFF))
+        runtime.array_add(into, cast[u8]((value >> 16) & 0xFF))
+        runtime.array_add(into, cast[u8](value >> 24))
+    }
+    file : u8[..]
+    defer runtime.array_free(&file)
+    pixel_bytes :: cast[u32](width * height * 4)
+    runtime.array_add(&file, 'B')
+    runtime.array_add(&file, 'M')
+    put32(&file, 54 + pixel_bytes)
+    put32(&file, 0)
+    put32(&file, 54)
+    put32(&file, 40)
+    put32(&file, cast[u32](width))
+    // Negative: rows top to bottom
+    put32(&file, bit_cast[u32](-cast[i32](height)))
+    put32(&file, 1 | (32 << 16))
+    put32(&file, 0)
+    put32(&file, pixel_bytes)
+    put32(&file, 2835)
+    put32(&file, 2835)
+    put32(&file, 0)
+    put32(&file, 0)
+    // BMP's pixels are blue first
+    at : usize = 0
+    loop {
+        if at + 3 < pixels.count {
+            if bgra {
+                runtime.array_add(&file, pixels[at])
+                runtime.array_add(&file, pixels[at + 1])
+                runtime.array_add(&file, pixels[at + 2])
+            }
+            else {
+                runtime.array_add(&file, pixels[at + 2])
+                runtime.array_add(&file, pixels[at + 1])
+                runtime.array_add(&file, pixels[at])
+            }
+            runtime.array_add(&file, pixels[at + 3])
+        }
+        at += 4
+    }
+    while at < cast[usize](pixel_bytes)
+    return os.write_entire_file(path, string_of_bytes(file)) == null
+}
+
 /** The test device works: a target cleared to a colour reads back as it, with nothing for the validation layer. */
 test_device_clears_and_reads_back #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     device :: open_test_device(t)?
-    defer close_test_device(device)
+    return end_test_device(t, device, clears_and_reads_back(t, device, false))
+}
+
+/** The same with dynamic rendering, where the device has it. */
+test_device_clears_and_reads_back_with_dynamic_rendering #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    device :: open_test_device(t)?
+    if !device.dynamic_rendering {
+        close_test_device(device)
+        return testing.skip(t, "the device has no dynamic rendering")
+    }
+    return end_test_device(t, device, clears_and_reads_back(t, device, true))
+}
+
+/** A target cleared to orange reads back as it, by its render pass or with dynamic rendering. */
+clears_and_reads_back :: fn(t : ptr[mut testing.T], device : ptr[mut TestDevice], dynamic : bool) -> testing.Outcome {
     target := create_test_target(t, device, 16, 8)?
     defer destroy_test_target(device, &target)
 
-    pixels :: render_test_frame(t, device, &target, f32.[1, 0.5, 0, 1], null)?
+    pixels :: render_test_frame_with(t, device, &target, f32.[1, 0.5, 0, 1], null, null, dynamic)?
     defer runtime.free_array(pixels)
     testing.require_eq(t, pixels.count, cast[usize](16 * 8 * 4), "a pixel's 4 bytes for each")?
     for pixel in 0..<(pixels.count / 4) {
@@ -611,7 +1150,31 @@ test_device_clears_and_reads_back #test :: fn(t : ptr[mut testing.T]) -> testing
             break
         }
     }
-    return require_validation_clean(t, device)
+    return .Ok
+}
+
+/**
+ * What a test leaves alive on its device is reported, where the validation layer is installed: end_test_device
+ * destroys the VkDevice before it looks at the messages, so a buffer left behind is found.
+ */
+test_device_hears_what_a_test_leaves_alive #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    device :: open_test_device(t)?
+    if !device.validation {
+        close_test_device(device)
+        return testing.skip(t, "VK_LAYER_KHRONOS_validation isn't installed")
+    }
+    buffer_info := vk.VkBufferCreateInfo.{
+        size = 64,
+        usage = vk.VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+        sharingMode = .VK_SHARING_MODE_EXCLUSIVE,
+    }
+    buffer : vk.VkBuffer
+    _ = vk.vkCreateBuffer(device.device, &buffer_info, null, &buffer)
+    testing.expect_eq(t, device.message_count, cast[u32](0), "making the buffer is sound")
+    end_test_device_objects(device)
+    left :: device.message_count
+    close_test_device(device)
+    return testing.require(t, left > 0, "the buffer left alive is reported as the device is destroyed")
 }
 
 /**
