@@ -160,9 +160,6 @@ checkversion_accepts_the_core #test :: fn(t : ptr[mut testing.T]) -> testing.Out
  * moves into a box (a full userdata) in the placeholder's slot; luaL_pushresult leaves only the string.
  */
 buffer_grows_from_its_init_space_into_a_box #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    if !LVM_PORTED {
-        return testing.skip(t, "needs lvm (luaV_finishget, luaV_execute)")
-    }
     L := testing.require_some(t, aux_state(), "a state")?
     defer lua_close(L)
     top := lua_gettop(L)
@@ -220,9 +217,6 @@ buffer_small_result_and_buffsub #test :: fn(t : ptr[mut testing.T]) -> testing.O
 
 /** luaL_addvalue adds the value at the top, with the buffer's slot below it, growing into a box there if need be. */
 buffer_addvalue_takes_the_top #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    if !LVM_PORTED {
-        return testing.skip(t, "needs lvm (luaV_finishget, luaV_execute)")
-    }
     L := testing.require_some(t, aux_state(), "a state")?
     defer lua_close(L)
     top := lua_gettop(L)
@@ -286,9 +280,6 @@ references_reuse_freed_slots #test :: fn(t : ptr[mut testing.T]) -> testing.Outc
 
 /** luaL_newmetatable makes registry[name] once; luaL_testudata matches a userdata's metatable against it. */
 metatables_by_name #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    if !LVM_PORTED {
-        return testing.skip(t, "needs lvm (luaV_finishget, luaV_execute)")
-    }
     L := testing.require_some(t, aux_state(), "a state")?
     defer lua_close(L)
     top := lua_gettop(L)
@@ -310,9 +301,6 @@ metatables_by_name #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
 
 /** luaL_tolstring writes values as tostring does in C Lua 5.5.1. */
 tolstring_writes_as_upstream #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    if !LVM_PORTED {
-        return testing.skip(t, "needs lvm (luaV_finishget, luaV_execute)")
-    }
     L := testing.require_some(t, aux_state(), "a state")?
     defer lua_close(L)
     lua_pushinteger(L, 3)
@@ -343,9 +331,6 @@ tolstring_writes_as_upstream #test :: fn(t : ptr[mut testing.T]) -> testing.Outc
  * on with "[C]: in global 'pcall'" and its own frames; here the chunk is the outermost level.
  */
 traceback_as_upstream #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    if !LVM_PORTED {
-        return testing.skip(t, "needs lvm (luaV_finishget, luaV_execute)")
-    }
     L := testing.require_some(t, aux_state(), "a state")?
     defer lua_close(L)
     set_cfunction(L, "tb", traceback_fn)
@@ -423,9 +408,6 @@ ARG_CASES :: ArgCase.[
 
 /** Argument errors read as upstream's, naming the function from the calling code. */
 argument_errors_as_upstream #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    if !LVM_PORTED {
-        return testing.skip(t, "needs lvm (luaV_finishget, luaV_execute)")
-    }
     L := testing.require_some(t, aux_state(), "a state")?
     defer lua_close(L)
     set_cfunction(L, "need", need_number)
@@ -441,9 +423,6 @@ argument_errors_as_upstream #test :: fn(t : ptr[mut testing.T]) -> testing.Outco
 
 /** luaL_error prefixes the Lua caller's position; luaL_checkoption takes its default and names a bad option. */
 errors_and_options #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    if !LVM_PORTED {
-        return testing.skip(t, "needs lvm (luaV_finishget, luaV_execute)")
-    }
     L := testing.require_some(t, aux_state(), "a state")?
     defer lua_close(L)
     set_cfunction(L, "boom", boom_fn)
@@ -463,9 +442,6 @@ errors_and_options #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
  * A buffer built from Lua through a C function, growing many times (into a box, closed at the end), keeps every byte.
  */
 buffer_through_a_c_function #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    if !LVM_PORTED {
-        return testing.skip(t, "needs lvm (luaV_finishget, luaV_execute)")
-    }
     L := testing.require_some(t, aux_state(), "a state")?
     defer lua_close(L)
     set_cfunction(L, "build", addchar_fn)
@@ -479,9 +455,6 @@ buffer_through_a_c_function #test :: fn(t : ptr[mut testing.T]) -> testing.Outco
 
 /** luaL_loadstring reports a syntax error as lua_load does; luaL_dostring runs a chunk. */
 loadstring_and_dostring #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    if !LVM_PORTED {
-        return testing.skip(t, "needs lvm (luaV_finishget, luaV_execute)")
-    }
     L := testing.require_some(t, aux_state(), "a state")?
     defer lua_close(L)
     testing.expect_eq(t, test_ok(luaL_loadstring(L, "x = = 1")), LUA_ERRSYNTAX, "a syntax error")
@@ -514,9 +487,6 @@ warnings_as_upstream #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
 
 /** luaL_getsubtable makes a table once; luaL_requiref opens a module once, keeping it in _LOADED and as a global. */
 subtables_and_requiref #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    if !LVM_PORTED {
-        return testing.skip(t, "needs lvm (luaV_finishget, luaV_execute)")
-    }
     L := testing.require_some(t, aux_state(), "a state")?
     defer lua_close(L)
     test_done(lua_newtable(L))
@@ -564,5 +534,33 @@ loadfilex_reports_it_cannot_open #test :: fn(t : ptr[mut testing.T]) -> testing.
     testing.expect_eq(t, top_string(L), "cannot open some.lua", "the name without its '@'")
     testing.expect_eq(t, test_ok(luaL_loadfilex(L, null, "t")), LUA_ERRFILE, "standard input")
     testing.expect_eq(t, top_string(L), "cannot open stdin", "named stdin")
+    return .Ok
+}
+
+/*
+ * Upstream: a box's block comes from the state's lua_Alloc and becomes the result's own memory, an external string
+ * freed with the state; a box dropped without a result (a raise before luaL_pushresult) is freed by its __gc, or here,
+ * with no collector yet, when its slot is closed. Every block the state took is back when it's closed.
+ */
+buffer_box_memory_is_given_back #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    counted := open_counted(0)
+    defer close_counted(t, counted)
+    L := testing.require_some(t, counted.L, "a state")?
+    big : u8[3000]
+    for i in 0..<big.count {
+        big[i] = cast[u8]('q')
+    }
+    b : luaL_Buffer
+    luaL_buffinit(L, &b)
+    test_done(luaL_addlstring(&b, bytes_string(big[..]), big.count))
+    testing.expect(t, buffonstack(&b), "a box")
+    test_done(luaL_pushresult(&b))
+    testing.expect_eq(t, lua_rawlen(L, -1), 3000, "the result, an external string over the box's block")
+    // a second buffer abandoned with its box: closing its slot frees the block
+    b2 : luaL_Buffer
+    luaL_buffinit(L, &b2)
+    test_done(luaL_addlstring(&b2, bytes_string(big[..]), big.count))
+    test_done(lua_closeslot(L, -1))
+    test_done(lua_settop(L, 0))
     return .Ok
 }
