@@ -274,3 +274,63 @@ raises_errmem_on_no_memory #test :: fn(t : ptr[mut testing.T]) -> testing.Outcom
     close_counted(t, counted)
     return .Ok
 }
+
+/** Where new_external_protected's falloc records: on the heap, since the string keeps it. */
+ExternalCall :: struct {
+    frees : ptr[mut ExternalFrees],
+}
+
+/** luaS_newextlstr of a 38-byte owned string, freed through record_free, for the ExternalCall ud points to. */
+new_external_protected :: fn(L : ptr[mut lua_State], ud : rawptr) -> Result[void, Thrown] {
+    call := cast[ptr[mut ExternalCall]](ud)
+    _ = luaS_newextlstr(L, "external bytes here, quite long enough", 38, record_free, cast[rawptr](call.frees))?
+    return .Ok
+}
+
+/* Upstream: an owned external string that can't be made frees its bytes (falloc, len + 1) and raises LUA_ERRMEM. */
+frees_external_bytes_on_no_memory #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    counted := open_counted(0)
+    L := testing.require_some(t, counted.L, "a state")?
+    frees := runtime.new(ExternalFrees)
+    defer runtime.free(frees)
+    nCcalls := L.nCcalls
+    counted.failing.fail_at = counted.failing.allocations + 1
+    call := ExternalCall.{frees = frees}
+    status := luaD_rawrunprotected(L, new_external_protected, cast[rawptr](&call))
+    testing.expect_eq(t, status, LUA_ERRMEM, "a memory error")
+    testing.expect_eq(t, frees.calls, 1, "the bytes freed once")
+    testing.expect_eq(t, frees.osize, 39, "len + 1")
+    testing.expect_eq(t, L.nCcalls, nCcalls, "the C calls as they were")
+    testing.expect_eq(t, L.nerrorJmp, 0, "no protected call left running")
+    close_counted(t, counted)
+    testing.expect_eq(t, frees.calls, 1, "and not again when the state closes")
+    return .Ok
+}
+
+/*
+ * Upstream's luaS_clearcache: every cached string that will be collected (white) becomes memerrmsg; a fixed one
+ * (memerrmsg itself, a metamethod's name) stays.
+ */
+clears_the_string_cache #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    counted := open_counted(0)
+    L := testing.require_some(t, counted.L, "a state")?
+    g := G(L)
+    fresh := test_ok(luaS_new(L, "a string only the cache holds"))
+    index := test_ok(luaS_new(L, "__index"))
+    testing.expect(t, index == gtmname(g, .TM_INDEX), "the interned metamethod name, which is fixed")
+    luaS_clearcache(g)
+    found_index := false
+    for i in 0..<STRCACHE_N {
+        for j in 0..<STRCACHE_M {
+            entry := bit_cast[ptr[mut TString]](g.strcache[i][j])
+            testing.expect(t, entry != fresh, "the white string gone")
+            testing.expect(t, !iswhite(obj2gco(entry)), "only strings that won't be collected left")
+            if entry == index {
+                found_index = true
+            }
+        }
+    }
+    testing.expect(t, found_index, "the fixed string kept")
+    close_counted(t, counted)
+    return .Ok
+}

@@ -178,6 +178,16 @@ extendci_reports_no_memory #test :: fn(t : ptr[mut testing.T]) -> testing.Outcom
     return .Ok
 }
 
+/** Counts one more C call on L (luaE_incCstack), under luaD_rawrunprotected. */
+inc_c_calls :: fn(L : ptr[mut lua_State], ud : rawptr) -> Result[void, Thrown] {
+    luaE_incCstack(L)?
+    return .Ok
+}
+
+/*
+ * Upstream's luaE_incCstack: up to LUAI_MAXCCALLS - 1 C calls raise nothing, the LUAI_MAXCCALLS'th raises "C stack
+ * overflow", and between LUAI_MAXCCALLS and 10% past it, an overflow is being handled and nothing is raised.
+ */
 counts_c_calls #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     counted := open_counted(0)
     L := testing.require_some(t, counted.L, "a state")?
@@ -186,9 +196,97 @@ counts_c_calls #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
         test_done(luaE_incCstack(L1))
     }
     testing.expect_eq(t, getCcalls(L1), cast[u32](LUAI_MAXCCALLS - 1), "one below the limit raises nothing")
-    // Upstream: between LUAI_MAXCCALLS and 10% past it, an overflow is being handled and nothing is raised
+    top := L1.top.p
+    testing.expect_eq(t, luaD_rawrunprotected(L1, inc_c_calls, null), LUA_ERRRUN, "the limit's call raises")
+    testing.expect_eq(t, getCcalls(L1), cast[u32](LUAI_MAXCCALLS - 1), "the protected call restores the count")
+    testing.require_eq(t, L1.top.p, top + 1, "the message pushed")?
+    errobj := s2v(L1, L1.top.p - 1)
+    testing.require(t, ttisstring(errobj), "a string")?
+    testing.expect_eq(t, getstring(tsvalue(errobj)), "C stack overflow", "upstream's message")
+    L1.top.p = top
     L1.nCcalls = LUAI_MAXCCALLS + 1
     test_done(luaE_checkcstack(L1))
+    L1.nCcalls = LUAI_MAXCCALLS / 10 * 11 - 1
+    test_done(luaE_checkcstack(L1))
+    close_counted(t, counted)
+    return .Ok
+}
+
+/** Makes a thread on L, under luaD_rawrunprotected. */
+new_thread_protected :: fn(L : ptr[mut lua_State], ud : rawptr) -> Result[void, Thrown] {
+    _ = lua_newthread(L)?
+    return .Ok
+}
+
+/*
+ * Upstream: lua_newthread takes two blocks, the LX and the stack, and either can fail as LUA_ERRMEM; the state then
+ * still closes, freeing all it took (a thread whose stack failed has none to free).
+ */
+newthread_fails_cleanly_at_each_allocation #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    counted := open_counted(0)
+    L := testing.require_some(t, counted.L, "a state")?
+    first := counted.failing.allocations
+    _ = test_ok(lua_newthread(L))
+    testing.require_eq(t, counted.failing.allocations - first, 2, "the LX and the stack")?
+    close_counted(t, counted)
+    for k in 1..=2 {
+        failing := open_counted(0)
+        Lk := testing.require_some(t, failing.L, "a state")?
+        top := Lk.top.p
+        failing.failing.fail_at = failing.failing.allocations + cast[u64](k)
+        testing.expect_eq(t, luaD_rawrunprotected(Lk, new_thread_protected, null), LUA_ERRMEM, "a memory error")
+        testing.expect(t, failing.failing.failed, "the failing allocation was reached")
+        // the LX, made before the stack failed, is anchored on the stack
+        testing.expect_eq(t, Lk.top.p, top + cast[StkId](k - 1), "a thread pushed only once its LX is made")
+        Lk.top.p = top
+        close_counted(t, failing)
+    }
+    return .Ok
+}
+
+/** Makes a 70-byte long string, under luaD_rawrunprotected. */
+new_long_string_protected :: fn(L : ptr[mut lua_State], ud : rawptr) -> Result[void, Thrown] {
+    _ = luaS_newlstr(L, "0123456789012345678901234567890123456789012345678901234567890123456789", 70)?
+    return .Ok
+}
+
+/* README, Memory: an allocation past global_State.memlimit fails as one with no memory, counting nothing. */
+fails_past_the_memory_limit #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    counted := open_counted(0)
+    L := testing.require_some(t, counted.L, "a state")?
+    g := G(L)
+    before := gettotalbytes(g)
+    allocations := counted.failing.allocations
+    g.memlimit = before + 50
+    testing.expect_eq(t, luaD_rawrunprotected(L, new_long_string_protected, null), LUA_ERRMEM, "past the limit")
+    testing.expect_eq(t, gettotalbytes(g), before, "nothing counted")
+    testing.expect_eq(t, counted.failing.allocations, allocations, "the allocator not even called")
+    g.memlimit = before + 1000
+    testing.expect_eq(t, luaD_rawrunprotected(L, new_long_string_protected, null), LUA_OK, "under the limit")
+    testing.expect_gt(t, gettotalbytes(g), before, "the string counted")
+    g.memlimit = 0
+    close_counted(t, counted)
+    return .Ok
+}
+
+/** Runs new_long_string_protected under a protected call of its own, putting its status where ud points. */
+nested_protected :: fn(L : ptr[mut lua_State], ud : rawptr) -> Result[void, Thrown] {
+    cast[ptr[mut TStatus]](ud)^ = luaD_rawrunprotected(L, new_long_string_protected, null)
+    return .Ok
+}
+
+/* Upstream: a raise ends at the innermost protected call; the outer one, around it, sees LUA_OK. */
+nests_protected_calls #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    counted := open_counted(0)
+    L := testing.require_some(t, counted.L, "a state")?
+    inner : TStatus = LUA_OK
+    nCcalls := L.nCcalls
+    counted.failing.fail_at = counted.failing.allocations + 1
+    testing.expect_eq(t, luaD_rawrunprotected(L, nested_protected, cast[rawptr](&inner)), LUA_OK, "outer sees OK")
+    testing.expect_eq(t, inner, LUA_ERRMEM, "the inner one caught the memory error")
+    testing.expect_eq(t, L.nerrorJmp, 0, "no protected call left running")
+    testing.expect_eq(t, L.errorstatus, LUA_OK, "and no status left behind")
+    testing.expect_eq(t, L.nCcalls, nCcalls, "the C calls as they were")
     close_counted(t, counted)
     return .Ok
 }
@@ -253,6 +351,20 @@ warns_an_error_in_pieces #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome 
     luaE_warnerror(L, "x")
     text = string_of(&warnings.text[0], warnings.count)
     testing.expect_eq(t, text, "error in x (error object is not a string)", "the note for a non-string")
+    close_counted(t, counted)
+    return .Ok
+}
+
+/* Upstream's close_state: the main thread's open upvalues are closed, taking their values, before objects are freed. */
+closes_open_upvalues_when_closing #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    counted := open_counted(0)
+    L := testing.require_some(t, counted.L, "a state")?
+    level := L.top.p
+    setivalue(s2v(L, level), 42)
+    L.top.p += 1
+    uv := test_ok(luaF_findupval(L, level))
+    testing.require(t, L.openupval is_some, "an open upvalue on the main thread")?
+    testing.expect(t, upisopen(uv), "open")
     close_counted(t, counted)
     return .Ok
 }

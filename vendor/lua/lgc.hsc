@@ -164,8 +164,11 @@ isold :: fn(o : ptr[GCObject]) -> bool {
     return getage(o) > G_SURVIVAL
 }
 
-/** Bytes of work the collector does per step. */
-LUAI_GCSTEPSIZE :: 200 * size_of(Table)
+/* How many bytes to allocate before next GC step */
+
+/** Bytes to allocate before the collector's next step: 9600. */
+// Upstream: 200 * sizeof(Table), 9600 with C's 48-byte Table on a 64-bit target; the port's Table is bigger
+LUAI_GCSTEPSIZE :: 9600
 
 /**
  * Sets g's collector parameter p (a LUA_GCP constant) to v percent, encoded as a floating-point byte (setgcparam).

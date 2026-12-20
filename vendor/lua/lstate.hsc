@@ -319,11 +319,14 @@ close_state :: fn(L : ptr[mut lua_State]) -> Result[void, Thrown] {
         // closing a fully built state
         resetCI(L)
         if LDO_PORTED {
-            // Upstream: luaD_closeprotected is L3's; before it no upvalue or to-be-closed variable can be open
             _ = luaD_closeprotected(L, 1, LUA_OK) // close all upvalues
         }
         else {
-            lua_assert(L.openupval is_none)
+            /*
+             * Upstream: luaD_closeprotected, which is L3's (ldo); luaF_closeupval closes the upvalues as it would.
+             * The to-be-closed variables it would also close need ldo's calls, so none can be open before L3
+             */
+            luaF_closeupval(L, 1) // close all upvalues
         }
         L.top.p = 1 // empty the stack to run finalizers
         luaC_freeallobjects(L)? // collect all objects
@@ -439,17 +442,25 @@ lua_closethread :: fn(L : ptr[mut lua_State], from : ptr[mut lua_State]?) -> Res
  * string table, and the metamethods' and reserved words' names. The memory limit (global_State.memlimit) starts at 0,
  * no limit.
  *
- * Upstream: takes a lua_Alloc and its ud; a runtime.Allocator here (README, Types).
+ * Takes a runtime.Allocator where upstream takes a lua_Alloc and its ud (README, Types).
  *
  * @param seed The strings' hash seed. Upstream's luaL_newstate makes one from addresses and the time
  *     (luai_makeseed); it's taken as given here.
  * @return The main thread, owned by the caller, who frees the state with lua_close; or null if there wasn't the
  *     memory, everything allocated so far freed.
  */
+// Upstream: takes a lua_Alloc and its ud; a runtime.Allocator here
 lua_newstate :: fn(allocator : runtime.Allocator, seed : u32) -> ptr[mut lua_State]? {
     // Upstream: (*f)(ud, NULL, LUA_TTHREAD, sizeof(global_State))
     memory, error :: allocator.function(allocator.data, size_of(global_State), LUAI_ALIGN, null, 0)
-    if error is_some || memory.count < size_of(global_State) {
+    if error is_some {
+        return null
+    }
+    if memory.count < size_of(global_State) {
+        // Upstream: an addition; a block shorter than asked for is given back, as no memory
+        if memory.count > 0 {
+            allocator.function(allocator.data, 0, LUAI_ALIGN, cast[rawptr](memory.data), memory.count)
+        }
         return null
     }
     g := cast[ptr[mut global_State]](cast[rawptr](memory.data))

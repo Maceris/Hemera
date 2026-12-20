@@ -19,15 +19,23 @@ import runtime from "base:runtime"
  * - The function values upstream lets be NULL (hook, panic, warnf, a continuation) are optional.
  */
 
+/*
+ ** Union of all Lua values
+ */
 Value :: struct #union {
-    gc : ptr[mut GCObject]?,
-    p  : rawptr,
-    f  : lua_CFunction,
-    i  : lua_Integer,
-    n  : lua_Number,
+    gc : ptr[mut GCObject]?, // collectable objects
+    p  : rawptr, // light userdata
+    f  : lua_CFunction, // light C functions
+    i  : lua_Integer, // integer numbers
+    n  : lua_Number, // float numbers
+    // not used, but may avoid warnings for uninitialized value
     ub : lu_byte,
 }
 
+/*
+ ** Tagged Values. This is the basic representation of values in Lua:
+ ** an actual value plus a tag with its type.
+ */
 TValue :: struct {
     value_ : Value,
     tt_ : lu_byte,
@@ -39,16 +47,31 @@ StackValue_tbclist :: struct {
     delta : u16,
 }
 
+/*
+ ** Entries in a Lua stack. Field 'tbclist' forms a list of all
+ ** to-be-closed variables active in this stack. Dummy entries are
+ ** used when the distance between two tbc variables does not fit
+ ** in an unsigned short. They are represented by delta==0, and
+ ** their real delta is always the maximum value that fits in
+ ** that field.
+ */
 StackValue :: struct #union {
     val : TValue,
     tbclist : StackValue_tbclist,
 }
 
+/*
+ ** When reallocating the stack, change all pointers to the stack into
+ ** proper offsets.
+ */
+
 /** Upstream's StkIdRel: a stack slot that survives a reallocation of the stack, which an index always does. */
 StkIdRel :: struct {
+    // Upstream: StkId p, the actual pointer, or ptrdiff_t offset while the stack is being reallocated; an index here
     p : StkId,
 }
 
+/* Common type for all collectable objects */
 GCObject :: struct {
     next : ptr[mut GCObject]?,
     tt : lu_byte,
@@ -56,40 +79,52 @@ GCObject :: struct {
 }
 
 TString_u :: struct #union {
-    lnglen : usize,
-    hnext : ptr[mut TString]?,
+    lnglen : usize, // length for long strings
+    hnext : ptr[mut TString]?, // linked list for hash table
 }
 
+/*
+ ** Header for a string value.
+ */
 TString :: struct {
     next   : ptr[mut GCObject]?,
     tt     : lu_byte,
     marked : lu_byte,
-    extra  : lu_byte,
-    shrlen : ls_byte,
+    extra  : lu_byte, // reserved words for short strings; "has hash" for longs
+    shrlen : ls_byte, // length for short strings, negative for long strings
     hash   : u32,
     u      : TString_u,
-    // Upstream: char *contents, or a short string's bytes inline at its address; a view of the bytes here, always
+    /*
+     * pointer to content in long strings
+     * Upstream: char *contents, or a short string's bytes inline at its address; a view of the bytes here, always
+     */
     contents : mut u8[],
-    falloc : lua_Alloc?,
-    ud : rawptr,
+    falloc : lua_Alloc?, // deallocation function for external strings
+    ud : rawptr, // user data for external strings
 }
 
+/* Ensures that addresses after this type are always fully aligned. */
 UValue :: struct #union {
     uv : TValue,
-    u  : f64,
-    s  : rawptr,
-    l  : i64,
+    // Upstream: LUAI_MAXALIGN, which ensures maximum alignment for udata bytes
+    u : f64,
+    s : rawptr,
+    l : i64,
 }
 
+/*
+ ** Header for userdata with user values;
+ ** memory area follows the end of this structure.
+ */
 Udata :: struct {
     next      : ptr[mut GCObject]?,
     tt        : lu_byte,
     marked    : lu_byte,
-    nuvalue   : u16,
-    len       : usize,
+    nuvalue   : u16, // number of user values
+    len       : usize, // number of bytes
     metatable : ptr[mut Table]?,
     gclist    : ptr[mut GCObject]?,
-    // Upstream: UValue uv[1], the room after the header: udata_uv
+    // Upstream: UValue uv[1], the user values, in the room after the header: udata_uv
 }
 
 Udata0_bindata :: struct #union {
@@ -98,59 +133,88 @@ Udata0_bindata :: struct #union {
     l : i64,
 }
 
+/*
+ ** Header for userdata with no user values. These userdata do not need
+ ** to be gray during GC, and therefore do not need a 'gclist' field.
+ ** To simplify, the code always use 'Udata' for both kinds of userdata,
+ ** making sure it never accesses 'gclist' on userdata with no user values.
+ ** This structure here is used only to compute the correct size for
+ ** this representation. (The 'bindata' field in its end ensures correct
+ ** alignment for binary data following this header.)
+ */
 Udata0 :: struct {
     next      : ptr[mut GCObject]?,
     tt        : lu_byte,
     marked    : lu_byte,
-    nuvalue   : u16,
-    len       : usize,
+    nuvalue   : u16, // number of user values
+    len       : usize, // number of bytes
     metatable : ptr[mut Table]?,
     bindata   : Udata0_bindata,
 }
 
+/*
+ ** Description of an upvalue for function prototypes
+ */
 Upvaldesc :: struct {
-    name    : ptr[mut TString]?,
-    instack : lu_byte,
-    idx     : lu_byte,
-    kind    : lu_byte,
+    name    : ptr[mut TString]?, // upvalue name (for debug information)
+    instack : lu_byte, // whether it is in stack (register)
+    idx     : lu_byte, // index of upvalue (in stack or in outer function's list)
+    kind    : lu_byte, // kind of corresponding variable
 }
 
+/*
+ ** Description of a local variable for function prototypes
+ ** (used for debug information)
+ */
 LocVar :: struct {
     varname : ptr[mut TString]?,
-    startpc : i32,
-    endpc : i32,
+    startpc : i32, // first point where variable is active
+    endpc : i32, // first point where variable is dead
 }
 
+/*
+ ** Associates the absolute line source for a given instruction ('pc').
+ ** The array 'lineinfo' gives, for each instruction, the difference in
+ ** lines from the previous instruction. When that difference does not
+ ** fit into a byte, Lua saves the absolute line for that instruction.
+ ** (Lua also saves the absolute line periodically, to speed up the
+ ** computation of a line number: we can use binary search in the
+ ** absolute-line array, but we must traverse the 'lineinfo' array
+ ** linearly to compute a line.)
+ */
 AbsLineInfo :: struct {
     pc : i32,
     line : i32,
 }
 
+/*
+ ** Function Prototypes
+ */
 Proto :: struct {
     next            : ptr[mut GCObject]?,
     tt              : lu_byte,
     marked          : lu_byte,
-    numparams       : lu_byte,
+    numparams       : lu_byte, // number of fixed (named) parameters
     flag            : lu_byte,
-    maxstacksize    : lu_byte,
-    sizeupvalues    : i32,
-    sizek           : i32,
+    maxstacksize    : lu_byte, // number of registers needed by this function
+    sizeupvalues    : i32, // size of 'upvalues'
+    sizek           : i32, // size of 'k'
     sizecode        : i32,
     sizelineinfo    : i32,
-    sizep           : i32,
+    sizep           : i32, // size of 'p'
     sizelocvars     : i32,
-    sizeabslineinfo : i32,
-    linedefined     : i32,
-    lastlinedefined : i32,
+    sizeabslineinfo : i32, // size of 'abslineinfo'
+    linedefined     : i32, // debug information
+    lastlinedefined : i32, // debug information
     // Upstream: pointers; views here, each with the count its size field above says
-    k           : mut TValue[],
-    code        : mut Instruction[],
-    p           : mut Optional[ptr[mut Proto]][],
-    upvalues    : mut Upvaldesc[],
-    lineinfo    : mut ls_byte[],
-    abslineinfo : mut AbsLineInfo[],
-    locvars     : mut LocVar[],
-    source      : ptr[mut TString]?,
+    k           : mut TValue[], // constants used by the function
+    code        : mut Instruction[], // opcodes
+    p           : mut Optional[ptr[mut Proto]][], // functions defined inside the function
+    upvalues    : mut Upvaldesc[], // upvalue information
+    lineinfo    : mut ls_byte[], // information about source lines (debug information)
+    abslineinfo : mut AbsLineInfo[], // idem
+    locvars     : mut LocVar[], // information about local variables (debug information)
+    source      : ptr[mut TString]?, // used for debug information
     gclist      : ptr[mut GCObject]?,
 }
 
@@ -159,13 +223,17 @@ UpVal_v :: struct #union {
      * An open upvalue's slot in its thread's stack, or a closed one's own u.value; never null once made. An open one's
      * moves with the stack: luaD_reallocstack sets it again from u.open.level (lfunc.hsc, uplevel)
      */
-    p : ptr[mut TValue]?,
-    // Upstream: where relstack keeps p while the stack moves; unused here, u.open.level being kept always
+    p : ptr[mut TValue]?, // points to stack or to its own value
+    /*
+     * used while the stack is being reallocated
+     * Upstream: where relstack keeps p while the stack moves; unused here, u.open.level being kept always
+     */
     offset : int,
 }
 
+// (when open)
 UpVal_u_open :: struct {
-    next : ptr[mut UpVal]?,
+    next : ptr[mut UpVal]?, // linked list
     previous : ptr[mut Optional[ptr[mut UpVal]]]?,
     // Upstream: an addition, the stack slot v.p points to while open, which upstream computes from v.p (uplevel)
     level : StkId,
@@ -173,9 +241,12 @@ UpVal_u_open :: struct {
 
 UpVal_u :: struct #union {
     open : UpVal_u_open,
-    value : TValue,
+    value : TValue, // the value (when closed)
 }
 
+/*
+ ** Upvalues for Lua closures
+ */
 // Upstream: u.open.level makes UpVal 48 bytes against upstream's 40; the collector's byte totals differ per upvalue
 UpVal :: struct {
     next   : ptr[mut GCObject]?,
@@ -192,7 +263,7 @@ CClosure :: struct {
     nupvalues : lu_byte,
     gclist    : ptr[mut GCObject]?,
     f         : lua_CFunction,
-    // Upstream: TValue upvalue[1], the room after the header: cclosure_upvalue
+    // Upstream: TValue upvalue[1], the list of upvalues, in the room after the header: cclosure_upvalue
 }
 
 LClosure :: struct {
@@ -202,7 +273,7 @@ LClosure :: struct {
     nupvalues : lu_byte,
     gclist    : ptr[mut GCObject]?,
     p         : ptr[mut Proto]?,
-    // Upstream: UpVal *upvals[1], the room after the header: lclosure_upvals
+    // Upstream: UpVal *upvals[1], the list of upvalues, in the room after the header: lclosure_upvals
 }
 
 Closure :: struct #union {
@@ -211,26 +282,37 @@ Closure :: struct #union {
 }
 
 NodeKey :: struct {
+    // fields for value
     value_  : Value,
     tt_     : lu_byte,
-    key_tt  : lu_byte,
-    next    : i32,
-    key_val : Value,
+    key_tt  : lu_byte, // key type
+    next    : i32, // for chaining
+    key_val : Value, // key value
 }
 
+/*
+ ** Nodes for Hash tables: A pack of two TValue's (key-value pairs)
+ ** plus a 'next' field to link colliding entries. The distribution
+ ** of the key's fields ('key_tt' and 'key_val') not forming a proper
+ ** 'TValue' allows for a smaller size for 'Node' both in 4-byte
+ ** and 8-byte alignments.
+ */
 Node :: struct #union {
     u : NodeKey,
-    i_val : TValue,
+    i_val : TValue, // direct access to node's value as a proper 'TValue'
 }
 
 Table :: struct {
     next      : ptr[mut GCObject]?,
     tt        : lu_byte,
     marked    : lu_byte,
-    flags     : lu_byte,
-    lsizenode : lu_byte,
-    asize     : u32,
-    // Upstream's Value *array: between the values, laid out backwards before it, and the tags after it (ltable.h)
+    flags     : lu_byte, // 1<<p means tagmethod(p) is not present
+    lsizenode : lu_byte, // log2 of number of slots of 'node' array
+    asize     : u32, // number of slots in 'array' array
+    /*
+     * array part
+     * Upstream's Value *array: between the values, laid out backwards before it, and the tags after it (ltable.h)
+     */
     array : rawptr,
     // Upstream: Node *node; a view here, sizenode(t) nodes, or global_State's dummynode
     node : mut Node[],
@@ -239,23 +321,28 @@ Table :: struct {
 }
 
 stringtable :: struct {
-    // Upstream: TString **hash; a view here, of size buckets
+    /*
+     * array of buckets (linked lists of strings)
+     * Upstream: TString **hash; a view here, of size buckets
+     */
     hash : mut Optional[ptr[mut TString]][],
-    nuse : i32,
-    size : i32,
+    nuse : i32, // number of elements
+    size : i32, // number of buckets
 }
 
+// only for Lua functions
 CallInfo_u_l :: struct {
     // Upstream: const Instruction *; the index in the proto's code of the next instruction
     savedpc : u32,
-    trap : i32,
-    nextraargs : i32,
+    trap : i32, // function is tracing lines/counts
+    nextraargs : i32, // # of extra arguments in vararg functions
 }
 
+// only for C functions
 CallInfo_u_c :: struct {
-    k : lua_KFunction?,
+    k : lua_KFunction?, // continuation in case of yields
     old_errfunc : int,
-    ctx : lua_KContext,
+    ctx : lua_KContext, // context info. in case of yields
 }
 
 CallInfo_u :: struct #union {
@@ -264,123 +351,163 @@ CallInfo_u :: struct #union {
 }
 
 CallInfo_u2 :: struct #union {
-    funcidx : i32,
-    nyield : i32,
-    nres : i32,
+    funcidx : i32, // called-function index
+    nyield : i32, // number of values yielded
+    nres : i32, // number of values returned
 }
 
+/*
+ ** Information about a call.
+ ** About union 'u':
+ ** - field 'l' is used only for Lua functions;
+ ** - field 'c' is used only for C functions.
+ ** About union 'u2':
+ ** - field 'funcidx' is used only by C functions while doing a
+ ** protected call;
+ ** - field 'nyield' is used only while a function is "doing" an
+ ** yield (from the yield until the next resume);
+ ** - field 'nres' is used only while closing tbc variables when
+ ** returning from a function;
+ */
 CallInfo :: struct {
-    func       : StkIdRel,
-    top        : StkIdRel,
-    previous   : ptr[mut CallInfo]?,
+    func       : StkIdRel, // function index in the stack
+    top        : StkIdRel, // top for this function
+    previous   : ptr[mut CallInfo]?, // dynamic call link
     next       : ptr[mut CallInfo]?,
     u          : CallInfo_u,
     u2         : CallInfo_u2,
     callstatus : l_uint32,
 }
 
+// info about transferred values (for call/return hooks)
 lua_State_transferinfo :: struct {
-    ftransfer : i32,
-    ntransfer : i32,
+    ftransfer : i32, // offset of first value transferred
+    ntransfer : i32, // number of values transferred
 }
 
+/*
+ ** 'per thread' state
+ */
 lua_State :: struct {
     next       : ptr[mut GCObject]?,
     tt         : lu_byte,
     marked     : lu_byte,
     allowhook  : lu_byte,
     status     : TStatus,
-    top        : StkIdRel,
+    top        : StkIdRel, // first free slot in the stack
     l_G        : ptr[mut global_State]?,
-    ci         : ptr[mut CallInfo]?,
-    stack_last : StkIdRel,
-    // Upstream: StkIdRel stack, the first slot; the slots themselves here, upstream's stack.p being index 0
-    stack     : mut StackValue[],
-    openupval : ptr[mut UpVal]?,
-    tbclist   : StkIdRel,
-    gclist    : ptr[mut GCObject]?,
-    twups     : ptr[mut lua_State]?,
+    ci         : ptr[mut CallInfo]?, // call info for current function
+    stack_last : StkIdRel, // end of stack (last element + 1)
     /*
+     * stack base
+     * Upstream: StkIdRel stack, the first slot; the slots themselves here, upstream's stack.p being index 0
+     */
+    stack     : mut StackValue[],
+    openupval : ptr[mut UpVal]?, // list of open upvalues in this stack
+    tbclist   : StkIdRel, // list of to-be-closed variables
+    gclist    : ptr[mut GCObject]?,
+    twups     : ptr[mut lua_State]?, // list of threads with open upvalues
+    /*
+     * current error recover point
      * Upstream: lua_longjmp *errorJmp, a chain on the C stack; how many protected calls are running, and the status
      * the innermost one reads (luaD_rawrunprotected)
      */
     nerrorJmp     : i32,
     errorstatus   : TStatus,
-    base_ci       : CallInfo,
+    base_ci       : CallInfo, // CallInfo for first level (C host)
     hook          : lua_Hook?,
-    errfunc       : int,
-    nCcalls       : l_uint32,
-    oldpc         : i32,
-    nci           : i32,
+    errfunc       : int, // current error handling function (stack index)
+    nCcalls       : l_uint32, // number of nested non-yieldable or C calls
+    oldpc         : i32, // last pc traced
+    nci           : i32, // number of items in 'ci' list
     basehookcount : i32,
     hookcount     : i32,
     hookmask      : i32,
     transferinfo  : lua_State_transferinfo,
 }
 
+/*
+ ** thread state + extra space
+ */
 LX :: struct {
     extra_ : lu_byte[LUA_EXTRASPACE],
     l : lua_State,
 }
 
+/*
+ ** 'global state', shared by all threads of this state
+ */
 global_State :: struct {
-    // Upstream: lua_Alloc frealloc and void *ud
+    /*
+     * function to reallocate memory; auxiliary data to 'frealloc'
+     * Upstream: lua_Alloc frealloc and void *ud
+     */
     allocator : runtime.Allocator,
     // Upstream: an addition, the most bytes the state may hold (gettotalbytes), or 0 for no limit (README, Memory)
     memlimit     : l_mem,
-    GCtotalbytes : l_mem,
-    GCdebt       : l_mem,
-    GCmarked     : l_mem,
-    GCmajorminor : l_mem,
-    strt         : stringtable,
+    GCtotalbytes : l_mem, // number of bytes currently allocated + debt
+    GCdebt       : l_mem, // bytes counted but not yet allocated
+    GCmarked     : l_mem, // number of objects marked in a GC cycle
+    GCmajorminor : l_mem, // auxiliary counter to control major-minor shifts
+    strt         : stringtable, // hash table for strings
     l_registry   : TValue,
-    nilvalue     : TValue,
-    seed         : u32,
+    nilvalue     : TValue, // a nil value
+    seed         : u32, // randomized seed for hashes
     gcparams     : lu_byte[LUA_GCPN],
     currentwhite : lu_byte,
-    gcstate      : lu_byte,
-    gckind       : lu_byte,
-    gcstopem     : lu_byte,
-    gcstp        : lu_byte,
-    gcemergency  : lu_byte,
-    allgc        : ptr[mut GCObject]?,
-    sweepgc      : ptr[mut Optional[ptr[mut GCObject]]]?,
-    finobj       : ptr[mut GCObject]?,
-    gray         : ptr[mut GCObject]?,
-    grayagain    : ptr[mut GCObject]?,
-    weak         : ptr[mut GCObject]?,
-    ephemeron    : ptr[mut GCObject]?,
-    allweak      : ptr[mut GCObject]?,
-    tobefnz      : ptr[mut GCObject]?,
-    fixedgc      : ptr[mut GCObject]?,
-    survival     : ptr[mut GCObject]?,
-    old1         : ptr[mut GCObject]?,
-    reallyold    : ptr[mut GCObject]?,
-    firstold1    : ptr[mut GCObject]?,
-    finobjsur    : ptr[mut GCObject]?,
-    finobjold1   : ptr[mut GCObject]?,
-    finobjrold   : ptr[mut GCObject]?,
-    twups        : ptr[mut lua_State]?,
-    panic        : lua_CFunction?,
-    memerrmsg    : ptr[mut TString]?,
-    tmname       : Optional[ptr[mut TString]][25], // TM_N
-    mt           : Optional[ptr[mut Table]][LUA_NUMTYPES],
-    strcache     : Optional[ptr[mut TString]][STRCACHE_N][STRCACHE_M],
-    warnf        : lua_WarnFunction?,
-    ud_warn      : rawptr,
+    gcstate      : lu_byte, // state of garbage collector
+    gckind       : lu_byte, // kind of GC running
+    gcstopem     : lu_byte, // stops emergency collections
+    gcstp        : lu_byte, // control whether GC is running
+    gcemergency  : lu_byte, // true if this is an emergency collection
+    allgc        : ptr[mut GCObject]?, // list of all collectable objects
+    sweepgc      : ptr[mut Optional[ptr[mut GCObject]]]?, // current position of sweep in list
+    finobj       : ptr[mut GCObject]?, // list of collectable objects with finalizers
+    gray         : ptr[mut GCObject]?, // list of gray objects
+    grayagain    : ptr[mut GCObject]?, // list of objects to be traversed atomically
+    weak         : ptr[mut GCObject]?, // list of tables with weak values
+    ephemeron    : ptr[mut GCObject]?, // list of ephemeron tables (weak keys)
+    allweak      : ptr[mut GCObject]?, // list of all-weak tables
+    tobefnz      : ptr[mut GCObject]?, // list of userdata to be GC
+    fixedgc      : ptr[mut GCObject]?, // list of objects not to be collected
+    // fields for generational collector
+    survival   : ptr[mut GCObject]?, // start of objects that survived one GC cycle
+    old1       : ptr[mut GCObject]?, // start of old1 objects
+    reallyold  : ptr[mut GCObject]?, // objects more than one cycle old ("really old")
+    firstold1  : ptr[mut GCObject]?, // first OLD1 object in the list (if any)
+    finobjsur  : ptr[mut GCObject]?, // list of survival objects with finalizers
+    finobjold1 : ptr[mut GCObject]?, // list of old1 objects with finalizers
+    finobjrold : ptr[mut GCObject]?, // list of really old objects with finalizers
+    twups      : ptr[mut lua_State]?, // list of threads with open upvalues
+    panic      : lua_CFunction?, // to be called in unprotected errors
+    memerrmsg  : ptr[mut TString]?, // message for memory-allocation errors
+    tmname     : Optional[ptr[mut TString]][25], // array with tag-method names; TM_N of them
+    mt         : Optional[ptr[mut Table]][LUA_NUMTYPES], // metatables for basic types
+    strcache   : Optional[ptr[mut TString]][STRCACHE_N][STRCACHE_M], // cache for strings in API
+    warnf      : lua_WarnFunction?, // warning function
+    ud_warn    : rawptr, // auxiliary data to 'warnf'
     // Upstream: ltable.c's static dummynode_, the node array of every table with no hash part
     dummynode : Node[1],
-    mainth : LX,
+    mainth : LX, // main thread of this state
 }
 
+/*
+ ** Union of all collectable objects
+ ** ISO C99, 6.5.2.3 p.5:
+ ** "if a union contains several structures that share a common initial
+ ** sequence [...], and if the union object currently contains one
+ ** of these structures, it is permitted to inspect the common initial
+ ** part of any of them anywhere that a declaration of the complete type
+ ** of the union is visible."
+ */
 GCUnion :: struct #union {
-    gc  : GCObject,
+    gc  : GCObject, // common header
     ts  : TString,
     u   : Udata,
     cl  : Closure,
     h   : Table,
     p   : Proto,
-    th  : lua_State,
+    th  : lua_State, // thread
     upv : UpVal,
 }
 

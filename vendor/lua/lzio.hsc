@@ -46,6 +46,7 @@ EOZ :: -1
  *
  * @return The byte or EOZ; raises what the reader raises.
  */
+// Upstream: n-- before the test, wrapping around after EOZ; n stays 0 here
 zgetc :: fn(z : ptr[mut ZIO]) -> Result[i32, Thrown] {
     if z.n > 0 {
         z.n -= 1

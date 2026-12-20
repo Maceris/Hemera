@@ -505,7 +505,10 @@ luaS_new :: fn(L : ptr[mut lua_State], str : string) -> Result[ptr[mut TString],
     for j in 1..<STRCACHE_M #reverse {
         p[j] = p[j - 1] // move out last element
     }
-    // new element is first in the list
+    /*
+     * new element is first in the list
+     * Upstream: strlen(str), up to the first '\0'; a string's count here, which counts any '\0' in it
+     */
     ts := luaS_newlstr(L, str, str.count)?
     p[0] = ts
     return .Ok(ts)
@@ -556,6 +559,8 @@ luaS_newextlstr :: fn(
     falloc : lua_Alloc?,
     ud #escaping : rawptr
 ) -> Result[ptr[mut TString], Thrown] {
+    // Bounds: the string's contents are a view of s's first len bytes
+    runtime.assert(len <= s.count, "luaS_newextlstr: len past the string's bytes")
     ne := NewExt.{s = s, len = len}
     free := falloc or_else {
         ne.kind = LSTRFIX

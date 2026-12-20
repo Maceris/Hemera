@@ -24,12 +24,6 @@ Thrown_release :: fn(thrown : Thrown) {
     compiler.forget(thrown)
 }
 
-lua_longjmp :: struct {
-    previous : ptr[mut lua_longjmp]?,
-    b : u8,
-    status : TStatus,
-}
-
 CloseP :: struct {
     level : StkId,
     status : TStatus,
@@ -43,6 +37,12 @@ SParser :: struct {
     name : string,
 }
 
+/**
+ * A function run in protected mode (luaD_rawrunprotected, luaD_pcall): L the thread it runs on, ud what its caller
+ * passes through untouched (null when it needs nothing).
+ *
+ * @return What it raises, which the protected call catches.
+ */
 Pfunc :: alias fn(L : ptr[mut lua_State], ud : rawptr) -> Result[void, Thrown]
 
 // ldo.h's constants
@@ -131,6 +131,10 @@ luaD_throw :: fn(L : ptr[mut lua_State], errcode : TStatus) -> Thrown {
     if g.panic is_some {
         // panic function?
         panic := g.panic or_else abort_state("unreachable")
+        /*
+         * Upstream: the panic function may longjmp out, its last chance; nothing can jump here, so what it raises is
+         * dropped and the program ends all the same
+         */
         result := panic(L) // call panic function (last chance to jump out)
         // Hemera: a match straight on a call through a function value takes its raise as borrowed (E4035)
         match compiler.take(&result) {
@@ -167,6 +171,12 @@ luaD_rawrunprotected :: fn(L : ptr[mut lua_State], f : Pfunc, ud : rawptr) -> TS
     match compiler.take(&result) {
         case Ok => {}
         case Error(thrown) => {
+            /*
+             * A Thrown reaching here was made by luaD_throw on this thread while it had a handler, which recorded a
+             * status: a raise recorded on another thread (luaD_throw moving it to the main thread) would come back
+             * here as LUA_OK and be lost.
+             */
+            lua_assert(L.errorstatus != LUA_OK)
             Thrown_release(thrown)
         }
     }
