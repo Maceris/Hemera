@@ -35,6 +35,7 @@ Update these and this table together whenever a sync lands, so the next one know
 | `tests.hsc` | `imgui` | The port's own tests, run with `hemera --test` |
 | `backends/cpu` | `imgui_impl_cpu`, imported from `vendor:imgui/backends/cpu` | A renderer that draws `ImDrawData` into BGRA pixels, with no GPU (the port's own; upstream has none) |
 | `backends/window` | `imgui_impl_window`, imported from `vendor:imgui/backends/window` | A platform backend that gives a std/window window's input to ImGuiIO's queue, and its size and frame time; from `backends/imgui_impl_win32.cpp` |
+| `backends/vulkan` | `imgui_impl_vulkan`, imported from `vendor:imgui/backends/vulkan` | A renderer over `vendor:vulkan`, upstream's `backends/imgui_impl_vulkan.cpp` ported as the library is (The Vulkan Backend, below); `build/` is the build package that links its tests and example against the Vulkan loader |
 | `examples/spike` | `spike` | A program that draws two windows through the CPU backend into an image |
 | `examples/window` | `imgui_window` | The same, in a window, shown with std/window's `present`, its input through the window backend, with the demo window beside it |
 | `demo` | `imgui_demo`, imported from `vendor:imgui/demo` | `imgui_demo.cpp`, a file to each section (`demo_window_widgets_basic.hsc`): `show_demo_window(g, &state, &open)`, its statics in the caller's `DemoState` (Upstream's Statics); its package doc says what's ported |
@@ -45,7 +46,6 @@ Update these and this table together whenever a sync lands, so the next one know
 Every function upstream has is here; the few left out (What Isn't Ported) are stubs (Writing the Code). Each section's
 file has a constant named for the file, `IMGUI_POPUPS_PORTED`, false until all of it was ported and true now.
 
-Planned: `backends/vulkan` (over `vendor:vulkan`).
 
 Within a file, everything is in upstream's order, under upstream's `[SECTION]` titles, each as one line
 (`// [SECTION] ImDrawList`), so a hunk of an upstream diff has an obvious place to go. A helper of the port's own goes
@@ -423,7 +423,8 @@ workarounds go once `X_PORTED` is true.
   only with `IMGUI_ENABLE_TEST_ENGINE` always is, its hooks null until a test engine sets them; code that differs
   from upstream's default build for these says so in an `// Upstream` note), compiler warnings, debugger hints,
   `IM_ASSERT` (Hemera's `assert`), and `ImVec2`'s operators.
-* **Upstream's backends.** The port has its own, over what Hemera has.
+* **Upstream's backends**, but `imgui_impl_vulkan` (backends/vulkan) and the parts of `imgui_impl_win32` that
+  backends/window has. The port has its own others, over what Hemera has.
 * **Upstream's OS-specific defaults (PLATFORM DEPENDENT HELPERS) and C's stdio.** The defaults use only what Hemera's
   std has: the clipboard is upstream's in-context fallback on every OS (std has no system clipboard; a backend with one
   installs its own handlers), open-in-shell runs `xdg-open`, `open` or, for Windows' ShellExecuteW, `rundll32
@@ -456,7 +457,34 @@ ImGui Test Engine License), implot, the rest of `shared/imgui_app`, and the suit
 2.0) fonts. `test_suite`'s driver is the port's own, written from what the suite's tests ask of it, but for its mock
 viewports, ported from `shared/imgui_app.cpp` (MIT).
 
+## The Vulkan Backend
+
+`backends/vulkan` is `backends/imgui_impl_vulkan.cpp` and `.h`, ported by the rules above, with these of its own:
+
+* **Names**: `ImGui_ImplVulkan_RenderDrawData` is `render_draw_data`, `ImGui_ImplVulkanH_CreateOrResizeWindow` is
+  `h_create_or_resize_window`, and a static's name loses the prefix the same way (`CreateOrResizeBuffer` is
+  `create_or_resize_buffer`). Types drop the prefix (`ImGui_ImplVulkan_InitInfo` is `InitInfo`) and the helpers' keep
+  their H (`ImGui_ImplVulkanH_Window` is `HWindow`). Fields keep upstream's names, as `vendor:vulkan`'s do.
+* **The context**: a function that reads upstream's current context takes `g` first; a draw callback reaches it
+  through its draw list, `parent_list._data.context_`. Upstream's global function table, `g_Functions`, is the
+  caller's `Functions`, which `load_functions` fills and `init` is given.
+* **Left out**: descriptor heap mode (`VK_EXT_descriptor_heap` is newer than `vendor:vulkan`'s registry) and
+  `IMGUI_IMPL_VULKAN_USE_LOADER` or Volk (`vendor:vulkan` links the loader). Dynamic rendering is always there.
+* **Optional where upstream checks sType**: `vendor:vulkan`'s structs start with their `sType` set, so
+  `PipelineRenderingCreateInfo` and the custom shaders' create infos are optionals, used when given.
+* **What a create info points at comes from an arena** (`std:memory`'s `new_value`): the create info can be a local,
+  but a pointer in it to another local is a pointer into the stack escaping (docs/memory.md, Pointers to the Stack).
+* **Shaders**: `shaders.hsc` is written by `tools/vulkan_shaders.py` from upstream's arrays (below).
+* **Tests** need a Vulkan device: `test_device.hsc` opens one with no window, with the validation layer when it's
+  installed, and a test fails on anything the layer reports. Without a device they skip. They're built through the
+  build package, `hemera build --targets=tests` in `backends/vulkan`, which finds `vulkan-1.lib` from `VULKAN_SDK`,
+  and run as `build/bin/imgui_impl_vulkan_tests`.
+
 ## Tools
+
+`tools/vulkan_shaders.py <upstream>` writes `backends/vulkan/shaders.hsc` from `imgui_impl_vulkan.cpp`'s SPIR-V
+arrays, after checking each against its GLSL compiled with `glslangValidator` (instructions compared in any order, as
+glslang releases order decorations differently); `--check` only compares, for a sync.
 
 `tools/overload_uses.py` counts the calls to each overload, from clang's AST of upstream's sources:
 
