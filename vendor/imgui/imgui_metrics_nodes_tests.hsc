@@ -277,12 +277,9 @@ new_metrics_nodes_ui :: fn() -> ptr[mut UiFixture] {
 }
 
 draws_a_window_node #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    /*
-     * Until Other Debug Tools (DebugLocateItemOnHover) and the metrics window (FormatTextureRefForDebugDisplay) are
-     * ported
-     */
-    if !IMGUI_DEBUG_TOOLS_PORTED || !IMGUI_METRICS_WINDOW_PORTED {
-        return testing.skip(t, "DebugLocateItemOnHover and FormatTextureRefForDebugDisplay aren't ported yet")
+    // Until Other Debug Tools (DebugLocateItemOnHover) is ported
+    if !IMGUI_DEBUG_TOOLS_PORTED {
+        return testing.skip(t, "DebugLocateItemOnHover isn't ported yet")
     }
     ui :: new_metrics_nodes_ui()
     defer free_ui(ui)
@@ -306,10 +303,6 @@ draws_a_draw_list_node_closed #test :: fn(t : ptr[mut testing.T]) -> testing.Out
 }
 
 draws_a_draw_list_node_open #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    // Until the metrics window (FormatTextureRefForDebugDisplay) is ported
-    if !IMGUI_METRICS_WINDOW_PORTED {
-        return testing.skip(t, "FormatTextureRefForDebugDisplay isn't ported yet")
-    }
     ui :: new_metrics_nodes_ui()
     defer free_ui(ui)
     closed, opened :: metrics_nodes_heights(ui.g, .WindowDrawList)

@@ -1913,8 +1913,8 @@ new_frame :: fn(g : ptr[mut ImGuiContext]) {
     if IMGUI_DEBUG_TOOLS_PORTED {
         update_debug_tool_item_picker(g)
         update_debug_tool_item_path_query(g)
-        update_debug_tool_flash_style_color(g)
     }
+    update_debug_tool_flash_style_color(g)
     if g.debug_locate_frames > 0 {
         g.debug_locate_frames -= 1
         if g.debug_locate_frames == 0 {

@@ -3731,6 +3731,22 @@ ImGuiMetricsConfig :: struct {
     show_font_preview              : bool = true,
 }
 
+/**
+ * ShowMetricsWindow's function statics, upstream's: g.metrics_window_statics. The port's own (README, Upstream's
+ * Statics).
+ */
+ImGuiMetricsWindowStatics :: struct {
+    /** Upstream: static char buf[64], the UTF-8 encoding viewer's text, zero-terminated. */
+    text_encoding_buf : u8[64],
+    /**
+     * Upstream: static ImVector<ImGuiViewportP*> viewports, the viewports sorted for "Inferred Z order"; from the
+     * context's allocator, freed with the context.
+     */
+    viewports : ptr[mut ImGuiViewportP][..],
+    /** Upstream: static bool root_nodes_only = true, the Docking node's "List root nodes". */
+    root_nodes_only : bool = true,
+}
+
 ImGuiStackLevelInfo :: struct {
     id : ImGuiID,
     /** >= 1: Sub-query in progress */
@@ -4500,6 +4516,8 @@ ImGuiContext :: struct {
     /** Temporary text buffer */
     temp_buffer : u8[..],
     temp_keychord_name : u8[64],
+    /** ShowMetricsWindow's function statics. The port's own (README, Upstream's Statics). */
+    metrics_window_statics : ImGuiMetricsWindowStatics,
 }
 
 // [SECTION] ImGuiWindowTempData, ImGuiWindow

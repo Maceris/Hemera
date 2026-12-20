@@ -554,15 +554,10 @@ show_style_editor :: fn(
 
         if imgui.begin_tab_item(g, "Fonts") {
             io :: imgui.get_io(g)
-            // Until Metrics/Debugger is ported. Upstream reads io.Fonts without checking; the port's is optional
-            if imgui.IMGUI_METRICS_PORTED {
-                match io.fonts {
-                    case Some(atlas) => imgui.show_font_atlas(g, atlas)
-                    case None => {}
-                }
-            }
-            else {
-                imgui.text_disabled(g, "(ShowFontAtlas isn't ported yet)")
+            // Upstream reads io.Fonts without checking; the port's is optional
+            match io.fonts {
+                case Some(atlas) => imgui.show_font_atlas(g, atlas)
+                case None => {}
             }
 
             /*

@@ -249,9 +249,9 @@ show_demo_window :: fn(g : ptr[mut imgui.ImGuiContext], state : ptr[mut DemoStat
 
     /*
      * Dear ImGui Tools (accessible from the "Tools" menu)
-     * Until Metrics, Debug Log and the debug tools are ported, each is gated
+     * Until Debug Log and the debug tools are ported, each is gated
      */
-    if demo_data.show_metrics && imgui.IMGUI_METRICS_PORTED {
+    if demo_data.show_metrics {
         imgui.show_metrics_window(g, &demo_data.show_metrics)
     }
     if demo_data.show_debug_log && imgui.IMGUI_DEBUG_LOG_PORTED {

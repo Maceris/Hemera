@@ -8,7 +8,7 @@
  * DemoWindowWidgets* section and DemoWindowWidgets, DemoWindowLayout, DemoWindowPopups, DemoWindowTables,
  * DemoWindowColumns, DemoWindowInputs, the about window, the style selector and editor, the user guide and every
  * example app. Each file says what in it is still waiting on the library: a call into a section of vendor:imgui that
- * isn't ported yet (Logging, Metrics, Debug Log, the debug tools) is gated on that section's *_PORTED constant, showing
+ * isn't ported yet (Logging, Debug Log, the debug tools) is gated on that section's *_PORTED constant, showing
  * a line saying so, until it lands.
  */
 package imgui_demo

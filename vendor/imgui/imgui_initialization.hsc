@@ -409,6 +409,8 @@ shutdown :: fn(g : ptr[mut ImGuiContext]) {
 
     runtime.array_free(&g.hooks)
     runtime.array_free(&g.temp_buffer)
+    // Upstream's static in ShowMetricsWindow is never freed
+    runtime.array_free(&g.metrics_window_statics.viewports)
 
     g.initialized = false
 }
