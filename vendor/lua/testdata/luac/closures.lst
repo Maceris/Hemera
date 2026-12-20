@@ -1,0 +1,163 @@
+
+main <closures.lua:0,0> (40 instructions at ADDR1)
+0+ params, 10 slots, 1 upvalue, 11 locals, 0 constants, 6 functions
+	1	[1]	VARARGPREP	0
+	2	[2]	LOADI    	0 1
+	3	[3]	CLOSURE  	1 0	; ADDR2
+	4	[4]	CLOSURE  	2 1	; ADDR3
+	5	[11]	CLOSURE  	3 2	; ADDR4
+	6	[12]	LOADI    	4 1
+	7	[12]	LOADI    	5 3
+	8	[12]	LOADI    	6 1
+	9	[12]	FORPREP  	4 6	; exit to 17
+	10	[13]	MOVE     	7 6
+	11	[14]	MOVE     	8 2
+	12	[14]	CLOSURE  	9 3	; ADDR5
+	13	[14]	CALL     	8 2 1	; 1 in 0 out
+	14	[14]	CLOSE    	7
+	15	[14]	CLOSE    	6
+	16	[12]	FORLOOP  	4 7	; to 10
+	17	[17]	LOADI    	4 4
+	18	[18]	CLOSURE  	5 4	; ADDR6
+	19	[18]	MOVE     	1 5
+	20	[19]	TEST     	0 0
+	21	[19]	JMP      	2	; to 24
+	22	[19]	CLOSE    	4
+	23	[19]	JMP      	1	; to 25
+	24	[20]	LOADI    	4 5
+	25	[21]	CLOSE    	4
+	26	[24]	MOVE     	4 0
+	27	[25]	CLOSURE  	5 5	; ADDR7
+	28	[26]	MOVE     	6 5
+	29	[26]	CALL     	6 1 2	; 0 in 1 out
+	30	[26]	TEST     	6 0
+	31	[26]	JMP      	2	; to 34
+	32	[26]	CLOSE    	4
+	33	[26]	JMP      	2	; to 36
+	34	[26]	CLOSE    	4
+	35	[26]	JMP      	-10	; to 26
+	36	[28]	MOVE     	4 1
+	37	[28]	MOVE     	5 2
+	38	[28]	MOVE     	6 3
+	39	[28]	RETURN   	4 4 1k	; 3 out
+	40	[28]	RETURN   	4 1 1k	; 0 out
+constants (0) for ADDR1:
+locals (11) for ADDR1:
+	0	x	3	41
+	1	get	4	41
+	2	set	5	41
+	3	outer	6	41
+	4	(for state)	9	17
+	5	(for state)	9	17
+	6	i	10	16
+	7	j	11	15
+	8	k	18	26
+	9	m	27	35
+	10	h	28	35
+upvalues (1) for ADDR1:
+	0	_ENV	1	0
+
+function <closures.lua:3,3> (3 instructions at ADDR2)
+0 params, 2 slots, 1 upvalue, 0 locals, 0 constants, 0 functions
+	1	[3]	GETUPVAL 	0 0	; x
+	2	[3]	RETURN1  	0
+	3	[3]	RETURN0  	
+constants (0) for ADDR2:
+locals (0) for ADDR2:
+upvalues (1) for ADDR2:
+	0	x	1	0
+
+function <closures.lua:4,4> (2 instructions at ADDR3)
+1 param, 2 slots, 1 upvalue, 1 local, 0 constants, 0 functions
+	1	[4]	SETUPVAL 	0 0	; x
+	2	[4]	RETURN0  	
+constants (0) for ADDR3:
+locals (1) for ADDR3:
+	0	v	1	3
+upvalues (1) for ADDR3:
+	0	x	1	0
+
+function <closures.lua:5,11> (4 instructions at ADDR4)
+0 params, 2 slots, 1 upvalue, 1 local, 0 constants, 1 function
+	1	[6]	LOADI    	0 2
+	2	[10]	CLOSURE  	1 0	; ADDR8
+	3	[10]	RETURN   	1 2 0k	; 1 out
+	4	[11]	RETURN   	1 1 0k	; 0 out
+constants (0) for ADDR4:
+locals (1) for ADDR4:
+	0	y	2	5
+upvalues (1) for ADDR4:
+	0	x	1	0
+
+function <closures.lua:7,10> (4 instructions at ADDR8)
+0 params, 2 slots, 2 upvalues, 1 local, 0 constants, 1 function
+	1	[8]	LOADI    	0 3
+	2	[9]	CLOSURE  	1 0	; ADDR9
+	3	[9]	RETURN   	1 2 0k	; 1 out
+	4	[10]	RETURN   	1 1 0k	; 0 out
+constants (0) for ADDR8:
+locals (1) for ADDR8:
+	0	z	2	5
+upvalues (2) for ADDR8:
+	0	x	0	0
+	1	y	1	0
+
+function <closures.lua:9,9> (17 instructions at ADDR9)
+0 params, 3 slots, 3 upvalues, 0 locals, 0 constants, 0 functions
+	1	[9]	GETUPVAL 	0 0	; x
+	2	[9]	GETUPVAL 	1 1	; y
+	3	[9]	ADD      	0 0 1
+	4	[9]	MMBIN    	0 1 6	; __add
+	5	[9]	GETUPVAL 	1 2	; z
+	6	[9]	ADD      	0 0 1
+	7	[9]	MMBIN    	0 1 6	; __add
+	8	[9]	SETUPVAL 	0 0	; x
+	9	[9]	GETUPVAL 	0 1	; y
+	10	[9]	ADDI     	0 0 1
+	11	[9]	MMBINI   	0 1 6 0	; __add
+	12	[9]	SETUPVAL 	0 1	; y
+	13	[9]	GETUPVAL 	0 0	; x
+	14	[9]	GETUPVAL 	1 1	; y
+	15	[9]	GETUPVAL 	2 2	; z
+	16	[9]	RETURN   	0 4 0	; 3 out
+	17	[9]	RETURN0  	
+constants (0) for ADDR9:
+locals (0) for ADDR9:
+upvalues (3) for ADDR9:
+	0	x	0	0
+	1	y	0	1
+	2	z	1	0
+
+function <closures.lua:14,14> (6 instructions at ADDR5)
+0 params, 2 slots, 2 upvalues, 0 locals, 0 constants, 0 functions
+	1	[14]	GETUPVAL 	0 0	; i
+	2	[14]	GETUPVAL 	1 1	; j
+	3	[14]	ADD      	0 0 1
+	4	[14]	MMBIN    	0 1 6	; __add
+	5	[14]	RETURN1  	0
+	6	[14]	RETURN0  	
+constants (0) for ADDR5:
+locals (0) for ADDR5:
+upvalues (2) for ADDR5:
+	0	i	1	6
+	1	j	1	7
+
+function <closures.lua:18,18> (3 instructions at ADDR6)
+0 params, 2 slots, 1 upvalue, 0 locals, 0 constants, 0 functions
+	1	[18]	GETUPVAL 	0 0	; k
+	2	[18]	RETURN1  	0
+	3	[18]	RETURN0  	
+constants (0) for ADDR6:
+locals (0) for ADDR6:
+upvalues (1) for ADDR6:
+	0	k	1	4
+
+function <closures.lua:25,25> (3 instructions at ADDR7)
+0 params, 2 slots, 1 upvalue, 0 locals, 0 constants, 0 functions
+	1	[25]	GETUPVAL 	0 0	; m
+	2	[25]	RETURN1  	0
+	3	[25]	RETURN0  	
+constants (0) for ADDR7:
+locals (0) for ADDR7:
+upvalues (1) for ADDR7:
+	0	m	1	4

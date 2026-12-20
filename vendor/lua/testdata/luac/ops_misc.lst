@@ -1,0 +1,238 @@
+
+main <ops_misc.lua:0,0> (194 instructions at ADDR1)
+0+ params, 17 slots, 1 upvalue, 15 locals, 8 constants, 1 function
+	1	[1]	VARARGPREP	0
+	2	[2]	LOADNIL  	0 4	; 5 out
+	3	[4]	LOADTRUE 	5
+	4	[4]	LOADFALSE	6
+	5	[5]	MOVE     	7 0
+	6	[6]	MOVE     	8 1
+	7	[6]	MOVE     	1 0
+	8	[6]	MOVE     	0 8
+	9	[7]	NOT      	8 0
+	10	[7]	NOT      	8 8
+	11	[8]	EQ       	0 1 1
+	12	[8]	JMP      	1	; to 14
+	13	[8]	LFALSESKIP	9
+	14	[8]	LOADTRUE 	9
+	15	[9]	LT       	0 1 0
+	16	[9]	JMP      	3	; to 20
+	17	[9]	LOADTRUE 	10
+	18	[9]	TEST     	10 1
+	19	[9]	JMP      	1	; to 21
+	20	[9]	LOADFALSE	10
+	21	[10]	TESTSET  	11 0 0
+	22	[10]	JMP      	1	; to 24
+	23	[10]	LOADNIL  	11 0	; 1 out
+	24	[11]	CLOSURE  	12 0	; ADDR2
+	25	[12]	GETFIELD 	13 0 0	; "b"
+	26	[12]	GETFIELD 	13 13 1	; "c"
+	27	[12]	GETFIELD 	13 13 2	; "d"
+	28	[13]	GETI     	14 0 1
+	29	[13]	GETI     	14 14 2
+	30	[13]	GETI     	13 14 3
+	31	[14]	LOADK    	14 3	; "s"
+	32	[14]	SELF     	14 14 4
+	33	[14]	CALL     	14 2 2	; 1 in 1 out
+	34	[14]	MOVE     	13 14
+	35	[15]	LOADK    	14 5	; "%d"
+	36	[15]	SELF     	14 14 6
+	37	[15]	LOADI    	16 1
+	38	[15]	CALL     	14 3 2	; 2 in 1 out
+	39	[15]	MOVE     	13 14
+	40	[16]	LOADK    	14 7	; 1099512676352
+	41	[17]	TEST     	0 0
+	42	[17]	JMP      	150	; to 193
+	43	[18]	LOADI    	13 1
+	44	[18]	LOADI    	13 2
+	45	[18]	LOADI    	13 3
+	46	[18]	LOADI    	13 4
+	47	[18]	LOADI    	13 5
+	48	[18]	LOADI    	13 6
+	49	[18]	LOADI    	13 7
+	50	[18]	LOADI    	13 8
+	51	[18]	LOADI    	13 9
+	52	[18]	LOADI    	13 10
+	53	[18]	LOADI    	13 11
+	54	[18]	LOADI    	13 12
+	55	[18]	LOADI    	13 13
+	56	[18]	LOADI    	13 14
+	57	[18]	LOADI    	13 15
+	58	[19]	LOADI    	13 1
+	59	[19]	LOADI    	13 2
+	60	[19]	LOADI    	13 3
+	61	[19]	LOADI    	13 4
+	62	[19]	LOADI    	13 5
+	63	[19]	LOADI    	13 6
+	64	[19]	LOADI    	13 7
+	65	[19]	LOADI    	13 8
+	66	[19]	LOADI    	13 9
+	67	[19]	LOADI    	13 10
+	68	[19]	LOADI    	13 11
+	69	[19]	LOADI    	13 12
+	70	[19]	LOADI    	13 13
+	71	[19]	LOADI    	13 14
+	72	[19]	LOADI    	13 15
+	73	[20]	LOADI    	13 1
+	74	[20]	LOADI    	13 2
+	75	[20]	LOADI    	13 3
+	76	[20]	LOADI    	13 4
+	77	[20]	LOADI    	13 5
+	78	[20]	LOADI    	13 6
+	79	[20]	LOADI    	13 7
+	80	[20]	LOADI    	13 8
+	81	[20]	LOADI    	13 9
+	82	[20]	LOADI    	13 10
+	83	[20]	LOADI    	13 11
+	84	[20]	LOADI    	13 12
+	85	[20]	LOADI    	13 13
+	86	[20]	LOADI    	13 14
+	87	[20]	LOADI    	13 15
+	88	[21]	LOADI    	13 1
+	89	[21]	LOADI    	13 2
+	90	[21]	LOADI    	13 3
+	91	[21]	LOADI    	13 4
+	92	[21]	LOADI    	13 5
+	93	[21]	LOADI    	13 6
+	94	[21]	LOADI    	13 7
+	95	[21]	LOADI    	13 8
+	96	[21]	LOADI    	13 9
+	97	[21]	LOADI    	13 10
+	98	[21]	LOADI    	13 11
+	99	[21]	LOADI    	13 12
+	100	[21]	LOADI    	13 13
+	101	[21]	LOADI    	13 14
+	102	[21]	LOADI    	13 15
+	103	[22]	LOADI    	13 1
+	104	[22]	LOADI    	13 2
+	105	[22]	LOADI    	13 3
+	106	[22]	LOADI    	13 4
+	107	[22]	LOADI    	13 5
+	108	[22]	LOADI    	13 6
+	109	[22]	LOADI    	13 7
+	110	[22]	LOADI    	13 8
+	111	[22]	LOADI    	13 9
+	112	[22]	LOADI    	13 10
+	113	[22]	LOADI    	13 11
+	114	[22]	LOADI    	13 12
+	115	[22]	LOADI    	13 13
+	116	[22]	LOADI    	13 14
+	117	[22]	LOADI    	13 15
+	118	[23]	LOADI    	13 1
+	119	[23]	LOADI    	13 2
+	120	[23]	LOADI    	13 3
+	121	[23]	LOADI    	13 4
+	122	[23]	LOADI    	13 5
+	123	[23]	LOADI    	13 6
+	124	[23]	LOADI    	13 7
+	125	[23]	LOADI    	13 8
+	126	[23]	LOADI    	13 9
+	127	[23]	LOADI    	13 10
+	128	[23]	LOADI    	13 11
+	129	[23]	LOADI    	13 12
+	130	[23]	LOADI    	13 13
+	131	[23]	LOADI    	13 14
+	132	[23]	LOADI    	13 15
+	133	[24]	LOADI    	13 1
+	134	[24]	LOADI    	13 2
+	135	[24]	LOADI    	13 3
+	136	[24]	LOADI    	13 4
+	137	[24]	LOADI    	13 5
+	138	[24]	LOADI    	13 6
+	139	[24]	LOADI    	13 7
+	140	[24]	LOADI    	13 8
+	141	[24]	LOADI    	13 9
+	142	[24]	LOADI    	13 10
+	143	[24]	LOADI    	13 11
+	144	[24]	LOADI    	13 12
+	145	[24]	LOADI    	13 13
+	146	[24]	LOADI    	13 14
+	147	[24]	LOADI    	13 15
+	148	[25]	LOADI    	13 1
+	149	[25]	LOADI    	13 2
+	150	[25]	LOADI    	13 3
+	151	[25]	LOADI    	13 4
+	152	[25]	LOADI    	13 5
+	153	[25]	LOADI    	13 6
+	154	[25]	LOADI    	13 7
+	155	[25]	LOADI    	13 8
+	156	[25]	LOADI    	13 9
+	157	[25]	LOADI    	13 10
+	158	[25]	LOADI    	13 11
+	159	[25]	LOADI    	13 12
+	160	[25]	LOADI    	13 13
+	161	[25]	LOADI    	13 14
+	162	[25]	LOADI    	13 15
+	163	[26]	LOADI    	13 1
+	164	[26]	LOADI    	13 2
+	165	[26]	LOADI    	13 3
+	166	[26]	LOADI    	13 4
+	167	[26]	LOADI    	13 5
+	168	[26]	LOADI    	13 6
+	169	[26]	LOADI    	13 7
+	170	[26]	LOADI    	13 8
+	171	[26]	LOADI    	13 9
+	172	[26]	LOADI    	13 10
+	173	[26]	LOADI    	13 11
+	174	[26]	LOADI    	13 12
+	175	[26]	LOADI    	13 13
+	176	[26]	LOADI    	13 14
+	177	[26]	LOADI    	13 15
+	178	[27]	LOADI    	13 1
+	179	[27]	LOADI    	13 2
+	180	[27]	LOADI    	13 3
+	181	[27]	LOADI    	13 4
+	182	[27]	LOADI    	13 5
+	183	[27]	LOADI    	13 6
+	184	[27]	LOADI    	13 7
+	185	[27]	LOADI    	13 8
+	186	[27]	LOADI    	13 9
+	187	[27]	LOADI    	13 10
+	188	[27]	LOADI    	13 11
+	189	[27]	LOADI    	13 12
+	190	[27]	LOADI    	13 13
+	191	[27]	LOADI    	13 14
+	192	[27]	LOADI    	13 15
+	193	[29]	RETURN   	12 2 1	; 1 out
+	194	[29]	RETURN   	15 1 1	; 0 out
+constants (8) for ADDR1:
+	0	S	"b"
+	1	S	"c"
+	2	S	"d"
+	3	S	"s"
+	4	S	"upper"
+	5	S	"%d"
+	6	S	"format"
+	7	I	1099512676352
+locals (15) for ADDR1:
+	0	a	3	195
+	1	b	3	195
+	2	c	3	195
+	3	d	3	195
+	4	e	3	195
+	5	t	5	195
+	6	f	5	195
+	7	m	6	195
+	8	n	11	195
+	9	l	15	195
+	10	x	21	195
+	11	y	24	195
+	12	k	25	195
+	13	z	28	195
+	14	big	41	195
+upvalues (1) for ADDR1:
+	0	_ENV	1	0
+
+function <ops_misc.lua:11,11> (4 instructions at ADDR2)
+0+ params, 4 slots, 0 upvalues, 4 locals, 0 constants, 0 functions
+	1	[11]	VARARGPREP	0
+	2	[11]	VARARG   	1 0 4	; 3 out
+	3	[11]	RETURN   	1 2 1	; 1 out
+	4	[11]	RETURN   	4 1 1	; 0 out
+constants (0) for ADDR2:
+locals (4) for ADDR2:
+	0	(vararg table)	2	5
+	1	p	3	5
+	2	q	3	5
+	3	r	3	5
+upvalues (0) for ADDR2:

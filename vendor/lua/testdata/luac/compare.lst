@@ -1,0 +1,172 @@
+
+main <compare.lua:0,0> (157 instructions at ADDR1)
+0+ params, 4 slots, 1 upvalue, 3 locals, 5 constants, 0 functions
+	1	[1]	VARARGPREP	0
+	2	[2]	VARARG   	0 0 3	; 2 out
+	3	[3]	LOADNIL  	2 0	; 1 out
+	4	[4]	EQ       	0 1 1
+	5	[4]	JMP      	1	; to 7
+	6	[4]	LFALSESKIP	2
+	7	[4]	LOADTRUE 	2
+	8	[4]	EQ       	0 1 0
+	9	[4]	JMP      	1	; to 11
+	10	[4]	LFALSESKIP	2
+	11	[4]	LOADTRUE 	2
+	12	[4]	LT       	0 1 1
+	13	[4]	JMP      	1	; to 15
+	14	[4]	LFALSESKIP	2
+	15	[4]	LOADTRUE 	2
+	16	[4]	LE       	0 1 1
+	17	[4]	JMP      	1	; to 19
+	18	[4]	LFALSESKIP	2
+	19	[4]	LOADTRUE 	2
+	20	[4]	LT       	1 0 1
+	21	[4]	JMP      	1	; to 23
+	22	[4]	LFALSESKIP	2
+	23	[4]	LOADTRUE 	2
+	24	[4]	LE       	1 0 1
+	25	[4]	JMP      	1	; to 27
+	26	[4]	LFALSESKIP	2
+	27	[4]	LOADTRUE 	2
+	28	[5]	EQI      	0 1 1
+	29	[5]	JMP      	1	; to 31
+	30	[5]	LFALSESKIP	2
+	31	[5]	LOADTRUE 	2
+	32	[5]	EQI      	0 1 0
+	33	[5]	JMP      	1	; to 35
+	34	[5]	LFALSESKIP	2
+	35	[5]	LOADTRUE 	2
+	36	[5]	LTI      	0 1 1
+	37	[5]	JMP      	1	; to 39
+	38	[5]	LFALSESKIP	2
+	39	[5]	LOADTRUE 	2
+	40	[5]	LEI      	0 1 1
+	41	[5]	JMP      	1	; to 43
+	42	[5]	LFALSESKIP	2
+	43	[5]	LOADTRUE 	2
+	44	[5]	GTI      	0 1 1
+	45	[5]	JMP      	1	; to 47
+	46	[5]	LFALSESKIP	2
+	47	[5]	LOADTRUE 	2
+	48	[5]	GEI      	0 1 1
+	49	[5]	JMP      	1	; to 51
+	50	[5]	LFALSESKIP	2
+	51	[5]	LOADTRUE 	2
+	52	[6]	GTI      	0 1 1
+	53	[6]	JMP      	1	; to 55
+	54	[6]	LFALSESKIP	2
+	55	[6]	LOADTRUE 	2
+	56	[6]	LEI      	0 1 1
+	57	[6]	JMP      	1	; to 59
+	58	[6]	LFALSESKIP	2
+	59	[6]	LOADTRUE 	2
+	60	[6]	EQI      	0 -5 1
+	61	[6]	JMP      	1	; to 63
+	62	[6]	LFALSESKIP	2
+	63	[6]	LOADTRUE 	2
+	64	[6]	EQI      	0 1 1
+	65	[6]	JMP      	1	; to 67
+	66	[6]	LFALSESKIP	2
+	67	[6]	LOADTRUE 	2
+	68	[6]	LOADK    	3 0	; 2.5
+	69	[6]	LT       	0 3 1
+	70	[6]	JMP      	1	; to 72
+	71	[6]	LFALSESKIP	2
+	72	[6]	LOADTRUE 	2
+	73	[7]	EQK      	0 1 1	; "s"
+	74	[7]	JMP      	1	; to 76
+	75	[7]	LFALSESKIP	2
+	76	[7]	LOADTRUE 	2
+	77	[7]	EQK      	0 1 0	; "s"
+	78	[7]	JMP      	1	; to 80
+	79	[7]	LFALSESKIP	2
+	80	[7]	LOADTRUE 	2
+	81	[7]	EQK      	0 2 1	; nil
+	82	[7]	JMP      	1	; to 84
+	83	[7]	LFALSESKIP	2
+	84	[7]	LOADTRUE 	2
+	85	[7]	EQK      	0 3 1	; true
+	86	[7]	JMP      	1	; to 88
+	87	[7]	LFALSESKIP	2
+	88	[7]	LOADTRUE 	2
+	89	[7]	EQK      	0 4 1	; 1000
+	90	[7]	JMP      	1	; to 92
+	91	[7]	LFALSESKIP	2
+	92	[7]	LOADTRUE 	2
+	93	[7]	LOADI    	3 1000
+	94	[7]	LT       	0 3 1
+	95	[7]	JMP      	1	; to 97
+	96	[7]	LFALSESKIP	2
+	97	[7]	LOADTRUE 	2
+	98	[8]	TEST     	0 0
+	99	[8]	JMP      	1	; to 101
+	100	[8]	LOADI    	2 1
+	101	[9]	TEST     	0 1
+	102	[9]	JMP      	1	; to 104
+	103	[9]	LOADI    	2 2
+	104	[10]	TEST     	0 0
+	105	[10]	JMP      	4	; to 110
+	106	[10]	TEST     	1 0
+	107	[10]	JMP      	2	; to 110
+	108	[10]	LOADI    	2 3
+	109	[10]	JMP      	7	; to 117
+	110	[10]	TEST     	0 1
+	111	[10]	JMP      	2	; to 114
+	112	[10]	TEST     	1 0
+	113	[10]	JMP      	2	; to 116
+	114	[10]	LOADI    	2 4
+	115	[10]	JMP      	1	; to 117
+	116	[10]	LOADI    	2 5
+	117	[11]	TESTSET  	2 0 0
+	118	[11]	JMP      	1	; to 120
+	119	[11]	MOVE     	2 1
+	120	[11]	TESTSET  	2 0 1
+	121	[11]	JMP      	1	; to 123
+	122	[11]	MOVE     	2 1
+	123	[11]	TEST     	0 0
+	124	[11]	JMP      	3	; to 128
+	125	[11]	LOADI    	3 1
+	126	[11]	TESTSET  	2 3 1
+	127	[11]	JMP      	1	; to 129
+	128	[11]	LOADI    	2 2
+	129	[11]	EQ       	0 1 0
+	130	[11]	JMP      	1	; to 132
+	131	[11]	LFALSESKIP	2
+	132	[11]	LOADTRUE 	2
+	133	[12]	TESTSET  	2 0 1
+	134	[12]	JMP      	1	; to 136
+	135	[12]	LOADFALSE	2
+	136	[12]	TESTSET  	2 1 0
+	137	[12]	JMP      	1	; to 139
+	138	[12]	LOADTRUE 	2
+	139	[13]	EQ       	0 1 1
+	140	[13]	JMP      	5	; to 146
+	141	[13]	LT       	0 1 0
+	142	[13]	JMP      	2	; to 145
+	143	[13]	LEI      	1 10 1
+	144	[13]	JMP      	1	; to 146
+	145	[13]	LFALSESKIP	2
+	146	[13]	LOADTRUE 	2
+	147	[14]	LT       	0 1 0
+	148	[14]	JMP      	3	; to 152
+	149	[14]	ADDI     	0 0 1
+	150	[14]	MMBINI   	0 1 6 0	; __add
+	151	[14]	JMP      	-5	; to 147
+	152	[15]	ADDI     	1 1 -1
+	153	[15]	MMBINI   	1 1 7 0	; __sub
+	154	[15]	LEI      	1 0 0
+	155	[15]	JMP      	-4	; to 152
+	156	[16]	RETURN   	2 2 1	; 1 out
+	157	[16]	RETURN   	3 1 1	; 0 out
+constants (5) for ADDR1:
+	0	F	2.5
+	1	S	"s"
+	2	N	nil
+	3	B	true
+	4	I	1000
+locals (3) for ADDR1:
+	0	a	3	158
+	1	b	3	158
+	2	r	4	158
+upvalues (1) for ADDR1:
+	0	_ENV	1	0

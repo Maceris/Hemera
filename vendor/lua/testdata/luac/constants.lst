@@ -1,0 +1,146 @@
+
+main <constants.lua:0,0> (79 instructions at ADDR1)
+0+ params, 54 slots, 1 upvalue, 27 locals, 33 constants, 0 functions
+	1	[1]	VARARGPREP	0
+	2	[2]	LOADNIL  	0 0	; 1 out
+	3	[2]	LOADTRUE 	1
+	4	[2]	LOADFALSE	2
+	5	[3]	LOADK    	3 0	; 100000
+	6	[3]	LOADK    	4 1	; -100000
+	7	[3]	LOADK    	5 2	; 9007199254740993
+	8	[4]	GETTABUP 	6 0 3	; _ENV "math"
+	9	[4]	GETFIELD 	6 6 4	; "maxinteger"
+	10	[4]	LOADK    	7 5	; -9223372036854775808
+	11	[5]	LOADK    	8 6	; 9223372036854775807
+	12	[6]	LOADK    	9 7	; 1.5
+	13	[6]	LOADK    	10 8	; -2.25
+	14	[6]	LOADK    	11 9	; 0.1
+	15	[6]	LOADF    	12 3
+	16	[7]	LOADK    	13 10	; 1e+100
+	17	[7]	LOADK    	14 11	; 1e-300
+	18	[7]	LOADK    	15 12	; 123456789012345.0
+	19	[8]	LOADK    	16 13	; 1e+15
+	20	[8]	LOADK    	17 14	; 9.00719925474099e+15
+	21	[9]	LOADK    	18 15	; inf
+	22	[9]	LOADK    	19 16	; -inf
+	23	[10]	LOADI    	20 1
+	24	[10]	DIVK     	20 20 17	; 0
+	25	[10]	MMBINK   	20 17 11 0	; __div 0
+	26	[11]	LOADK    	21 18	; "plain"
+	27	[12]	LOADK    	22 19	; "quote\" backslash\\ bell\a back\b form\f nl\n cr\r tab\t vt\v"
+	28	[13]	LOADK    	23 20	; "\000\001\002\031\127\128\200\255 end"
+	29	[14]	LOADK    	24 21	; "\195\164 utf8 \244\143\191\191"
+	30	[16]	LOADK    	25 22	; "a long string, over forty bytes long so it isn't short, with \"quotes\" and \\ backslashes"
+	31	[17]	LOADK    	26 23	; ""
+	32	[18]	NEWTABLE 	27 0 6	; 6
+	33	[18]	EXTRAARG 	0
+	34	[18]	LOADNIL  	28 0	; 1 out
+	35	[18]	LOADTRUE 	29
+	36	[18]	LOADFALSE	30
+	37	[18]	LOADF    	31 1
+	38	[18]	LOADF    	32 0
+	39	[18]	UNM      	32 32
+	40	[18]	LOADF    	33 0
+	41	[18]	SETLIST  	27 6 0
+	42	[18]	SETTABUP 	0 24 27	; _ENV "t"
+	43	[19]	GETTABUP 	27 0 24	; _ENV "t"
+	44	[19]	SETFIELD 	27 25 26k	; "k1" 1.25
+	45	[19]	GETTABUP 	27 0 24	; _ENV "t"
+	46	[19]	SETFIELD 	27 27 28k	; "k2" "x"
+	47	[19]	GETTABUP 	27 0 24	; _ENV "t"
+	48	[19]	SETFIELD 	27 29 30k	; "k3" true
+	49	[19]	GETTABUP 	27 0 24	; _ENV "t"
+	50	[19]	SETFIELD 	27 31 32k	; "k4" false
+	51	[20]	MOVE     	27 0
+	52	[20]	MOVE     	28 1
+	53	[20]	MOVE     	29 2
+	54	[20]	MOVE     	30 3
+	55	[20]	MOVE     	31 4
+	56	[20]	MOVE     	32 5
+	57	[20]	MOVE     	33 6
+	58	[20]	MOVE     	34 7
+	59	[20]	MOVE     	35 8
+	60	[20]	MOVE     	36 9
+	61	[20]	MOVE     	37 10
+	62	[20]	MOVE     	38 11
+	63	[20]	MOVE     	39 12
+	64	[20]	MOVE     	40 13
+	65	[20]	MOVE     	41 14
+	66	[20]	MOVE     	42 15
+	67	[20]	MOVE     	43 16
+	68	[20]	MOVE     	44 17
+	69	[20]	MOVE     	45 18
+	70	[20]	MOVE     	46 19
+	71	[20]	MOVE     	47 20
+	72	[20]	MOVE     	48 21
+	73	[20]	MOVE     	49 22
+	74	[20]	MOVE     	50 23
+	75	[20]	MOVE     	51 24
+	76	[20]	MOVE     	52 25
+	77	[20]	MOVE     	53 26
+	78	[20]	RETURN   	27 28 1	; 27 out
+	79	[20]	RETURN   	27 1 1	; 0 out
+constants (33) for ADDR1:
+	0	I	100000
+	1	I	-100000
+	2	I	9007199254740993
+	3	S	"math"
+	4	S	"maxinteger"
+	5	I	-9223372036854775808
+	6	I	9223372036854775807
+	7	F	1.5
+	8	F	-2.25
+	9	F	0.1
+	10	F	1e+100
+	11	F	1e-300
+	12	F	123456789012345.0
+	13	F	1e+15
+	14	F	9.00719925474099e+15
+	15	F	inf
+	16	F	-inf
+	17	I	0
+	18	S	"plain"
+	19	S	"quote\" backslash\\ bell\a back\b form\f nl\n cr\r tab\t vt\v"
+	20	S	"\000\001\002\031\127\128\200\255 end"
+	21	S	"\195\164 utf8 \244\143\191\191"
+	22	S	"a long string, over forty bytes long so it isn't short, with \"quotes\" and \\ backslashes"
+	23	S	""
+	24	S	"t"
+	25	S	"k1"
+	26	F	1.25
+	27	S	"k2"
+	28	S	"x"
+	29	S	"k3"
+	30	B	true
+	31	S	"k4"
+	32	B	false
+locals (27) for ADDR1:
+	0	a	5	80
+	1	b	5	80
+	2	c	5	80
+	3	i1	8	80
+	4	i2	8	80
+	5	i3	8	80
+	6	mx	11	80
+	7	mn	11	80
+	8	big	12	80
+	9	f1	16	80
+	10	f2	16	80
+	11	f3	16	80
+	12	f4	16	80
+	13	f5	19	80
+	14	f6	19	80
+	15	f7	19	80
+	16	f8	21	80
+	17	f9	21	80
+	18	inf	23	80
+	19	ninf	23	80
+	20	huge	26	80
+	21	s1	27	80
+	22	s2	28	80
+	23	s3	29	80
+	24	s4	30	80
+	25	long	31	80
+	26	empty	32	80
+upvalues (1) for ADDR1:
+	0	_ENV	1	0

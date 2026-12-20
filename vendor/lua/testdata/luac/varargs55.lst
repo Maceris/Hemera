@@ -1,0 +1,135 @@
+
+main <varargs55.lua:0,0> (29 instructions at ADDR1)
+0+ params, 13 slots, 1 upvalue, 6 locals, 0 constants, 6 functions
+	1	[1]	VARARGPREP	0
+	2	[2]	CLOSURE  	0 0	; ADDR2
+	3	[3]	CLOSURE  	1 1	; ADDR3
+	4	[4]	CLOSURE  	2 2	; ADDR4
+	5	[5]	CLOSURE  	3 3	; ADDR5
+	6	[6]	CLOSURE  	4 4	; ADDR6
+	7	[7]	CLOSURE  	5 5	; ADDR7
+	8	[8]	MOVE     	6 0
+	9	[8]	LOADI    	7 1
+	10	[8]	LOADI    	8 2
+	11	[8]	CALL     	6 3 2	; 2 in 1 out
+	12	[8]	MOVE     	7 1
+	13	[8]	LOADI    	8 1
+	14	[8]	LOADI    	9 2
+	15	[8]	LOADI    	10 3
+	16	[8]	CALL     	7 4 2	; 3 in 1 out
+	17	[8]	MOVE     	8 2
+	18	[8]	CALL     	8 1 2	; 0 in 1 out
+	19	[8]	MOVE     	9 3
+	20	[8]	LOADI    	10 1
+	21	[8]	CALL     	9 2 2	; 1 in 1 out
+	22	[8]	MOVE     	10 4
+	23	[8]	LOADI    	11 4
+	24	[8]	CALL     	10 2 2	; 1 in 1 out
+	25	[8]	MOVE     	11 5
+	26	[8]	LOADI    	12 5
+	27	[8]	CALL     	11 2 0	; 1 in all out
+	28	[8]	RETURN   	6 0 1	; all out
+	29	[8]	RETURN   	6 1 1	; 0 out
+constants (0) for ADDR1:
+locals (6) for ADDR1:
+	0	named	3	30
+	1	named2	4	30
+	2	escapes	5	30
+	3	write	6	30
+	4	both	7	30
+	5	plain	8	30
+upvalues (1) for ADDR1:
+	0	_ENV	1	0
+
+function <varargs55.lua:2,2> (8 instructions at ADDR2)
+0+ params, 4 slots, 0 upvalues, 1 local, 1 constant, 0 functions
+	1	[2]	VARARGPREP	0
+	2	[2]	LOADI    	1 1
+	3	[2]	GETTABLE 	1 0 1
+	4	[2]	LOADK    	2 0	; "n"
+	5	[2]	GETTABLE 	2 0 2
+	6	[2]	LEN      	3 0
+	7	[2]	RETURN   	1 4 0	; 3 out
+	8	[2]	RETURN0  	
+constants (1) for ADDR2:
+	0	S	"n"
+locals (1) for ADDR2:
+	0	t	2	9
+upvalues (0) for ADDR2:
+
+function <varargs55.lua:3,3> (6 instructions at ADDR3)
+1+ param, 4 slots, 0 upvalues, 2 locals, 0 constants, 0 functions
+	1	[3]	VARARGPREP	0
+	2	[3]	MOVE     	2 0
+	3	[3]	LOADI    	3 2
+	4	[3]	GETVARG  	3 1 3
+	5	[3]	RETURN   	2 3 2	; 2 out
+	6	[3]	RETURN   	2 1 2	; 0 out
+constants (0) for ADDR3:
+locals (2) for ADDR3:
+	0	a	1	7
+	1	args	2	7
+upvalues (0) for ADDR3:
+
+function <varargs55.lua:4,4> (4 instructions at ADDR4)
+0+ params, 2 slots, 0 upvalues, 1 local, 0 constants, 1 function
+	1	[4]	VARARGPREP	0
+	2	[4]	CLOSURE  	1 0	; ADDR8
+	3	[4]	RETURN   	1 2 0k	; 1 out
+	4	[4]	RETURN   	1 1 0k	; 0 out
+constants (0) for ADDR4:
+locals (1) for ADDR4:
+	0	t	2	5
+upvalues (0) for ADDR4:
+
+function <varargs55.lua:4,4> (3 instructions at ADDR8)
+0 params, 2 slots, 1 upvalue, 0 locals, 0 constants, 0 functions
+	1	[4]	GETUPVAL 	0 0	; t
+	2	[4]	RETURN1  	0
+	3	[4]	RETURN0  	
+constants (0) for ADDR8:
+locals (0) for ADDR8:
+upvalues (1) for ADDR8:
+	0	t	1	0
+
+function <varargs55.lua:5,5> (6 instructions at ADDR5)
+0+ params, 2 slots, 0 upvalues, 1 local, 1 constant, 0 functions
+	1	[5]	VARARGPREP	0
+	2	[5]	LOADI    	1 1
+	3	[5]	SETTABLE 	0 1 0k	; 0
+	4	[5]	VARARG   	1 0 0k	; all out
+	5	[5]	RETURN   	1 0 0	; all out
+	6	[5]	RETURN0  	
+constants (1) for ADDR5:
+	0	I	0
+locals (1) for ADDR5:
+	0	t	2	7
+upvalues (0) for ADDR5:
+
+function <varargs55.lua:6,6> (7 instructions at ADDR6)
+0+ params, 4 slots, 0 upvalues, 2 locals, 1 constant, 0 functions
+	1	[6]	VARARGPREP	0
+	2	[6]	VARARG   	1 0 2	; 1 out
+	3	[6]	LOADK    	2 0	; "n"
+	4	[6]	GETVARG  	2 0 2
+	5	[6]	MOVE     	3 1
+	6	[6]	RETURN   	2 3 1	; 2 out
+	7	[6]	RETURN   	2 1 1	; 0 out
+constants (1) for ADDR6:
+	0	S	"n"
+locals (2) for ADDR6:
+	0	t	2	8
+	1	x	3	8
+upvalues (0) for ADDR6:
+
+function <varargs55.lua:7,7> (4 instructions at ADDR7)
+0+ params, 2 slots, 0 upvalues, 2 locals, 0 constants, 0 functions
+	1	[7]	VARARGPREP	0
+	2	[7]	VARARG   	1 0 2	; 1 out
+	3	[7]	RETURN   	1 2 1	; 1 out
+	4	[7]	RETURN   	2 1 1	; 0 out
+constants (0) for ADDR7:
+locals (2) for ADDR7:
+	0	(vararg table)	2	5
+	1	x	3	5
+upvalues (0) for ADDR7:

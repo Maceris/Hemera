@@ -1,0 +1,133 @@
+
+main <loops.lua:0,0> (89 instructions at ADDR1)
+0+ params, 8 slots, 1 upvalue, 30 locals, 7 constants, 0 functions
+	1	[1]	VARARGPREP	0
+	2	[2]	LOADI    	0 0
+	3	[3]	LOADI    	1 1
+	4	[3]	LOADI    	2 10
+	5	[3]	LOADI    	3 1
+	6	[3]	FORPREP  	1 2	; exit to 10
+	7	[3]	ADD      	0 0 3
+	8	[3]	MMBIN    	0 3 6	; __add
+	9	[3]	FORLOOP  	1 3	; to 7
+	10	[4]	LOADI    	1 10
+	11	[4]	LOADI    	2 1
+	12	[4]	LOADI    	3 -1
+	13	[4]	FORPREP  	1 2	; exit to 17
+	14	[4]	ADD      	0 0 3
+	15	[4]	MMBIN    	0 3 6	; __add
+	16	[4]	FORLOOP  	1 3	; to 14
+	17	[5]	LOADF    	1 1
+	18	[5]	LOADF    	2 2
+	19	[5]	LOADK    	3 0	; 0.5
+	20	[5]	FORPREP  	1 2	; exit to 24
+	21	[5]	ADD      	0 0 3
+	22	[5]	MMBIN    	0 3 6	; __add
+	23	[5]	FORLOOP  	1 3	; to 21
+	24	[6]	MOVE     	1 0
+	25	[6]	MULK     	2 0 1	; 2
+	26	[6]	MMBINK   	0 1 8 0	; __mul 2
+	27	[6]	IDIVK    	3 0 2	; 3
+	28	[6]	MMBINK   	0 2 12 0	; __idiv 3
+	29	[6]	FORPREP  	1 2	; exit to 33
+	30	[6]	ADDI     	0 0 1
+	31	[6]	MMBINI   	0 1 6 0	; __add
+	32	[6]	FORLOOP  	1 3	; to 30
+	33	[7]	GETTABUP 	1 0 3	; _ENV "pairs"
+	34	[7]	GETTABUP 	2 0 4	; _ENV "t"
+	35	[7]	CALL     	1 2 5	; 1 in 4 out
+	36	[7]	TFORPREP 	1 2	; to 39
+	37	[7]	ADD      	0 0 5
+	38	[7]	MMBIN    	0 5 6	; __add
+	39	[7]	TFORCALL 	1 2
+	40	[7]	TFORLOOP 	1 4	; to 37
+	41	[7]	CLOSE    	1
+	42	[8]	GETTABUP 	1 0 5	; _ENV "next"
+	43	[8]	GETTABUP 	2 0 4	; _ENV "t"
+	44	[8]	LOADNIL  	3 1	; 2 out
+	45	[8]	TFORPREP 	1 1	; to 47
+	46	[8]	MOVE     	0 4
+	47	[8]	TFORCALL 	1 4
+	48	[8]	TFORLOOP 	1 3	; to 46
+	49	[8]	CLOSE    	1
+	50	[9]	GETTABUP 	1 0 6	; _ENV "ipairs"
+	51	[9]	GETTABUP 	2 0 4	; _ENV "t"
+	52	[9]	CALL     	1 2 5	; 1 in 4 out
+	53	[9]	TFORPREP 	1 2	; to 56
+	54	[9]	CLOSE    	1
+	55	[9]	JMP      	3	; to 59
+	56	[9]	TFORCALL 	1 1
+	57	[9]	TFORLOOP 	1 4	; to 54
+	58	[9]	CLOSE    	1
+	59	[10]	GTI      	0 0 0
+	60	[10]	JMP      	13	; to 74
+	61	[11]	ADDI     	0 0 -1
+	62	[11]	MMBINI   	0 1 7 0	; __sub
+	63	[12]	EQI      	0 5 0
+	64	[12]	JMP      	2	; to 67
+	65	[12]	JMP      	8	; to 74
+	66	[12]	CLOSE    	0
+	67	[13]	EQI      	0 7 0
+	68	[13]	JMP      	2	; to 71
+	69	[13]	JMP      	-11	; to 59
+	70	[13]	CLOSE    	0
+	71	[14]	ADDI     	0 0 -1
+	72	[14]	MMBINI   	0 1 7 0	; __sub
+	73	[15]	JMP      	-15	; to 59
+	74	[17]	MOVE     	1 0
+	75	[17]	ADDI     	0 0 1
+	76	[17]	MMBINI   	0 1 6 0	; __add
+	77	[17]	GTI      	1 10 0
+	78	[17]	JMP      	-5	; to 74
+	79	[18]	JMP      	2	; to 82
+	80	[18]	CLOSE    	0
+	81	[19]	LOADI    	0 0
+	82	[21]	ADDI     	0 0 1
+	83	[21]	MMBINI   	0 1 6 0	; __add
+	84	[22]	LTI      	0 100 0
+	85	[22]	JMP      	2	; to 88
+	86	[22]	JMP      	-5	; to 82
+	87	[22]	CLOSE    	0
+	88	[23]	RETURN   	0 2 1k	; 1 out
+	89	[23]	RETURN   	1 1 1k	; 0 out
+constants (7) for ADDR1:
+	0	F	0.5
+	1	I	2
+	2	I	3
+	3	S	"pairs"
+	4	S	"t"
+	5	S	"next"
+	6	S	"ipairs"
+locals (30) for ADDR1:
+	0	s	3	90
+	1	(for state)	6	10
+	2	(for state)	6	10
+	3	i	7	9
+	4	(for state)	13	17
+	5	(for state)	13	17
+	6	i	14	16
+	7	(for state)	20	24
+	8	(for state)	20	24
+	9	i	21	23
+	10	(for state)	29	33
+	11	(for state)	29	33
+	12	i	30	32
+	13	(for state)	36	42
+	14	(for state)	36	42
+	15	(for state)	36	42
+	16	k	37	39
+	17	v	37	39
+	18	(for state)	45	50
+	19	(for state)	45	50
+	20	(for state)	45	50
+	21	k	46	47
+	22	v	46	47
+	23	w	46	47
+	24	z	46	47
+	25	(for state)	53	59
+	26	(for state)	53	59
+	27	(for state)	53	59
+	28	_	54	56
+	29	q	75	79
+upvalues (1) for ADDR1:
+	0	_ENV	1	0

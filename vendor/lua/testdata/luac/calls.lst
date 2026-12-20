@@ -1,0 +1,188 @@
+
+main <calls.lua:0,0> (64 instructions at ADDR1)
+0+ params, 16 slots, 1 upvalue, 12 locals, 1 constant, 8 functions
+	1	[1]	VARARGPREP	0
+	2	[2]	CLOSURE  	0 0	; ADDR2
+	3	[3]	CLOSURE  	1 1	; ADDR3
+	4	[4]	CLOSURE  	2 2	; ADDR4
+	5	[5]	CLOSURE  	3 3	; ADDR5
+	6	[6]	CLOSURE  	4 4	; ADDR6
+	7	[7]	CLOSURE  	5 5	; ADDR7
+	8	[8]	CLOSURE  	6 6	; ADDR8
+	9	[9]	CLOSURE  	7 7	; ADDR9
+	10	[10]	MOVE     	8 0
+	11	[10]	CALL     	8 1 1	; 0 in 0 out
+	12	[10]	MOVE     	8 1
+	13	[10]	LOADI    	9 1
+	14	[10]	CALL     	8 2 1	; 1 in 0 out
+	15	[10]	MOVE     	8 2
+	16	[10]	LOADI    	9 1
+	17	[10]	LOADI    	10 2
+	18	[10]	CALL     	8 3 1	; 2 in 0 out
+	19	[10]	MOVE     	8 3
+	20	[10]	LOADI    	9 1
+	21	[10]	LOADI    	10 2
+	22	[10]	LOADI    	11 3
+	23	[10]	CALL     	8 4 1	; 3 in 0 out
+	24	[11]	MOVE     	8 1
+	25	[11]	LOADI    	9 1
+	26	[11]	CALL     	8 2 2	; 1 in 1 out
+	27	[12]	MOVE     	9 2
+	28	[12]	LOADI    	10 1
+	29	[12]	LOADI    	11 2
+	30	[12]	CALL     	9 3 3	; 2 in 2 out
+	31	[13]	NEWTABLE 	11 0 0	; 0
+	32	[13]	EXTRAARG 	0
+	33	[13]	MOVE     	12 3
+	34	[13]	LOADI    	13 1
+	35	[13]	LOADI    	14 2
+	36	[13]	CALL     	12 3 0	; 2 in all out
+	37	[13]	SETLIST  	11 0 0
+	38	[14]	GETTABUP 	12 0 0	; _ENV "print"
+	39	[14]	MOVE     	13 3
+	40	[14]	VARARG   	14 0 0	; all out
+	41	[14]	CALL     	13 0 0	; all in all out
+	42	[14]	CALL     	12 0 1	; all in 0 out
+	43	[15]	GETTABUP 	12 0 0	; _ENV "print"
+	44	[15]	MOVE     	13 3
+	45	[15]	LOADI    	14 1
+	46	[15]	LOADI    	15 2
+	47	[15]	CALL     	13 3 2	; 2 in 1 out
+	48	[15]	CALL     	12 2 1	; 1 in 0 out
+	49	[16]	GETTABUP 	12 0 0	; _ENV "print"
+	50	[16]	MOVE     	13 3
+	51	[16]	LOADI    	14 1
+	52	[16]	CALL     	13 2 2	; 1 in 1 out
+	53	[16]	MOVE     	14 3
+	54	[16]	LOADI    	15 2
+	55	[16]	CALL     	14 2 0	; 1 in all out
+	56	[16]	CALL     	12 0 1	; all in 0 out
+	57	[17]	MOVE     	12 3
+	58	[17]	MOVE     	13 2
+	59	[17]	LOADI    	14 1
+	60	[17]	LOADI    	15 2
+	61	[17]	CALL     	13 3 0	; 2 in all out
+	62	[17]	TAILCALL 	12 0 1k	; -1 in
+	63	[17]	RETURN   	12 0 1k	; all out
+	64	[17]	RETURN   	12 1 1k	; 0 out
+constants (1) for ADDR1:
+	0	S	"print"
+locals (12) for ADDR1:
+	0	f0	3	65
+	1	f1	4	65
+	2	f2	5	65
+	3	fv	6	65
+	4	fva	7	65
+	5	fvt	8	65
+	6	tail	9	65
+	7	tailm	10	65
+	8	a	27	65
+	9	b	31	65
+	10	c	31	65
+	11	d	38	65
+upvalues (1) for ADDR1:
+	0	_ENV	1	0
+
+function <calls.lua:2,2> (1 instruction at ADDR2)
+0 params, 2 slots, 0 upvalues, 0 locals, 0 constants, 0 functions
+	1	[2]	RETURN0  	
+constants (0) for ADDR2:
+locals (0) for ADDR2:
+upvalues (0) for ADDR2:
+
+function <calls.lua:3,3> (2 instructions at ADDR3)
+1 param, 2 slots, 0 upvalues, 1 local, 0 constants, 0 functions
+	1	[3]	RETURN1  	0
+	2	[3]	RETURN0  	
+constants (0) for ADDR3:
+locals (1) for ADDR3:
+	0	a	1	3
+upvalues (0) for ADDR3:
+
+function <calls.lua:4,4> (4 instructions at ADDR4)
+2 params, 4 slots, 0 upvalues, 2 locals, 0 constants, 0 functions
+	1	[4]	MOVE     	2 0
+	2	[4]	MOVE     	3 1
+	3	[4]	RETURN   	2 3 0	; 2 out
+	4	[4]	RETURN0  	
+constants (0) for ADDR4:
+locals (2) for ADDR4:
+	0	a	1	5
+	1	b	1	5
+upvalues (0) for ADDR4:
+
+function <calls.lua:5,5> (4 instructions at ADDR5)
+0+ params, 2 slots, 0 upvalues, 1 local, 0 constants, 0 functions
+	1	[5]	VARARGPREP	0
+	2	[5]	VARARG   	1 0 0	; all out
+	3	[5]	RETURN   	1 0 1	; all out
+	4	[5]	RETURN   	1 1 1	; 0 out
+constants (0) for ADDR5:
+locals (1) for ADDR5:
+	0	(vararg table)	2	5
+upvalues (0) for ADDR5:
+
+function <calls.lua:6,6> (10 instructions at ADDR6)
+1+ param, 7 slots, 1 upvalue, 4 locals, 2 constants, 0 functions
+	1	[6]	VARARGPREP	0
+	2	[6]	VARARG   	2 1 3	; 2 out
+	3	[6]	GETTABUP 	4 0 0	; _ENV "select"
+	4	[6]	LOADK    	5 1	; "#"
+	5	[6]	VARARG   	6 1 0	; all out
+	6	[6]	CALL     	4 0 2	; all in 1 out
+	7	[6]	MOVE     	5 2
+	8	[6]	MOVE     	6 3
+	9	[6]	RETURN   	4 4 2	; 3 out
+	10	[6]	RETURN   	4 1 2	; 0 out
+constants (2) for ADDR6:
+	0	S	"select"
+	1	S	"#"
+locals (4) for ADDR6:
+	0	a	1	11
+	1	(vararg table)	2	11
+	2	x	3	11
+	3	y	3	11
+upvalues (1) for ADDR6:
+	0	_ENV	0	0
+
+function <calls.lua:7,7> (8 instructions at ADDR7)
+0+ params, 3 slots, 0 upvalues, 2 locals, 0 constants, 0 functions
+	1	[7]	VARARGPREP	0
+	2	[7]	NEWTABLE 	1 0 0	; 0
+	3	[7]	EXTRAARG 	0
+	4	[7]	VARARG   	2 0 0	; all out
+	5	[7]	SETLIST  	1 0 0
+	6	[7]	LEN      	2 1
+	7	[7]	RETURN   	2 2 1	; 1 out
+	8	[7]	RETURN   	2 1 1	; 0 out
+constants (0) for ADDR7:
+locals (2) for ADDR7:
+	0	(vararg table)	2	9
+	1	t	6	9
+upvalues (0) for ADDR7:
+
+function <calls.lua:8,8> (5 instructions at ADDR8)
+1 param, 3 slots, 1 upvalue, 1 local, 0 constants, 0 functions
+	1	[8]	GETUPVAL 	1 0	; f1
+	2	[8]	MOVE     	2 0
+	3	[8]	TAILCALL 	1 2 0	; 1 in
+	4	[8]	RETURN   	1 0 0	; all out
+	5	[8]	RETURN0  	
+constants (0) for ADDR8:
+locals (1) for ADDR8:
+	0	x	1	6
+upvalues (1) for ADDR8:
+	0	f1	1	1
+
+function <calls.lua:9,9> (5 instructions at ADDR9)
+1 param, 4 slots, 0 upvalues, 1 local, 1 constant, 0 functions
+	1	[9]	SELF     	1 0 0
+	2	[9]	LOADI    	3 1
+	3	[9]	TAILCALL 	1 3 0	; 2 in
+	4	[9]	RETURN   	1 0 0	; all out
+	5	[9]	RETURN0  	
+constants (1) for ADDR9:
+	0	S	"m"
+locals (1) for ADDR9:
+	0	o	1	6
+upvalues (0) for ADDR9:

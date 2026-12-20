@@ -1,0 +1,1052 @@
+
+main <lines.lua:0,0> (21 instructions at ADDR1)
+0+ params, 8 slots, 1 upvalue, 4 locals, 0 constants, 2 functions
+	1	[1]	VARARGPREP	0
+	2	[2]	LOADI    	0 1
+	3	[203]	ADDI     	0 0 1
+	4	[203]	MMBINI   	0 1 6 0	; __add
+	5	[334]	ADDI     	0 0 2
+	6	[334]	MMBINI   	0 2 6 0	; __add
+	7	[638]	CLOSURE  	1 0	; ADDR2
+	8	[639]	CLOSURE  	2 1	; ADDR3
+	9	[640]	NEWTABLE 	3 0 2	; 2
+	10	[640]	EXTRAARG 	0
+	11	[641]	LOADI    	4 1
+	12	[782]	LOADI    	5 2
+	13	[782]	SETLIST  	3 2 0
+	14	[783]	ADDI     	0 0 3
+	15	[783]	MMBINI   	0 3 6 0	; __add
+	16	[914]	MOVE     	4 0
+	17	[914]	MOVE     	5 1
+	18	[914]	MOVE     	6 2
+	19	[914]	MOVE     	7 3
+	20	[914]	RETURN   	4 5 1	; 4 out
+	21	[914]	RETURN   	4 1 1	; 0 out
+constants (0) for ADDR1:
+locals (4) for ADDR1:
+	0	a	3	22
+	1	long	8	22
+	2	oneline	9	22
+	3	t	14	22
+upvalues (1) for ADDR1:
+	0	_ENV	1	0
+
+function <lines.lua:335,638> (603 instructions at ADDR2)
+0 params, 2 slots, 0 upvalues, 1 local, 0 constants, 0 functions
+	1	[336]	LOADI    	0 0
+	2	[337]	ADDI     	0 0 1
+	3	[337]	MMBINI   	0 1 6 0	; __add
+	4	[338]	ADDI     	0 0 2
+	5	[338]	MMBINI   	0 2 6 0	; __add
+	6	[339]	ADDI     	0 0 3
+	7	[339]	MMBINI   	0 3 6 0	; __add
+	8	[340]	ADDI     	0 0 4
+	9	[340]	MMBINI   	0 4 6 0	; __add
+	10	[341]	ADDI     	0 0 5
+	11	[341]	MMBINI   	0 5 6 0	; __add
+	12	[342]	ADDI     	0 0 6
+	13	[342]	MMBINI   	0 6 6 0	; __add
+	14	[343]	ADDI     	0 0 7
+	15	[343]	MMBINI   	0 7 6 0	; __add
+	16	[344]	ADDI     	0 0 1
+	17	[344]	MMBINI   	0 1 6 0	; __add
+	18	[345]	ADDI     	0 0 2
+	19	[345]	MMBINI   	0 2 6 0	; __add
+	20	[346]	ADDI     	0 0 3
+	21	[346]	MMBINI   	0 3 6 0	; __add
+	22	[347]	ADDI     	0 0 4
+	23	[347]	MMBINI   	0 4 6 0	; __add
+	24	[348]	ADDI     	0 0 5
+	25	[348]	MMBINI   	0 5 6 0	; __add
+	26	[349]	ADDI     	0 0 6
+	27	[349]	MMBINI   	0 6 6 0	; __add
+	28	[350]	ADDI     	0 0 7
+	29	[350]	MMBINI   	0 7 6 0	; __add
+	30	[351]	ADDI     	0 0 1
+	31	[351]	MMBINI   	0 1 6 0	; __add
+	32	[352]	ADDI     	0 0 2
+	33	[352]	MMBINI   	0 2 6 0	; __add
+	34	[353]	ADDI     	0 0 3
+	35	[353]	MMBINI   	0 3 6 0	; __add
+	36	[354]	ADDI     	0 0 4
+	37	[354]	MMBINI   	0 4 6 0	; __add
+	38	[355]	ADDI     	0 0 5
+	39	[355]	MMBINI   	0 5 6 0	; __add
+	40	[356]	ADDI     	0 0 6
+	41	[356]	MMBINI   	0 6 6 0	; __add
+	42	[357]	ADDI     	0 0 7
+	43	[357]	MMBINI   	0 7 6 0	; __add
+	44	[358]	ADDI     	0 0 1
+	45	[358]	MMBINI   	0 1 6 0	; __add
+	46	[359]	ADDI     	0 0 2
+	47	[359]	MMBINI   	0 2 6 0	; __add
+	48	[360]	ADDI     	0 0 3
+	49	[360]	MMBINI   	0 3 6 0	; __add
+	50	[361]	ADDI     	0 0 4
+	51	[361]	MMBINI   	0 4 6 0	; __add
+	52	[362]	ADDI     	0 0 5
+	53	[362]	MMBINI   	0 5 6 0	; __add
+	54	[363]	ADDI     	0 0 6
+	55	[363]	MMBINI   	0 6 6 0	; __add
+	56	[364]	ADDI     	0 0 7
+	57	[364]	MMBINI   	0 7 6 0	; __add
+	58	[365]	ADDI     	0 0 1
+	59	[365]	MMBINI   	0 1 6 0	; __add
+	60	[366]	ADDI     	0 0 2
+	61	[366]	MMBINI   	0 2 6 0	; __add
+	62	[367]	ADDI     	0 0 3
+	63	[367]	MMBINI   	0 3 6 0	; __add
+	64	[368]	ADDI     	0 0 4
+	65	[368]	MMBINI   	0 4 6 0	; __add
+	66	[369]	ADDI     	0 0 5
+	67	[369]	MMBINI   	0 5 6 0	; __add
+	68	[370]	ADDI     	0 0 6
+	69	[370]	MMBINI   	0 6 6 0	; __add
+	70	[371]	ADDI     	0 0 7
+	71	[371]	MMBINI   	0 7 6 0	; __add
+	72	[372]	ADDI     	0 0 1
+	73	[372]	MMBINI   	0 1 6 0	; __add
+	74	[373]	ADDI     	0 0 2
+	75	[373]	MMBINI   	0 2 6 0	; __add
+	76	[374]	ADDI     	0 0 3
+	77	[374]	MMBINI   	0 3 6 0	; __add
+	78	[375]	ADDI     	0 0 4
+	79	[375]	MMBINI   	0 4 6 0	; __add
+	80	[376]	ADDI     	0 0 5
+	81	[376]	MMBINI   	0 5 6 0	; __add
+	82	[377]	ADDI     	0 0 6
+	83	[377]	MMBINI   	0 6 6 0	; __add
+	84	[378]	ADDI     	0 0 7
+	85	[378]	MMBINI   	0 7 6 0	; __add
+	86	[379]	ADDI     	0 0 1
+	87	[379]	MMBINI   	0 1 6 0	; __add
+	88	[380]	ADDI     	0 0 2
+	89	[380]	MMBINI   	0 2 6 0	; __add
+	90	[381]	ADDI     	0 0 3
+	91	[381]	MMBINI   	0 3 6 0	; __add
+	92	[382]	ADDI     	0 0 4
+	93	[382]	MMBINI   	0 4 6 0	; __add
+	94	[383]	ADDI     	0 0 5
+	95	[383]	MMBINI   	0 5 6 0	; __add
+	96	[384]	ADDI     	0 0 6
+	97	[384]	MMBINI   	0 6 6 0	; __add
+	98	[385]	ADDI     	0 0 7
+	99	[385]	MMBINI   	0 7 6 0	; __add
+	100	[386]	ADDI     	0 0 1
+	101	[386]	MMBINI   	0 1 6 0	; __add
+	102	[387]	ADDI     	0 0 2
+	103	[387]	MMBINI   	0 2 6 0	; __add
+	104	[388]	ADDI     	0 0 3
+	105	[388]	MMBINI   	0 3 6 0	; __add
+	106	[389]	ADDI     	0 0 4
+	107	[389]	MMBINI   	0 4 6 0	; __add
+	108	[390]	ADDI     	0 0 5
+	109	[390]	MMBINI   	0 5 6 0	; __add
+	110	[391]	ADDI     	0 0 6
+	111	[391]	MMBINI   	0 6 6 0	; __add
+	112	[392]	ADDI     	0 0 7
+	113	[392]	MMBINI   	0 7 6 0	; __add
+	114	[393]	ADDI     	0 0 1
+	115	[393]	MMBINI   	0 1 6 0	; __add
+	116	[394]	ADDI     	0 0 2
+	117	[394]	MMBINI   	0 2 6 0	; __add
+	118	[395]	ADDI     	0 0 3
+	119	[395]	MMBINI   	0 3 6 0	; __add
+	120	[396]	ADDI     	0 0 4
+	121	[396]	MMBINI   	0 4 6 0	; __add
+	122	[397]	ADDI     	0 0 5
+	123	[397]	MMBINI   	0 5 6 0	; __add
+	124	[398]	ADDI     	0 0 6
+	125	[398]	MMBINI   	0 6 6 0	; __add
+	126	[399]	ADDI     	0 0 7
+	127	[399]	MMBINI   	0 7 6 0	; __add
+	128	[400]	ADDI     	0 0 1
+	129	[400]	MMBINI   	0 1 6 0	; __add
+	130	[401]	ADDI     	0 0 2
+	131	[401]	MMBINI   	0 2 6 0	; __add
+	132	[402]	ADDI     	0 0 3
+	133	[402]	MMBINI   	0 3 6 0	; __add
+	134	[403]	ADDI     	0 0 4
+	135	[403]	MMBINI   	0 4 6 0	; __add
+	136	[404]	ADDI     	0 0 5
+	137	[404]	MMBINI   	0 5 6 0	; __add
+	138	[405]	ADDI     	0 0 6
+	139	[405]	MMBINI   	0 6 6 0	; __add
+	140	[406]	ADDI     	0 0 7
+	141	[406]	MMBINI   	0 7 6 0	; __add
+	142	[407]	ADDI     	0 0 1
+	143	[407]	MMBINI   	0 1 6 0	; __add
+	144	[408]	ADDI     	0 0 2
+	145	[408]	MMBINI   	0 2 6 0	; __add
+	146	[409]	ADDI     	0 0 3
+	147	[409]	MMBINI   	0 3 6 0	; __add
+	148	[410]	ADDI     	0 0 4
+	149	[410]	MMBINI   	0 4 6 0	; __add
+	150	[411]	ADDI     	0 0 5
+	151	[411]	MMBINI   	0 5 6 0	; __add
+	152	[412]	ADDI     	0 0 6
+	153	[412]	MMBINI   	0 6 6 0	; __add
+	154	[413]	ADDI     	0 0 7
+	155	[413]	MMBINI   	0 7 6 0	; __add
+	156	[414]	ADDI     	0 0 1
+	157	[414]	MMBINI   	0 1 6 0	; __add
+	158	[415]	ADDI     	0 0 2
+	159	[415]	MMBINI   	0 2 6 0	; __add
+	160	[416]	ADDI     	0 0 3
+	161	[416]	MMBINI   	0 3 6 0	; __add
+	162	[417]	ADDI     	0 0 4
+	163	[417]	MMBINI   	0 4 6 0	; __add
+	164	[418]	ADDI     	0 0 5
+	165	[418]	MMBINI   	0 5 6 0	; __add
+	166	[419]	ADDI     	0 0 6
+	167	[419]	MMBINI   	0 6 6 0	; __add
+	168	[420]	ADDI     	0 0 7
+	169	[420]	MMBINI   	0 7 6 0	; __add
+	170	[421]	ADDI     	0 0 1
+	171	[421]	MMBINI   	0 1 6 0	; __add
+	172	[422]	ADDI     	0 0 2
+	173	[422]	MMBINI   	0 2 6 0	; __add
+	174	[423]	ADDI     	0 0 3
+	175	[423]	MMBINI   	0 3 6 0	; __add
+	176	[424]	ADDI     	0 0 4
+	177	[424]	MMBINI   	0 4 6 0	; __add
+	178	[425]	ADDI     	0 0 5
+	179	[425]	MMBINI   	0 5 6 0	; __add
+	180	[426]	ADDI     	0 0 6
+	181	[426]	MMBINI   	0 6 6 0	; __add
+	182	[427]	ADDI     	0 0 7
+	183	[427]	MMBINI   	0 7 6 0	; __add
+	184	[428]	ADDI     	0 0 1
+	185	[428]	MMBINI   	0 1 6 0	; __add
+	186	[429]	ADDI     	0 0 2
+	187	[429]	MMBINI   	0 2 6 0	; __add
+	188	[430]	ADDI     	0 0 3
+	189	[430]	MMBINI   	0 3 6 0	; __add
+	190	[431]	ADDI     	0 0 4
+	191	[431]	MMBINI   	0 4 6 0	; __add
+	192	[432]	ADDI     	0 0 5
+	193	[432]	MMBINI   	0 5 6 0	; __add
+	194	[433]	ADDI     	0 0 6
+	195	[433]	MMBINI   	0 6 6 0	; __add
+	196	[434]	ADDI     	0 0 7
+	197	[434]	MMBINI   	0 7 6 0	; __add
+	198	[435]	ADDI     	0 0 1
+	199	[435]	MMBINI   	0 1 6 0	; __add
+	200	[436]	ADDI     	0 0 2
+	201	[436]	MMBINI   	0 2 6 0	; __add
+	202	[437]	ADDI     	0 0 3
+	203	[437]	MMBINI   	0 3 6 0	; __add
+	204	[438]	ADDI     	0 0 4
+	205	[438]	MMBINI   	0 4 6 0	; __add
+	206	[439]	ADDI     	0 0 5
+	207	[439]	MMBINI   	0 5 6 0	; __add
+	208	[440]	ADDI     	0 0 6
+	209	[440]	MMBINI   	0 6 6 0	; __add
+	210	[441]	ADDI     	0 0 7
+	211	[441]	MMBINI   	0 7 6 0	; __add
+	212	[442]	ADDI     	0 0 1
+	213	[442]	MMBINI   	0 1 6 0	; __add
+	214	[443]	ADDI     	0 0 2
+	215	[443]	MMBINI   	0 2 6 0	; __add
+	216	[444]	ADDI     	0 0 3
+	217	[444]	MMBINI   	0 3 6 0	; __add
+	218	[445]	ADDI     	0 0 4
+	219	[445]	MMBINI   	0 4 6 0	; __add
+	220	[446]	ADDI     	0 0 5
+	221	[446]	MMBINI   	0 5 6 0	; __add
+	222	[447]	ADDI     	0 0 6
+	223	[447]	MMBINI   	0 6 6 0	; __add
+	224	[448]	ADDI     	0 0 7
+	225	[448]	MMBINI   	0 7 6 0	; __add
+	226	[449]	ADDI     	0 0 1
+	227	[449]	MMBINI   	0 1 6 0	; __add
+	228	[450]	ADDI     	0 0 2
+	229	[450]	MMBINI   	0 2 6 0	; __add
+	230	[451]	ADDI     	0 0 3
+	231	[451]	MMBINI   	0 3 6 0	; __add
+	232	[452]	ADDI     	0 0 4
+	233	[452]	MMBINI   	0 4 6 0	; __add
+	234	[453]	ADDI     	0 0 5
+	235	[453]	MMBINI   	0 5 6 0	; __add
+	236	[454]	ADDI     	0 0 6
+	237	[454]	MMBINI   	0 6 6 0	; __add
+	238	[455]	ADDI     	0 0 7
+	239	[455]	MMBINI   	0 7 6 0	; __add
+	240	[456]	ADDI     	0 0 1
+	241	[456]	MMBINI   	0 1 6 0	; __add
+	242	[457]	ADDI     	0 0 2
+	243	[457]	MMBINI   	0 2 6 0	; __add
+	244	[458]	ADDI     	0 0 3
+	245	[458]	MMBINI   	0 3 6 0	; __add
+	246	[459]	ADDI     	0 0 4
+	247	[459]	MMBINI   	0 4 6 0	; __add
+	248	[460]	ADDI     	0 0 5
+	249	[460]	MMBINI   	0 5 6 0	; __add
+	250	[461]	ADDI     	0 0 6
+	251	[461]	MMBINI   	0 6 6 0	; __add
+	252	[462]	ADDI     	0 0 7
+	253	[462]	MMBINI   	0 7 6 0	; __add
+	254	[463]	ADDI     	0 0 1
+	255	[463]	MMBINI   	0 1 6 0	; __add
+	256	[464]	ADDI     	0 0 2
+	257	[464]	MMBINI   	0 2 6 0	; __add
+	258	[465]	ADDI     	0 0 3
+	259	[465]	MMBINI   	0 3 6 0	; __add
+	260	[466]	ADDI     	0 0 4
+	261	[466]	MMBINI   	0 4 6 0	; __add
+	262	[467]	ADDI     	0 0 5
+	263	[467]	MMBINI   	0 5 6 0	; __add
+	264	[468]	ADDI     	0 0 6
+	265	[468]	MMBINI   	0 6 6 0	; __add
+	266	[469]	ADDI     	0 0 7
+	267	[469]	MMBINI   	0 7 6 0	; __add
+	268	[470]	ADDI     	0 0 1
+	269	[470]	MMBINI   	0 1 6 0	; __add
+	270	[471]	ADDI     	0 0 2
+	271	[471]	MMBINI   	0 2 6 0	; __add
+	272	[472]	ADDI     	0 0 3
+	273	[472]	MMBINI   	0 3 6 0	; __add
+	274	[473]	ADDI     	0 0 4
+	275	[473]	MMBINI   	0 4 6 0	; __add
+	276	[474]	ADDI     	0 0 5
+	277	[474]	MMBINI   	0 5 6 0	; __add
+	278	[475]	ADDI     	0 0 6
+	279	[475]	MMBINI   	0 6 6 0	; __add
+	280	[476]	ADDI     	0 0 7
+	281	[476]	MMBINI   	0 7 6 0	; __add
+	282	[477]	ADDI     	0 0 1
+	283	[477]	MMBINI   	0 1 6 0	; __add
+	284	[478]	ADDI     	0 0 2
+	285	[478]	MMBINI   	0 2 6 0	; __add
+	286	[479]	ADDI     	0 0 3
+	287	[479]	MMBINI   	0 3 6 0	; __add
+	288	[480]	ADDI     	0 0 4
+	289	[480]	MMBINI   	0 4 6 0	; __add
+	290	[481]	ADDI     	0 0 5
+	291	[481]	MMBINI   	0 5 6 0	; __add
+	292	[482]	ADDI     	0 0 6
+	293	[482]	MMBINI   	0 6 6 0	; __add
+	294	[483]	ADDI     	0 0 7
+	295	[483]	MMBINI   	0 7 6 0	; __add
+	296	[484]	ADDI     	0 0 1
+	297	[484]	MMBINI   	0 1 6 0	; __add
+	298	[485]	ADDI     	0 0 2
+	299	[485]	MMBINI   	0 2 6 0	; __add
+	300	[486]	ADDI     	0 0 3
+	301	[486]	MMBINI   	0 3 6 0	; __add
+	302	[487]	ADDI     	0 0 4
+	303	[487]	MMBINI   	0 4 6 0	; __add
+	304	[488]	ADDI     	0 0 5
+	305	[488]	MMBINI   	0 5 6 0	; __add
+	306	[489]	ADDI     	0 0 6
+	307	[489]	MMBINI   	0 6 6 0	; __add
+	308	[490]	ADDI     	0 0 7
+	309	[490]	MMBINI   	0 7 6 0	; __add
+	310	[491]	ADDI     	0 0 1
+	311	[491]	MMBINI   	0 1 6 0	; __add
+	312	[492]	ADDI     	0 0 2
+	313	[492]	MMBINI   	0 2 6 0	; __add
+	314	[493]	ADDI     	0 0 3
+	315	[493]	MMBINI   	0 3 6 0	; __add
+	316	[494]	ADDI     	0 0 4
+	317	[494]	MMBINI   	0 4 6 0	; __add
+	318	[495]	ADDI     	0 0 5
+	319	[495]	MMBINI   	0 5 6 0	; __add
+	320	[496]	ADDI     	0 0 6
+	321	[496]	MMBINI   	0 6 6 0	; __add
+	322	[497]	ADDI     	0 0 7
+	323	[497]	MMBINI   	0 7 6 0	; __add
+	324	[498]	ADDI     	0 0 1
+	325	[498]	MMBINI   	0 1 6 0	; __add
+	326	[499]	ADDI     	0 0 2
+	327	[499]	MMBINI   	0 2 6 0	; __add
+	328	[500]	ADDI     	0 0 3
+	329	[500]	MMBINI   	0 3 6 0	; __add
+	330	[501]	ADDI     	0 0 4
+	331	[501]	MMBINI   	0 4 6 0	; __add
+	332	[502]	ADDI     	0 0 5
+	333	[502]	MMBINI   	0 5 6 0	; __add
+	334	[503]	ADDI     	0 0 6
+	335	[503]	MMBINI   	0 6 6 0	; __add
+	336	[504]	ADDI     	0 0 7
+	337	[504]	MMBINI   	0 7 6 0	; __add
+	338	[505]	ADDI     	0 0 1
+	339	[505]	MMBINI   	0 1 6 0	; __add
+	340	[506]	ADDI     	0 0 2
+	341	[506]	MMBINI   	0 2 6 0	; __add
+	342	[507]	ADDI     	0 0 3
+	343	[507]	MMBINI   	0 3 6 0	; __add
+	344	[508]	ADDI     	0 0 4
+	345	[508]	MMBINI   	0 4 6 0	; __add
+	346	[509]	ADDI     	0 0 5
+	347	[509]	MMBINI   	0 5 6 0	; __add
+	348	[510]	ADDI     	0 0 6
+	349	[510]	MMBINI   	0 6 6 0	; __add
+	350	[511]	ADDI     	0 0 7
+	351	[511]	MMBINI   	0 7 6 0	; __add
+	352	[512]	ADDI     	0 0 1
+	353	[512]	MMBINI   	0 1 6 0	; __add
+	354	[513]	ADDI     	0 0 2
+	355	[513]	MMBINI   	0 2 6 0	; __add
+	356	[514]	ADDI     	0 0 3
+	357	[514]	MMBINI   	0 3 6 0	; __add
+	358	[515]	ADDI     	0 0 4
+	359	[515]	MMBINI   	0 4 6 0	; __add
+	360	[516]	ADDI     	0 0 5
+	361	[516]	MMBINI   	0 5 6 0	; __add
+	362	[517]	ADDI     	0 0 6
+	363	[517]	MMBINI   	0 6 6 0	; __add
+	364	[518]	ADDI     	0 0 7
+	365	[518]	MMBINI   	0 7 6 0	; __add
+	366	[519]	ADDI     	0 0 1
+	367	[519]	MMBINI   	0 1 6 0	; __add
+	368	[520]	ADDI     	0 0 2
+	369	[520]	MMBINI   	0 2 6 0	; __add
+	370	[521]	ADDI     	0 0 3
+	371	[521]	MMBINI   	0 3 6 0	; __add
+	372	[522]	ADDI     	0 0 4
+	373	[522]	MMBINI   	0 4 6 0	; __add
+	374	[523]	ADDI     	0 0 5
+	375	[523]	MMBINI   	0 5 6 0	; __add
+	376	[524]	ADDI     	0 0 6
+	377	[524]	MMBINI   	0 6 6 0	; __add
+	378	[525]	ADDI     	0 0 7
+	379	[525]	MMBINI   	0 7 6 0	; __add
+	380	[526]	ADDI     	0 0 1
+	381	[526]	MMBINI   	0 1 6 0	; __add
+	382	[527]	ADDI     	0 0 2
+	383	[527]	MMBINI   	0 2 6 0	; __add
+	384	[528]	ADDI     	0 0 3
+	385	[528]	MMBINI   	0 3 6 0	; __add
+	386	[529]	ADDI     	0 0 4
+	387	[529]	MMBINI   	0 4 6 0	; __add
+	388	[530]	ADDI     	0 0 5
+	389	[530]	MMBINI   	0 5 6 0	; __add
+	390	[531]	ADDI     	0 0 6
+	391	[531]	MMBINI   	0 6 6 0	; __add
+	392	[532]	ADDI     	0 0 7
+	393	[532]	MMBINI   	0 7 6 0	; __add
+	394	[533]	ADDI     	0 0 1
+	395	[533]	MMBINI   	0 1 6 0	; __add
+	396	[534]	ADDI     	0 0 2
+	397	[534]	MMBINI   	0 2 6 0	; __add
+	398	[535]	ADDI     	0 0 3
+	399	[535]	MMBINI   	0 3 6 0	; __add
+	400	[536]	ADDI     	0 0 4
+	401	[536]	MMBINI   	0 4 6 0	; __add
+	402	[537]	ADDI     	0 0 5
+	403	[537]	MMBINI   	0 5 6 0	; __add
+	404	[538]	ADDI     	0 0 6
+	405	[538]	MMBINI   	0 6 6 0	; __add
+	406	[539]	ADDI     	0 0 7
+	407	[539]	MMBINI   	0 7 6 0	; __add
+	408	[540]	ADDI     	0 0 1
+	409	[540]	MMBINI   	0 1 6 0	; __add
+	410	[541]	ADDI     	0 0 2
+	411	[541]	MMBINI   	0 2 6 0	; __add
+	412	[542]	ADDI     	0 0 3
+	413	[542]	MMBINI   	0 3 6 0	; __add
+	414	[543]	ADDI     	0 0 4
+	415	[543]	MMBINI   	0 4 6 0	; __add
+	416	[544]	ADDI     	0 0 5
+	417	[544]	MMBINI   	0 5 6 0	; __add
+	418	[545]	ADDI     	0 0 6
+	419	[545]	MMBINI   	0 6 6 0	; __add
+	420	[546]	ADDI     	0 0 7
+	421	[546]	MMBINI   	0 7 6 0	; __add
+	422	[547]	ADDI     	0 0 1
+	423	[547]	MMBINI   	0 1 6 0	; __add
+	424	[548]	ADDI     	0 0 2
+	425	[548]	MMBINI   	0 2 6 0	; __add
+	426	[549]	ADDI     	0 0 3
+	427	[549]	MMBINI   	0 3 6 0	; __add
+	428	[550]	ADDI     	0 0 4
+	429	[550]	MMBINI   	0 4 6 0	; __add
+	430	[551]	ADDI     	0 0 5
+	431	[551]	MMBINI   	0 5 6 0	; __add
+	432	[552]	ADDI     	0 0 6
+	433	[552]	MMBINI   	0 6 6 0	; __add
+	434	[553]	ADDI     	0 0 7
+	435	[553]	MMBINI   	0 7 6 0	; __add
+	436	[554]	ADDI     	0 0 1
+	437	[554]	MMBINI   	0 1 6 0	; __add
+	438	[555]	ADDI     	0 0 2
+	439	[555]	MMBINI   	0 2 6 0	; __add
+	440	[556]	ADDI     	0 0 3
+	441	[556]	MMBINI   	0 3 6 0	; __add
+	442	[557]	ADDI     	0 0 4
+	443	[557]	MMBINI   	0 4 6 0	; __add
+	444	[558]	ADDI     	0 0 5
+	445	[558]	MMBINI   	0 5 6 0	; __add
+	446	[559]	ADDI     	0 0 6
+	447	[559]	MMBINI   	0 6 6 0	; __add
+	448	[560]	ADDI     	0 0 7
+	449	[560]	MMBINI   	0 7 6 0	; __add
+	450	[561]	ADDI     	0 0 1
+	451	[561]	MMBINI   	0 1 6 0	; __add
+	452	[562]	ADDI     	0 0 2
+	453	[562]	MMBINI   	0 2 6 0	; __add
+	454	[563]	ADDI     	0 0 3
+	455	[563]	MMBINI   	0 3 6 0	; __add
+	456	[564]	ADDI     	0 0 4
+	457	[564]	MMBINI   	0 4 6 0	; __add
+	458	[565]	ADDI     	0 0 5
+	459	[565]	MMBINI   	0 5 6 0	; __add
+	460	[566]	ADDI     	0 0 6
+	461	[566]	MMBINI   	0 6 6 0	; __add
+	462	[567]	ADDI     	0 0 7
+	463	[567]	MMBINI   	0 7 6 0	; __add
+	464	[568]	ADDI     	0 0 1
+	465	[568]	MMBINI   	0 1 6 0	; __add
+	466	[569]	ADDI     	0 0 2
+	467	[569]	MMBINI   	0 2 6 0	; __add
+	468	[570]	ADDI     	0 0 3
+	469	[570]	MMBINI   	0 3 6 0	; __add
+	470	[571]	ADDI     	0 0 4
+	471	[571]	MMBINI   	0 4 6 0	; __add
+	472	[572]	ADDI     	0 0 5
+	473	[572]	MMBINI   	0 5 6 0	; __add
+	474	[573]	ADDI     	0 0 6
+	475	[573]	MMBINI   	0 6 6 0	; __add
+	476	[574]	ADDI     	0 0 7
+	477	[574]	MMBINI   	0 7 6 0	; __add
+	478	[575]	ADDI     	0 0 1
+	479	[575]	MMBINI   	0 1 6 0	; __add
+	480	[576]	ADDI     	0 0 2
+	481	[576]	MMBINI   	0 2 6 0	; __add
+	482	[577]	ADDI     	0 0 3
+	483	[577]	MMBINI   	0 3 6 0	; __add
+	484	[578]	ADDI     	0 0 4
+	485	[578]	MMBINI   	0 4 6 0	; __add
+	486	[579]	ADDI     	0 0 5
+	487	[579]	MMBINI   	0 5 6 0	; __add
+	488	[580]	ADDI     	0 0 6
+	489	[580]	MMBINI   	0 6 6 0	; __add
+	490	[581]	ADDI     	0 0 7
+	491	[581]	MMBINI   	0 7 6 0	; __add
+	492	[582]	ADDI     	0 0 1
+	493	[582]	MMBINI   	0 1 6 0	; __add
+	494	[583]	ADDI     	0 0 2
+	495	[583]	MMBINI   	0 2 6 0	; __add
+	496	[584]	ADDI     	0 0 3
+	497	[584]	MMBINI   	0 3 6 0	; __add
+	498	[585]	ADDI     	0 0 4
+	499	[585]	MMBINI   	0 4 6 0	; __add
+	500	[586]	ADDI     	0 0 5
+	501	[586]	MMBINI   	0 5 6 0	; __add
+	502	[587]	ADDI     	0 0 6
+	503	[587]	MMBINI   	0 6 6 0	; __add
+	504	[588]	ADDI     	0 0 7
+	505	[588]	MMBINI   	0 7 6 0	; __add
+	506	[589]	ADDI     	0 0 1
+	507	[589]	MMBINI   	0 1 6 0	; __add
+	508	[590]	ADDI     	0 0 2
+	509	[590]	MMBINI   	0 2 6 0	; __add
+	510	[591]	ADDI     	0 0 3
+	511	[591]	MMBINI   	0 3 6 0	; __add
+	512	[592]	ADDI     	0 0 4
+	513	[592]	MMBINI   	0 4 6 0	; __add
+	514	[593]	ADDI     	0 0 5
+	515	[593]	MMBINI   	0 5 6 0	; __add
+	516	[594]	ADDI     	0 0 6
+	517	[594]	MMBINI   	0 6 6 0	; __add
+	518	[595]	ADDI     	0 0 7
+	519	[595]	MMBINI   	0 7 6 0	; __add
+	520	[596]	ADDI     	0 0 1
+	521	[596]	MMBINI   	0 1 6 0	; __add
+	522	[597]	ADDI     	0 0 2
+	523	[597]	MMBINI   	0 2 6 0	; __add
+	524	[598]	ADDI     	0 0 3
+	525	[598]	MMBINI   	0 3 6 0	; __add
+	526	[599]	ADDI     	0 0 4
+	527	[599]	MMBINI   	0 4 6 0	; __add
+	528	[600]	ADDI     	0 0 5
+	529	[600]	MMBINI   	0 5 6 0	; __add
+	530	[601]	ADDI     	0 0 6
+	531	[601]	MMBINI   	0 6 6 0	; __add
+	532	[602]	ADDI     	0 0 7
+	533	[602]	MMBINI   	0 7 6 0	; __add
+	534	[603]	ADDI     	0 0 1
+	535	[603]	MMBINI   	0 1 6 0	; __add
+	536	[604]	ADDI     	0 0 2
+	537	[604]	MMBINI   	0 2 6 0	; __add
+	538	[605]	ADDI     	0 0 3
+	539	[605]	MMBINI   	0 3 6 0	; __add
+	540	[606]	ADDI     	0 0 4
+	541	[606]	MMBINI   	0 4 6 0	; __add
+	542	[607]	ADDI     	0 0 5
+	543	[607]	MMBINI   	0 5 6 0	; __add
+	544	[608]	ADDI     	0 0 6
+	545	[608]	MMBINI   	0 6 6 0	; __add
+	546	[609]	ADDI     	0 0 7
+	547	[609]	MMBINI   	0 7 6 0	; __add
+	548	[610]	ADDI     	0 0 1
+	549	[610]	MMBINI   	0 1 6 0	; __add
+	550	[611]	ADDI     	0 0 2
+	551	[611]	MMBINI   	0 2 6 0	; __add
+	552	[612]	ADDI     	0 0 3
+	553	[612]	MMBINI   	0 3 6 0	; __add
+	554	[613]	ADDI     	0 0 4
+	555	[613]	MMBINI   	0 4 6 0	; __add
+	556	[614]	ADDI     	0 0 5
+	557	[614]	MMBINI   	0 5 6 0	; __add
+	558	[615]	ADDI     	0 0 6
+	559	[615]	MMBINI   	0 6 6 0	; __add
+	560	[616]	ADDI     	0 0 7
+	561	[616]	MMBINI   	0 7 6 0	; __add
+	562	[617]	ADDI     	0 0 1
+	563	[617]	MMBINI   	0 1 6 0	; __add
+	564	[618]	ADDI     	0 0 2
+	565	[618]	MMBINI   	0 2 6 0	; __add
+	566	[619]	ADDI     	0 0 3
+	567	[619]	MMBINI   	0 3 6 0	; __add
+	568	[620]	ADDI     	0 0 4
+	569	[620]	MMBINI   	0 4 6 0	; __add
+	570	[621]	ADDI     	0 0 5
+	571	[621]	MMBINI   	0 5 6 0	; __add
+	572	[622]	ADDI     	0 0 6
+	573	[622]	MMBINI   	0 6 6 0	; __add
+	574	[623]	ADDI     	0 0 7
+	575	[623]	MMBINI   	0 7 6 0	; __add
+	576	[624]	ADDI     	0 0 1
+	577	[624]	MMBINI   	0 1 6 0	; __add
+	578	[625]	ADDI     	0 0 2
+	579	[625]	MMBINI   	0 2 6 0	; __add
+	580	[626]	ADDI     	0 0 3
+	581	[626]	MMBINI   	0 3 6 0	; __add
+	582	[627]	ADDI     	0 0 4
+	583	[627]	MMBINI   	0 4 6 0	; __add
+	584	[628]	ADDI     	0 0 5
+	585	[628]	MMBINI   	0 5 6 0	; __add
+	586	[629]	ADDI     	0 0 6
+	587	[629]	MMBINI   	0 6 6 0	; __add
+	588	[630]	ADDI     	0 0 7
+	589	[630]	MMBINI   	0 7 6 0	; __add
+	590	[631]	ADDI     	0 0 1
+	591	[631]	MMBINI   	0 1 6 0	; __add
+	592	[632]	ADDI     	0 0 2
+	593	[632]	MMBINI   	0 2 6 0	; __add
+	594	[633]	ADDI     	0 0 3
+	595	[633]	MMBINI   	0 3 6 0	; __add
+	596	[634]	ADDI     	0 0 4
+	597	[634]	MMBINI   	0 4 6 0	; __add
+	598	[635]	ADDI     	0 0 5
+	599	[635]	MMBINI   	0 5 6 0	; __add
+	600	[636]	ADDI     	0 0 6
+	601	[636]	MMBINI   	0 6 6 0	; __add
+	602	[637]	RETURN1  	0
+	603	[638]	RETURN0  	
+constants (0) for ADDR2:
+locals (1) for ADDR2:
+	0	z	2	604
+upvalues (0) for ADDR2:
+
+function <lines.lua:639,639> (403 instructions at ADDR3)
+0 params, 2 slots, 0 upvalues, 1 local, 0 constants, 0 functions
+	1	[639]	LOADI    	0 0
+	2	[639]	ADDI     	0 0 1
+	3	[639]	MMBINI   	0 1 6 0	; __add
+	4	[639]	ADDI     	0 0 1
+	5	[639]	MMBINI   	0 1 6 0	; __add
+	6	[639]	ADDI     	0 0 1
+	7	[639]	MMBINI   	0 1 6 0	; __add
+	8	[639]	ADDI     	0 0 1
+	9	[639]	MMBINI   	0 1 6 0	; __add
+	10	[639]	ADDI     	0 0 1
+	11	[639]	MMBINI   	0 1 6 0	; __add
+	12	[639]	ADDI     	0 0 1
+	13	[639]	MMBINI   	0 1 6 0	; __add
+	14	[639]	ADDI     	0 0 1
+	15	[639]	MMBINI   	0 1 6 0	; __add
+	16	[639]	ADDI     	0 0 1
+	17	[639]	MMBINI   	0 1 6 0	; __add
+	18	[639]	ADDI     	0 0 1
+	19	[639]	MMBINI   	0 1 6 0	; __add
+	20	[639]	ADDI     	0 0 1
+	21	[639]	MMBINI   	0 1 6 0	; __add
+	22	[639]	ADDI     	0 0 1
+	23	[639]	MMBINI   	0 1 6 0	; __add
+	24	[639]	ADDI     	0 0 1
+	25	[639]	MMBINI   	0 1 6 0	; __add
+	26	[639]	ADDI     	0 0 1
+	27	[639]	MMBINI   	0 1 6 0	; __add
+	28	[639]	ADDI     	0 0 1
+	29	[639]	MMBINI   	0 1 6 0	; __add
+	30	[639]	ADDI     	0 0 1
+	31	[639]	MMBINI   	0 1 6 0	; __add
+	32	[639]	ADDI     	0 0 1
+	33	[639]	MMBINI   	0 1 6 0	; __add
+	34	[639]	ADDI     	0 0 1
+	35	[639]	MMBINI   	0 1 6 0	; __add
+	36	[639]	ADDI     	0 0 1
+	37	[639]	MMBINI   	0 1 6 0	; __add
+	38	[639]	ADDI     	0 0 1
+	39	[639]	MMBINI   	0 1 6 0	; __add
+	40	[639]	ADDI     	0 0 1
+	41	[639]	MMBINI   	0 1 6 0	; __add
+	42	[639]	ADDI     	0 0 1
+	43	[639]	MMBINI   	0 1 6 0	; __add
+	44	[639]	ADDI     	0 0 1
+	45	[639]	MMBINI   	0 1 6 0	; __add
+	46	[639]	ADDI     	0 0 1
+	47	[639]	MMBINI   	0 1 6 0	; __add
+	48	[639]	ADDI     	0 0 1
+	49	[639]	MMBINI   	0 1 6 0	; __add
+	50	[639]	ADDI     	0 0 1
+	51	[639]	MMBINI   	0 1 6 0	; __add
+	52	[639]	ADDI     	0 0 1
+	53	[639]	MMBINI   	0 1 6 0	; __add
+	54	[639]	ADDI     	0 0 1
+	55	[639]	MMBINI   	0 1 6 0	; __add
+	56	[639]	ADDI     	0 0 1
+	57	[639]	MMBINI   	0 1 6 0	; __add
+	58	[639]	ADDI     	0 0 1
+	59	[639]	MMBINI   	0 1 6 0	; __add
+	60	[639]	ADDI     	0 0 1
+	61	[639]	MMBINI   	0 1 6 0	; __add
+	62	[639]	ADDI     	0 0 1
+	63	[639]	MMBINI   	0 1 6 0	; __add
+	64	[639]	ADDI     	0 0 1
+	65	[639]	MMBINI   	0 1 6 0	; __add
+	66	[639]	ADDI     	0 0 1
+	67	[639]	MMBINI   	0 1 6 0	; __add
+	68	[639]	ADDI     	0 0 1
+	69	[639]	MMBINI   	0 1 6 0	; __add
+	70	[639]	ADDI     	0 0 1
+	71	[639]	MMBINI   	0 1 6 0	; __add
+	72	[639]	ADDI     	0 0 1
+	73	[639]	MMBINI   	0 1 6 0	; __add
+	74	[639]	ADDI     	0 0 1
+	75	[639]	MMBINI   	0 1 6 0	; __add
+	76	[639]	ADDI     	0 0 1
+	77	[639]	MMBINI   	0 1 6 0	; __add
+	78	[639]	ADDI     	0 0 1
+	79	[639]	MMBINI   	0 1 6 0	; __add
+	80	[639]	ADDI     	0 0 1
+	81	[639]	MMBINI   	0 1 6 0	; __add
+	82	[639]	ADDI     	0 0 1
+	83	[639]	MMBINI   	0 1 6 0	; __add
+	84	[639]	ADDI     	0 0 1
+	85	[639]	MMBINI   	0 1 6 0	; __add
+	86	[639]	ADDI     	0 0 1
+	87	[639]	MMBINI   	0 1 6 0	; __add
+	88	[639]	ADDI     	0 0 1
+	89	[639]	MMBINI   	0 1 6 0	; __add
+	90	[639]	ADDI     	0 0 1
+	91	[639]	MMBINI   	0 1 6 0	; __add
+	92	[639]	ADDI     	0 0 1
+	93	[639]	MMBINI   	0 1 6 0	; __add
+	94	[639]	ADDI     	0 0 1
+	95	[639]	MMBINI   	0 1 6 0	; __add
+	96	[639]	ADDI     	0 0 1
+	97	[639]	MMBINI   	0 1 6 0	; __add
+	98	[639]	ADDI     	0 0 1
+	99	[639]	MMBINI   	0 1 6 0	; __add
+	100	[639]	ADDI     	0 0 1
+	101	[639]	MMBINI   	0 1 6 0	; __add
+	102	[639]	ADDI     	0 0 1
+	103	[639]	MMBINI   	0 1 6 0	; __add
+	104	[639]	ADDI     	0 0 1
+	105	[639]	MMBINI   	0 1 6 0	; __add
+	106	[639]	ADDI     	0 0 1
+	107	[639]	MMBINI   	0 1 6 0	; __add
+	108	[639]	ADDI     	0 0 1
+	109	[639]	MMBINI   	0 1 6 0	; __add
+	110	[639]	ADDI     	0 0 1
+	111	[639]	MMBINI   	0 1 6 0	; __add
+	112	[639]	ADDI     	0 0 1
+	113	[639]	MMBINI   	0 1 6 0	; __add
+	114	[639]	ADDI     	0 0 1
+	115	[639]	MMBINI   	0 1 6 0	; __add
+	116	[639]	ADDI     	0 0 1
+	117	[639]	MMBINI   	0 1 6 0	; __add
+	118	[639]	ADDI     	0 0 1
+	119	[639]	MMBINI   	0 1 6 0	; __add
+	120	[639]	ADDI     	0 0 1
+	121	[639]	MMBINI   	0 1 6 0	; __add
+	122	[639]	ADDI     	0 0 1
+	123	[639]	MMBINI   	0 1 6 0	; __add
+	124	[639]	ADDI     	0 0 1
+	125	[639]	MMBINI   	0 1 6 0	; __add
+	126	[639]	ADDI     	0 0 1
+	127	[639]	MMBINI   	0 1 6 0	; __add
+	128	[639]	ADDI     	0 0 1
+	129	[639]	MMBINI   	0 1 6 0	; __add
+	130	[639]	ADDI     	0 0 1
+	131	[639]	MMBINI   	0 1 6 0	; __add
+	132	[639]	ADDI     	0 0 1
+	133	[639]	MMBINI   	0 1 6 0	; __add
+	134	[639]	ADDI     	0 0 1
+	135	[639]	MMBINI   	0 1 6 0	; __add
+	136	[639]	ADDI     	0 0 1
+	137	[639]	MMBINI   	0 1 6 0	; __add
+	138	[639]	ADDI     	0 0 1
+	139	[639]	MMBINI   	0 1 6 0	; __add
+	140	[639]	ADDI     	0 0 1
+	141	[639]	MMBINI   	0 1 6 0	; __add
+	142	[639]	ADDI     	0 0 1
+	143	[639]	MMBINI   	0 1 6 0	; __add
+	144	[639]	ADDI     	0 0 1
+	145	[639]	MMBINI   	0 1 6 0	; __add
+	146	[639]	ADDI     	0 0 1
+	147	[639]	MMBINI   	0 1 6 0	; __add
+	148	[639]	ADDI     	0 0 1
+	149	[639]	MMBINI   	0 1 6 0	; __add
+	150	[639]	ADDI     	0 0 1
+	151	[639]	MMBINI   	0 1 6 0	; __add
+	152	[639]	ADDI     	0 0 1
+	153	[639]	MMBINI   	0 1 6 0	; __add
+	154	[639]	ADDI     	0 0 1
+	155	[639]	MMBINI   	0 1 6 0	; __add
+	156	[639]	ADDI     	0 0 1
+	157	[639]	MMBINI   	0 1 6 0	; __add
+	158	[639]	ADDI     	0 0 1
+	159	[639]	MMBINI   	0 1 6 0	; __add
+	160	[639]	ADDI     	0 0 1
+	161	[639]	MMBINI   	0 1 6 0	; __add
+	162	[639]	ADDI     	0 0 1
+	163	[639]	MMBINI   	0 1 6 0	; __add
+	164	[639]	ADDI     	0 0 1
+	165	[639]	MMBINI   	0 1 6 0	; __add
+	166	[639]	ADDI     	0 0 1
+	167	[639]	MMBINI   	0 1 6 0	; __add
+	168	[639]	ADDI     	0 0 1
+	169	[639]	MMBINI   	0 1 6 0	; __add
+	170	[639]	ADDI     	0 0 1
+	171	[639]	MMBINI   	0 1 6 0	; __add
+	172	[639]	ADDI     	0 0 1
+	173	[639]	MMBINI   	0 1 6 0	; __add
+	174	[639]	ADDI     	0 0 1
+	175	[639]	MMBINI   	0 1 6 0	; __add
+	176	[639]	ADDI     	0 0 1
+	177	[639]	MMBINI   	0 1 6 0	; __add
+	178	[639]	ADDI     	0 0 1
+	179	[639]	MMBINI   	0 1 6 0	; __add
+	180	[639]	ADDI     	0 0 1
+	181	[639]	MMBINI   	0 1 6 0	; __add
+	182	[639]	ADDI     	0 0 1
+	183	[639]	MMBINI   	0 1 6 0	; __add
+	184	[639]	ADDI     	0 0 1
+	185	[639]	MMBINI   	0 1 6 0	; __add
+	186	[639]	ADDI     	0 0 1
+	187	[639]	MMBINI   	0 1 6 0	; __add
+	188	[639]	ADDI     	0 0 1
+	189	[639]	MMBINI   	0 1 6 0	; __add
+	190	[639]	ADDI     	0 0 1
+	191	[639]	MMBINI   	0 1 6 0	; __add
+	192	[639]	ADDI     	0 0 1
+	193	[639]	MMBINI   	0 1 6 0	; __add
+	194	[639]	ADDI     	0 0 1
+	195	[639]	MMBINI   	0 1 6 0	; __add
+	196	[639]	ADDI     	0 0 1
+	197	[639]	MMBINI   	0 1 6 0	; __add
+	198	[639]	ADDI     	0 0 1
+	199	[639]	MMBINI   	0 1 6 0	; __add
+	200	[639]	ADDI     	0 0 1
+	201	[639]	MMBINI   	0 1 6 0	; __add
+	202	[639]	ADDI     	0 0 1
+	203	[639]	MMBINI   	0 1 6 0	; __add
+	204	[639]	ADDI     	0 0 1
+	205	[639]	MMBINI   	0 1 6 0	; __add
+	206	[639]	ADDI     	0 0 1
+	207	[639]	MMBINI   	0 1 6 0	; __add
+	208	[639]	ADDI     	0 0 1
+	209	[639]	MMBINI   	0 1 6 0	; __add
+	210	[639]	ADDI     	0 0 1
+	211	[639]	MMBINI   	0 1 6 0	; __add
+	212	[639]	ADDI     	0 0 1
+	213	[639]	MMBINI   	0 1 6 0	; __add
+	214	[639]	ADDI     	0 0 1
+	215	[639]	MMBINI   	0 1 6 0	; __add
+	216	[639]	ADDI     	0 0 1
+	217	[639]	MMBINI   	0 1 6 0	; __add
+	218	[639]	ADDI     	0 0 1
+	219	[639]	MMBINI   	0 1 6 0	; __add
+	220	[639]	ADDI     	0 0 1
+	221	[639]	MMBINI   	0 1 6 0	; __add
+	222	[639]	ADDI     	0 0 1
+	223	[639]	MMBINI   	0 1 6 0	; __add
+	224	[639]	ADDI     	0 0 1
+	225	[639]	MMBINI   	0 1 6 0	; __add
+	226	[639]	ADDI     	0 0 1
+	227	[639]	MMBINI   	0 1 6 0	; __add
+	228	[639]	ADDI     	0 0 1
+	229	[639]	MMBINI   	0 1 6 0	; __add
+	230	[639]	ADDI     	0 0 1
+	231	[639]	MMBINI   	0 1 6 0	; __add
+	232	[639]	ADDI     	0 0 1
+	233	[639]	MMBINI   	0 1 6 0	; __add
+	234	[639]	ADDI     	0 0 1
+	235	[639]	MMBINI   	0 1 6 0	; __add
+	236	[639]	ADDI     	0 0 1
+	237	[639]	MMBINI   	0 1 6 0	; __add
+	238	[639]	ADDI     	0 0 1
+	239	[639]	MMBINI   	0 1 6 0	; __add
+	240	[639]	ADDI     	0 0 1
+	241	[639]	MMBINI   	0 1 6 0	; __add
+	242	[639]	ADDI     	0 0 1
+	243	[639]	MMBINI   	0 1 6 0	; __add
+	244	[639]	ADDI     	0 0 1
+	245	[639]	MMBINI   	0 1 6 0	; __add
+	246	[639]	ADDI     	0 0 1
+	247	[639]	MMBINI   	0 1 6 0	; __add
+	248	[639]	ADDI     	0 0 1
+	249	[639]	MMBINI   	0 1 6 0	; __add
+	250	[639]	ADDI     	0 0 1
+	251	[639]	MMBINI   	0 1 6 0	; __add
+	252	[639]	ADDI     	0 0 1
+	253	[639]	MMBINI   	0 1 6 0	; __add
+	254	[639]	ADDI     	0 0 1
+	255	[639]	MMBINI   	0 1 6 0	; __add
+	256	[639]	ADDI     	0 0 1
+	257	[639]	MMBINI   	0 1 6 0	; __add
+	258	[639]	ADDI     	0 0 1
+	259	[639]	MMBINI   	0 1 6 0	; __add
+	260	[639]	ADDI     	0 0 1
+	261	[639]	MMBINI   	0 1 6 0	; __add
+	262	[639]	ADDI     	0 0 1
+	263	[639]	MMBINI   	0 1 6 0	; __add
+	264	[639]	ADDI     	0 0 1
+	265	[639]	MMBINI   	0 1 6 0	; __add
+	266	[639]	ADDI     	0 0 1
+	267	[639]	MMBINI   	0 1 6 0	; __add
+	268	[639]	ADDI     	0 0 1
+	269	[639]	MMBINI   	0 1 6 0	; __add
+	270	[639]	ADDI     	0 0 1
+	271	[639]	MMBINI   	0 1 6 0	; __add
+	272	[639]	ADDI     	0 0 1
+	273	[639]	MMBINI   	0 1 6 0	; __add
+	274	[639]	ADDI     	0 0 1
+	275	[639]	MMBINI   	0 1 6 0	; __add
+	276	[639]	ADDI     	0 0 1
+	277	[639]	MMBINI   	0 1 6 0	; __add
+	278	[639]	ADDI     	0 0 1
+	279	[639]	MMBINI   	0 1 6 0	; __add
+	280	[639]	ADDI     	0 0 1
+	281	[639]	MMBINI   	0 1 6 0	; __add
+	282	[639]	ADDI     	0 0 1
+	283	[639]	MMBINI   	0 1 6 0	; __add
+	284	[639]	ADDI     	0 0 1
+	285	[639]	MMBINI   	0 1 6 0	; __add
+	286	[639]	ADDI     	0 0 1
+	287	[639]	MMBINI   	0 1 6 0	; __add
+	288	[639]	ADDI     	0 0 1
+	289	[639]	MMBINI   	0 1 6 0	; __add
+	290	[639]	ADDI     	0 0 1
+	291	[639]	MMBINI   	0 1 6 0	; __add
+	292	[639]	ADDI     	0 0 1
+	293	[639]	MMBINI   	0 1 6 0	; __add
+	294	[639]	ADDI     	0 0 1
+	295	[639]	MMBINI   	0 1 6 0	; __add
+	296	[639]	ADDI     	0 0 1
+	297	[639]	MMBINI   	0 1 6 0	; __add
+	298	[639]	ADDI     	0 0 1
+	299	[639]	MMBINI   	0 1 6 0	; __add
+	300	[639]	ADDI     	0 0 1
+	301	[639]	MMBINI   	0 1 6 0	; __add
+	302	[639]	ADDI     	0 0 1
+	303	[639]	MMBINI   	0 1 6 0	; __add
+	304	[639]	ADDI     	0 0 1
+	305	[639]	MMBINI   	0 1 6 0	; __add
+	306	[639]	ADDI     	0 0 1
+	307	[639]	MMBINI   	0 1 6 0	; __add
+	308	[639]	ADDI     	0 0 1
+	309	[639]	MMBINI   	0 1 6 0	; __add
+	310	[639]	ADDI     	0 0 1
+	311	[639]	MMBINI   	0 1 6 0	; __add
+	312	[639]	ADDI     	0 0 1
+	313	[639]	MMBINI   	0 1 6 0	; __add
+	314	[639]	ADDI     	0 0 1
+	315	[639]	MMBINI   	0 1 6 0	; __add
+	316	[639]	ADDI     	0 0 1
+	317	[639]	MMBINI   	0 1 6 0	; __add
+	318	[639]	ADDI     	0 0 1
+	319	[639]	MMBINI   	0 1 6 0	; __add
+	320	[639]	ADDI     	0 0 1
+	321	[639]	MMBINI   	0 1 6 0	; __add
+	322	[639]	ADDI     	0 0 1
+	323	[639]	MMBINI   	0 1 6 0	; __add
+	324	[639]	ADDI     	0 0 1
+	325	[639]	MMBINI   	0 1 6 0	; __add
+	326	[639]	ADDI     	0 0 1
+	327	[639]	MMBINI   	0 1 6 0	; __add
+	328	[639]	ADDI     	0 0 1
+	329	[639]	MMBINI   	0 1 6 0	; __add
+	330	[639]	ADDI     	0 0 1
+	331	[639]	MMBINI   	0 1 6 0	; __add
+	332	[639]	ADDI     	0 0 1
+	333	[639]	MMBINI   	0 1 6 0	; __add
+	334	[639]	ADDI     	0 0 1
+	335	[639]	MMBINI   	0 1 6 0	; __add
+	336	[639]	ADDI     	0 0 1
+	337	[639]	MMBINI   	0 1 6 0	; __add
+	338	[639]	ADDI     	0 0 1
+	339	[639]	MMBINI   	0 1 6 0	; __add
+	340	[639]	ADDI     	0 0 1
+	341	[639]	MMBINI   	0 1 6 0	; __add
+	342	[639]	ADDI     	0 0 1
+	343	[639]	MMBINI   	0 1 6 0	; __add
+	344	[639]	ADDI     	0 0 1
+	345	[639]	MMBINI   	0 1 6 0	; __add
+	346	[639]	ADDI     	0 0 1
+	347	[639]	MMBINI   	0 1 6 0	; __add
+	348	[639]	ADDI     	0 0 1
+	349	[639]	MMBINI   	0 1 6 0	; __add
+	350	[639]	ADDI     	0 0 1
+	351	[639]	MMBINI   	0 1 6 0	; __add
+	352	[639]	ADDI     	0 0 1
+	353	[639]	MMBINI   	0 1 6 0	; __add
+	354	[639]	ADDI     	0 0 1
+	355	[639]	MMBINI   	0 1 6 0	; __add
+	356	[639]	ADDI     	0 0 1
+	357	[639]	MMBINI   	0 1 6 0	; __add
+	358	[639]	ADDI     	0 0 1
+	359	[639]	MMBINI   	0 1 6 0	; __add
+	360	[639]	ADDI     	0 0 1
+	361	[639]	MMBINI   	0 1 6 0	; __add
+	362	[639]	ADDI     	0 0 1
+	363	[639]	MMBINI   	0 1 6 0	; __add
+	364	[639]	ADDI     	0 0 1
+	365	[639]	MMBINI   	0 1 6 0	; __add
+	366	[639]	ADDI     	0 0 1
+	367	[639]	MMBINI   	0 1 6 0	; __add
+	368	[639]	ADDI     	0 0 1
+	369	[639]	MMBINI   	0 1 6 0	; __add
+	370	[639]	ADDI     	0 0 1
+	371	[639]	MMBINI   	0 1 6 0	; __add
+	372	[639]	ADDI     	0 0 1
+	373	[639]	MMBINI   	0 1 6 0	; __add
+	374	[639]	ADDI     	0 0 1
+	375	[639]	MMBINI   	0 1 6 0	; __add
+	376	[639]	ADDI     	0 0 1
+	377	[639]	MMBINI   	0 1 6 0	; __add
+	378	[639]	ADDI     	0 0 1
+	379	[639]	MMBINI   	0 1 6 0	; __add
+	380	[639]	ADDI     	0 0 1
+	381	[639]	MMBINI   	0 1 6 0	; __add
+	382	[639]	ADDI     	0 0 1
+	383	[639]	MMBINI   	0 1 6 0	; __add
+	384	[639]	ADDI     	0 0 1
+	385	[639]	MMBINI   	0 1 6 0	; __add
+	386	[639]	ADDI     	0 0 1
+	387	[639]	MMBINI   	0 1 6 0	; __add
+	388	[639]	ADDI     	0 0 1
+	389	[639]	MMBINI   	0 1 6 0	; __add
+	390	[639]	ADDI     	0 0 1
+	391	[639]	MMBINI   	0 1 6 0	; __add
+	392	[639]	ADDI     	0 0 1
+	393	[639]	MMBINI   	0 1 6 0	; __add
+	394	[639]	ADDI     	0 0 1
+	395	[639]	MMBINI   	0 1 6 0	; __add
+	396	[639]	ADDI     	0 0 1
+	397	[639]	MMBINI   	0 1 6 0	; __add
+	398	[639]	ADDI     	0 0 1
+	399	[639]	MMBINI   	0 1 6 0	; __add
+	400	[639]	ADDI     	0 0 1
+	401	[639]	MMBINI   	0 1 6 0	; __add
+	402	[639]	RETURN1  	0
+	403	[639]	RETURN0  	
+constants (0) for ADDR3:
+locals (1) for ADDR3:
+	0	q	2	404
+upvalues (0) for ADDR3:
