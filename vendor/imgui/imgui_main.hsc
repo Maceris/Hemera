@@ -14,8 +14,11 @@ import strings from "std:strings"
  * : its functions, stubs until they're ported.
  */
 
-/** Whether all of this section is ported, so the suite's tests that need it run. */
-IMGUI_MAIN_PORTED :: false
+/**
+ * Whether all of this section is ported (but MemAlloc and MemFree, left out on purpose), so the suite's tests that need
+ * it run.
+ */
+IMGUI_MAIN_PORTED :: true
 
 // [SECTION] MAIN CODE (most of the code! lots of stuff, needs tidying up!)
 
