@@ -102,3 +102,24 @@ keeps_owners_in_arrays_and_matches #test :: fn(t: ptr[mut testing.T]) -> testing
     return .Ok
 }
 
+
+/** What a failed open gives: a file owned by the error. */
+Opener :: alias fn(handle: int) -> Result[int, File]
+
+/** An Opener that always fails with a file of handle. */
+fail_open :: fn(handle: int) -> Result[int, File] {
+    return .Error(open(handle))
+}
+
+/** What opener gives, matched where it's called: through a function value, the error is still the match's own. */
+matched_through :: fn(opener: Opener, handle: int) -> int {
+    match opener(handle) {
+        case Ok(n) => return n
+        case Error(file) => return consume(file)
+    }
+}
+
+matches_results_of_function_values #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
+    testing.expect_eq(t, matched_through(fail_open, 9), 9, "a match takes the owner a call through a value gives")
+    return .Ok
+}

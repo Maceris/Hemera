@@ -10060,8 +10060,19 @@ namespace hemera {
 			 * holds a value, and that value is equal
 			 */
 			if (TokenType::OPERATOR_EQUAL == op || TokenType::OPERATOR_NOT_EQUAL == op) {
-				TypeInfo* left_type = type_at(generator, left_node, nullptr);
-				TypeInfo* right_type = right_node != nullptr ? type_at(generator, right_node, nullptr) : nullptr;
+				/*
+				 * A type written as an operand, like Optional[string] in a.type == Optional[string], is a type value, not
+				 * an optional, whatever type it names
+				 */
+				const auto operand_type = [&](ast::Node* operand) -> TypeInfo* {
+					if (operand == nullptr) {
+						return nullptr;
+					}
+					const CheckedNode* found = checked(generator, operand);
+					return found != nullptr && ValueKind::TYPE == found->kind ? BUILTIN_type : type_at(generator, operand, nullptr);
+				};
+				TypeInfo* left_type = operand_type(left_node);
+				TypeInfo* right_type = operand_type(right_node);
 				const auto optional = [](TypeInfo const* t) {
 					if (!is_variant(t, TypeInfoVariant::UNION)) {
 						return false;

@@ -1253,6 +1253,23 @@ namespace hemera::parser {
 		return false;
 	}
 
+	/*
+	 * Whether the name at offset (a name, or package.name) is called, like size_of(T) or offset_of(T, member): a call is
+	 * a value, never a type.
+	 */
+	static bool name_is_called(ParserState* state, size_t offset) {
+		size_t at = state->current + offset;
+		if (at >= state->tokens.size() || TokenType::IDENTIFIER != state->tokens[at].type) {
+			return false;
+		}
+		++at;
+		while (at + 1 < state->tokens.size() && TokenType::SYM_DOT == state->tokens[at].type
+			&& TokenType::IDENTIFIER == state->tokens[at + 1].type) {
+			at += 2;
+		}
+		return at < state->tokens.size() && TokenType::SYM_LPAREN == state->tokens[at].type;
+	}
+
 	// At a [ after a type's name: whether it's an array's count rather than a generic's arguments, u8[4] not Pair[2, 3].
 	static bool is_dimension_bracket(ParserState* state) {
 		const TokenType next = next_token(state).type;
@@ -1260,7 +1277,8 @@ namespace hemera::parser {
 		return (next == TokenType::LITERAL_INTEGER
 			|| next == TokenType::OPERATOR_RANGE_ARRAY
 			|| next == TokenType::SYM_RBRACK
-			|| is_run(next_token(state)))
+			|| is_run(next_token(state))
+			|| name_is_called(state, 1))
 			&& !comma_in_brackets(state);
 	}
 
@@ -2539,6 +2557,8 @@ namespace hemera::parser {
 				}
 				name_into_arithmetic = at < state->tokens.size() && is_arithmetic(state->tokens[at].type);
 			}
+			// A called name, like Ring[u8, size_of(Item) * 4] or Box[offset_of(Aux, follows)], is a value too
+			const bool called = !is_declaration && name_is_called(state, 0);
 			// What a pointer points to is always a type, and so is one in parentheses with mut, like (mut u8[])
 			const bool pointer_argument = parent.value.value != nullptr && (*parent.value.value == "ptr"
 				|| std::string_view(*parent.value.value).starts_with("relptr"));
@@ -2552,7 +2572,8 @@ namespace hemera::parser {
 					|| TokenType::OPERATOR_MINUS == current
 					|| TokenType::SYM_LPAREN == current
 					|| is_run(current_token(state))
-					|| name_into_arithmetic);
+					|| name_into_arithmetic
+					|| called);
 			if (is_value) {
 				// A constant value, like Ring[u8, 4096]. Named constants parse as types.
 				ExprResult value = expression_with_result(state, true);

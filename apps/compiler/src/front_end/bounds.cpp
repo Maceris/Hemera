@@ -725,6 +725,8 @@ namespace hemera {
 		struct ResultBound {
 			bool known = false;
 			std::optional<int64_t> most;
+			// Whether every return is at least 0: what an unsigned result's type says, proven for a signed one
+			bool nonnegative = false;
 			std::optional<size_t> parameter;
 			bool counted = false;
 			std::optional<int64_t> count_least;
@@ -923,6 +925,8 @@ namespace hemera {
 			bool collecting = false;
 			bool returns_seen = false;
 			std::optional<int64_t> return_most = {};
+			// Whether every return seen is at least 0
+			bool return_nonnegative = false;
 			std::vector<bool> return_within = {};
 			/*
 			 * And for a result with a count (is_counted): the least and the most every return's count is, and for each
@@ -3299,6 +3303,10 @@ namespace hemera {
 		 * is at most each array parameter's count, as its local's count term, which a caller knows of what it passes
 		 */
 		void record_return(Analysis& analysis, const Facts& facts, const Value& value) {
+			// Whether every return is at least 0, which a signed result's callers can't know from its type
+			const bool nonnegative = value.nonnegative || (value.known && value.offset >= 0 && analysis.terms[value.term].nonnegative)
+				|| (value.known && proves(analysis, facts, ZERO, value.term, value.offset));
+			analysis.return_nonnegative = (!analysis.returns_seen || analysis.return_nonnegative) && nonnegative;
 			const std::optional<int64_t> most = most_of(analysis, facts, value);
 			analysis.return_most = !analysis.returns_seen ? most
 				: analysis.return_most.has_value() && most.has_value() ? std::optional<int64_t>(std::max(*analysis.return_most, *most))
@@ -3669,7 +3677,7 @@ namespace hemera {
 					}
 				}
 			}
-			result.nonnegative = result.nonnegative || is_unsigned(found->type);
+			result.nonnegative = result.nonnegative || bound.nonnegative || is_unsigned(found->type);
 		}
 
 		/*
@@ -5101,6 +5109,7 @@ namespace hemera {
 				}
 				result->known = analysis.returns_seen;
 				result->most = analysis.return_most;
+				result->nonnegative = analysis.returns_seen && analysis.return_nonnegative;
 				for (size_t k = 0; k < analysis.return_within.size(); ++k) {
 					if (analysis.return_within[k]) {
 						result->parameter = k;

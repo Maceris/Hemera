@@ -104,5 +104,15 @@ dropped_unwrapped :: fn() -> Result[void, int] {
     return .Ok
 }
 
+Opener :: alias fn(handle: int) -> Result[File, int]
+
+// A match on a call through a function value takes what it gives, so a binding left unreleased is reported
+ignored_through :: fn(opener: Opener) {
+    match opener(1) {
+        case Ok(file) => {}
+        case Error(code) => {}
+    }
+}
+
 main :: fn() {
 }

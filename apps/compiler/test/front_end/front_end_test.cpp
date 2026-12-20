@@ -1007,6 +1007,8 @@ TEST(FrontEnd, ReportsBodyErrors)
 		{ "bounds_element_changed", hemera::ErrorCode::E4031 },
 		{ "bounds_difference_wraps", hemera::ErrorCode::E4031 },
 		{ "bounds_signed_modulus", hemera::ErrorCode::E4031 },
+		// A signed result is at least 0 only when every return is proven to be
+		{ "bounds_signed_result", hemera::ErrorCode::E4031 },
 		{ "bounds_after_or_break", hemera::ErrorCode::E4031 },
 		{ "bounds_deferred_write", hemera::ErrorCode::E4031 },
 		// A #union's fields share bytes, so a store to one forgets the other; an if's branch past the count
@@ -1426,7 +1428,7 @@ TEST(FrontEnd, ChecksOwners)
 	FrontEndFixture fixture;
 
 	std::vector<hemera::ErrorCode> errors = process_package(fixture, scenario("owned_errors"));
-	ASSERT_EQ(errors.size(), 13) << reported(errors);
+	ASSERT_EQ(errors.size(), 14) << reported(errors);
 	for (hemera::ErrorCode error : errors) {
 		EXPECT_EQ(error, hemera::ErrorCode::E4035);
 	}
@@ -1447,6 +1449,7 @@ TEST(FrontEnd, ChecksOwners)
 		"files still owns its value where its scope ends, at line 77: release its elements and it with runtime.array_release(files, ...)",
 		"a still owns its value on one path to here, but not on another: move or release it on both",
 		"a is used after it was moved or released, at line 88",
+		"file still owns its value where its scope ends, at line 112",
 	}) {
 		EXPECT_NE(all.find(expected), std::string::npos) << expected << "\n\nin:\n" << all;
 	}

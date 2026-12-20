@@ -854,3 +854,12 @@ field_set :: fn(tally : ptr[mut Tally], n : usize) -> u8 {
     set_used(tally, n)
     return tally.marks[tally.used]
 }
+
+// A signed result every return of which is at least 0 and at most 255: an index into 256 registers, as a mask's is
+register_field :: fn(instruction: u32) -> i32 {
+    return cast[i32]((instruction >> 7) & 0xFF)
+}
+
+register_of :: fn(registers: ptr[u8[256]], instruction: u32) -> u8 {
+    return registers[register_field(instruction)]
+}

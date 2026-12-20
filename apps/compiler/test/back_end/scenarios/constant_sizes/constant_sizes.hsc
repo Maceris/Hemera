@@ -154,3 +154,32 @@ makes_tables_of_rows #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
     testing.expect_eq(t, cube[1][0][1], 6, "rows of rows")
     return .Ok
 }
+
+/** A record whose second field follows a pointer, for offset_of as a count. */
+Follower :: struct {
+    /** Anything a pointer's size. */
+    lead : rawptr,
+    /** The field after it. */
+    follows : i64,
+}
+
+/** As many bytes as come before Follower's follows: offset_of as a struct field's count, with commas inside. */
+Leader :: struct #union {
+    /** The last word. */
+    last : u32,
+    /** Room up to follows. */
+    padding : u8[offset_of(Follower, follows)],
+}
+
+sizes_arrays_by_measuring_calls #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
+    before : u8[offset_of(Follower, follows)]
+    measured : u16[size_of(Follower)]
+    testing.expect_eq(t, before.count, size_of(rawptr), "offset_of as an array's count")
+    testing.expect_eq(t, measured.count, size_of(Follower), "size_of as one")
+    testing.expect_eq(t, size_of(Leader), size_of(rawptr), "and as a field's count")
+    ring : Ring[u8, offset_of(Follower, follows)]
+    twice : Ring[u16, size_of(Follower) * 2]
+    testing.expect_eq(t, ring.items.count, size_of(rawptr), "offset_of as a generic's value")
+    testing.expect_eq(t, twice.items.count, 2 * size_of(Follower), "size_of in arithmetic as one")
+    return .Ok
+}

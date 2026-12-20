@@ -875,6 +875,13 @@ reflects_types #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
     testing.expect(t, some_number.type != i64, "int is a type of its own, not i64")
     origin := Origin.{package = "hosted", match = 2}
     testing.expect(t, type_of(origin) == Origin, "type_of gives a value's type")
+    // An optional type written as an operand is a type value, compared as one
+    maybe_text : string? = "abc"
+    held : any = maybe_text
+    testing.expect(t, held.type == Optional[string], "an optional's type compares with Optional[...] written out")
+    testing.expect(t, held.type == type_of(maybe_text), "and with type_of of one")
+    testing.expect(t, held.type != Optional[int], "and differs from another optional's")
+    testing.expect(t, Optional[string] != string, "an optional type isn't the type it holds")
     return .Ok
 }
 

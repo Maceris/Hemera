@@ -163,6 +163,23 @@ namespace hemera {
 			return found != nullptr ? found->local : nullptr;
 		}
 
+		/*
+		 * Whether a name with postfix parts, like f(1) or owner.read(), ends in a call: what it gives is then a new value,
+		 * whatever local its head is (a function value, a receiver), never part of that local.
+		 */
+		bool ends_in_call(const ast::Node* node) {
+			if (ast::NodeType::IDENTIFIER != node->node_type) {
+				return false;
+			}
+			const ast::Node* marker = nullptr;
+			for (const ast::Node* child : node->children) {
+				if (is_postfix_marker(child)) {
+					marker = child;
+				}
+			}
+			return marker != nullptr && ast::NodeType::PAREN_GROUP == marker->node_type;
+		}
+
 		std::string where_text(const ast::Node* node) {
 			return node != nullptr ? std::format("line {}", node->value.line_number) : std::string("an earlier line");
 		}
@@ -338,7 +355,7 @@ namespace hemera {
 				}
 				Use use = use_for(input);
 				// An owned value given to something that doesn't keep it is only looked at, unless it's made for the call
-				if (Use::BORROW == use && owned_at(analysis, positional[i]) && local_of(analysis, positional[i]) == nullptr
+				if (Use::BORROW == use && owned_at(analysis, positional[i]) && (local_of(analysis, positional[i]) == nullptr || ends_in_call(positional[i]))
 					&& ast::NodeType::UNARY_OPERATOR != positional[i]->node_type) {
 					use = Use::DISCARD;
 				}
@@ -796,7 +813,8 @@ namespace hemera {
 		 */
 		void walk_match(Analysis& analysis, State& state, ast::Node* node, bool cases, Use use) {
 			ast::Node* subject = node->children[0];
-			const bool takes = owned_at(analysis, subject) && local_of(analysis, subject) == nullptr;
+			// A call's result is taken even through a local, like f(1) where f is a function value
+			const bool takes = owned_at(analysis, subject) && (local_of(analysis, subject) == nullptr || ends_in_call(subject));
 			evaluate(analysis, state, subject, takes ? Use::MOVE : Use::BORROW);
 			State after = unreachable();
 			if (cases) {
