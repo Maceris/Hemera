@@ -123,7 +123,11 @@ grows_the_string_table #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     return .Ok
 }
 
-/* Upstream: luaS_resize keeps the table as it was when the reallocation fails. */
+/*
+ * Upstream: luaS_resize keeps the table as it was when the reallocation fails. The failed shrink runs with emergency
+ * collections allowed, which luaS_resize stops for a shrink (upstream's would crash freeing strings mid-rehash); the
+ * failed growth runs with them stopped, since one would make the allocation good.
+ */
 keeps_the_table_when_resizing_fails #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     counted := open_counted(0)
     L := testing.require_some(t, counted.L, "a state")?

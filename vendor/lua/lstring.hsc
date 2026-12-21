@@ -212,15 +212,16 @@ luaS_resize :: fn(L : ptr[mut lua_State], nsize : i32) -> Result[void, Thrown] {
     // Upstream: luaM_reallocvector, which gives NULL here; the port's raises, so luaM_realloc_ itself
     element := size_of(Optional[ptr[mut TString]])
     /*
-     * Upstream: an emergency collection may run inside a failed shrink's reallocation, while the strings are rehashed
-     * for nsize but tb.size is still osize, so freeing a dead string (luaS_remove) looks in the wrong bucket and
-     * crashes. Shrinks never fail with real allocators; a test's can. The port stops emergency collections for a
-     * shrink: it then just fails, and the table keeps its size.
+     * Upstream: lets an emergency collection run inside a failed shrink's reallocation, while the strings are
+     * rehashed for nsize but tb.size is still osize, so freeing a dead string (luaS_remove) looks in the wrong bucket
+     * and dereferences NULL. Shrinks never fail with real allocators; a test's can (lstring_tests'
+     * keeps_the_table_when_resizing_fails, which crashed so). The port stops emergency collections during a shrink: it
+     * then just fails, and the table keeps its size, as upstream's code means.
      */
     g := G(L)
     oldgcstopem := g.gcstopem
     if nsize < osize {
-        g.gcstopem = 1
+        g.gcstopem = 1 // Upstream: no emergency collection stopped here (see above)
     }
     result := luaM_realloc_(L, view_block(tb.hash), cast[usize](osize) * element, cast[usize](nsize) * element)
     g.gcstopem = oldgcstopem
