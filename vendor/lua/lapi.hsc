@@ -1814,8 +1814,9 @@ cut_at_nul :: fn(s : string) -> string {
  *     "misaligned fixed buffer"; Upstream: no such check), and those bytes must stay where they are, unchanged, until
  *     everything the chunk creates has been collected (lua_close at the latest), since its code, line information and
  *     long strings point into them instead of being copied. A buffer freed or changed sooner breaks memory safety, as
- *     in C. With "B", a text chunk is refused unless mode also has 't'. A binary chunk, fixed or not, is trusted:
- *     lundump.hsc's header says what the loader leaves unchecked, and when that is memory safe.
+ *     in C. With "B", a text chunk is refused unless mode also has 't'. A binary chunk, fixed or not, is verified
+ *     as it loads (lverify.hsc), so a malformed one is refused or raises when run, never breaks memory safety, in
+ *     every build; lundump.hsc's header says what stays unchecked.
  * @return LUA_OK, LUA_ERRSYNTAX (a malformed chunk, or a kind mode doesn't allow) or LUA_ERRMEM. Raises only what a
  *     collection raises.
  */

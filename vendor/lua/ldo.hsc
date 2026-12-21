@@ -811,6 +811,10 @@ prepCallInfo :: fn(
  * @return How many results f gave; raises what f, the hooks or a __close raise, or a stack overflow.
  */
 precallC :: fn(L : ptr[mut lua_State], func : StkId, status : u32, f : lua_CFunction) -> Result[i32, Thrown] {
+    if intrinsics.unlikely(L.tbclist.p >= func) {
+        // Upstream: no check; a binary chunk's misplaced to-be-closed variable (lvm.hsc's calloverclose)
+        return .Error(calloverclose(L, bit_cast[ptr[mut CallInfo]](L.ci), false))
+    }
     checkstackp(L, LUA_MINSTACK, func)? // ensure minimum stack size
     ci := prepCallInfo(L, func, status | CIST_C, L.top.p + LUA_MINSTACK)?
     L.ci = ci

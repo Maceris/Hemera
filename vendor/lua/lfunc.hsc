@@ -305,10 +305,19 @@ s2tbc :: fn(L : ptr[mut lua_State], o : StkId) -> ptr[mut StackValue_tbclist] {
  * Adds the variable at stack slot level, above every one in the list, to L's to-be-closed list; false and nil need
  * no closing and aren't added. Gaps over MAXDELTA get dummy nodes (delta 0) every MAXDELTA slots.
  *
- * @return Raises an error when the value has no __close.
+ * @return Raises an error when the value has no __close, or when level isn't above the list's head (a binary chunk's
+ *     TBC out of order).
  */
 luaF_newtbcupval :: fn(L : ptr[mut lua_State], level : StkId) -> Result[void, Thrown] {
-    lua_assert(level > L.tbclist.p)
+    if level <= L.tbclist.p {
+        /*
+         * Upstream: lua_assert(level > L->tbclist.p); the parser's code marks each variable above the ones still
+         * open, and lua_toclose's api_check keeps the API's in order, but a binary chunk's TBC may name any register
+         * (lverify.hsc doesn't follow the flow), and a level at or below the list's head would link a negative delta
+         * (or a dummy node at the head)
+         */
+        return .Error(luaG_runerror(L, "to-be-closed variable out of order"))
+    }
     if l_isfalse(s2v(L, level)) {
         return .Ok // false doesn't need to be closed
     }
@@ -340,7 +349,7 @@ luaF_unlinkupval :: fn(uv : ptr[mut UpVal]) {
  * Closes L's open upvalues at stack slots level and above: each takes its value into itself, leaving the list.
  *
  * @param level A stack slot; any value, those of no open upvalue at or above it closing nothing. Every open upvalue
- *     closed must be below L.top (asserted), so the caller closes before it lowers top past them.
+ *     closed is below L.top in the parser's code, so the caller closes before it lowers top past them.
  */
 luaF_closeupval :: fn(L : ptr[mut lua_State], level : StkId) {
     loop {
@@ -349,7 +358,11 @@ luaF_closeupval :: fn(L : ptr[mut lua_State], level : StkId) {
             break
         }
         slot := &uv.u.value // new position for value
-        lua_assert(uplevel(uv) < L.top.p)
+        /*
+         * Upstream: lua_assert(uplevel(uv) < L->top.p); a binary chunk's TAILCALL may close a captured register
+         * above the top its call set, a slot of the stack whose value the collector keeps valid (it clears the
+         * slots above top), so the value moved is a value as any other
+         */
         luaF_unlinkupval(uv) // remove upvalue from 'openupval' list
         setobj(L, slot, bit_cast[ptr[mut TValue]](uv.v.p)) // move value to upvalue slot
         uv.v.p = slot // now current value lives here

@@ -634,7 +634,15 @@ luaT_getvarargs :: fn(
 ) -> Result[void, Thrown] {
     h : ptr[mut Table]? = null
     if vatab >= 0 {
-        h = hvalue(s2v(L, ci.func.p + cast[StkId](vatab) + 1))
+        vt := s2v(L, ci.func.p + cast[StkId](vatab) + 1)
+        if !ttistable(vt) {
+            /*
+             * Upstream: no check (hvalue's lua_assert only); the vararg table's register is a local, which
+             * debug.setlocal may set to anything, so a value that isn't a table raises the error indexing it would
+             */
+            return .Error(luaG_typeerror(L, vt, "index"))
+        }
+        h = hvalue(vt)
     }
     nargs := getnumargs(L, ci, h)? // number of available vararg args.
     touse : i32 = 0 // 'touse' is minimum between 'wanted' and 'nargs'

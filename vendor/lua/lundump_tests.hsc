@@ -12,10 +12,8 @@ import testing from "std:testing"
  * and load, malformed chunks giving upstream's messages (C lua.exe's output for the same snippets), fixed buffers, the
  * writer's blocks, and loads with each allocation failing in turn.
  *
- * Not here: chunks the loader accepts, as upstream's does, that the VM stops later (lundump.hsc's header), such as an
- * integer where GETFIELD needs a short string constant (tsvalue's lua_assert), SETLIST on a register holding an
- * integer (hvalue's), opcode 127 (GET_OPCODE's) and numparams far above maxstacksize (s2v's `// Bounds:` check): each
- * ends the program, and the package can't run a child process to see which check stops it.
+ * Not here: the verifier's rules, each rejecting a hand-made chunk, and the L5 review's four chunks that stopped the
+ * VM (lverify_tests.hsc).
  */
 
 /** Room for the largest dump of the corpus (bigk.luac, 8.5 KB), with some to spare. */
@@ -858,37 +856,49 @@ fixed_long_string_without_its_zero #test :: fn(t : ptr[mut testing.T]) -> testin
     return .Ok
 }
 
-/** Makes a main function with no code at all (sizecode 0), loads it, and string.dumps it (nocode's chunk). */
+/**
+ * Makes a main function with no code at all (sizecode 0, nocode's chunk), and its twin with one instruction, a RETURN0
+ * (onecode's); loads the first, and returns it, its message and the second.
+ */
 NO_CODE_CHUNK : string :
     \\local H = string.dump(function() end):sub(1, 40)
-    \\-- no upvalues; linedefined, lastlinedefined, numparams, flag 0, maxstacksize 2; sizecode 0, a byte of padding;
-    \\-- no constants, upvalues, protos, source, line information, locals or upvalue names
-    \\local chunk = H .. "\0" .. "\0\0\0\0\2" .. "\0\0" .. ("\0"):rep(9)
-    \\local g = assert(load(chunk, "=nocode", "b"))
-    \\local d = string.dump(g)
-    \\assert(load(d, "=again", "b"))
-    \\return chunk, g, d == chunk, #d
+    \\-- no upvalues; linedefined, lastlinedefined, numparams, flag 0, maxstacksize 2; sizecode, a byte of padding, the
+    \\-- code; no constants, upvalues, protos, source, line information, locals or upvalue names
+    \\local nocode = H .. "\0" .. "\0\0\0\0\2" .. "\0\0" .. ("\0"):rep(9)
+    \\local onecode = H .. "\0" .. "\0\0\0\0\2" .. "\1\0" .. "\x47\0\1\0" .. ("\0"):rep(9)
+    \\local g, m = load(nocode, "=nocode", "b")
+    \\return nocode, m, onecode
 
 /**
- * A loaded function with no code dumps as upstream's release build dumps it, the bytes it was loaded from (57), and
- * loads again; its assert build stops at dumpCode's lua_assert(f->code != NULL). Not called: its first fetch is past
- * its code. Through lua_dump, the writer's only block of 0 bytes is the last, null one (Upstream: the code's NULL
- * block of 0 bytes comes first, mid-dump).
+ * A function with no code doesn't load (lverify.hsc: its first fetch would be past its code); upstream's release build
+ * loads it, and its assert build stops when it's dumped, at dumpCode's lua_assert(f->code != NULL). ldump still
+ * handles one: onecode's function, its code made empty (as lfunc's luaF_newproto leaves a function), dumps as
+ * upstream's release build dumps nocode's, the bytes it was loaded from (57). Through lua_dump, the writer's only
+ * block of 0 bytes is the last, null one (Upstream: the code's NULL block of 0 bytes comes first, mid-dump).
  */
-a_function_with_no_code_dumps_as_upstreams_release #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+a_function_without_code_is_rejected_but_dumps #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     capture := new_capture()
     defer free_capture(capture)
     L := state_for_tests() or_return testing.require(t, false, "a state")
     defer lua_close(L)
     test_done(luaL_openlibs(L))
-    status := run_chunk(L, NO_CODE_CHUNK, 4)
+    status := run_chunk(L, NO_CODE_CHUNK, 3)
     testing.require(t, status == LUA_OK, top_message(L))?
-    testing.expect(t, lua_toboolean(L, 3) != 0, "string.dump gives the chunk back")
-    testing.expect_eq(t, lua_tointeger(L, 4), 57, "its size")
-    chunk := test_ok(lua_tostring(L, 1)) or_else ""
-    test_done(lua_settop(L, 2))
-    testing.expect_eq(t, dump_into(L, capture, 0), 0, "lua_dump's status")
-    _ = expect_same_bytes(t, dump_bytes_of(capture), string_bytes(chunk), "lua_dump")
+    nocode := test_ok(lua_tostring(L, 1)) or_else ""
+    testing.expect_eq(t, nocode.count, 57, "nocode's size")
+    message := test_ok(lua_tostring(L, 2)) or_else ""
+    testing.expect_eq(t, message, "nocode: bad binary format (function without code)", "its load")
+    onecode := test_ok(lua_tostring(L, 3)) or_else ""
+    testing.require(t, load_bytes(L, onecode, "=onecode", "b") == LUA_OK, top_message(L))?
+    p := getproto(s2v(L, L.top.p - 1))
+    code := p.code
+    p.code = lua_view[Instruction](null, 0)
+    p.sizecode = 0
+    dumped := dump_into(L, capture, 0)
+    p.code = code
+    p.sizecode = 1
+    testing.expect_eq(t, dumped, 0, "lua_dump's status")
+    _ = expect_same_bytes(t, dump_bytes_of(capture), string_bytes(nocode), "lua_dump")
     testing.expect_eq(t, capture.empty_blocks, 1, "one block of 0 bytes")
     testing.expect(t, capture.ended, "the last, null")
     return .Ok

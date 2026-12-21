@@ -478,12 +478,16 @@ forprep :: fn(L : ptr[mut lua_State], R : mut StackValue[], i : Instruction) -> 
  */
 floatforloop :: fn(L : ptr[mut lua_State], R : mut StackValue[], i : Instruction) -> i32 {
     a := GETARG_A(i)
-    step := fltvalue(reg(R, a + 1))
-    limit := fltvalue(reg(R, a))
-    idx := fltvalue(reg(R, a + 2)) // control variable
+    /*
+     * Upstream: fltvalue on A to A + 2 and chgfltvalue on A + 2, which forprep left floats; but the loop's body may
+     * have changed them (debug.setlocal), so they're read as floats whatever they hold, and A + 2 set with its tag
+     */
+    step := reg(R, a + 1).value_.n
+    limit := reg(R, a).value_.n
+    idx := reg(R, a + 2).value_.n // control variable
     idx = luai_numadd(L, idx, step) // increment index
     if (if 0 < step { idx <= limit } else { limit <= idx }) {
-        chgfltvalue(reg(R, a + 2), idx) // update control variable
+        setfltvalue(reg(R, a + 2), idx) // update control variable
         return 1 // jump back
     }
     else {
@@ -1536,6 +1540,45 @@ protoat :: fn(p : ptr[mut Proto], idx : i32) -> ptr[mut Proto] {
     return bit_cast[ptr[mut Proto]](p.p[idx])
 }
 
+/**
+ * Raises "call over a pending to-be-closed variable" (tail false) or "tail call with a pending to-be-closed
+ * variable" (tail true), for a call whose function slot is at or below the to-be-closed list's head (ldo.hsc's
+ * precallC, for a C function) or a TAILCALL with a variable of its frame still open: the callee's frame would hold
+ * the variable's slot.
+ *
+ * Upstream: no check; the parser marks a variable only below the registers its calls use, and makes no tail call in
+ * its scope, but a binary chunk's TBC may mark any register (lverify.hsc doesn't follow the flow). A Lua callee
+ * writing over the variable is memory safe (the close then finds another value), so only a C function's call, whose
+ * frame holding the variable fails lua_settop's and api_checkpop's checks, and a tail call, which would move the
+ * frame over it, are refused. The caller sets savedpc; the top is set to ci's, the variable's slot below it, for the
+ * error's unwinding to close it.
+ */
+calloverclose :: fn(L : ptr[mut lua_State], ci : ptr[mut CallInfo], tail : bool) -> Thrown {
+    L.top.p = ci.top.p
+    if tail {
+        return luaG_runerror(L, "tail call with a pending to-be-closed variable")
+    }
+    return luaG_runerror(L, "call over a pending to-be-closed variable")
+}
+
+/**
+ * Moves a vararg call's func back down by delta slots, to where it was before luaT_adjustvarargs hid the extra
+ * arguments (upstream's `ci->func.p -= delta`), copying the function there first.
+ *
+ * Upstream: no copy; the slot still holds the function buildhiddenargs copied up. But it's in the caller's frame,
+ * below the moved func, where debug.setlocal reaches it (as the caller's "(temporary)"), and luaD_poscall's return
+ * hook reads the function back from it (ci_func): so it's made to hold the function again whatever was written there.
+ *
+ * @param delta 0 (nothing to do) or the extra arguments' count plus numparams + 1, as the RETURN's or TAILCALL's C
+ *     says (lverify.hsc checks C against the function's flags).
+ */
+restorevafunc :: fn(L : ptr[mut lua_State], ci : ptr[mut CallInfo], delta : i32) {
+    if delta != 0 {
+        setobjs2s(L, ci.func.p - cast[StkId](delta), ci.func.p)
+        ci.func.p -= cast[StkId](delta)
+    }
+}
+
 /** The proto of the Lua function ci runs: upstream's ci_func(ci)->p. */
 protoof :: fn(L : ptr[mut lua_State], ci : ptr[CallInfo]) -> ptr[mut Proto] {
     return bit_cast[ptr[mut Proto]](ci_func(L, ci).p)
@@ -2305,7 +2348,11 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                         luai_threadyield(L)
                     case .OP_CLOSE:
                         ra := base + cast[StkId](GETARG_A(i))
-                        lua_assert(GETARG_B(i) == 0) // 'close must be alive
+                        /*
+                         * Upstream: lua_assert(!GETARG_B(i)), 'close must be alive; the parser's dead placeholder
+                         * (B 1) is never reached in its code, but a binary chunk may jump to one, which closes as any
+                         * CLOSE does, so it's not asserted here (lverify.hsc doesn't follow the flow to rule it out)
+                         */
                         ci.u.l.savedpc = pc // savestate
                         L.top.p = ci.top.p
                         luaF_close(L, ra, LUA_OK, 1)?
@@ -2601,7 +2648,10 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                         ci.u.l.savedpc = pc // several calls here can raise errors
                         if TESTARG_k(i) != 0 {
                             luaF_closeupval(L, base) // close upvalues from current call
-                            lua_assert(L.tbclist.p < base) // no pending tbc variables
+                            if intrinsics.unlikely(L.tbclist.p >= base) {
+                                // Upstream: lua_assert(L->tbclist.p < base), no pending tbc variables (calloverclose)
+                                return .Error(calloverclose(L, ci, true))
+                            }
                             lua_assert(base == ci.func.p + 1)
                         }
                         n := luaD_pretailcall(L, ci, ra, b, delta)? // number of results when calling a C function
@@ -2611,7 +2661,7 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                         }
                         else {
                             // C function?
-                            ci.func.p -= cast[StkId](delta) // restore 'func' (if vararg)
+                            restorevafunc(L, ci, delta) // restore 'func' (if vararg)
                             luaD_poscall(L, ci, n)? // finish caller
                             trap = ci.u.l.trap // 'luaD_poscall' can change hooks
                             break 2 // Upstream: goto ret; caller returns after the tail call
@@ -2642,7 +2692,7 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                         }
                         if nparams1 != 0 {
                             // vararg function?
-                            ci.func.p -= cast[StkId](ci.u.l.nextraargs + nparams1)
+                            restorevafunc(L, ci, ci.u.l.nextraargs + nparams1)
                         }
                         L.top.p = ra + cast[StkId](n) // set call for 'luaD_poscall'
                         luaD_poscall(L, ci, n)?
@@ -2705,14 +2755,20 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                         a := GETARG_A(i)
                         if ttisinteger(reg(R, a + 1)) {
                             // integer loop?
-                            count := l_castS2U(ivalue(reg(R, a)))
+                            /*
+                             * Upstream: ivalue and chgivalue on A and A + 2, which forprep left integers; but the
+                             * loop's body may have changed them (debug.setlocal), so the counter and the control
+                             * variable are read as integers whatever they hold, and set with their tag
+                             * (lverify.hsc's header)
+                             */
+                            count := l_castS2U(reg(R, a).value_.i)
                             if count > 0 {
                                 // still more iterations?
                                 step := ivalue(reg(R, a + 1))
-                                idx := ivalue(reg(R, a + 2)) // control variable
-                                chgivalue(reg(R, a), l_castU2S(count - 1)) // update counter
+                                idx := reg(R, a + 2).value_.i // control variable
+                                setivalue(reg(R, a), l_castU2S(count - 1)) // update counter
                                 idx = l_castU2S(l_castS2U(idx) + l_castS2U(step)) // add step to index
-                                chgivalue(reg(R, a + 2), idx) // update control variable
+                                setivalue(reg(R, a + 2), idx) // update control variable
                                 pc -= cast[u32](GETARG_Bx(i)) // jump back
                             }
                         }
@@ -2797,7 +2853,18 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                         ra := base + cast[StkId](GETARG_A(i))
                         n := cast[u32](GETARG_vB(i))
                         last := cast[u32](GETARG_vC(i))
-                        h := hvalue(reg(R, GETARG_A(i)))
+                        vra := reg(R, GETARG_A(i))
+                        if intrinsics.unlikely(!ttistable(vra)) {
+                            /*
+                             * Upstream: no check (hvalue's lua_assert only); the register's type is decided at run
+                             * time, as debug.setlocal or a binary chunk may leave anything there, so a value that
+                             * isn't a table raises the error indexing it would (lverify.hsc's header)
+                             */
+                            ci.u.l.savedpc = pc // savestate
+                            L.top.p = ci.top.p
+                            return .Error(luaG_typeerror(L, vra, "index"))
+                        }
+                        h := hvalue(vra)
                         if n == 0 {
                             n = cast[u32](L.top.p - ra) - 1 // get up to the top
                         }
@@ -2814,8 +2881,10 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                             /*
                              * needs more space?
                              * fixed-size sets should have space preallocated
+                             * Upstream: lua_assert(GETARG_vB(i) == 0); not here, as the table may not be the one the
+                             * constructor's NEWTABLE sized (debug.setlocal, or a binary chunk), which the resize
+                             * serves as well
                              */
-                            lua_assert(GETARG_vB(i) == 0)
                             luaH_resizearray(L, h, last)? // preallocate it at once
                         }
                         loop {
