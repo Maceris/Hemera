@@ -1,14 +1,17 @@
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdlib>
 #include <format>
 #include <functional>
 #include <limits>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -29,7 +32,8 @@
  * forgets what's known about paths through pointers, and about locals whose address was taken,
  * since either may have changed them. Where paths meet, what both imply is kept.
  *
- * A loop's head keeps what holds every time around: starting from everything known before it, it
+ * A loop's head keeps what holds every time around: starting from everything known before it, of
+ * the values still in scope (not what types alone give, nor a switch's cases' own locals), it
  * goes around quietly, keeping what coming back around still gives (loosened a few times, like
  * i <= n - 1 to i <= n, then to the constants the body compares against, and dropped if it keeps
  * loosening past them), until that settles; then once more, reporting.
@@ -902,6 +906,15 @@ namespace hemera {
 			 * known of them, so each read is a value of its own (find_deferred_writes)
 			 */
 			std::unordered_set<const void*> deferred_writes = {};
+			/*
+			 * The locals a definition has made, and of those, the ones whose block the walk is in, in the order they were
+			 * made (scope), so a term of one that isn't is of a value that's gone (is_gone)
+			 */
+			std::unordered_set<const void*> declared = {};
+			std::unordered_set<const void*> in_scope = {};
+			std::vector<const void*> scope = {};
+			// The loops gone around once quietly, whose terms that makes are made (walk_around)
+			std::unordered_set<const ast::Node*> made_terms_of = {};
 			// How many such reads there have been, which numbers each one's term
 			size_t unknown_reads = 0;
 			/*
@@ -1131,6 +1144,25 @@ namespace hemera {
 		}
 
 		/*
+		 * Whether a - b <= c follows from a's and b's types alone: from b being at least 0 and a at most what its type
+		 * holds (0 for ZERO either side), as close gives every term it includes. Such a fact isn't written out where a
+		 * closure is (join, widen, walk_around), as it says nothing close doesn't: one between two of a switch's cases'
+		 * u32 locals, say, which writing out would make every case's locals terms of every proof after it.
+		 */
+		bool implied_by_types(const Analysis& analysis, Term a, Term b, int64_t c) {
+			const bool b_nonnegative = ZERO == b || analysis.terms[b].nonnegative;
+			const std::optional<int64_t> a_most = ZERO == a ? std::optional<int64_t>(0) : analysis.terms[a].maximum;
+			return b_nonnegative && a_most.has_value() && c >= *a_most;
+		}
+
+		// add, unless the fact follows from the terms' types alone (implied_by_types).
+		void add_unless_typed(const Analysis& analysis, Facts& facts, Term a, Term b, int64_t c) {
+			if (!implied_by_types(analysis, a, b, c)) {
+				add(facts, a, b, c);
+			}
+		}
+
+		/*
 		 * What's known on both paths to a point: each bound either path implies, at the looser of the
 		 * two. Comparing what they imply, not only what's written, keeps i + 1 <= n on one path and
 		 * start <= n on the other as start <= n.
@@ -1157,25 +1189,42 @@ namespace hemera {
 			if (right.contradiction) {
 				return x;
 			}
-			Facts result;
-			for (size_t i = 0; i < left.terms.size(); ++i) {
-				for (size_t j = 0; j < left.terms.size(); ++j) {
-					if (i == j) {
-						continue;
-					}
-					const Term from = left.terms[i];
-					const Term to = left.terms[j];
-					auto from_right = right.index.find(from);
-					auto to_right = right.index.find(to);
-					if (from_right == right.index.end() || to_right == right.index.end()) {
-						continue;
-					}
+			// to - from <= the looser, for each from and to, by their places in left; UNBOUNDED for none
+			const size_t n = left.terms.size();
+			std::vector<size_t> in_right(n);
+			for (size_t i = 0; i < n; ++i) {
+				in_right[i] = right.index.at(left.terms[i]);
+			}
+			std::vector<int64_t> looser(n * n, UNBOUNDED);
+			for (size_t i = 0; i < n; ++i) {
+				for (size_t j = 0; j < n; ++j) {
 					const int64_t a = left.distance[i][j];
-					const int64_t b = right.distance[from_right->second][to_right->second];
-					// to - from <= the looser
+					const int64_t b = right.distance[in_right[i]][in_right[j]];
 					if (a < UNBOUNDED && b < UNBOUNDED) {
-						add(result, to, from, std::max(a, b));
+						looser[i * n + j] = std::max(a, b);
 					}
+				}
+			}
+			/*
+			 * Each is written out but those that what's written gives anyway: one from the types (implied_by_types), or
+			 * one through ZERO, like i - k <= 1023 from i <= 1023 and k >= 0. The looser of two closures is closed, so
+			 * leaving those out loses nothing; writing them out made each term either path spoke of, like a switch's
+			 * case's local, a term of every proof after the switch, though nothing but its type was known of it.
+			 */
+			const size_t zero = left.index.at(ZERO);
+			Facts result;
+			for (size_t i = 0; i < n; ++i) {
+				for (size_t j = 0; j < n; ++j) {
+					const int64_t c = looser[i * n + j];
+					if (i == j || c >= UNBOUNDED) {
+						continue;
+					}
+					const int64_t to_zero = looser[i * n + zero];
+					const int64_t from_zero = looser[zero * n + j];
+					if (i != zero && j != zero && to_zero < UNBOUNDED && from_zero < UNBOUNDED && c >= to_zero + from_zero) {
+						continue;
+					}
+					add_unless_typed(analysis, result, left.terms[j], left.terms[i], c);
 				}
 			}
 			// A call either path follows is what the point follows
@@ -4246,10 +4295,10 @@ namespace hemera {
 				 */
 				else if (again < UNBOUNDED) {
 					if (loosen) {
-						result.bounds[pair] = again;
+						add_unless_typed(analysis, result, pair.first, pair.second, again);
 					}
 					else if (auto threshold = analysis.thresholds.lower_bound(again); threshold != analysis.thresholds.end()) {
-						result.bounds[pair] = *threshold;
+						add_unless_typed(analysis, result, pair.first, pair.second, *threshold);
 					}
 				}
 			}
@@ -4257,31 +4306,74 @@ namespace hemera {
 		}
 
 		/*
+		 * Whether a term is of a value that's gone: of a local a definition made whose block the walk has left
+		 * (Analysis::scope), or indexed by one, or a sum of such a term. Its value can't be read again before it's
+		 * defined again, which forgets what was known of it.
+		 */
+		bool is_gone(const Analysis& analysis, Term term) {
+			if (ZERO == term) {
+				return false;
+			}
+			auto gone = [&](const void* local) {
+				return local != nullptr && analysis.declared.contains(local) && !analysis.in_scope.contains(local);
+			};
+			const TermInfo& info = analysis.terms[term];
+			if (TermKind::SUM == info.kind) {
+				auto parts = analysis.sums.find(term);
+				return parts != analysis.sums.end() && (is_gone(analysis, parts->second.first) || is_gone(analysis, parts->second.second));
+			}
+			if (gone(info.local)) {
+				return true;
+			}
+			auto indexes = analysis.indexed_by.find(term);
+			if (indexes != analysis.indexed_by.end()) {
+				for (const void* local : indexes->second) {
+					if (gone(local)) {
+						return true;
+					}
+				}
+			}
+			return false;
+		}
+
+		/*
 		 * Walks a loop: around(head, breaks) goes around once from what's known at its head, and gives
 		 * what's known coming back to it. First, quietly, what holds every time around; then once more,
 		 * reporting, from that. Gives that head, with breaks set from the last time around.
+		 *
+		 * The head starts as everything the facts before imply, written out, so that what still holds of it is kept as
+		 * such (widen) even when what implied it doesn't, like i <= n from i = 0 and n's being a count: between the
+		 * terms they speak of, and every term the loop mentions, which going around once quietly makes the first time the
+		 * loop's walked (Analysis::made_terms_of), and later ones don't make anew. But not one of a
+		 * value that's gone (is_gone), like a local the loop's body defines, which the body defines again before it's
+		 * read, or a local of a block the walk has left; nor what the terms' types give (implied_by_types). Writing
+		 * those out made each of a switch's cases' locals a term of every proof in the loop around it, and each proof
+		 * cubic in how many cases there are.
 		 */
-		Facts walk_around(Analysis& analysis, const Facts& before,
+		Facts walk_around(Analysis& analysis, const ast::Node* loop, const Facts& before,
 			const std::function<Facts(const Facts& head, std::vector<Facts>& breaks)>& around, std::vector<Facts>& breaks) {
 
-			// Everything the facts before imply, written out, so what still holds can be kept: in terms of
-			// everything the loop mentions, which going around once quietly makes terms for
 			Facts head = before;
 			if (head.reachable) {
-				std::vector<Facts> ignored;
-				++analysis.quiet;
-				around(before, ignored);
-				--analysis.quiet;
-				std::vector<Term> every;
-				for (Term term = 1; term < analysis.terms.size(); ++term) {
-					every.push_back(term);
+				if (analysis.made_terms_of.insert(loop).second) {
+					std::vector<Facts> ignored;
+					++analysis.quiet;
+					around(before, ignored);
+					--analysis.quiet;
 				}
-				const Closure closure = close(analysis, before, every);
+				const std::set<Term> spoken = spoken_of(before);
+				std::vector<Term> kept;
+				for (Term term = 1; term < analysis.terms.size(); ++term) {
+					if (spoken.contains(term) || !is_gone(analysis, term)) {
+						kept.push_back(term);
+					}
+				}
+				const Closure closure = close(analysis, before, kept);
 				if (!closure.contradiction) {
 					for (size_t i = 0; i < closure.terms.size(); ++i) {
 						for (size_t j = 0; j < closure.terms.size(); ++j) {
 							if (i != j && closure.distance[i][j] < UNBOUNDED) {
-								add(head, closure.terms[j], closure.terms[i], closure.distance[i][j]);
+								add_unless_typed(analysis, head, closure.terms[j], closure.terms[i], closure.distance[i][j]);
 							}
 						}
 					}
@@ -4314,6 +4406,12 @@ namespace hemera {
 			ast::Node* value_node = definition_value(definition);
 			if (value_node != nullptr && ast::NodeType::FUNCTION == value_node->node_type) {
 				return;
+			}
+			for (ast::Node* name : names) {
+				if (!is_wildcard(name) && analysis.in_scope.insert(name).second) {
+					analysis.declared.insert(name);
+					analysis.scope.push_back(name);
+				}
 			}
 			Value value;
 			Chain chain;
@@ -4592,7 +4690,7 @@ namespace hemera {
 				return back;
 			};
 			std::vector<Facts> breaks;
-			Facts after = walk_around(analysis, before, around, breaks);
+			Facts after = walk_around(analysis, node, before, around, breaks);
 			for (const Facts& each : breaks) {
 				after = join(analysis, after, each);
 			}
@@ -4643,7 +4741,7 @@ namespace hemera {
 				return back;
 			};
 			std::vector<Facts> breaks;
-			walk_around(analysis, facts, around, breaks);
+			walk_around(analysis, node, facts, around, breaks);
 			for (const Facts& each : breaks) {
 				exit = join(analysis, exit, each);
 			}
@@ -4910,7 +5008,8 @@ namespace hemera {
 			}
 		}
 
-		void walk_block(Analysis& analysis, Facts& facts, ast::Node* block) {
+		// A block's statements, and an #if's chosen one's, whose definitions are the block's (Analysis::scope).
+		void walk_statements(Analysis& analysis, Facts& facts, ast::Node* block) {
 			for (size_t i = 0; i < block->children.size(); ++i) {
 				ast::Node* statement = block->children[i];
 				if (ast::NodeType::DIRECTIVE == statement->node_type && is_text(statement->value.value, "#if")) {
@@ -4926,11 +5025,21 @@ namespace hemera {
 					}
 					const CheckedNode* chosen = found_at(analysis, statement);
 					if (chosen != nullptr && chosen->variant < chain.size() && !chain[chosen->variant]->children.empty()) {
-						walk_block(analysis, facts, chain[chosen->variant]->children.back());
+						walk_statements(analysis, facts, chain[chosen->variant]->children.back());
 					}
 					continue;
 				}
 				walk_statement(analysis, facts, statement);
+			}
+		}
+
+		// A block: its statements, after which the locals it defined are out of scope.
+		void walk_block(Analysis& analysis, Facts& facts, ast::Node* block) {
+			const size_t outer = analysis.scope.size();
+			walk_statements(analysis, facts, block);
+			while (analysis.scope.size() > outer) {
+				analysis.in_scope.erase(analysis.scope.back());
+				analysis.scope.pop_back();
 			}
 		}
 
@@ -5001,16 +5110,28 @@ namespace hemera {
 	namespace {
 
 		/*
+		 * What each function's integer result is proven to be (ResultBound), shared by the threads proving again
+		 * (check_pending_bounds), under mutex. Two threads that both meet a call to one not yet worked out both work it
+		 * out, neither waiting on the other, which a loop of calls between them could make wait forever; the first one
+		 * kept is what both go on with.
+		 */
+		struct SharedResults {
+			std::mutex mutex;
+			std::unordered_map<const Declaration*, ResultBound> results;
+		};
+
+		/*
 		 * What's known of other functions once every body is checked (check_pending_bounds): what each may write, and what
-		 * each's integer result is proven to be, worked out from its body when a call to it is first met, and kept
+		 * each's integer result is proven to be, worked out from its body when a call to it is first met, and kept. One
+		 * for each thread proving again, all with the same shared.
 		 */
 		struct Summaries {
 			const KnownEffects* effects = nullptr;
 			std::unordered_map<const Declaration*, const StackCheck*> bodies;
-			std::unordered_map<const Declaration*, ResultBound> results;
+			SharedResults* shared = nullptr;
 			/*
-			 * Those being worked out, innermost last; and those found on a loop of calls, which know nothing of each
-			 * other's results, so what's known doesn't depend on which was met first
+			 * Those being worked out on this thread, innermost last; and those found on a loop of calls, which know
+			 * nothing of each other's results, so what's known doesn't depend on which was met first
 			 */
 			std::vector<const Declaration*> working;
 			std::unordered_set<const Declaration*> on_loop;
@@ -5139,8 +5260,11 @@ namespace hemera {
 		}
 
 		ResultBound result_of(Summaries& summaries, const Declaration* declaration) {
-			if (auto known = summaries.results.find(declaration); known != summaries.results.end()) {
-				return known->second;
+			{
+				std::scoped_lock lock(summaries.shared->mutex);
+				if (auto known = summaries.shared->results.find(declaration); known != summaries.shared->results.end()) {
+					return known->second;
+				}
 			}
 			auto body = summaries.bodies.find(declaration);
 			if (body == summaries.bodies.end()) {
@@ -5164,7 +5288,8 @@ namespace hemera {
 				}
 			}
 			if (!resulting && !leaving) {
-				summaries.results[declaration] = ResultBound{};
+				std::scoped_lock lock(summaries.shared->mutex);
+				summaries.shared->results.emplace(declaration, ResultBound{});
 				return ResultBound{};
 			}
 			summaries.working.push_back(declaration);
@@ -5174,8 +5299,9 @@ namespace hemera {
 			if (summaries.on_loop.contains(declaration)) {
 				bound = ResultBound{};
 			}
-			summaries.results[declaration] = bound;
-			return bound;
+			// What another thread kept meanwhile, if it did
+			std::scoped_lock lock(summaries.shared->mutex);
+			return summaries.shared->results.emplace(declaration, std::move(bound)).first->second;
 		}
 
 		// A pointer a body was given, by the parameter's place, and a path in place from what it points to (ParamWrite).
@@ -6004,12 +6130,35 @@ namespace hemera {
 			}
 		}
 		summaries.effects = &effects;
-		bool clean = true;
+		SharedResults shared;
+		summaries.shared = &shared;
+		std::vector<const StackCheck*> pending;
 		for (const StackCheck& function : functions) {
 			if (function.bounds_pending && !function.failed && function.checked != nullptr) {
-				clean = prove(function, &summaries, true, nullptr) && clean;
+				pending.push_back(&function);
 			}
 		}
+		/*
+		 * Each proven again by whichever thread takes it next: this one, and with more than one pending, helpers, up to
+		 * about one a physical core. Each has summaries of its own, for the calls it's working out, and shares what's
+		 * worked out (SharedResults)
+		 */
+		std::atomic<size_t> next = 0;
+		std::atomic<bool> clean = true;
+		auto work = [&](Summaries own) {
+			for (size_t k = next++; k < pending.size(); k = next++) {
+				if (!prove(*pending[k], &own, true, nullptr)) {
+					clean = false;
+				}
+			}
+		};
+		const size_t threads = std::min<size_t>(pending.size(), std::max(1u, std::thread::hardware_concurrency() / 2));
+		std::vector<std::jthread> helpers;
+		for (size_t t = 1; t < threads; ++t) {
+			helpers.emplace_back(work, summaries);
+		}
+		work(summaries);
+		helpers.clear();
 		return clean;
 	}
 

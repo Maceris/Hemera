@@ -29,7 +29,9 @@ namespace hemera {
 	/// <summary>
 	/// Once every body is checked: works out what each function may write, by type (docs/types.md, What a Call Keeps),
 	/// its calls' included, then proves again, reporting, each function whose indexes weren't all proven without it
-	/// (StackCheck::bounds_pending), a call forgetting only what it may have changed. Returns whether every one was.
+	/// (StackCheck::bounds_pending), a call forgetting only what it may have changed. Those are proven on this thread and
+	/// up to about one more a physical core, which it waits for; functions must not change meanwhile. Returns whether every
+	/// one was.
 	/// </summary>
 	bool check_pending_bounds(const std::vector<StackCheck>& functions);
 

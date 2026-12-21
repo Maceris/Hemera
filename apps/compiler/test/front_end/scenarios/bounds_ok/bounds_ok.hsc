@@ -863,3 +863,57 @@ register_field :: fn(instruction: u32) -> i32 {
 register_of :: fn(registers: ptr[u8[256]], instruction: u32) -> u8 {
     return registers[register_field(instruction)]
 }
+
+/*
+ * A loop's head keeps what's known between a local and a count the loop first mentions: at is 0 before it, so at most
+ * data.count, which coming back around still gives, though at's 0 doesn't
+ */
+skip_pairs :: fn(data : u8[]) -> usize {
+    at : usize = 0
+    loop {
+        rest := data[at..]
+        if rest.count < 2 {
+            break
+        }
+        at += 2
+        if at > data.count {
+            at = data.count
+            break
+        }
+    }
+    return at
+}
+
+// And between two locals counted up together from 0, which are equal however far they've gone
+copy_paired :: fn(from : u8[16], into : ptr[mut u8[16]]) {
+    i : usize = 0
+    j : usize = 0
+    loop {
+        into[j] = from[i]
+        i += 1
+        j += 1
+    }
+    while i < 16
+}
+
+/*
+ * A switch's case's narrow local says nothing after the switch, where the other cases' don't have it; what every case
+ * keeps of the locals around it still holds
+ */
+by_case :: fn(code : u32, regs : ptr[mut i64[256]]) -> i64 {
+    at : usize = 0
+    op := code & 3
+    switch op {
+        case 0:
+            a := (code >> 8) & 255
+            regs[a] += 1
+            at = 3
+        case 1:
+            b := (code >> 16) & 255
+            regs[b] += 2
+            at = 7
+        case _:
+            at = 1
+    }
+    return regs[at]
+}

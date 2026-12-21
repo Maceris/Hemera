@@ -11,6 +11,7 @@
 #include "lexer/identifier_security.h"
 #include "memory/allocator.h"
 #include "util/logger.h"
+#include "util/phase_timer.h"
 #include "front_end/front_end.h"
 #include "front_end/names.h"
 #include "front_end/bounds.h"
@@ -232,13 +233,27 @@ namespace hemera {
 				report_stall(data);
 			}
 			else {
-				check_provisional_uses(data);
-				// What structs hold, now that every type they reach is complete
-				check_held_fields(data);
-				// Pointers to the stack, in every body at once, now that all are checked (stack_pointers.h)
-				check_all_stack_pointers(data.program_info->stack_checks);
-				// Indexes not proven where their bodies were checked, now knowing which calls write nothing (bounds.h)
-				check_pending_bounds(data.program_info->stack_checks);
+				// --time-phases: each of these, done once every body is checked while the other workers wait, timed on its own
+				const bool timed = data.options != nullptr && data.options->time_phases;
+				{
+					PhaseTimer timer(timed, "  check names used before an #if imported them");
+					check_provisional_uses(data);
+				}
+				{
+					// What structs hold, now that every type they reach is complete
+					PhaseTimer timer(timed, "  check what structs hold");
+					check_held_fields(data);
+				}
+				{
+					// Pointers to the stack, in every body at once, now that all are checked (stack_pointers.h)
+					PhaseTimer timer(timed, "  check pointers to the stack");
+					check_all_stack_pointers(data.program_info->stack_checks);
+				}
+				{
+					// Indexes not proven where their bodies were checked, now knowing which calls write nothing (bounds.h)
+					PhaseTimer timer(timed, "  prove again the bounds not proven at first");
+					check_pending_bounds(data.program_info->stack_checks);
+				}
 			}
 		}
 		return true;

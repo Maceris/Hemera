@@ -984,9 +984,13 @@ What a target doesn't get to, like the build's checks after an error in it, is l
 --serve` also times seeing whether the build package is as it was, freeing the targets' programs, and recording what
 the build read. Each check also says what its threads spent their time on, summed over them, as `phase   parse
 kernel.elf, summed over threads: 410 ms`, for finding packages, parsing, deciding `#if`s, resolving and checking, and
-running compile-time code; work that waited for other work counts each time it ran. With the build cache (below), a program has `find program in the build cache` for working out its key,
-and `take program from the build cache` when it was taken from it, or `keep program in the build cache` when it was
-built and kept; a target that wasn't checked at all has `take program's build from the build cache`.
+running compile-time code; work that waited for other work counts each time it ran. What's done once every body is
+checked, while the other threads wait, is timed on its own: checking names used before an `#if` imported them, what
+structs hold, and pointers to the stack, and proving again the indexes not proven at first (see Bounds Checking in
+[types.md](types.md#bounds-checking)), as lines like `phase   prove again the bounds not proven at first: 120 ms`. With
+the build cache (below), a program has `find program in the build cache` for working out its key, and `take program
+from the build cache` when it was taken from it, or `keep program in the build cache` when it was built and kept; a
+target that wasn't checked at all has `take program's build from the build cache`.
 
 ## The Build Cache
 

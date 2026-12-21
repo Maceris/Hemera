@@ -1,4 +1,6 @@
+#include <chrono>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <regex>
 #include <set>
@@ -1671,6 +1673,61 @@ TEST(FrontEnd, ChecksMatrixBounds)
 	ASSERT_EQ(errors.size(), 2) << codes(errors);
 	EXPECT_EQ(errors[0], hemera::ErrorCode::E4031);
 	EXPECT_EQ(errors[1], hemera::ErrorCode::E4031);
+}
+
+/*
+ * docs/types.md, Bounds Checking: an interpreter's loop, two loops around a switch of 300 cases, each defining a u32
+ * local of its own and indexing 256 registers with it, is proven in time that grows about linearly with the cases. The
+ * proofs once grew with the cube of them, as each case's local became a term of every proof in the loop: 200 cases
+ * took over 4 minutes. The default case's index, which can be past the registers, is still reported.
+ */
+TEST(FrontEnd, ProvesASwitchInALoopQuickly)
+{
+	hemera::disable_reporting_printing();
+	StringCacheGuard string_cache;
+	FrontEndFixture fixture;
+
+	constexpr int CASES = 300;
+	std::string source = "package switch_in_loop\n\n"
+		"touch :: fn(p : ptr[mut i64]) {\n    p^ += 1\n}\n\n"
+		"run :: fn(code : u32[], regs : ptr[mut i64[256]], state : ptr[mut i64]) -> i64 {\n"
+		"    total : i64 = 0\n    pc : usize = 0\n"
+		"    loop {\n        loop {\n"
+		"            if pc >= code.count {\n                return total\n            }\n"
+		"            i := code[pc]\n            pc += 1\n            op := i & 1023\n"
+		"            switch op {\n";
+	for (int c = 0; c < CASES; ++c) {
+		source += std::format("                case {}:\n", c);
+		source += std::format("                    a{} := (i >> {}) & 255\n", c, 8 + c % 16);
+		source += std::format("                    regs[a{}] += {}\n", c, c);
+		source += std::format("                    if regs[a{}] > {} {{\n                        touch(state)\n", c, c);
+		if (c % 7 == 3) {
+			source += "                        break 3\n";
+		}
+		source += "                    }\n";
+		source += "                    total += regs[(i >> 20) & 255]\n";
+	}
+	source += "                case _:\n                    total += regs[i & 511]\n"
+		"            }\n        }\n    }\n    return total\n}\n\n"
+		"main :: fn() -> int {\n    regs : i64[256]\n    code : u32[4]\n    state : i64 = 0\n"
+		"    return cast[int](run(code[..], &regs, &state))\n}\n";
+	const std::filesystem::path folder = std::filesystem::temp_directory_path()
+		/ std::format("hemera_switch_in_loop_{}", std::chrono::steady_clock::now().time_since_epoch().count());
+	std::filesystem::create_directories(folder);
+	{
+		std::ofstream file(folder / "main.hsc", std::ios::binary);
+		file << source;
+	}
+
+	const auto began = std::chrono::steady_clock::now();
+	std::vector<hemera::ErrorCode> errors = process_package(fixture, folder);
+	const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - began);
+	std::filesystem::remove_all(folder);
+
+	ASSERT_EQ(errors.size(), 1) << reported(errors);
+	EXPECT_EQ(errors[0], hemera::ErrorCode::E4031);
+	// Under a second in a Release build and a few in a Debug one; cubic growth takes many minutes
+	EXPECT_LT(took.count(), 60000) << "checking took " << took.count() << " ms";
 }
 
 // Arrays as vectors (docs/types.md, Arrays as Vectors): swizzles' letters, what's assigned through, arithmetic's types.
