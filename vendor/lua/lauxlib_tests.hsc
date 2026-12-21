@@ -881,3 +881,24 @@ names_functions_from_the_loaded_modules #test :: fn(t : ptr[mut testing.T]) -> t
     )
     return .Ok
 }
+
+/**
+ * A box's __gc called with what isn't a box: a type error, where upstream reads the value as a box (the fuzzer's binary
+ * chunk reached boxgc through a register a buffer had left, and called it with nil: an access violation).
+ */
+boxgc_checks_its_argument #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    code : string :
+        \\local s = string.rep("x", 10000) -- a buffer past LUAL_BUFFERSIZE: a box, and its metatable registered
+        \\local gc = debug.getregistry()["_UBOX*"].__gc
+        \\print(pcall(gc))
+        \\print(pcall(gc, {}))
+        \\print(pcall(gc, debug.getregistry()["_UBOX*"]))
+        \\print(#s)
+    expected :: string.[
+        "false\tbad argument #1 to '?' (_UBOX* expected, got no value)",
+        "false\tbad argument #1 to '?' (_UBOX* expected, got table)",
+        "false\tbad argument #1 to '?' (_UBOX* expected, got table)",
+        "10000"
+    ]
+    return expect_snippet(t, code, expected)
+}

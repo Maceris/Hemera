@@ -42,6 +42,7 @@ a marked line, take the release's form.
 | `test_suite` | | Upstream's suite, its `.lua` files unchanged under its license, `ltests.c` ported, and the driver that runs it |
 | `tools` | | Scripts for the skeleton and for syncs |
 | `tools/bench` | | Benchmarks against C Lua, and the retained-UI workload through `lua_host` (Benchmarks, below) |
+| `tools/fuzz` | | The differential fuzzer against C Lua (Fuzzing, below) |
 | `LICENSE.txt` | | Upstream's MIT license, which the port is under too |
 
 ## Bringing Later Releases Over
@@ -170,8 +171,12 @@ its next run (`host/budget.hsc`).
 function a binary chunk holds is checked as it loads by `lverify.hsc` (upstream's `luai_verifycode` hook, empty in C):
 every operand in its range, every jump inside the code, the instruction pairs the VM assumes (a test and its jump, an
 arithmetic opcode and its `MMBIN`), and a return at the end. A chunk `luac` made always passes; a hand-made one passes
-only where it reads as one `luac` could have made, as far as memory is concerned. Its header says what's checked and
-what isn't. `lua_host` still loads binary chunks only for trusted callers (`load_binary`).
+only where it reads as one `luac` could have made, as far as memory is concerned, its line information included.
+Its header says what's checked and what isn't. A register read before it's written isn't: it holds what was there
+last, which can be a value a C function left (a buffer's box, its metatable), so the library functions reachable that
+way check their arguments where upstream trusts them (`lauxlib.hsc`'s `boxgc`, `os_lib`'s time zone cache's `__gc`).
+`tools/fuzz --mode dump` runs mutated chunks through all of it (Fuzzing). `lua_host` still loads binary chunks only
+for trusted callers (`load_binary`).
 
 ## lua_host
 
@@ -446,8 +451,72 @@ hemera tools/bench/ui -o lua_ui_bench.exe && lua_ui_bench.exe [FRAMES]
 
 ## Fuzzing
 
-`tools/fuzz` holds the differential fuzzer, which runs random programs on the port and on C Lua and compares what
-they do; its section here is still to be written.
+`tools/fuzz` is a differential fuzzer: it runs random Lua programs on C Lua (the reference build, 5.5.1) and on the
+port's `tools/lua`, and compares what they print. It's a Python driver (`fuzz.py`, whose docstring gives every option)
+over a generator (`gen.py`) and an allow-list (`allow.py`). Every program is a function of its seed: program k of a
+run is seed + k, so `--seed S --programs 1` gives program S again, and a run repeats exactly.
+
+```
+hemera --setting=lua_assert=off tools/lua -o lua_rel.exe
+hemera tools/lua -o lua_asserts.exe
+python -I tools/fuzz/fuzz.py --c <C lua.exe> --port lua_rel.exe --port lua_asserts.exe --minutes 30 --out <folder>
+```
+
+`--port` may be given for several builds (both, as above: an assertion is a finding too); `--programs N` runs N
+programs instead of a time; `--jobs` sets how many run at once (6 by default). Findings go to the `--out` folder, one
+`.lua` file each, with both sides' output in a comment at its top, and a summary line ends the run: programs, cases,
+time, new findings and the allow-list's counts.
+
+It has three modes:
+
+* `--mode expr` (the default): programs of 60 cases, each an expression or a small block run inside a `pcall` that
+  prints its results or its error message. The cases cover integers and floats at their edges, arithmetic, bitwise
+  operators, integer division and modulo, comparisons, concatenation and coercions, `tostring`/`tonumber` (with
+  bases), `string.format` (every conversion, flags, widths and precisions), the string library with random patterns
+  (`find`, `match`, `gmatch`, `gsub` with each kind of replacement), `string.pack`/`unpack`/`packsize`, the table
+  library and `sort`, numeric `for` loops at the edges, `utf8`, metamethods, coroutines, varargs, error messages, and
+  library functions called with arguments of any type (their argument checks). Literals are put behind a call now
+  and then, so both the constant folder and the VM compute each operation. A case whose line differs is run alone,
+  its expression tree shrunk while it still differs, and written to the findings folder.
+* `--mode parse`: generated programs and windows of the suite's files, mutated by bytes and tokens, loaded on both
+  sides (the syntax errors compared); the generated ones that load also run, without `os` and `io` and under an
+  instruction limit. A case's results are compared only in sources without `^`, `%`, `fmod`, `sqrt` or a NaN, which a
+  mutated program can't tell apart as `expr` does; loads and runs are compared in all.
+* `--mode dump`: the port alone. Functions are dumped with `string.dump`, their bytes changed, and loaded back in
+  binary mode: lverify must refuse the chunk, or the chunk must run safely (in a coroutine, under an instruction
+  limit, in a small environment). A fault names its iteration, and the finding's rerun line runs that iteration
+  alone (its last two arguments are the first iteration and the count; a sixth saves the chunk, and the dump it came
+  from, to a file). A fault may need the state earlier iterations left, so rerun from an earlier first iteration when
+  it doesn't repeat alone.
+
+On the port's side a timeout where C finishes, an exit code other than 0 or 1, or an abort is a fault, reported apart
+from divergences. Before comparing, the driver takes out what differs between Windows' and glibc's C libraries rather
+than between the implementations: C's text-mode `\r\n` line ends, a NaN's spelling (`-nan(ind)`) and `%p`'s addresses.
+What remains and isn't the port's bug is in `allow.py`, each entry with its reason:
+
+* `pow-last-bit`: std:math's `pow`, which `^` calls, is an ulp off libm's for some arguments (`lmathlib_tests.hsc`);
+  the driver checks each `^` in a diverging case on its own, since a later `%` or `floor` can make that ulp anything.
+* `nan-sign-and-spelling`: a NaN's sign comes from whichever C library function made it (`fmod(x, 0)` is a positive
+  NaN in UCRT, a negative one in std:math), and once it's a string or packed bytes, the difference can become any
+  other (a length, a match's position). The driver allows a divergence when a subexpression is a NaN on both sides.
+* `ucrt-subnormal-hex`: `%a` and `%q` write a subnormal as glibc does (`0x0.fffffffffffffp-1022`); the reference
+  build's UCRT normalizes it (`0x1.ffffffffffffep-1023`), the same value.
+* `ucrt-hex-modifiers`: the reference build's UCRT has no flags, width or precision for `%a`, which the port writes as
+  glibc does; a mutated format with them goes on, in the port, to what C never reaches.
+* `address-text`: an address the normalization can't see, since it reached the output escaped (`\ddd`) or, when a
+  mutation broke the prelude's `esc`, only as a string's length (the port's `0x` makes it 2 longer).
+* `fmod-argument-order`: `math.fmod` with two bad arguments blames #1 here, #2 in the clang-built reference (upstream
+  checks them as `fmod`'s arguments, in an order C leaves unspecified; `lmathlib.hsc`'s `math_fmod`).
+* `border-choice`: the length of a table with holes is any of its borders, and which one depends on the table's
+  history; 5.5.1 bug 5's fix keeps the length hint when a rehash leaves the array part's size, where C 5.5.1 resets
+  it. The table cases record each `#t` and whether it's a border, so a divergence is allowed only when both sides gave
+  a border.
+* `5.5.1-bug-2`, `5.5.1-bug-3`, `5.5.1-bug-11`: C Lua 5.5.1's own bugs, which the port fixes
+  (`upstream_bugs_tests.hsc`): `for` loops with a NaN, `(-0.0 - 0)`, a hex float's long exponent.
+
+`%a` with flags, width or precision isn't generated, since the reference build's UCRT has none (its tests are in
+`lstrlib_tests.hsc`, against glibc's output). The fuzzer runs on Windows against the reference build there; on
+another host give it that host's C Lua (the normalizations above are no-ops for glibc's output).
 
 ## Licenses
 

@@ -960,9 +960,19 @@ resizebox :: fn(L : ptr[mut lua_State], idx : i32, newsize : usize) -> Result[ra
     }
 }
 
-/** A box's __gc and __close (boxgc): frees the block of the box at index 1. */
+/**
+ * A box's __gc and __close (boxgc): frees the block of the box at index 1. Raises a type error ("_UBOX*
+ * expected") when index 1 isn't a box.
+ */
 // Upstream: a lua_CFunction; its type is that function type's
 boxgc :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
+    /*
+     * Upstream: an addition, the check that index 1 is a box. Upstream reads any value there as one, trusting that
+     * only the box's own metamethod calls reach it; a binary chunk can read a register a C function left (lverify's
+     * header: what a register read before it's written holds isn't checked), a box's metatable among them, and call
+     * its __gc with anything (the fuzzer's chunk read a nil's block, a fault).
+     */
+    luaL_checkudata(L, 1, "_UBOX*")?
     resizebox(L, 1, 0)?
     return .Ok(0)
 }

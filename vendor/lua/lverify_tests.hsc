@@ -251,8 +251,12 @@ verifier_checks_control_flow #test :: fn(t : ptr[mut testing.T]) -> testing.Outc
  * function that isn't a RETURN with C numparams + 1, or one of another function with C not 0; a return that doesn't
  * close in a function with a TBC, a TFORPREP or a register a nested function captures; nested functions' upvalue
  * descriptions out of range; VARARG outside a vararg function or with k not PF_VATAB, GETVARG with PF_VATAB; line
- * information not one byte an instruction, absolute line information past the code. Nested functions are checked as
- * they load, with the same message.
+ * information not one byte an instruction, absolute line information past the code, an ABSLINEINFO byte (128) with no
+ * absolute entry at its pc or an absolute entry whose byte isn't one (the fuzzer's chunk, which ran ldebug's
+ * luaG_getfuncline into its lua_assert). 300 instructions with an absolute entry at every pc load, and so do 300 with
+ * one, at pc 0, whose lines a count hook reads (getbaseline's estimate for pc 256 is entry 1 in the default build, 84
+ * in the test build: no such entry, so it starts from entry 0; C Lua fails its assertion). Nested functions are
+ * checked as they load, with the same message.
  */
 verifier_checks_functions #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     code : string :
@@ -282,9 +286,24 @@ verifier_checks_functions #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome
         \\try{flag = 2, code = {ABC(83, 0, 0, 0), ABC(80, 0, 0, 1), RET0}}
         \\try{flag = 1, code = {ABC(83, 0, 0, 0), ABC(81, 0, 0, 0), RET(0, 1, 1)}}
         \\try{flag = 2, code = {ABC(83, 0, 0, 0), ABC(81, 0, 0, 0), RET0}}
-        \\try{code = {RET0}, lines = "\1", abs = {{0, 1}}}
+        \\try{code = {RET0}, lines = "\128", abs = {{0, 1}}}
         \\try{code = {RET0}, lines = "\1\1"}
-        \\try{code = {RET0}, lines = "\1", abs = {{1, 1}}}
+        \\try{code = {RET0}, lines = "\128", abs = {{1, 1}}}
+        \\try{code = {RET0}, lines = "\128"}
+        \\try{code = {RET0}, lines = "\1", abs = {{0, 1}}}
+        \\local long, dense, abs = {}, {}, {}
+        \\for i = 1, 299 do long[i] = ABC(0, 0, 1, 0) dense[i] = "\128" abs[i] = {i - 1, i} end
+        \\long[300], dense[300], abs[300] = RET0, "\128", {299, 300}
+        \\try{code = long, lines = table.concat(dense), abs = abs}
+        \\local sparse = try{code = long, lines = "\128" .. string.rep("\1", 299), abs = {{0, 1}}}
+        \\local seen = {}
+        \\debug.sethook(function()
+        \\  local i = debug.getinfo(2, "fl")
+        \\  if i.func == sparse then seen[#seen + 1] = i.currentline end
+        \\end, "", 1)
+        \\sparse()
+        \\debug.sethook()
+        \\print(#seen, seen[1], seen[257], seen[#seen])
     expected :: string.[
         "OK",
         "v: bad binary format (invalid function flags)",
@@ -314,7 +333,12 @@ verifier_checks_functions #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome
         "v: bad binary format (bad vararg access at instruction 2)",
         "OK",
         "v: bad binary format (bad line information)",
-        "v: bad binary format (bad line information)"
+        "v: bad binary format (bad line information)",
+        "v: bad binary format (bad line information)",
+        "v: bad binary format (bad line information)",
+        "OK",
+        "OK",
+        "300\t1\t257\t300"
     ]
     return expect_snippet_after(t, with_chunk_builder, code, expected)
 }

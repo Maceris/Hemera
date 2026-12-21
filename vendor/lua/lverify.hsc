@@ -43,14 +43,16 @@ package lua
  *   or TAILCALL, and with closing, their k is set;
  * - the code is not empty and ends with a return (RETURN, RETURN0 or RETURN1), so no instruction runs off its end;
  * - line information is absent or one entry per instruction, and absolute line information's pcs are inside the code
- *   and increasing.
+ *   and increasing; an instruction's entry is ABSLINEINFO exactly at an absolute entry's pc (goodlineinfo), so
+ *   luaG_getfuncline's walk from a base line never meets one. (How far apart absolute entries are isn't checked:
+ *   ldebug's getbaseline starts from the first entry when its estimate isn't at or before pc.)
  *
- * Each check is constant time but for the nested functions' upvalue descriptions (one pass over each), so the verifier
- * is linear in the chunk's size.
+ * Each check is constant time but for the nested functions' upvalue descriptions and the line information (one pass
+ * over each), so the verifier is linear in the chunk's size.
  *
  * Not checked, as nothing reaches memory through them: what the code computes (a register read before it's written
- * holds a value left from an earlier frame, which the collector keeps valid), locals' startpc and endpc, the contents
- * of line information, upvalues' kinds and names, which of a nested function's upvalues a CLOSURE's proto was made
+ * holds a value left from an earlier frame, which the collector keeps valid), locals' startpc and endpc, the lines
+ * line information gives, upvalues' kinds and names, which of a nested function's upvalues a CLOSURE's proto was made
  * for (each is made from its own descriptions), and whether a jump's target is the start of a statement. Nor the
  * order of to-be-closed variables along the flow (a TBC at or below one still open, a call or tail call over one):
  * the VM checks those where it marks a variable or makes a call (lfunc.hsc's luaF_newtbcupval, ldo.hsc's precallC,
@@ -87,6 +89,29 @@ goodtarget :: fn(code : Instruction[], pc : i64) -> bool {
         return false
     }
     return !isop(i, .OP_EXTRAARG) && !luaP_isIT(i)
+}
+
+/**
+ * Whether f's line information reads as lcode's savelineinfo writes it, as far as luaG_getfuncline's walk is
+ * concerned: an instruction's relative entry is ABSLINEINFO exactly where an absolute entry has its pc. (luac writes
+ * it so whatever its MAXIWTHABS; how far apart the absolute entries are, ldebug's getbaseline copes with.)
+ *
+ * @param f A function whose lineinfo holds one entry for each of its instructions (not empty) and whose absolute
+ *     entries' pcs are increasing and inside the code, as luaU_verify checks first.
+ */
+goodlineinfo :: fn(f : ptr[Proto]) -> bool {
+    abs : AbsLineInfo[] = f.abslineinfo
+    a : usize = 0
+    for pc in 0..<f.lineinfo.count {
+        atentry := a < abs.count && cast[i64](abs[a].pc) == cast[i64](pc)
+        if (f.lineinfo[pc] == ABSLINEINFO) != atentry {
+            return false
+        }
+        if atentry {
+            a += 1
+        }
+    }
+    return true
 }
 
 /**
@@ -134,6 +159,9 @@ luaU_verify :: fn(f : ptr[Proto], at : ptr[mut i32]) -> string? {
             return "bad line information"
         }
         lastabs = apc
+    }
+    if f.lineinfo.count != 0 && !goodlineinfo(f) {
+        return "bad line information"
     }
     // nested functions' upvalues, and whether a register of f is captured (f needs closing)
     needclose := false

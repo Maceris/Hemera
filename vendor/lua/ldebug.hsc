@@ -81,10 +81,15 @@ getbaseline :: fn(f : ptr[Proto], pc : i32, basepc : ptr[mut i32]) -> i32 {
     else {
         i := pc / MAXIWTHABS - 1 // get an estimate
         /*
-         * estimate must be a lower bound of the correct base
-         * Bounds: the modulo keeps the index in range for the prover; i is below the count where it is read
+         * Upstream: asserts the estimate is a lower bound of the correct base. Here an estimate that isn't (a chunk
+         * made with a larger MAXIWTHABS, as the default build's loaded by the test build, or a hand-made one) starts
+         * from the first entry instead, which abslineinfo[0].pc <= pc makes one.
          */
-        lua_assert(i < 0 || (i < f.sizeabslineinfo && f.abslineinfo[cast[usize](i) % f.abslineinfo.count].pc <= pc))
+        if i >= f.sizeabslineinfo
+            || cast[usize](i) >= f.abslineinfo.count
+            || (i >= 0 && f.abslineinfo[cast[usize](i)].pc > pc) {
+            i = -1
+        }
         loop {
             next := i + 1
             if !(next < f.sizeabslineinfo) {

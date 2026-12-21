@@ -132,3 +132,22 @@ os_names_end_at_a_nul #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
         + "2\ttrue\ttrue\n"
     return expect_base_snippet(t, folder.path, code, expected, oslibs = true)
 }
+
+/**
+ * The time zone cache's __gc called with what isn't the state's cache does nothing (a binary chunk can reach it through
+ * a register a C function left, lverify's header); with the cache, twice, it frees what it holds once, and os.time
+ * reads the zone again after.
+ */
+time_zone_cache_gc_checks_its_argument #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    folder := make_base_folder(t)?
+    defer remove_base_folder(folder)
+    code : string :
+        \\local before = os.time{year = 2020, month = 6, day = 1, hour = 12}
+        \\local cache = debug.getregistry()._LOSLIB_timezone
+        \\local gc = getmetatable(cache).__gc
+        \\P(type(cache), pcall(gc), pcall(gc, {}), pcall(gc, io.stdout))
+        \\gc(cache) gc(cache)
+        \\P(os.time{year = 2020, month = 6, day = 1, hour = 12} == before)
+    expected :: "4\tuserdata\ttrue\ttrue\ttrue\n" + "1\ttrue\n"
+    return expect_base_snippet(t, folder.path, code, expected, oslibs = true)
+}

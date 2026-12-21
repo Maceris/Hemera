@@ -801,11 +801,18 @@ time_zone_cache :: fn(L : ptr[mut lua.lua_State]) -> Result[ptr[mut TimeZoneCach
     return .Ok(cache)
 }
 
-/** The TimeZoneCache userdata's __gc: frees what the cache holds. */
+/**
+ * The TimeZoneCache userdata's __gc: frees what the cache holds. Does nothing when index 1 isn't the state's cache
+ * (registry[TIME_ZONE_CACHE]): a binary chunk can reach this function through a register a C function left (lverify's
+ * header) and call it with any value.
+ */
 // Upstream: none; a lua_CFunction
 time_zone_cache_gc :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
     cache := lua.lua_touserdata(L, 1)
-    if cache != null {
+    _ = lua.lua_getfield(L, lua.LUA_REGISTRYINDEX, TIME_ZONE_CACHE)?
+    ours := lua.lua_touserdata(L, -1)
+    lua.lua_pop(L, 1)?
+    if cache != null && cache == ours {
         free_time_zone_cache(cast[ptr[mut TimeZoneCache]](cache))
     }
     return .Ok(0)
