@@ -13,7 +13,8 @@ import lua from "vendor:lua"
  * Upstream's differences, each marked where it is:
  * - strftime, gmtime, localtime and mktime are the port's own (C's, in the C locale, as glibc gives them), over
  *   std:time's calendar and system.hsc's local time zone; LUA_STRFTIMEOPTIONS is the C99 list on every platform, so
- *   os.date takes the same conversions everywhere (upstream's Windows build takes fewer).
+ *   os.date takes the same conversions everywhere (upstream's Windows build takes fewer). mktime and difftime follow
+ *   glibc's results on every platform, the zone being the system's on Windows.
  * - setlocale knows only the "C" locale (and "", the native one, which is "C" here).
  * - clock is CPU time on every platform (system.hsc's sys_clock).
  */
@@ -55,7 +56,7 @@ os_execute :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
 /** os.remove(filename): true, or fail, "filename: reason" and errno. Removes a file or an empty folder, as C's. */
 // Upstream: a lua_CFunction; its type is that function type's
 os_remove :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
-    filename := lua.luaL_checkstring(L, 1)?
+    filename := c_string(lua.luaL_checkstring(L, 1)?) // Upstream: C's string ends at its first '\0'
     // Upstream: C's remove, which removes an empty folder too
     error := if os.is_directory(filename) { os.remove_directory(filename) } else { os.delete_file(filename) }
     en : i32 = if error is_some { errno_of(error or_else .Other) } else { 0 }
@@ -65,8 +66,8 @@ os_remove :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
 /** os.rename(from, to): true, or fail, a message and errno. */
 // Upstream: a lua_CFunction; its type is that function type's
 os_rename :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
-    fromname := lua.luaL_checkstring(L, 1)?
-    toname := lua.luaL_checkstring(L, 2)?
+    fromname := c_string(lua.luaL_checkstring(L, 1)?) // Upstream: C's strings end at their first '\0'
+    toname := c_string(lua.luaL_checkstring(L, 2)?)
     error := os.rename(fromname, toname)
     en : i32 = if error is_some { errno_of(error or_else .Other) } else { 0 }
     return lua.luaL_fileresult(L, if error is_none { 1 } else { 0 }, null, en, errno_text(en))
@@ -168,7 +169,7 @@ lua_tmpnam :: fn(buff : mut u8[]) -> usize {
 /** os.getenv(varname): the variable's value, or nil when it isn't set. */
 // Upstream: a lua_CFunction; its type is that function type's
 os_getenv :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
-    name := lua.luaL_checkstring(L, 1)?
+    name := c_string(lua.luaL_checkstring(L, 1)?) // Upstream: C's string ends at its first '\0'
     if !push_environment(L, name)? {
         lua.lua_pushnil(L) // if NULL push nil
     }
@@ -230,8 +231,12 @@ Tm :: struct {
     zonelen : usize,
 }
 
-/** The most seconds from the epoch the port converts: past them, the year can't be an int anyway. */
-MOST_TIME : i64 : 0x00f0_0000_0000_0000
+/**
+ * The most seconds from the epoch, either way, l_breaktime converts: a bound past every time whose year fits tm_year
+ * (an int), 2147485547-12-31 23:59:59 UTC being 67768036191676799, so the year's own check decides, and small enough
+ * that a time plus a zone's offset can't overflow.
+ */
+MOST_TIME : i64 : 0x0100_0000_0000_0000
 
 /**
  * t's date and time at offset seconds east of UTC, its zone named name (C's gmtime and localtime, past the offset).
@@ -277,45 +282,214 @@ l_gmtime :: fn(t : i64) -> Tm? {
     return l_breaktime(t, 0, "GMT")
 }
 
-/** C's localtime: t in the local time zone (system.hsc's local_offset); null when the year doesn't fit an int. */
-l_localtime :: fn(t : i64) -> Tm? {
-    zone := local_offset(t)
+/**
+ * C's localtime: t in the local time zone (system.hsc's local_offset, over cache); null when the year doesn't fit an
+ * int.
+ */
+l_localtime :: fn(cache : ptr[mut TimeZoneCache], t : i64) -> Tm? {
+    if t > MOST_TIME || t < -MOST_TIME {
+        return null
+    }
+    zone := local_offset(cache, t)
+    if zone.from_rule && l_gmtime(t) is_none {
+        return null // Upstream: glibc's __tz_compute breaks the time down in UTC first
+    }
     made := l_breaktime(t, zone.offset, string_of(&zone.name[0], zone.namelen)) or_return null
     tm := made
     tm.tm_isdst = if zone.isdst { 1 } else { 0 }
     return tm
 }
 
+/** Seconds from the epoch to year (since 1900) and day yday (0 for January 1st, any value) at hour:min:sec, as UTC. */
+// Upstream: none; glibc's ydhms_diff against the epoch
+local_seconds :: fn(year : i64, yday : i64, hour : i64, min : i64, sec : i64) -> i64 {
+    return (time.days_from_civil(year + 1900, 1, 1) + yday) * time.SECONDS_PER_DAY + hour * 3600 + min * 60 + sec
+}
+
+/** tm's date and time read as UTC: seconds from the epoch, local time's (t plus tm_gmtoff for a localtime result). */
+tm_seconds :: fn(tm : ptr[Tm]) -> i64 {
+    return local_seconds(
+        cast[i64](tm.tm_year),
+        cast[i64](tm.tm_yday),
+        cast[i64](tm.tm_hour),
+        cast[i64](tm.tm_min),
+        cast[i64](tm.tm_sec)
+    )
+}
+
 /**
- * C's mktime: the time ts's local date and time is, after normalizing its fields (a month of 12 is next year's
- * January, a second of -1 the previous minute's last), which ts gets back with its weekday and day of the year.
- * tm_isdst positive or 0 says whether the time is in daylight saving time; negative, the zone decides.
- *
- * @return The time, or -1 when it can't be represented (a year past an int), as C's.
+ * localtime of t^, or, when t^'s year doesn't fit an int, of the convertible time nearest it toward 0, which t^ becomes
+ * (glibc's ranged_convert, by bisection); null when there's none.
  */
-// Upstream: none; C's mktime
-l_mktime :: fn(ts : ptr[mut Tm]) -> i64 {
-    year := cast[i64](ts.tm_year) + 1900
+// Upstream: none; glibc's ranged_convert
+ranged_localtime :: fn(cache : ptr[mut TimeZoneCache], t : ptr[mut i64]) -> Tm? {
+    found := l_localtime(cache, t^)
+    if found is_some {
+        return found
+    }
+    bad := t^
+    ok : i64 = 0
+    oktm : Tm? = null
+    loop {
+        // The average, rounded up, without overflow (glibc's long_int_avg)
+        mid := (ok >> 1) + (bad >> 1) + ((ok | bad) & 1)
+        if mid == ok || mid == bad {
+            break
+        }
+        converted := l_localtime(cache, mid)
+        if converted is_some {
+            ok = mid
+            oktm = converted
+        }
+        else {
+            bad = mid
+        }
+    }
+    if oktm is_some {
+        t^ = ok
+    }
+    return oktm
+}
+
+/** Whether the tm_isdst values a and b differ, both known (glibc's isdst_differ). */
+isdst_differ :: fn(a : i32, b : i32) -> bool {
+    return (a == 0) != (b == 0) && a >= 0 && b >= 0
+}
+
+/**
+ * How far apart, in seconds, mktime's probes for a time with the tm_isdst asked for are (glibc's stride): less than the
+ * shortest daylight saving time, or standard time between two, the time zone database has.
+ */
+MKTIME_STRIDE : i64 : 601200
+
+/**
+ * How far either way mktime probes for a time with the tm_isdst asked for: glibc's duration_max (457243200, the
+ * longest stretch of daylight saving or standard time the time zone database has whose difference isn't an hour) / 2
+ * + stride, about 7.3 years.
+ */
+MKTIME_PROBE_BOUND : i64 : 457243200 / 2 + MKTIME_STRIDE
+
+/**
+ * C's mktime, as glibc's (2.41): the time ts's local date and time is, which ts gets back normalized (a month of 12 is
+ * next year's January, a day of 0 the month before's last), with its weekday and day of the year. Fields out of range
+ * are wall-clock time (an hour of 25 is the next day's 1:00), except seconds outside 0 to 59, which are elapsed time
+ * added after: {hour=1, min=59, sec=60} on the night clocks go forward is 3:00, not the 2:00 that isn't.
+ *
+ * tm_isdst says what's asked for: negative, whatever the zone says; 0 standard time, positive daylight saving time.
+ * When the zone says otherwise at that time, it's read with the offset of the nearest time within MKTIME_PROBE_BOUND
+ * that does (an hour off without one: in UTC, {isdst=true} is an hour earlier). A time in a spring-forward gap is
+ * read with the offset on one side of it, so it's a time on the other: with tm_isdst asked for, the side whose
+ * tm_isdst isn't it (no result when neither is); with none, the side in daylight saving time (New York's 2:30 is 3:30
+ * EDT, Dublin's 1:30 is 0:30 GMT), or, when both sides' tm_isdst are the same, the side the search from the last
+ * mktime's offset (cache.mktime_offset) comes back to first. A time in a fall-back fold is the one tm_isdst says, or
+ * the one the search from the last offset reaches first.
+ *
+ * @param cache The state's time zone, and the guess this mktime starts from and leaves for the next.
+ * @return The time, or -1 when it can't be represented (its year past an int) or isn't found, as C's.
+ */
+// Upstream: none; C's mktime (glibc's __mktime_internal, its algorithm)
+l_mktime :: fn(cache : ptr[mut TimeZoneCache], ts : ptr[mut Tm]) -> i64 {
+    sec := cast[i64](ts.tm_sec)
+    min := cast[i64](ts.tm_min)
+    hour := cast[i64](ts.tm_hour)
     mon := cast[i64](ts.tm_mon)
-    year += time.floor_divide(mon, 12)
-    mon -= time.floor_divide(mon, 12) * 12
-    days := time.days_from_civil(year, cast[int](mon + 1), 1) + cast[i64](ts.tm_mday) - 1
-    local := days * time.SECONDS_PER_DAY
-        + cast[i64](ts.tm_hour) * 3600
-        + cast[i64](ts.tm_min) * 60
-        + cast[i64](ts.tm_sec)
-    if local > MOST_TIME || local < -MOST_TIME {
-        return -1
+    isdst := ts.tm_isdst
+    // The month in range, and the year with it; the other fields needn't be
+    mon_years := time.floor_divide(mon, 12)
+    year := cast[i64](ts.tm_year) + mon_years // since 1900
+    month := mon - mon_years * 12
+    yday := time.days_from_civil(year + 1900, cast[int](month + 1), 1)
+        - time.days_from_civil(year + 1900, 1, 1)
+        + cast[i64](ts.tm_mday)
+        - 1
+    // Seconds out of range are added at the end, as elapsed time, since every minute needn't have 60
+    sec_requested := sec
+    if sec < 0 {
+        sec = 0
     }
-    // The offset at the time itself: from the offset at the local time read as UTC, then once more
-    guess := local - local_offset(local).offset
-    zone := local_offset(guess)
-    t := local - zone.offset
-    if ts.tm_isdst >= 0 && zone.hasdst && (ts.tm_isdst > 0) != zone.isdst {
-        t += if ts.tm_isdst > 0 { -zone.dstdelta } else { zone.dstdelta }
+    if sec > 59 {
+        sec = 59
     }
-    normalized := l_localtime(t) or_return -1
-    ts^ = normalized
+    requested := local_seconds(year, yday, hour, min, sec)
+    // First guess: the offset the last mktime found
+    t0 := requested + cache.mktime_offset
+    t := t0
+    t1 := t0
+    t2 := t0
+    dst2 := false // whether t2's tm_isdst is set
+    remaining_probes := 6
+    tm := Tm.{}
+    found := false // Upstream: glibc's goto offset_found
+    loop {
+        converted := ranged_localtime(cache, &t) or_return -1
+        tm = converted
+        dt := requested - tm_seconds(&tm)
+        if dt == 0 {
+            break
+        }
+        preferred := if isdst < 0 { !dst2 || tm.tm_isdst != 0 } else { (isdst != 0) != (tm.tm_isdst != 0) }
+        if t == t1 && t != t2 && preferred {
+            /*
+             * Oscillating between two times: the time asked for is in a spring-forward gap dt long. Take one dt away
+             * from it, as glibc 2.41 does: with a tm_isdst asked for, the time whose tm_isdst isn't it (no result when
+             * both are); with none, the one whose tm_isdst is set, or where the oscillation first comes back when
+             * both times' tm_isdst are the same
+             */
+            found = true
+            break
+        }
+        remaining_probes -= 1
+        if remaining_probes == 0 {
+            return -1
+        }
+        t1 = t2
+        t2 = t
+        t += dt
+        dst2 = tm.tm_isdst != 0
+    }
+    if !found && isdst_differ(isdst, tm.tm_isdst) {
+        /*
+         * tm_isdst isn't the one asked for: read the time with the offset of the nearest time, probed both ways,
+         * that has it; failing that, assume daylight saving time is an hour ahead
+         */
+        dst_difference : i64 = (if isdst == 0 { 1 } else { 0 }) - (if tm.tm_isdst == 0 { 1 } else { 0 })
+        delta := MKTIME_STRIDE
+        loop {
+            if delta >= MKTIME_PROBE_BOUND || found {
+                break
+            }
+            for direction in i64.[-1, 1] {
+                ot := t + delta * direction
+                otm := ranged_localtime(cache, &ot) or_return -1
+                if !isdst_differ(isdst, otm.tm_isdst) {
+                    // The time asked for, at that time's offset
+                    gt := ot + requested - tm_seconds(&otm)
+                    match l_localtime(cache, gt) {
+                        case Some(gtm) => {
+                            t = gt
+                            tm = gtm
+                            found = true
+                            break
+                        }
+                        case None => {}
+                    }
+                }
+            }
+            delta += MKTIME_STRIDE
+        }
+        if !found {
+            t += 3600 * dst_difference
+            tm = l_localtime(cache, t) or_return -1
+        }
+    }
+    // Upstream: glibc's offset_found
+    cache.mktime_offset = t - requested
+    if sec_requested != cast[i64](tm.tm_sec) {
+        // The seconds asked for, as elapsed time
+        t += sec_requested - sec
+        tm = l_localtime(cache, t) or_return -1
+    }
+    ts^ = tm
     return t
 }
 
@@ -496,7 +670,7 @@ os_date :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
         at += 1 // skip '!'
     }
     else {
-        stm = l_localtime(t)
+        stm = l_localtime(time_zone_cache(L)?, t)
     }
     if stm is_none {
         // invalid date?
@@ -567,7 +741,7 @@ os_time :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
         ts.tm_min = getfield(L, "min", 0, 0)?
         ts.tm_sec = getfield(L, "sec", 0, 0)?
         ts.tm_isdst = getboolfield(L, "isdst")?
-        t = l_mktime(&ts)
+        t = l_mktime(time_zone_cache(L)?, &ts)
         setallfields(L, &ts)? // update fields with normalized values
     }
     if t == -1 {
@@ -583,8 +757,58 @@ os_time :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
 os_difftime :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
     t1 := l_checktime(L, 1)?
     t2 := l_checktime(L, 2)?
-    lua.lua_pushnumber(L, cast[lua.lua_Number](t1) - cast[lua.lua_Number](t2)) // Upstream: difftime
+    lua.lua_pushnumber(L, l_difftime(t1, t2))
     return .Ok(1)
+}
+
+/**
+ * C's difftime, as glibc's: time1 - time0 in seconds, the exact difference rounded once to the nearest float, so
+ * difftime(2^53 + 1, 2^53) is 1.0 and difftime(maxinteger, mininteger) 2^64. (The UCRT's gives 0 for a negative time.)
+ */
+// Upstream: none; C's difftime
+l_difftime :: fn(time1 : i64, time0 : i64) -> f64 {
+    // The difference's magnitude, below 2^64, is exact as a u64 (wrapping subtraction)
+    if time1 >= time0 {
+        return cast[f64](cast[u64](time1) - cast[u64](time0))
+    }
+    return -cast[f64](cast[u64](time0) - cast[u64](time1))
+}
+
+/** The registry's key for the state's TimeZoneCache (time_zone_cache). */
+TIME_ZONE_CACHE :: "_LOSLIB_timezone"
+
+/**
+ * L's local time zone as last read and mktime's guess (system.hsc's TimeZoneCache), in a userdata in the registry made
+ * the first time, which frees what it holds when it's collected. Raises a memory error.
+ *
+ * Upstream: the C library's time zone state, one for the process, outside the state's allocator; here one for each
+ * state, its zone outside the state's allocator too.
+ */
+time_zone_cache :: fn(L : ptr[mut lua.lua_State]) -> Result[ptr[mut TimeZoneCache], lua.Thrown] {
+    if lua.lua_getfield(L, lua.LUA_REGISTRYINDEX, TIME_ZONE_CACHE)? == lua.LUA_TUSERDATA {
+        cache := cast[ptr[mut TimeZoneCache]](lua.lua_touserdata(L, -1))
+        lua.lua_pop(L, 1)?
+        return .Ok(cache)
+    }
+    lua.lua_pop(L, 1)?
+    cache := cast[ptr[mut TimeZoneCache]]((lua.lua_newuserdatauv(L, size_of(TimeZoneCache), 0)?).data)
+    cache^ = TimeZoneCache.{}
+    lua.lua_createtable(L, 0, 1)?
+    lua.lua_pushcfunction(L, time_zone_cache_gc)
+    lua.lua_setfield(L, -2, "__gc")?
+    _ = lua.lua_setmetatable(L, -2)?
+    lua.lua_setfield(L, lua.LUA_REGISTRYINDEX, TIME_ZONE_CACHE)?
+    return .Ok(cache)
+}
+
+/** The TimeZoneCache userdata's __gc: frees what the cache holds. */
+// Upstream: none; a lua_CFunction
+time_zone_cache_gc :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
+    cache := lua.lua_touserdata(L, 1)
+    if cache != null {
+        free_time_zone_cache(cast[ptr[mut TimeZoneCache]](cache))
+    }
+    return .Ok(0)
 }
 
 /* }====================================================== */

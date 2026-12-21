@@ -43,8 +43,12 @@ ENOTDIR :: 20
 EISDIR :: 21
 /** Invalid argument. */
 EINVAL :: 22
+/** No space left on device: a write to a full disk (or Linux's /dev/full). */
+ENOSPC :: 28
 /** Illegal seek: a seek on a pipe or a terminal. */
 ESPIPE :: 29
+/** Broken pipe: a write to a pipe no one reads. */
+EPIPE :: 32
 /** Function not implemented. */
 ENOSYS :: 38
 /** Directory not empty. */
@@ -108,8 +112,14 @@ errno_text :: fn(en : i32) -> string {
     else if en == EINVAL {
         return "Invalid argument"
     }
+    else if en == ENOSPC {
+        return "No space left on device"
+    }
     else if en == ESPIPE {
         return "Illegal seek"
+    }
+    else if en == EPIPE {
+        return "Broken pipe"
     }
     else if en == ENOSYS {
         return "Function not implemented"
@@ -190,11 +200,12 @@ sys_pclose :: fn(pipe : ShellPipe) -> ShellStatus {
  * Runs a command through the shell (cmd.exe /c on Windows, /bin/sh -c elsewhere), sharing the caller's standard
  * input, output and error, and waits for it to end.
  *
- * @param command The command, as the shell takes it.
+ * @param given The command, as the shell takes it; it ends at its first '\0', as C's string does.
  * @return How it ended (l_system, then l_inspectstat).
  */
 // Upstream: none; loslib.c's l_system, C's system
-sys_system :: fn(command : string) -> ShellStatus {
+sys_system :: fn(given : string) -> ShellStatus {
+    command :: c_string(given)
     #if OS == .Windows {
         process, en :: windows_spawn(command, null, null, null)
         if en != 0 {
@@ -279,6 +290,198 @@ sys_seek :: fn(file : os.File, offset : i64, whence : i32) -> (position : i64, e
 }
 
 /**
+ * s as a C function taking it as a string sees it: up to its first '\0', or all of it when it has none.
+ *
+ * @return A view of s, from its start.
+ */
+// Upstream: none; a const char * ends at its '\0'
+c_string :: fn(s : string) -> string {
+    for i in 0..<s.count {
+        if s[i] == '\0' {
+            return s[0..<i]
+        }
+    }
+    return s
+}
+
+/**
+ * The process's standard input (0), output (1) or error (2) as a File, which mustn't be closed.
+ *
+ * @return file The file: descriptor which on Linux and macOS, GetStdHandle's handle on Windows.
+ * @return ok False when the process has none (Windows: no console and no redirection) or the target has no such
+ *     files; file is then the zero File.
+ */
+// Upstream: none; C's stdin, stdout and stderr
+sys_standard_file :: fn(which : i32) -> (file : os.File, ok : bool) {
+    #if OS == .Windows {
+        handle :: os.GetStdHandle(
+            if which == 0 { os.STD_INPUT_HANDLE } else if which == 1 { STD_OUTPUT_HANDLE } else { STD_ERROR_HANDLE }
+        )
+        if handle == null || cast[u64](handle) == os.INVALID_HANDLE {
+            return os.File.{}, false
+        }
+        return os.File.{handle = cast[u64](handle)}, true
+    }
+    #else_if OS == .Linux || OS == .Mac {
+        return os.File.{handle = cast[u64](which)}, true
+    }
+    #else {
+        return os.File.{}, false
+    }
+}
+
+/**
+ * Whether file is a Windows console, which gives a typed line ending in "\r\n" (C's text mode reads it as "\n").
+ *
+ * @return False on other systems, whose terminals end a line in "\n" alone.
+ */
+// Upstream: none; the UCRT's text mode
+sys_is_console :: fn(file : os.File) -> bool {
+    #if OS == .Windows {
+        mode : u32 = 0
+        return os.GetConsoleMode(cast[rawptr](file.handle), &mode) != 0
+    }
+    #else {
+        return false
+    }
+}
+
+/**
+ * Writes all of bytes to file, as C's stdio writes a buffer out (the system's write, again until all is written),
+ * keeping the system's reason for a failure, which std:os's OsError doesn't (a full disk is Other there).
+ *
+ * @return 0 when all was written; otherwise an errno: ENOSPC for a full disk, EPIPE for a pipe no one reads, EBADF
+ *     for a file not open for writing, EIO for what has no closer match.
+ */
+// Upstream: none; the C library's write
+sys_write :: fn(file : os.File, bytes : string) -> i32 {
+    done : usize = 0
+    loop {
+        if done >= bytes.count {
+            break
+        }
+        rest :: bytes.count - done
+        #if OS == .Windows {
+            written : u32 = 0
+            asked :: if rest > 0x4000_0000 { cast[usize](0x4000_0000) } else { rest }
+            if os.WriteFile(
+                cast[rawptr](file.handle),
+                cast[rawptr](bytes.data) + done,
+                cast[u32](asked),
+                &written,
+                null
+            )
+                == 0 {
+                code :: os.GetLastError()
+                // ERROR_HANDLE_DISK_FULL and ERROR_DISK_FULL; ERROR_BROKEN_PIPE and ERROR_NO_DATA; ERROR_INVALID_HANDLE
+                if code == 39 || code == 112 {
+                    return ENOSPC
+                }
+                if code == 109 || code == 232 {
+                    return EPIPE
+                }
+                if code == 6 {
+                    return EBADF
+                }
+                return errno_of(os.error_of(code))
+            }
+            if written == 0 {
+                return EIO
+            }
+            done += cast[usize](written)
+        }
+        #else_if OS == .Linux {
+            result :: runtime.linux_syscall(
+                os.SYS_WRITE,
+                file.handle,
+                cast[u64](bytes.data) + cast[u64](done),
+                cast[u64](rest)
+            )
+            if os.failed(result) {
+                en :: cast[i32](0 - result)
+                // EINTR: a signal came first
+                if en == 4 {
+                    continue
+                }
+                return en
+            }
+            if result == 0 {
+                return EIO
+            }
+            done += cast[usize](result)
+        }
+        #else_if OS == .Mac {
+            result :: os.c_write(cast[i32](file.handle), cast[rawptr](bytes.data) + done, rest)
+            if result < 0 {
+                en :: os.errno_location()^
+                if en == 4 {
+                    continue
+                }
+                return en
+            }
+            if result == 0 {
+                return EIO
+            }
+            done += cast[usize](result)
+        }
+        #else {
+            return ENOSYS
+        }
+    }
+    return 0
+}
+
+/**
+ * A new file open to read and write that the system deletes once it's closed (C's tmpfile): on Linux and macOS it's
+ * deleted at once, as glibc's is, and lives on while open; on Windows it's opened to be deleted on close
+ * (FILE_FLAG_DELETE_ON_CLOSE), so it also goes when the process ends without closing it, as the UCRT's goes at exit.
+ *
+ * @param folder Where it's made: the system's folder for temporary files when empty, the default (a test gives
+ *     its own).
+ * @return file The file, which the caller closes, when en is 0.
+ * @return en 0, or an errno for why it couldn't be made.
+ */
+// Upstream: none; C's tmpfile
+sys_tmpfile :: fn(folder := "") -> (file : os.File, en : i32) {
+    made : os.TemporaryFile
+    match os.make_temporary_file("lua", folder) {
+        case Ok(temporary) => made = temporary
+        case Error(error) => return os.File.{}, errno_of(error)
+    }
+    defer strings.free_string(made.path)
+    #if OS == .Windows {
+        units, path_error :: os.wide_path(made.path)
+        if path_error != null {
+            os.close(made.file)
+            _ = os.delete_file(made.path)
+            return os.File.{}, errno_of(path_error or_else .Other)
+        }
+        defer os.free_wide(units)
+        // FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, sharing with the handle that made it until it's closed
+        handle :: os.CreateFileW(
+            cast[rawptr](units.data),
+            os.GENERIC_READ | os.GENERIC_WRITE,
+            os.FILE_SHARE_ALL,
+            null,
+            os.OPEN_EXISTING,
+            0x100 | 0x0400_0000,
+            null
+        )
+        code :: os.GetLastError()
+        os.close(made.file)
+        if cast[u64](handle) == os.INVALID_HANDLE {
+            _ = os.delete_file(made.path)
+            return os.File.{}, errno_of(os.error_of(code))
+        }
+        return os.File.{handle = cast[u64](handle)}, 0
+    }
+    #else {
+        _ = os.delete_file(made.path)
+        return made.file, 0
+    }
+}
+
+/**
  * The CPU time the process has used, in seconds (C's clock() / CLOCKS_PER_SEC).
  *
  * Upstream: the C library's clock, which on Windows (the UCRT's) is wall time since the process started; here it's
@@ -331,15 +534,74 @@ ZONE_NAME_BYTES :: 64
 LocalOffset :: struct {
     /** Seconds east of UTC: local time is UTC plus this. */
     offset : i64,
-    /** Whether it's daylight saving time; with hasdst false, never. */
+    /** Whether it's daylight saving time (tm_isdst), as the zone says: Europe/Dublin's is in winter, an hour behind. */
     isdst : bool,
-    /** Whether the zone has daylight saving time at all (else tm_isdst is 0 always). */
-    hasdst : bool,
-    /** How far daylight saving time is ahead of standard time, in seconds; 0 without it. */
-    dstdelta : i64,
     /** The zone's name or abbreviation (tm_zone, tzname), its first namelen bytes. */
     name : u8[ZONE_NAME_BYTES],
     namelen : usize,
+    /**
+     * Whether it comes from a TZ rule rather than a zone file (ZoneSource Rule or Fixed), which glibc applies to the
+     * time's UTC date: then localtime fails, as glibc's, when the UTC year doesn't fit an int, even if the local year
+     * does.
+     */
+    from_rule : bool,
+}
+
+/** Where a TimeZoneCache's zone comes from. */
+ZoneSource :: enum {
+    /** A fixed offset and name (TimeZoneCache.fixed_offset and name): UTC, or what a TZ that didn't parse gave. */
+    Fixed,
+    /** A zone file, parsed into TimeZoneCache.zone. */
+    File,
+    /** A POSIX rule from TZ, as "EST5EDT,M3.2.0,M11.1.0", in TimeZoneCache.rule. */
+    Rule,
+}
+
+/**
+ * A state's local time zone as last read, so the zone file is read once rather than at every os.date and os.time
+ * (glibc's tzset state): read again only when TZ's value changes, as glibc's tzset does. Also mktime's guess. Lives
+ * in a userdata in the state's registry (loslib.hsc's time_zone_cache), and is freed with free_time_zone_cache.
+ *
+ * Upstream: the C library's, one for the whole process; here one for each state. On Windows the zone comes from the
+ * system at every call, and only mktime_offset is used.
+ */
+TimeZoneCache :: struct {
+    /** Whether a zone was read: false until the first call, which reads it. */
+    loaded : bool,
+    /** Whether TZ was set when the zone was read; tz is its value then (owned, freed with the cache). */
+    tz_set : bool,
+    tz : string,
+    /** Which of the fields below the zone is. */
+    source : ZoneSource,
+    /** The parsed zone file, with source File (owned: freed with the cache). */
+    zone : time_zones.Zone,
+    /** The rule, with source Rule. */
+    rule : time_zones.Rule,
+    /** Seconds east of UTC, with source Fixed. */
+    fixed_offset : i64,
+    /** The name, with source Fixed: its first namelen bytes. */
+    name : u8[ZONE_NAME_BYTES],
+    namelen : usize,
+    /**
+     * mktime's first guess at how far UTC is ahead of the local time asked for, in seconds: what it was at the last
+     * mktime's result (glibc's localtime_offset), 0 before the first. In a spring-forward gap, it decides which side
+     * the result falls on, as glibc's does.
+     */
+    mktime_offset : i64,
+}
+
+/** Frees what cache owns (its TZ value and zone), leaving it unread, as a new one. */
+free_time_zone_cache :: fn(cache : ptr[mut TimeZoneCache]) {
+    if cache.tz_set {
+        strings.free_string(cache.tz)
+    }
+    if cache.loaded && cache.source == .File {
+        time_zones.free_zone(&cache.zone)
+    }
+    cache.loaded = false
+    cache.tz_set = false
+    cache.tz = ""
+    cache.source = .Fixed
 }
 
 /** Sets o's name to text, cut to ZONE_NAME_BYTES. */
@@ -358,13 +620,15 @@ set_zone_name :: fn(o : ptr[mut LocalOffset], text : string) {
 /**
  * The local time zone at the instant t (C's localtime, past its conversion to fields): on Windows the system's zone,
  * with its daylight saving rule for t's year (outside 1601 to 30827, standard time); elsewhere TZ when it's set (a
- * zone file's name or path, or a POSIX rule) and /etc/localtime when it isn't, UTC when neither can be read.
+ * zone file's name or path, or a POSIX rule) and /etc/localtime when it isn't, read into cache once and again only
+ * when TZ's value changes, as glibc's tzset (refresh_time_zone).
  *
- * @param t Seconds since the epoch.
- * @return The offset there; UTC, named "UTC", when the zone can't be found.
+ * @param cache The state's zone as last read; read again first when TZ changed. Unused on Windows.
+ * @param t Seconds since the epoch, as l_localtime bounds them (|t| <= MOST_TIME), so t plus an offset can't overflow.
+ * @return The offset there; on Windows UTC, named "UTC", when the system's zone can't be read.
  */
 // Upstream: none; C's localtime_r
-local_offset :: fn(t : i64) -> LocalOffset {
+local_offset :: fn(cache : ptr[mut TimeZoneCache], t : i64) -> LocalOffset {
     result := LocalOffset.{}
     set_zone_name(&result, "UTC")
     #if OS == .Windows {
@@ -374,8 +638,7 @@ local_offset :: fn(t : i64) -> LocalOffset {
         }
         standard :: -cast[i64](info.bias) * 60
         result.offset = standard
-        result.hasdst = info.daylight_date.month != 0 && info.daylight_bias != 0
-        result.dstdelta = if result.hasdst { -cast[i64](info.daylight_bias) * 60 } else { 0 }
+        hasdst :: info.daylight_date.month != 0 && info.daylight_bias != 0
         set_wide_name(&result, info.standard_name[..])
         moment :: time.utc(time.Instant.{seconds = t, nanos = 0})
         if moment.year < 1601 || moment.year > 30827 {
@@ -405,94 +668,184 @@ local_offset :: fn(t : i64) -> LocalOffset {
             + cast[i64](local_time.minute) * 60
             + cast[i64](local_time.second)
         result.offset = local_seconds - t
-        if result.hasdst && result.offset != standard {
+        if hasdst && result.offset != standard {
             result.isdst = true
             set_wide_name(&result, info.daylight_name[..])
         }
         return result
     }
     #else {
-        zone_offset(&result, t)
+        refresh_time_zone(cache)
+        match cache.source {
+            case .File => {
+                offset, dst, abbreviation :: time_zones.offset_of(&cache.zone, time.Instant.{seconds = t, nanos = 0})
+                result.offset = cast[i64](offset)
+                result.isdst = dst
+                set_zone_name(&result, abbreviation)
+            }
+            case .Rule => {
+                rule := &cache.rule
+                dst :: rule_is_dst(rule, t)
+                result.offset = cast[i64](if dst { rule.daylight_offset } else { rule.standard_offset })
+                result.isdst = dst
+                if dst {
+                    set_zone_name(&result, string_of(&rule.daylight[0], min(rule.daylight_bytes, rule.daylight.count)))
+                }
+                else {
+                    set_zone_name(&result, string_of(&rule.standard[0], min(rule.standard_bytes, rule.standard.count)))
+                }
+            }
+            case .Fixed => {
+                result.offset = cache.fixed_offset
+                set_zone_name(&result, string_of(&cache.name[0], cache.namelen))
+            }
+        }
+        result.from_rule = cache.source != .File
         return result
     }
 }
 
+/** Where zone files are when TZ names one by a relative path (glibc's TZDIR). */
+ZONE_FOLDER :: "/usr/share/zoneinfo"
+
+/** The zone file used when TZ isn't set (glibc's TZDEFAULT). */
+DEFAULT_ZONE :: "/etc/localtime"
+
 /**
- * Fills o from the TZ variable or /etc/localtime, read through std:time_zones, as glibc's localtime does; leaves it
- * UTC when neither gives a zone.
+ * Reads the local time zone into cache again if TZ's value isn't the one it was read with, or it was never read
+ * (glibc's tzset_internal): TZ set to "" is "Universal"; a ':' before it is dropped; then it names a zone file, by its
+ * path or under ZONE_FOLDER, or is a POSIX rule; unset, the zone is DEFAULT_ZONE's. When neither reads, it's UTC,
+ * named "UTC", for an unset, ":" or DEFAULT_ZONE TZ, and otherwise what glibc makes of the rule's start: the name, when
+ * it has at least 3 letters (or is in <>), and the offset after it, if there is one (TZ=garbage is UTC named
+ * "garbage", TZ=Foo/Bar UTC named "Foo", TZ=ab UTC named "").
+ *
+ * The zone file isn't checked for changes while TZ stays the same (glibc stats it at each mktime when TZ is unset).
  */
-zone_offset :: fn(o : ptr[mut LocalOffset], t : i64) {
-    path := "/etc/localtime"
-    owned := ""
-    defer strings.free_string(owned)
-    rule_text := ""
+// Upstream: none; glibc's tzset_internal and __tzfile_read
+refresh_time_zone :: fn(cache : ptr[mut TimeZoneCache]) {
+    value := ""
+    set := false
     match os.get_environment("TZ") {
-        case Ok(value) => {
-            owned = value
-            tz := if value.count > 0 && value[0] == ':' { value[1..] } else { value }
-            if tz.count == 0 {
-                return void // TZ set but empty: UTC
-            }
-            rule_text = tz
-            if tz[0] == '/' {
-                path = tz
-            }
-            else {
-                path = strings.format("/usr/share/zoneinfo/%", tz) or_else ""
-            }
+        case Ok(found) => {
+            value = found
+            set = true
         }
         case Error(_) => {}
     }
-    joined := path.count > 0 && rule_text.count > 0 && rule_text[0] != '/'
+    if cache.loaded && set == cache.tz_set && (!set || value == cache.tz) {
+        if set {
+            strings.free_string(value)
+        }
+        return void
+    }
+    free_time_zone_cache(cache)
+    cache.loaded = true
+    cache.tz_set = set
+    cache.tz = value
+    cache.source = .Fixed
+    cache.fixed_offset = 0
+    cache.namelen = 0
+    tz := DEFAULT_ZONE
+    if set {
+        tz = if value.count == 0 { "Universal" } else { value }
+        if tz.count > 0 && tz[0] == ':' {
+            tz = tz[1..]
+        }
+    }
+    if tz.count > 0 && read_zone_file(cache, tz) {
+        return void
+    }
+    if tz.count == 0 || tz == DEFAULT_ZONE {
+        set_fixed_name(cache, "UTC")
+        return void
+    }
+    match time_zones.parse_rule(string_bytes(tz)) {
+        case Some(rule) => {
+            cache.rule = rule
+            cache.source = .Rule
+        }
+        case None => {
+            // Upstream: glibc keeps what parsed of the rule's start, standard time's name and offset
+            at : usize = 0
+            name : u8[time_zones.NAME_BYTES]
+            match time_zones.name_at(string_bytes(tz), &at, &name) {
+                case Some(count) => {
+                    set_fixed_name(cache, string_of(&name[0], min(count, name.count)))
+                    match time_zones.offset_at(string_bytes(tz), &at) {
+                        case Some(west) => cache.fixed_offset = -cast[i64](west)
+                        case None => {}
+                    }
+                }
+                case None => {}
+            }
+        }
+    }
+}
+
+/** Reads the zone file tz names (a path, or a name under ZONE_FOLDER) into cache: whether it read and parsed. */
+read_zone_file :: fn(cache : ptr[mut TimeZoneCache], tz : string) -> bool {
+    path := tz
+    joined := !(tz.count > 0 && tz[0] == '/')
+    if joined {
+        path = strings.format("%/%", ZONE_FOLDER, tz) or_else ""
+    }
     defer {
         if joined {
             strings.free_string(path)
         }
     }
-    instant :: time.Instant.{seconds = t, nanos = 0}
     match os.read_entire_file(path) {
         case Ok(bytes) => {
             defer strings.free_string(bytes)
             match time_zones.parse_zone(string_bytes(bytes)) {
                 case Ok(parsed) => {
-                    zone := parsed
-                    defer time_zones.free_zone(&zone)
-                    fill_from_zone(o, &zone, instant)
-                    return void
+                    cache.zone = parsed
+                    cache.source = .File
+                    return true
                 }
-                case Error(_) => {}
+                case Error(_) => return false
             }
         }
-        case Error(_) => {}
-    }
-    if rule_text.count > 0 {
-        // Not a zone file: a POSIX rule, as "EST5EDT"
-        found :: time_zones.parse_rule(string_bytes(rule_text))
-        if found is_some {
-            rule := found or_else time_zones.Rule.{}
-            offset, dst, abbreviation :: time_zones.rule_offset(&rule, t)
-            o.offset = cast[i64](offset)
-            o.isdst = dst
-            o.hasdst = rule.has_dst
-            o.dstdelta = if rule.has_dst { 3600 } else { 0 }
-            set_zone_name(o, abbreviation)
-        }
+        case Error(_) => return false
     }
 }
 
-/** Fills o from a parsed zone at an instant. */
-fill_from_zone :: fn(o : ptr[mut LocalOffset], zone : ptr[time_zones.Zone], instant : time.Instant) {
-    offset, dst, abbreviation :: time_zones.offset_of(zone, instant)
-    o.offset = cast[i64](offset)
-    o.isdst = dst
-    set_zone_name(o, abbreviation)
-    // Whether the zone has daylight saving time, and by how much: the types it has
-    for kind in zone.types {
-        if kind.dst {
-            o.hasdst = true
+/** Sets cache's fixed zone's name to text, cut to ZONE_NAME_BYTES. */
+set_fixed_name :: fn(cache : ptr[mut TimeZoneCache], text : string) {
+    n : usize = 0
+    for byte in string_bytes(text) {
+        if n >= ZONE_NAME_BYTES {
+            break
         }
+        cache.name[n] = byte
+        n += 1
     }
-    o.dstdelta = if o.hasdst { 3600 } else { 0 }
+    cache.namelen = n
+}
+
+/**
+ * Whether t is in daylight saving time under a TZ rule, as glibc's __tz_compute decides it: the year's changes are
+ * those of t's year in UTC, and for a year before 1971 they're placed in 1970 (glibc's compute_change starts every such
+ * year at the epoch), so before 1970 a northern rule is never in daylight saving time and a southern one (ending
+ * earlier in the year than it starts) always is.
+ *
+ * @param t Seconds since the epoch, |t| <= MOST_TIME.
+ */
+// Upstream: none; glibc's compute_change and __tz_compute
+rule_is_dst :: fn(rule : ptr[time_zones.Rule], t : i64) -> bool {
+    if !rule.has_dst {
+        return false
+    }
+    year, month, day :: time.civil_from_days(time.floor_divide(t, time.SECONDS_PER_DAY))
+    january_first :: time.days_from_civil(year, 1, 1) * time.SECONDS_PER_DAY
+    base : i64 = if year > 1970 { january_first } else { 0 }
+    // Each change in UTC: its local time, less the offset of the time before it
+    starts :: time_zones.rule_moment(&rule.start, year) - january_first + base - cast[i64](rule.standard_offset)
+    ends :: time_zones.rule_moment(&rule.end, year) - january_first + base - cast[i64](rule.daylight_offset)
+    if starts > ends {
+        return t < ends || t >= starts
+    }
+    return t >= starts && t < ends
 }
 
 #if OS == .Windows {

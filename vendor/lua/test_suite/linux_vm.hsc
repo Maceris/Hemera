@@ -8,10 +8,13 @@ import testing from "std:testing"
 import time from "std:time"
 
 /*
- * main.lua on a Linux machine. main.lua tests the interpreter's command line through a Unix shell (os.execute with
- * env, echo, pipes and redirections), so _port skips it whole on Windows; upstream runs it in its full-mode run on
- * Linux, with no flags. Here, on Windows, prepare cross-builds tools/lua for Linux (`--os=linux`), the suite's folder
- * (patched, with the interpreter in it) is copied to the machine with scp, and main.lua runs there over ssh:
+ * main.lua and files.lua on a Linux machine. main.lua tests the interpreter's command line through a Unix shell
+ * (os.execute with env, echo, pipes and redirections), so _port skips it whole on Windows; upstream runs it in its
+ * full-mode run on Linux, with no flags. files.lua runs everywhere, but its `if not _port` blocks (a seek on standard
+ * input, flushing /dev/null and /dev/full, popen and execute through sh, the date and time limits of a Unix time_t)
+ * run only without _port, which the Windows runs always set; here they run. Here, on Windows, prepare cross-builds
+ * tools/lua for Linux (`--os=linux`), the suite's folder (patched, with the interpreter in it) is copied to the
+ * machine with scp, and each of LINUX_FILES runs there over ssh, with no flags:
  *
  *     cd <folder> && ./lua main.lua
  *
@@ -21,7 +24,10 @@ import time from "std:time"
  * ~/.ssh/hemera_linux_vm); when it can't be reached, the test is skipped, saying so, never passed.
  */
 
-/** The machine main.lua runs on when HEMERA_LUA_LINUX_HOST isn't set: the Linux test VM. */
+/** The suite's files that run on the Linux machine, with no flags. */
+LINUX_FILES :: string.["main", "files"]
+
+/** The machine LINUX_FILES run on when HEMERA_LUA_LINUX_HOST isn't set: the Linux test VM. */
 DEFAULT_LINUX_HOST :: "claude@192.168.159.128"
 
 /** How long ssh waits to connect, in seconds, before the machine counts as unreachable. */
@@ -83,16 +89,17 @@ is_reachable :: fn(t : ptr[mut testing.T], linux : ptr[mut LinuxHost]) -> Result
 }
 
 /**
- * Runs main.lua in run's folder, its interpreter built for Linux (run.mode LinuxBasic or LinuxFull): locally on Linux,
- * on the machine otherwise, in a folder of its own there that's removed afterwards; and checks the run.
+ * Runs each of LINUX_FILES in run's folder, its interpreter built for Linux (run.mode LinuxBasic or LinuxFull):
+ * locally on Linux, on the machine otherwise, in a folder of its own there that's removed afterwards; and checks each
+ * run.
  */
-run_main_on_linux :: fn(
+run_files_on_linux :: fn(
     t : ptr[mut testing.T],
     run : ptr[mut SuiteRun],
     linux : ptr[mut LinuxHost]
 ) -> testing.Outcome {
     if OS == .Linux {
-        run_files(t, run, string.["main"])
+        run_files(t, run, LINUX_FILES)
         return .Ok
     }
     remote := strings.format("hemera_lua_suite_%", random.below(1_000_000_000)) or_else ""
@@ -103,38 +110,44 @@ run_main_on_linux :: fn(
     strings.free_string(copied.output)
     strings.free_string(copied.error_output)
     testing.require_eq(t, copied.exit_code, 0, "the suite's folder copies to the machine")?
-    /*
-     * The run, under the machine's timeout as well as the driver's deadline, which stops ssh but not what it started;
-     * then the folder is removed, whatever the run did
-     */
+    // The folder is removed whatever the runs did, even when the driver's deadline stopped one
+    defer {
+        removal := strings.format("rm -rf %", remote) or_else ""
+        removing := string.["-o", "BatchMode=yes", "-i", linux.key, linux.host, removal]
+        match os.run_process("ssh", removing[..], null) {
+            case Ok(removed) => {
+                strings.free_string(removed.output)
+                strings.free_string(removed.error_output)
+            }
+            case Error(error) => {}
+        }
+        strings.free_string(removal)
+    }
+    // Each run under the machine's timeout as well as the driver's deadline, which stops ssh but not what it started
     seconds := FILE_DEADLINE_MS / 1000
-    command := strings.format(
-        "cd % && chmod +x lua && timeout % ./lua main.lua; s=$?; cd && rm -rf %; exit $s",
-        remote,
-        seconds,
-        remote
-    )
-        or_else ""
-    defer strings.free_string(command)
-    arguments := string.["-o", "BatchMode=yes", "-i", linux.key, linux.host, command]
-    start :: time.monotonic()
-    result := run_file(t, "ssh", arguments[..], run.folder, FILE_DEADLINE_MS + 30000)?
-    io.printf("lua suite: main on % took %ms\n", linux.host, elapsed_ms(start))
-    _ = check_file_run(t, "main", run.mode, result.exit_code, result.error_output)
-    strings.free_string(result.output)
-    strings.free_string(result.error_output)
+    for file in LINUX_FILES {
+        command := strings.format("cd % && chmod +x lua && timeout % ./lua %.lua", remote, seconds, file) or_else ""
+        defer strings.free_string(command)
+        arguments := string.["-o", "BatchMode=yes", "-i", linux.key, linux.host, command]
+        start :: time.monotonic()
+        result := run_file(t, "ssh", arguments[..], run.folder, FILE_DEADLINE_MS + 30000)?
+        io.printf("lua suite: % on % took %ms\n", file, linux.host, elapsed_ms(start))
+        _ = check_file_run(t, file, run.mode, result.exit_code, result.error_output)
+        strings.free_string(result.output)
+        strings.free_string(result.error_output)
+    }
     return .Ok
 }
 
 /**
- * main.lua runs on a Linux machine, through the plain interpreter and the test build, and passes, or fails where
- * EXPECTED_FAILURES says; skipped when the machine can't be reached.
+ * LINUX_FILES run on a Linux machine, through the plain interpreter and the test build, with no flags, and pass, or
+ * fail where EXPECTED_FAILURES says; skipped when the machine can't be reached.
  */
-runs_main_on_linux #test #tags(LUA_SUITE) :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+runs_main_and_files_on_linux #test #tags(LUA_SUITE) :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     linux := linux_host()
     defer free_linux_host(&linux)
     if OS != .Linux && !is_reachable(t, &linux)? {
-        io.printf("lua suite: main on Linux skipped: Linux VM unreachable (%)\n", linux.host)
+        io.printf("lua suite: main and files on Linux skipped: Linux VM unreachable (%)\n", linux.host)
         return testing.skip(t, "Linux VM unreachable")
     }
     for mode in SuiteMode.[.LinuxBasic, .LinuxFull] {
@@ -142,7 +155,7 @@ runs_main_on_linux #test #tags(LUA_SUITE) :: fn(t : ptr[mut testing.T]) -> testi
         run.mode = mode
         defer clean_up(&run)
         prepare(t, &run)?
-        run_main_on_linux(t, &run, &linux)?
+        run_files_on_linux(t, &run, &linux)?
     }
     return .Ok
 }

@@ -22,14 +22,22 @@ LoadF :: struct {
     eof : bool,
     // Upstream: none; C's ferror and errno: why a read failed, null if none did
     err : os.OsError?,
+    /*
+     * Upstream: none; standard input's shared stream (output.hsc's ProcessInput), read through in f's place when the
+     * state has one, as C's readers share stdin; its indicators are eof's and err's
+     */
+    stream : ptr[mut CFile]?,
     buff : u8[BUFSIZ], // area for reading file
 }
 
 /**
  * C's getc over a LoadF's file: its next byte, or EOF (-1) at its end or on a read error (which sets lf.eof or lf.err,
- * as C's stream flags).
+ * as C's stream flags; the stream's own, when lf reads one).
  */
 loadf_getc :: fn(lf : ptr[mut LoadF]) -> i32 {
+    if lf.stream is_some {
+        return cf_getc(bit_cast[ptr[mut CFile]](lf.stream))
+    }
     if lf.eof || lf.err is_some {
         return EOF
     }
@@ -75,6 +83,16 @@ getF :: fn(L : ptr[mut lua.lua_State], ud : rawptr, size : ptr[mut usize]) -> Re
          * 'getF' called 'fread', it might still wait for user input.
          * The next check avoids this problem.
          */
+        if lf.stream is_some {
+            // Upstream: feof(lf->f), then fread
+            stream := bit_cast[ptr[mut CFile]](lf.stream)
+            if stream.eof {
+                size^ = 0
+                return .Ok("") // Upstream: NULL
+            }
+            size^ = cf_read(stream, lf.buff[..])
+            return .Ok(string_of(&lf.buff[0], size^))
+        }
         if lf.eof || lf.err is_some {
             size^ = 0
             return .Ok("") // Upstream: NULL
@@ -211,7 +229,9 @@ skipcomment :: fn(lf : ptr[mut LoadF], cp : ptr[mut i32]) -> i32 {
  * is a byte like any other, where Windows' text mode ends the file at it (lua.exe loads "return 1\x1A junk" as
  * "return 1"; here the lexer sees the '\x1A').
  *
- * @param filename The file's path, or null for standard input.
+ * @param filename The file's path, or null for standard input: read through the stream io.stdin and debug.debug share
+ *     when the state has one (lua_setprocessread), so it starts where they stopped and leaves them what it didn't read;
+ *     without one, from the process's standard input directly.
  * @param mode "b", "t", "bt" or null (both), as lua_load's.
  * @return LUA_OK with the chunk's function pushed; else LUA_ERRSYNTAX or LUA_ERRMEM from lua_load, or LUA_ERRFILE when
  *     the file can't be opened or read, with the message pushed. Raises a memory error pushing the name.
@@ -227,10 +247,14 @@ luaL_loadfilex :: fn(
     fnameindex := lua.lua_gettop(L) + 1 // index of filename on the stack
     if filename is_none {
         _ = lua.lua_pushliteral(L, "=stdin")?
-        match os.standard_input() {
-            case Ok(input) => lf.f = input
-            // Upstream: stdin is always there; with none, it reads as an empty file
-            case Error(error) => lf.eof = true
+        lf.stream = process_stdin(L) // Upstream: stdin, which every reader shares
+        if lf.stream is_none {
+            // Upstream: none; a state without lua_setprocessread reads standard input itself
+            match os.standard_input() {
+                case Ok(input) => lf.f = input
+                // Upstream: stdin is always there; with none, it reads as an empty file
+                case Error(error) => lf.eof = true
+            }
         }
         lf.isstdin = true
     }
@@ -280,6 +304,9 @@ luaL_loadfilex :: fn(
     chunkname := lua.lua_tostring(L, -1)?
     status := lua.lua_load(L, getF, cast[rawptr](lf), chunkname, mode)
     readstatus := lf.err
+    if lf.stream is_some && bit_cast[ptr[mut CFile]](lf.stream).err != 0 {
+        readstatus = .Other // Upstream: ferror(lf->f); errfile's message has no reason here
+    }
     if !lf.isstdin {
         os.close(lf.f) // close file (even in case of errors)
     }

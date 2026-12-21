@@ -36,10 +36,13 @@ Interpreter :: struct {
     noenv : bool,
     /** Standard output's buffer, which lua_writestring writes through. */
     output : lua_os.ProcessOutput,
-    /** Standard input's lines for the REPL, made when the first is read. */
-    lines : os.LineReader,
-    /** Whether lines has been made. */
-    haslines : bool,
+    /**
+     * Standard input as C's stdin: the one stream the REPL, io.stdin, debug.debug and dofile() read it through
+     * (lua_os.lua_setprocessread).
+     */
+    input : lua_os.ProcessInput,
+    /** The REPL's line, its bytes from the context's allocator (empty until the first line); lua_readline's buffer. */
+    line : mut u8[],
 }
 
 /*
@@ -536,24 +539,52 @@ lua_stdin_is_tty :: fn() -> bool {
  * Shows prompt and reads a line from standard input (lua_readline with no readline library).
  *
  * Upstream: fgets into a LUA_MAXINPUT (512) buffer, so a line longer than 511 bytes comes as several; here the line
- * comes whole.
+ * comes whole. Both read stdin's one stream (interp.input), which io.read and the others read too.
  *
- * @return The line without its newline, valid until the next read; null at the end of input or on an error.
+ * @return The line without its newline (pushline's work upstream), in interp.line, valid until the next read; null at
+ *     the end of input with nothing read, or when the line's buffer can't grow.
  */
 lua_readline :: fn(L : ptr[mut lua.lua_State], interp : ptr[mut Interpreter], prompt : string) -> string? {
     lua.lua_writestring(L, prompt)
     lua_os.process_flush(&interp.output) // show prompt
-    if !interp.haslines {
-        match os.standard_input() {
-            case Ok(input) => interp.lines = os.make_line_reader(input)
-            case Error(error) => return null
+    f := &interp.input.stream
+    n : usize = 0
+    loop {
+        c := lua_os.cf_getc(f)
+        if c == lua_os.CF_EOF {
+            if n == 0 {
+                return null // Upstream: fgets gives NULL at the end when it read nothing
+            }
+            break
         }
-        interp.haslines = true
+        if c == cast[i32]('\n') {
+            break
+        }
+        if n >= interp.line.count {
+            grown, error :: runtime.new_array(u8, if interp.line.count < 256 { 256 } else { 2 * interp.line.count })
+            if error != null {
+                return null
+            }
+            for i in 0..<n {
+                if i < grown.count && i < interp.line.count {
+                    grown[i] = interp.line[i]
+                }
+            }
+            if interp.line.count > 0 {
+                runtime.free_array(interp.line)
+            }
+            interp.line = grown
+        }
+        // Bounds: the buffer was grown past n above
+        if n < interp.line.count {
+            interp.line[n] = cast[u8](c)
+        }
+        n += 1
     }
-    match os.read_line(&interp.lines) {
-        case Ok(line) => return line
-        case Error(error) => return null
+    if n == 0 || interp.line.count == 0 {
+        return ""
     }
+    return string_of(&interp.line[0], min(n, interp.line.count))
 }
 
 /** The environment variable naming the readline library to load (LUA_RLLIB_VAR). */
@@ -897,7 +928,7 @@ main :: fn() -> int {
     // Upstream: none; lua_writestring writes to stdout and stderr itself
     lua_os.lua_setprocesswrite(L, &interp.output)
     lua_os.lua_setprocesspackage(L) // Upstream: none; package reaches files and the environment through these
-    lua_os.lua_setprocessread(L) // Upstream: none; debug.debug reads stdin through this
+    lua_os.lua_setprocessread(L, &interp.input) // Upstream: none; every reader of stdin reads through this
     /*
      * Upstream: none; io and os are lua_os's, which linit opens (and package.loadlib's luaopen_ functions find) through
      * these
@@ -927,8 +958,9 @@ main :: fn() -> int {
     }
     lua.lua_close(L)
     lua_os.process_flush(&interp.output)
-    if interp.haslines {
-        os.free_line_reader(&interp.lines)
+    lua_os.process_input_release(&interp.input)
+    if interp.line.count > 0 {
+        runtime.free_array(interp.line)
     }
     return if result != 0 && status == lua.LUA_OK { EXIT_SUCCESS } else { EXIT_FAILURE }
 }

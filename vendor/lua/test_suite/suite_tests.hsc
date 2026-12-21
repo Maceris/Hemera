@@ -28,8 +28,9 @@ import lua from "vendor:lua"
  * stub ends the whole program (not_ported), and is stopped once it has run FILE_DEADLINE_MS, so a file that loops
  * waiting for something the port doesn't do fails, "timed out", rather than hanging the run.
  *
- * main.lua needs a Unix shell, and _port skips it whole; it runs on a Linux machine instead (linux_vm.hsc). heavy.lua
- * and verybig.lua's heavy parts run on demand, behind LUA_SUITE_HEAVY.
+ * main.lua needs a Unix shell, and _port skips it whole; it runs on a Linux machine instead (linux_vm.hsc), as does
+ * files.lua again, without _port, so its Unix-only blocks run. heavy.lua and verybig.lua's heavy parts run on demand,
+ * behind LUA_SUITE_HEAVY.
  *
  * The interpreters are built from vendor/lua/tools/lua with the `hemera` on the PATH, or HEMERA_LUA_INTERPRETER and
  * HEMERA_LUA_TEST_INTERPRETER name ones already built (the test build for the second), and for the Linux runs
@@ -66,7 +67,7 @@ SuiteMode :: enum {
     Basic,
     /** The test build, with `_port=true`, as upstream's ltests run: T's tests and the long parts run. */
     Full,
-    /** On a Linux machine (linux_vm.hsc), the plain interpreter with no flags: main.lua, which needs a Unix shell. */
+    /** On a Linux machine (linux_vm.hsc), the plain interpreter with no flags: LINUX_FILES, main.lua and files.lua. */
     LinuxBasic,
     /** On a Linux machine, the test build with no flags. */
     LinuxFull,

@@ -21,9 +21,13 @@ LIOLIB_PORTED :: true
 L_MODEEXT :: "b"
 
 /* Check whether 'mode' matches '[rwa]%+?[L_MODEEXT]*' */
-/** Whether mode is one fopen takes: 'r', 'w' or 'a', then an optional '+', then only L_MODEEXT's characters. */
-l_checkmode :: fn(mode : string) -> bool {
-    if mode.count == 0 || lua.cstr_chr("rwa", cast[u8](mode[0])) < 0 || mode[0] == '\0' {
+/**
+ * Whether mode is one fopen takes: 'r', 'w' or 'a', then an optional '+', then only L_MODEEXT's characters; read up to
+ * its first '\0', as C reads it ("r\0junk" is "r").
+ */
+l_checkmode :: fn(given : string) -> bool {
+    mode := c_string(given) // Upstream: a const char *, which ends at its '\0'
+    if mode.count == 0 || lua.cstr_chr("rwa", cast[u8](mode[0])) < 0 {
         return false
     }
     at : usize = 1
@@ -31,7 +35,7 @@ l_checkmode :: fn(mode : string) -> bool {
         at += 1 // skip if char is '+'
     }
     for i in at..<mode.count {
-        if lua.cstr_chr(L_MODEEXT, cast[u8](mode[i])) < 0 || mode[i] == '\0' {
+        if lua.cstr_chr(L_MODEEXT, cast[u8](mode[i])) < 0 {
             return false // check extensions
         }
     }
@@ -47,9 +51,10 @@ l_checkmode :: fn(mode : string) -> bool {
 
 /**
  * Whether mode is one popen takes (l_checkmodep): "r" or "w", and on Windows, as its _popen, either followed by 'b'
- * or 't'.
+ * or 't'; read up to its first '\0', as C reads it.
  */
-l_checkmodep :: fn(m : string) -> bool {
+l_checkmodep :: fn(given : string) -> bool {
+    m := c_string(given) // Upstream: a const char *, which ends at its '\0'
     if m.count == 0 || (m[0] != 'r' && m[0] != 'w') {
         return false
     }
@@ -218,7 +223,7 @@ f_gc :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
 io_fclose :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
     p := tolstream(L)?
     f := cfile_of(p)
-    cf_unlink(L, f)?
+    cf_unlink(L, 1)?
     en := cf_close(f) // Upstream: fclose
     return lua.luaL_fileresult(L, if en == 0 { 1 } else { 0 }, null, en, errno_text(en))
 }
@@ -241,21 +246,25 @@ opencheck :: fn(L : ptr[mut lua.lua_State], fname : string, mode : string) -> Re
     if intrinsics.unlikely(en != 0) {
         _ = lua.luaL_error(L, "cannot open file '%s' (%s)", fname, errno_text(en))?
     }
-    cf_link(L, cfile_of(p))?
+    cf_link(L, -1)?
     return .Ok
 }
 
 /**
- * C's fopen over std:os: "r" reads a file that's there; "w" writes one made or emptied; "a" appends, making it; '+'
- * adds the other direction ("r+" doesn't make or empty the file, "w+" does, "a+" makes it and writes at its end).
- * 'b' changes nothing: files are always binary (cfile.hsc).
+ * C's fopen over std:os: "r" reads a file that's there; "w" writes one made or emptied; "a" appends, making it, its
+ * position at the end (as glibc's: ftell gives the size); '+' adds the other direction ("r+" doesn't make or empty the
+ * file, "w+" does, "a+" makes it and writes at its end, its position at the start). 'b' changes nothing: files are
+ * always binary (cfile.hsc).
  *
  * @param p The handle, from newfile, whose stream it becomes (p.f) when it opens.
- * @param mode A mode l_checkmode accepts.
+ * @param name The file's name, up to its first '\0' (as C's string ends there).
+ * @param given A mode l_checkmode accepts, likewise up to its first '\0'.
  * @return 0 when it opened; otherwise the errno, and p.f stays null.
  */
 // Upstream: none; C's fopen
-l_fopen :: fn(p #escaping : ptr[mut LStream], fname : string, mode : string) -> i32 {
+l_fopen :: fn(p #escaping : ptr[mut LStream], name : string, given : string) -> i32 {
+    fname := c_string(name)
+    mode := c_string(given)
     if mode.count == 0 {
         return EINVAL
     }
@@ -284,6 +293,10 @@ l_fopen :: fn(p #escaping : ptr[mut LStream], fname : string, mode : string) -> 
     }
     f := stream_room(p, .Disk, opened, kind == 'r' || plus, kind != 'r' || plus)
     f.append = kind == 'a' && plus
+    if kind == 'a' && !plus {
+        // glibc's fopen moves an "a" file (appending, not reading) to its end
+        _, _ = sys_seek(opened, 0, SEEK_END)
+    }
     return 0
 }
 
@@ -299,7 +312,7 @@ io_open :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
     if en != 0 {
         return lua.luaL_fileresult(L, 0, filename, en, errno_text(en))
     }
-    cf_link(L, cfile_of(p))?
+    cf_link(L, -1)?
     return .Ok(1)
 }
 
@@ -311,7 +324,7 @@ io_open :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
 io_pclose :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
     p := tolstream(L)?
     f := cfile_of(p)
-    cf_unlink(L, f)?
+    cf_unlink(L, 1)?
     _ = cf_flush(f)
     status := sys_pclose(f.pipe) // Upstream: l_pclose
     cf_release(f)
@@ -331,7 +344,7 @@ io_popen :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
     // Upstream: l_popen is (fflush(NULL), popen(c,m)) on POSIX
     cf_flushall(L)?
     writing := mode.count > 0 && mode[0] == 'w'
-    pipe, en :: sys_popen(filename, writing)
+    pipe, en :: sys_popen(c_string(filename), writing) // Upstream: the command ends at its '\0' as C's string does
     if en == ENOSYS {
         return lua.luaL_error(L, "'popen' not supported")
     }
@@ -341,31 +354,25 @@ io_popen :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
     stream := stream_room(p, .Pipe, pipe.file, !writing, writing)
     stream.pipe = pipe
     p.closef = io_pclose
-    cf_link(L, stream)?
+    cf_link(L, -1)?
     return .Ok(1)
 }
 
 /**
- * io.tmpfile(): a new file, open to read and write, deleted when it's closed; or fail, a message and an error number.
- *
- * Upstream: C's tmpfile, which deletes the file at once on POSIX; here it's deleted when closed (and so stays if the
- * program ends without closing it).
+ * io.tmpfile(): a new file, open to read and write, deleted by the system once it's closed, or when the program ends
+ * without closing it (sys_tmpfile: at once on POSIX, as C's tmpfile there; on close or exit on Windows, as the UCRT's);
+ * or fail, a message and an error number.
  */
 // Upstream: a lua_CFunction; its type is that function type's
 io_tmpfile :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
     p := newfile(L)?
-    match os.make_temporary_file("lua") {
-        case Ok(made) => {
-            stream := stream_room(p, .Disk, made.file, true, true)
-            stream.tmppath = made.path
-            cf_link(L, stream)?
-            return .Ok(1)
-        }
-        case Error(error) => {
-            en := errno_of(error)
-            return lua.luaL_fileresult(L, 0, null, en, errno_text(en))
-        }
+    file, en :: sys_tmpfile()
+    if en != 0 {
+        return lua.luaL_fileresult(L, 0, null, en, errno_text(en))
     }
+    _ = stream_room(p, .Disk, file, true, true)
+    cf_link(L, -1)?
+    return .Ok(1)
 }
 
 /** The default input or output file's stream (getiofile); raises "default input file is closed" and its kin. */
@@ -513,8 +520,6 @@ nextc :: fn(rn : ptr[mut RN]) -> i32 {
     if intrinsics.unlikely(rn.n >= L_MAXLENNUM) {
         // buffer overflow?
         rn.buff[0] = '\0' // invalidate result
-        rn.n = 0 // Upstream: none; the numeral ends at buff[0]'s '\0' there, at n here
-        rn.c = rn.c
         return 0 // fail
     }
     else {
@@ -986,9 +991,11 @@ io_noclose :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
 /**
  * Adds a standard file to the module on the top as fname, and to the registry as k when k isn't null.
  *
- * Upstream: takes C's stdin, stdout or stderr; here its kind, and its CFile is made in the handle (Upstream: C's
- * streams), linked into L's open files so it's flushed with them. Standard input, when the process has none, reads as
- * empty.
+ * Upstream: takes C's stdin, stdout or stderr, static streams; here its kind. Standard input's stream is the
+ * ProcessInput's that L's other readers of it share (lua_setprocessread), which outlives the handle as C's stdin does;
+ * without one, a CFile in the handle over the process's standard input. Standard output's and error's are CFiles in
+ * the handle, writing through L's write function. The handle is added to L's open files, so it's flushed with them.
+ * Without standard input (on Windows, a process with no console or redirection), its reads fail.
  */
 createstdfile :: fn(
     L : ptr[mut lua.lua_State],
@@ -997,17 +1004,17 @@ createstdfile :: fn(
     fname : string
 ) -> Result[void, lua.Thrown] {
     p := newprefile(L)?
-    file : os.File
-    readable := kind == .Stdin
-    if readable {
-        match os.standard_input() {
-            case Ok(input) => file = input
-            case Error(_) => {}
-        }
+    shared := if kind == .Stdin { process_stdin(L) } else { null }
+    if shared is_some {
+        p.f = cast[ptr[mut u8]](bit_cast[ptr[mut CFile]](shared))
     }
-    f := stream_room(p, kind, file, readable, !readable)
-    f.L = lua.mainthread(lua.G(L))
-    cf_link(L, f)?
+    else {
+        file, ok :: sys_standard_file(if kind == .Stdin { 0 } else if kind == .Stdout { 1 } else { 2 })
+        readable := kind == .Stdin
+        f := stream_room(p, kind, file, readable, !readable)
+        f.L = lua.mainthread(lua.G(L))
+    }
+    cf_link(L, -1)?
     p.closef = io_noclose
     if k is_some {
         lua.lua_pushvalue(L, -1)

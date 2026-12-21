@@ -1,6 +1,10 @@
 package lua_os
 
+import runtime from "base:runtime"
+import os from "std:os"
+import strings from "std:strings"
 import testing from "std:testing"
+import lua from "vendor:lua"
 
 /*
  * liolib.c's io library through Lua snippets (lbaselib_tests.hsc's expect_base_snippet, with io and os opened) over
@@ -262,4 +266,223 @@ io_stdout_keeps_order_with_print #test :: fn(t : ptr[mut testing.T]) -> testing.
         \\local name = os.tmpname() print(name:match("[/\\]lua_%w%w%w%w%w%w$") ~= nil, os.remove(name))
     expected :: "ab\ncde\nf\ngh\ni\njk\ntrue\ttrue\n"
     return expect_base_snippet(t, folder.path, code, expected, oslibs = true)
+}
+
+/**
+ * A standard file's handle collected (io.stderr dropped), and a handle freed without its __gc (the metatable's __gc
+ * taken away when it was made), leave no freed stream among the open files: new handles reuse their memory, and
+ * io.popen's flush of every open file still ends (C lua.exe ends too; the port once looped for ever here).
+ */
+io_handles_freed_leave_no_dead_file #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    folder := make_base_folder(t)?
+    defer remove_base_folder(folder)
+    code : string :
+        \\local w = setmetatable({io.stderr}, {__mode = "v"})
+        \\io.stderr = nil
+        \\collectgarbage() collectgarbage() collectgarbage()
+        \\P(w[1] == nil)
+        \\local keep = {} for i = 1, 50 do keep[i] = io.tmpfile() end
+        \\P(io.popen("exit 0"):close())
+        \\for i = 1, 50 do keep[i]:close() end
+        \\local mt = getmetatable(io.stdout) local gc = mt.__gc mt.__gc = nil
+        \\do local h = io.tmpfile() h:write("x") end
+        \\collectgarbage() collectgarbage() collectgarbage()
+        \\mt.__gc = gc
+        \\for i = 1, 50 do keep[i] = io.tmpfile() keep[i]:write("y") end
+        \\P(io.popen("exit 0"):close())
+        \\for i = 1, 50 do keep[i]:close() end
+    expected :: "1\ttrue\n" + "3\ttrue\texit\t0\n" + "3\ttrue\texit\t0\n"
+    return expect_base_snippet(t, folder.path, code, expected, oslibs = true)
+}
+
+/**
+ * Flushing keeps read-ahead a file can't seek back over, as glibc's fflush does: a pipe's survives io.popen's flush of
+ * every open file and its own flush; a disk file's survives the flush of every file (which writes output only) and is
+ * sought back over by its own flush.
+ */
+io_flush_keeps_input_of_pipes #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    folder := make_base_folder(t)?
+    defer remove_base_folder(folder)
+    code : string :
+        \\local p = io.popen("echo abcdef")
+        \\P(p:read(1))
+        \\P(io.popen("exit 0"):close())
+        \\P(p:flush())
+        \\P(p:read(5))
+        \\p:close()
+        \\local h = assert(io.open(f("t1.txt"), "w")) h:write("0123456789") h:close()
+        \\h = assert(io.open(f("t1.txt")))
+        \\P(h:read(2)) P(io.popen("exit 0"):close()) P(h:read(3), h:seek())
+        \\P(h:flush(), h:read(2), h:seek())
+        \\h:close() os.remove(f("t1.txt"))
+    expected :: "1\ta\n"
+        + "3\ttrue\texit\t0\n"
+        + "1\ttrue\n"
+        + "1\tbcdef\n"
+        + "1\t01\n"
+        + "3\ttrue\texit\t0\n"
+        + "2\t234\t5\n"
+        + "3\ttrue\t56\t7\n"
+    return expect_base_snippet(t, folder.path, code, expected, oslibs = true)
+}
+
+/**
+ * As glibc's: line buffering writes up to the last '\n' and keeps the rest; a file opened "a" starts at its end, "a+"
+ * at its start (the UCRT gives 0 for both).
+ */
+io_line_buffering_and_append_as_glibc #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    folder := make_base_folder(t)?
+    defer remove_base_folder(folder)
+    code : string :
+        \\local h = assert(io.open(f("t1.txt"), "w"))
+        \\local r = assert(io.open(f("t1.txt")))
+        \\h:setvbuf("line")
+        \\h:write("ab\ncd") P(r:read("a"))
+        \\h:write("e\nf") P(r:read("a"))
+        \\h:close() P(r:read("a")) r:close()
+        \\h = assert(io.open(f("t1.txt"), "a")) P(h:seek()) h:write("g") P(h:seek()) h:close()
+        \\h = assert(io.open(f("t1.txt"), "a+")) P(h:seek()) P(h:read("a")) h:close()
+        \\os.remove(f("t1.txt"))
+    expected :: "1\tab\n\n" + "1\tcde\n\n" + "1\tf\n" + "1\t8\n" + "1\t9\n" + "1\t0\n" + "1\tab\ncde\nfg\n"
+    return expect_base_snippet(t, folder.path, code, expected, oslibs = true)
+}
+
+/**
+ * A file's name, an fopen or popen mode and popen's command end at their first '\0', as C's strings do (C lua.exe
+ * gives the same).
+ */
+io_names_and_modes_end_at_nul #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    folder := make_base_folder(t)?
+    defer remove_base_folder(folder)
+    code : string :
+        \\local h = assert(io.open(f("t1.txt") .. "\0junk", "w\0+x")) h:write("abc") h:close()
+        \\P(io.open(f("t1.txt"), "r\0junk"):read("a"))
+        \\for l in io.lines(f("t1.txt") .. "\0zz") do P(l) end
+        \\P(pcall(io.open, f("t1.txt"), "\0r"))
+        \\local p = io.popen("echo hi\0 there", "r\0w") P(p:read(2)) p:close()
+        \\os.remove(f("t1.txt"))
+    expected :: "1\tabc\n" + "1\tabc\n" + "2\tfalse\tbad argument #2 to 'io.open' (invalid mode)\n" + "1\thi\n"
+    return expect_base_snippet(t, folder.path, code, expected, oslibs = true)
+}
+
+/**
+ * io.tmpfile's file is the system's to delete: gone once closed with nothing else done, as at the end of a program
+ * that didn't close it (on Linux and macOS it's gone from its folder at once, as glibc's).
+ */
+tmpfile_is_deleted_by_the_system #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    folder := testing.require_ok(t, os.make_temporary_directory("lua_os_tmp"), "a temporary folder is made")?
+    defer {
+        _ = os.remove_directory(folder)
+        strings.free_string(folder)
+    }
+    file, en :: sys_tmpfile(folder)
+    testing.require_eq(t, en, 0, "a tmpfile is made")?
+    testing.expect(t, os.write(file, "abc") == null, "it's written")
+    os.close(file)
+    entries := testing.require_ok(t, os.list_directory(folder), "the folder lists")?
+    testing.expect_eq(t, entries.count, 0, "nothing is left in the folder")
+    os.free_directory_listing(entries)
+    return .Ok
+}
+
+/** A write's failure keeps the system's reason, as C's errno: on Linux, /dev/full's is ENOSPC. */
+write_failures_keep_their_reason #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    #if OS == .Linux {
+        file := testing.require_ok(t, os.open("/dev/full", .WRITE), "/dev/full opens")?
+        en :: sys_write(file, "x")
+        os.close(file)
+        testing.expect_eq(t, en, ENOSPC, "a full device's errno")
+        testing.expect_eq(t, errno_text(en), "No space left on device", "its text")
+    }
+    testing.expect_eq(t, errno_text(EPIPE), "Broken pipe", "a broken pipe's text")
+    return .Ok
+}
+
+/** A Windows console's "\r\n" is read as "\n" (cf_crlf), as C's text mode reads it; a lone '\r' stays. */
+console_line_ends_read_as_newlines #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    bytes : u8[8]
+    text :: "a\r\nb\r\r\n\r"
+    for i in 0..<bytes.count {
+        bytes[i] = cast[u8](text[i])
+    }
+    kept :: cf_crlf(bytes[..])
+    testing.expect_eq(t, string_of(&bytes[0], kept), "a\nb\r\n\r", "what's left")
+    return .Ok
+}
+
+/**
+ * Runs code as expect_base_snippet does, with standard input read through a ProcessInput over a file holding input,
+ * as lua_setprocessread sets it up over the process's (C's stdin, which every reader shares).
+ */
+expect_input_snippet :: fn(
+    t : ptr[mut testing.T],
+    input : string,
+    code : string,
+    expected : string,
+    location := #caller_location
+) -> testing.Outcome {
+    folder := make_base_folder(t)?
+    defer remove_base_folder(folder)
+    write_base_file(t, folder.path, "stdin.txt", input)?
+    path := strings.format("%/stdin.txt", folder.path) or_else ""
+    defer strings.free_string(path)
+    file := testing.require_ok(t, os.open(path, .READ), "the input opens", location)?
+    defer os.close(file)
+    stdin := runtime.new(ProcessInput)
+    defer runtime.free(stdin)
+    process_input_init(stdin, file)
+    defer process_input_release(stdin)
+    out := runtime.new(SnippetOutput)
+    defer runtime.free(out)
+    L := testing.require_some(t, lua.luaL_newstate(), "a state is made", location)?
+    defer lua.lua_close(L)
+    lua.lua_setwritef(L, snippet_output, cast[rawptr](out))
+    lua.lua_setreadf(L, process_read, cast[rawptr](stdin)) // lua_setprocessread, over the file
+    text := strings.format("%\n%", SNIPPET_PRELUDE, code) or_else ""
+    defer strings.free_string(text)
+    match run_base_snippet(L, folder.path, text, true) {
+        case Ok(s) => {
+            if s != lua.LUA_OK {
+                snippet_output(cast[rawptr](out), "ERROR: ", false)
+                match lua.lua_tostring(L, -1) {
+                    case Ok(message) => snippet_output(cast[rawptr](out), message or_else "(not a string)", false)
+                    case Error(thrown) => lua.Thrown_release(thrown)
+                }
+                snippet_output(cast[rawptr](out), "\n", false)
+            }
+        }
+        case Error(thrown) => {
+            lua.Thrown_release(thrown)
+            testing.fail(t, "the snippet raised outside its protected call", location)
+        }
+    }
+    testing.expect_eq(t, string_of(&out.bytes[0], out.count), expected, "what the snippet printed", location)
+    return .Ok
+}
+
+/**
+ * io.read, dofile() (luaL_loadfilex of standard input) and debug.debug read standard input through one stream, as C's
+ * readers share stdin: each starts where the last stopped (C lua.exe gives the same with the input piped in).
+ */
+stdin_has_one_reader #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    expect_input_snippet(
+        t,
+        "Xprint('hi from stdin')\n",
+        "P(io.read(1)) dofile() P(io.read('a'))",
+        "1\tX\nhi from stdin\n1\t\n"
+    )?
+    expect_input_snippet(
+        t,
+        "line1\nprint('dbg')\ncont\nafter\n",
+        "P(io.read('l')) debug.debug() P(io.read('l'), io.read('l'))",
+        "1\tline1\nlua_debug> dbg\nlua_debug> 2\tafter\tnil\n"
+    )?
+    // Standard input redirected from a file seeks, as C's does
+    expect_input_snippet(
+        t,
+        "0123456789",
+        "P(io.read(2), io.stdin:seek(), io.stdin:seek('set', 1), io.read(3), io.stdin:seek('end'))",
+        "5\t01\t2\t1\t123\t10\n"
+    )?
+    return .Ok
 }

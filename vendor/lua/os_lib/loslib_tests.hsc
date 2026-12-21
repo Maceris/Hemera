@@ -111,3 +111,24 @@ os_runs_files_and_commands #test :: fn(t : ptr[mut testing.T]) -> testing.Outcom
         + "2\tfalse\tbad argument #2 to 'io.popen' (invalid mode)\n"
     return expect_base_snippet(t, folder.path, code, expected, oslibs = true)
 }
+
+/**
+ * os.remove, os.rename and os.getenv take their names up to the first '\0', as C's functions see a Lua string with one
+ * in it: "x.txt\0y" removes x.txt and names it in the error, and "PATH\0zz" is PATH.
+ */
+os_names_end_at_a_nul #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    folder := make_base_folder(t)?
+    defer remove_base_folder(folder)
+    code : string :
+        \\io.open(f("x.txt"), "w"):close()
+        \\P(os.remove(f("x.txt") .. "\0y"))
+        \\P(os.remove(f("x.txt") .. "\0y"))
+        \\io.open(f("r.txt"), "w"):close()
+        \\P(os.rename(f("r.txt") .. "\0a", f("s.txt") .. "\0b"), io.open(f("r.txt")), io.open(f("s.txt")) ~= nil)
+        \\P(os.getenv("PATH\0zz") ~= nil, os.getenv("PATH\0zz") == os.getenv("PATH"))
+    expected :: "1\ttrue\n"
+        + "3\tnil\tx.txt: No such file or directory\t2\n"
+        + "3\ttrue\tnil\ttrue\n"
+        + "2\ttrue\ttrue\n"
+    return expect_base_snippet(t, folder.path, code, expected, oslibs = true)
+}
