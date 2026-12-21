@@ -11,11 +11,8 @@ LINIT_PORTED :: false
 // lualib.h's constants
 LUA_GLIBK :: 1
 
-/*
- * lualib.h's macros, to port as functions or constants (README, Names):
- *
- * #define LUA_VERSUFFIX "_" LUA_VERSION_MAJOR "_" LUA_VERSION_MINOR
- */
+/** What versioned environment variables' names end in: LUA_INIT_5_5, LUA_PATH_5_5. */
+LUA_VERSUFFIX :: "_" + LUA_VERSION_MAJOR + "_" + LUA_VERSION_MINOR
 
 LUA_LOADLIBNAME :: "package"
 LUA_LOADLIBK :: LUA_GLIBK << 1
@@ -85,7 +82,7 @@ stdlibs :: luaL_Reg.[
  * string). The others' openers are stubs that would end the program. Goes, with its use, when linit is ported whole
  * (LINIT_PORTED).
  */
-LINIT_PORTED_LIBS :: LUA_GLIBK | LUA_COLIBK | LUA_STRLIBK
+LINIT_PORTED_LIBS :: LUA_GLIBK | LUA_LOADLIBK | LUA_COLIBK | LUA_STRLIBK
 
 /*
  ** require and preload selected standard libraries

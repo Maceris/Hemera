@@ -522,6 +522,10 @@ lua_newstate :: fn(allocator : runtime.Allocator, seed : u32) -> ptr[mut lua_Sta
     g.ud_warn = null
     g.writef = null // Upstream: none (lua_writestring)
     g.ud_write = null
+    g.readf = null // Upstream: none (db_debug's stdin)
+    g.ud_read = null
+    g.packagef = lua_PackageFunctions.{} // Upstream: none (loadlib's fopen, luaL_loadfilex and getenv)
+    g.ud_package = null
     g.seed = seed
     g.gcstp = GCSTPGC // no GC while building state
     g.strt.size = 0

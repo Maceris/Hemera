@@ -66,6 +66,65 @@ lua_Hook :: alias fn(L : ptr[mut lua_State], ar : ptr[mut lua_Debug]) -> Result[
  */
 lua_WriteFunction :: alias fn(ud : rawptr, s : string, toerror : bool)
 
+/**
+ * Where debug.debug reads its commands (Upstream: none; C's fgets from stdin): reads one line of the host's input into
+ * buffer, as fgets does, stopping after a '\n' (which is kept) or once buffer is full.
+ *
+ * @param ud What lua_setreadf was given with it.
+ * @param buffer Where the line goes; at least 1 byte.
+ * @return How many bytes were written to buffer's start, from 1 to buffer.count; 0 at the input's end or on an error
+ *     (fgets's NULL).
+ */
+lua_ReadFunction :: alias fn(ud : rawptr, buffer : mut u8[]) -> usize
+
+/**
+ * Whether filename can be opened for reading (Upstream: none; loadlib's readable, an fopen of filename that
+ * succeeds). Used by package.searchpath and the Lua and C searchers on each candidate file.
+ *
+ * @param ud What lua_setpackagef was given with it.
+ * @param filename The candidate's path, as package.path's template made it; valid only during the call.
+ */
+lua_ReadableFunction :: alias fn(ud : rawptr, filename : string) -> bool
+
+/**
+ * Loads filename as a Lua chunk without running it (Upstream: none; lauxlib's luaL_loadfilex, which reads a file):
+ * what package's Lua searcher loads a module it found with. A host with modules in memory loads their text with
+ * luaL_loadbufferx, named "@" and filename.
+ *
+ * @param ud What lua_setpackagef was given with it.
+ * @param filename The file's path, which the readable function accepted; valid only during the call.
+ * @param mode "b", "t", "bt" or null (both), as lua_load's.
+ * @return LUA_OK with the chunk's function pushed, or an error status (LUA_ERRSYNTAX, LUA_ERRMEM, LUA_ERRFILE) with
+ *     the message pushed, as luaL_loadfilex. Raises what it raises (a memory error pushing).
+ */
+lua_LoadFileFunction :: alias fn(
+    L : ptr[mut lua_State],
+    ud : rawptr,
+    filename : string,
+    mode #escaping : string?
+) -> Result[i32, Thrown]
+
+/**
+ * Reads the environment variable name (Upstream: none; C's getenv), for package.path's and package.cpath's
+ * LUA_PATH_5_5, LUA_PATH, LUA_CPATH_5_5 and LUA_CPATH.
+ *
+ * @param ud What lua_setpackagef was given with it.
+ * @return true with the variable's value pushed as a string; false, pushing nothing, when it isn't set. Raises a
+ *     memory error pushing.
+ */
+lua_GetenvFunction :: alias fn(L : ptr[mut lua_State], ud : rawptr, name : string) -> Result[bool, Thrown]
+
+/**
+ * What the package library asks the host for (Upstream: none; it asks the C library), since vendor:lua reaches no
+ * files and no environment. Each may be null: then no file is readable, none loads, and no variable is set, so a host
+ * that gives none still has require over package.preload, and its Lua searcher reports each file it would have tried.
+ */
+lua_PackageFunctions :: struct {
+    readable : lua_ReadableFunction?,
+    loadfile : lua_LoadFileFunction?,
+    getenv : lua_GetenvFunction?,
+}
+
 // lua.h's constants
 LUA_VERSION_MAJOR_N   :: 5
 LUA_VERSION_MINOR_N   :: 5
@@ -2068,6 +2127,27 @@ lua_setwritef :: fn(L : ptr[mut lua_State], f : lua_WriteFunction?, ud #escaping
     g := G(L)
     g.writef = f
     g.ud_write = ud
+}
+
+/**
+ * Sets where debug.debug reads its commands (Upstream: none; it reads stdin), with ud passed to f on every call; null
+ * f, as a new state has, reads as an input that has ended.
+ */
+lua_setreadf :: fn(L : ptr[mut lua_State], f : lua_ReadFunction?, ud #escaping : rawptr) {
+    g := G(L)
+    g.readf = f
+    g.ud_read = ud
+}
+
+/**
+ * Sets what the package library asks the host for (Upstream: none; it asks the C library), with ud passed to each
+ * function on every call. package.path and package.cpath read the environment when package opens, so a host sets
+ * these before luaL_openlibs. A new state has none (lua_PackageFunctions).
+ */
+lua_setpackagef :: fn(L : ptr[mut lua_State], f : lua_PackageFunctions, ud #escaping : rawptr) {
+    g := G(L)
+    g.packagef = f
+    g.ud_package = ud
 }
 
 /** Sets the function warnings go to, with ud passed to it; null turns warnings off. */

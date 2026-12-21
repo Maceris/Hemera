@@ -51,6 +51,22 @@ expect_snippet :: fn(
     expected : string[],
     location := #caller_location
 ) -> testing.Outcome {
+    return expect_snippet_after(t, null, code, expected, location)
+}
+
+/**
+ * expect_snippet, with setup called on the new state before the libraries open, for what a host sets first
+ * (lua_setpackagef, lua_setreadf, registry fields such as LUA_NOENV).
+ *
+ * @param setup Called once with the state; null for nothing.
+ */
+expect_snippet_after :: fn(
+    t : ptr[mut testing.T],
+    setup : (fn(L : ptr[mut lua_State]))?,
+    code #escaping : string,
+    expected : string[],
+    location := #caller_location
+) -> testing.Outcome {
     if !LVM_PORTED {
         return testing.skip(t, "needs lvm (luaV_execute)")
     }
@@ -62,6 +78,9 @@ expect_snippet :: fn(
     defer lua_close(L)
     lua_setwritef(L, snippet_write, capture)
     lua_setwarnf(L, snippet_warn, capture)
+    if setup is_some {
+        bit_cast[(fn(L : ptr[mut lua_State]))](setup)(L)
+    }
     test_done(luaL_openlibs(L), location)
     status := test_ok(luaL_loadbufferx(L, code, code.count, "=snippet", null), location)
     if status == LUA_OK {

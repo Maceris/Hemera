@@ -501,6 +501,12 @@ global_State :: struct {
     // Upstream: none; lua_writestring and its kin write through this, where upstream writes to stdout and stderr
     writef : lua_WriteFunction?,
     ud_write : rawptr, // auxiliary data to 'writef'
+    // Upstream: none; debug.debug reads its commands through this, where upstream reads stdin
+    readf : lua_ReadFunction?,
+    ud_read : rawptr, // auxiliary data to 'readf'
+    // Upstream: none; package's searchers and paths ask the host through these, where upstream asks the C library
+    packagef : lua_PackageFunctions,
+    ud_package : rawptr, // auxiliary data to 'packagef'
     // Upstream: ltable.c's static dummynode_, the node array of every table with no hash part
     dummynode : Node[1],
     mainth : LX, // main thread of this state
