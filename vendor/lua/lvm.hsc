@@ -1,5 +1,7 @@
 package lua
 
+import intrinsics from "base:intrinsics"
+
 /*
  * lvm.c from Lua 5.5.1, translated to Hemera (README.md). Under LICENSE.txt, as upstream is.
  * Lua virtual machine
@@ -55,7 +57,7 @@ tonumber :: fn(o : ptr[TValue], n : ptr[mut lua_Number]) -> bool {
  * @return Whether o converted.
  */
 tointeger :: fn(o : ptr[TValue], i : ptr[mut lua_Integer]) -> bool {
-    if ttisinteger(o) {
+    if intrinsics.likely(ttisinteger(o)) {
         i^ = ivalue(o)
         return true
     }
@@ -154,7 +156,7 @@ tonumberns :: fn(o : ptr[TValue], n : ptr[mut lua_Number]) -> bool {
  * @return Whether o converted.
  */
 tointegerns :: fn(o : ptr[TValue], i : ptr[mut lua_Integer]) -> bool {
-    if ttisinteger(o) {
+    if intrinsics.likely(ttisinteger(o)) {
         i^ = ivalue(o)
         return true
     }
@@ -508,7 +510,7 @@ luaV_finishget :: fn(
             // 't' is not a table?
             lua_assert(!ttistable(t_))
             tm = luaT_gettmbyobj(L, t_, .TM_INDEX)
-            if notm(tm) {
+            if intrinsics.unlikely(notm(tm)) {
                 return .Error(luaG_typeerror(L, t_, "index")) // no metamethod
             }
             // else will try the metamethod
@@ -578,7 +580,7 @@ luaV_finishset :: fn(
         else {
             // not a table; check metamethod
             tm = luaT_gettmbyobj(L, t_, .TM_NEWINDEX)
-            if notm(tm) {
+            if intrinsics.unlikely(notm(tm)) {
                 return .Error(luaG_typeerror(L, t_, "index"))
             }
         }
@@ -1198,7 +1200,7 @@ luaV_objlen :: fn(L : ptr[mut lua_State], ra : StkId, rb : ptr[TValue]) -> Resul
     else {
         // try metamethod
         tm = luaT_gettmbyobj(L, rb, .TM_LEN)
-        if notm(tm) {
+        if intrinsics.unlikely(notm(tm)) {
             // no metamethod?
             return .Error(luaG_typeerror(L, rb, "get length of"))
         }
@@ -1219,7 +1221,7 @@ luaV_objlen :: fn(L : ptr[mut lua_State], ra : StkId, rb : ptr[TValue]) -> Resul
  * @return The quotient; LUA_MININTEGER // -1 wraps to LUA_MININTEGER. Raises "attempt to divide by zero" for n 0.
  */
 luaV_idiv :: fn(L : ptr[mut lua_State], m : lua_Integer, n : lua_Integer) -> Result[lua_Integer, Thrown] {
-    if l_castS2U(n) + 1 <= 1 {
+    if intrinsics.unlikely(l_castS2U(n) + 1 <= 1) {
         // special cases: -1 or 0
         if n == 0 {
             return .Error(luaG_runerror(L, "attempt to divide by zero"))
@@ -1247,7 +1249,7 @@ luaV_idiv :: fn(L : ptr[mut lua_State], m : lua_Integer, n : lua_Integer) -> Res
  * @return The remainder; m % -1 is 0. Raises "attempt to perform 'n%%0'" for n 0.
  */
 luaV_mod :: fn(L : ptr[mut lua_State], m : lua_Integer, n : lua_Integer) -> Result[lua_Integer, Thrown] {
-    if l_castS2U(n) + 1 <= 1 {
+    if intrinsics.unlikely(l_castS2U(n) + 1 <= 1) {
         // special cases: -1 or 0
         if n == 0 {
             return .Error(luaG_runerror(L, "attempt to perform 'n%%0'"))
@@ -1621,7 +1623,7 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
             k := p.k
             code := p.code // Upstream: pc points into it
             pc = ci.u.l.savedpc
-            if trap != 0 {
+            if intrinsics.unlikely(trap != 0) {
                 trap = luaG_tracecall(L)?
             }
             base := ci.func.p + 1
@@ -1630,7 +1632,7 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
             loop {
                 i : Instruction // instruction being executed
                 // vmfetch
-                if trap != 0 {
+                if intrinsics.unlikely(trap != 0) {
                     // stack reallocation or hooks?
                     trap = luaG_traceexec(L, pc)? // handle hooks
                     base = ci.func.p + 1 // updatebase: correct stack
@@ -2610,7 +2612,7 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                             }
                             luaF_close(L, base, CLOSEKTOP, 1)?
                             trap = ci.u.l.trap // updatetrap
-                            if trap != 0 {
+                            if intrinsics.unlikely(trap != 0) {
                                 // updatestack
                                 base = ci.func.p + 1 // updatebase
                                 R = frameregs(L, base)
@@ -2626,7 +2628,7 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                         trap = ci.u.l.trap // 'luaD_poscall' can change hooks
                         break 2 // Upstream: goto ret
                     case .OP_RETURN0:
-                        if L.hookmask != 0 {
+                        if intrinsics.unlikely(L.hookmask != 0) {
                             ra := base + cast[StkId](GETARG_A(i))
                             L.top.p = ra
                             ci.u.l.savedpc = pc
@@ -2639,7 +2641,7 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                             L.ci = ci.previous // back to caller
                             L.top.p = base - 1
                             loop {
-                                if !(nres > 0) {
+                                if intrinsics.likely(!(nres > 0)) {
                                     break
                                 }
                                 setnilvalue(s2v(L, L.top.p)) // all results are nil
@@ -2649,7 +2651,7 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                         }
                         break 2 // Upstream: goto ret
                     case .OP_RETURN1:
-                        if L.hookmask != 0 {
+                        if intrinsics.unlikely(L.hookmask != 0) {
                             ra := base + cast[StkId](GETARG_A(i))
                             L.top.p = ra + 1
                             ci.u.l.savedpc = pc
@@ -2667,7 +2669,7 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                                 setobj2s(L, base - 1, &R[GETARG_A(i)].val) // at least this result
                                 L.top.p = base
                                 loop {
-                                    if !(nres > 1) {
+                                    if intrinsics.likely(!(nres > 1)) {
                                         break
                                     }
                                     setnilvalue(s2v(L, L.top.p)) // complete missing results
@@ -2723,7 +2725,7 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                             ci.u.l.savedpc = pc // ProtectNT
                             tforcall(L, R, i, ra, GETARG_C(i))? // do the call
                             trap = ci.u.l.trap
-                            if trap != 0 {
+                            if intrinsics.unlikely(trap != 0) {
                                 // updatestack: stack may have changed
                                 base = ci.func.p + 1 // updatebase
                                 R = frameregs(L, base)
@@ -2746,7 +2748,7 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                             ci.u.l.savedpc = pc // ProtectNT
                             tforcall(L, R, i, ra, GETARG_C(i))? // do the call
                             trap = ci.u.l.trap
-                            if trap != 0 {
+                            if intrinsics.unlikely(trap != 0) {
                                 // updatestack: stack may have changed
                                 base = ci.func.p + 1 // updatebase
                                 R = frameregs(L, base)
@@ -2848,7 +2850,7 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                         ci.u.l.savedpc = pc // ProtectNT
                         luaT_adjustvarargs(L, ci, p)?
                         trap = ci.u.l.trap
-                        if trap != 0 {
+                        if intrinsics.unlikely(trap != 0) {
                             // previous "Protect" updated trap
                             luaD_hookcall(L, ci)?
                             L.oldpc = 1 // next opcode will be seen as a "new" line

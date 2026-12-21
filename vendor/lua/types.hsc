@@ -566,8 +566,10 @@ CIST_RECST    :: 12
  */
 
 /*
- * upstream's cast_int, cast_byte, cast_num and the other cast_ macros are written as Hemera casts where they're used,
- * and l_likely/l_unlikely as their condition. check_exp(c, e) is lua_assert(c) before e.
+ * upstream's cast_int, cast_byte, cast_num and the other cast_ macros are written as Hemera casts where they're used.
+ * l_likely(c)/l_unlikely(c) are intrinsics.likely(c)/intrinsics.unlikely(c) where they matter, in the VM's dispatch
+ * loop, calls and returns, and their condition alone elsewhere. They aren't functions here, as a hint only counts in
+ * the function it's written in. check_exp(c, e) is lua_assert(c) before e.
  */
 
 /** The largest l_mem. */

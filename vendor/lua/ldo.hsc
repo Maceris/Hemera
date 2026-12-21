@@ -1,6 +1,7 @@
 package lua
 
 import compiler from "base:compiler"
+import intrinsics from "base:intrinsics"
 
 /*
  * ldo.c from Lua 5.5.1, translated to Hemera (README.md). Under LICENSE.txt, as upstream is.
@@ -84,7 +85,7 @@ ERRORSTACKSIZE :: MAXSTACK + STACKERRSPACE
  * @return Raises a stack overflow or memory error.
  */
 luaD_checkstack :: fn(L : ptr[mut lua_State], n : i32) -> Result[void, Thrown] {
-    if cast[i64](L.stack_last.p) - cast[i64](L.top.p) <= cast[i64](n) {
+    if intrinsics.unlikely(cast[i64](L.stack_last.p) - cast[i64](L.top.p) <= cast[i64](n)) {
         luaD_growstack(L, n, 1)?
     }
     return .Ok
@@ -374,7 +375,7 @@ luaD_reallocstack :: fn(L : ptr[mut lua_State], newsize : i32, raiseerror : i32)
  */
 luaD_growstack :: fn(L : ptr[mut lua_State], n : i32, raiseerror : i32) -> Result[i32, Thrown] {
     size := stacksize(L)
-    if size > MAXSTACK {
+    if intrinsics.unlikely(size > MAXSTACK) {
         /*
          * if stack is larger than maximum, thread is already using the
          * extra space reserved for errors, that is, thread is handling
@@ -398,7 +399,7 @@ luaD_growstack :: fn(L : ptr[mut lua_State], n : i32, raiseerror : i32) -> Resul
             // but must respect what was asked for
             newsize = needed
         }
-        if newsize <= MAXSTACK {
+        if intrinsics.likely(newsize <= MAXSTACK) {
             return luaD_reallocstack(L, newsize, raiseerror)
         }
     }
@@ -593,7 +594,7 @@ rethook :: fn(L : ptr[mut lua_State], ci : ptr[mut CallInfo], nres : i32) -> Res
  */
 tryfuncTM :: fn(L : ptr[mut lua_State], func : StkId, status : u32) -> Result[u32, Thrown] {
     tm := luaT_gettmbyobj(L, s2v(L, func), .TM_CALL)
-    if ttisnil(tm) {
+    if intrinsics.unlikely(ttisnil(tm)) {
         // no metamethod?
         return .Error(luaG_callerror(L, s2v(L, func)))
     }
@@ -716,7 +717,7 @@ moveresults :: fn(L : ptr[mut lua_State], res : StkId, nres : i32, fwanted : l_u
  */
 luaD_poscall :: fn(L : ptr[mut lua_State], ci : ptr[mut CallInfo], nres : i32) -> Result[void, Thrown] {
     fwanted := ci.callstatus & (CIST_TBC | CIST_NRESULTS)
-    if L.hookmask != 0 && (fwanted & CIST_TBC) == 0 {
+    if intrinsics.unlikely(L.hookmask != 0) && (fwanted & CIST_TBC) == 0 {
         rethook(L, ci, nres)?
     }
     // move results to proper place
@@ -783,7 +784,7 @@ precallC :: fn(L : ptr[mut lua_State], func : StkId, status : u32, f : lua_CFunc
     ci := prepCallInfo(L, func, status | CIST_C, L.top.p + LUA_MINSTACK)?
     L.ci = ci
     lua_assert(ci.top.p <= L.stack_last.p)
-    if (L.hookmask & LUA_MASKCALL) != 0 {
+    if intrinsics.unlikely((L.hookmask & LUA_MASKCALL) != 0) {
         narg := cast[i32](L.top.p - func) - 1
         luaD_hook(L, LUA_HOOKCALL, -1, 1, narg)?
     }
@@ -946,7 +947,7 @@ luaD_precall :: fn(L : ptr[mut lua_State], func0 : StkId, nresults : i32) -> Res
  */
 ccall :: fn(L : ptr[mut lua_State], func : StkId, nResults : i32, inc : l_uint32) -> Result[void, Thrown] {
     L.nCcalls += inc
-    if getCcalls(L) >= LUAI_MAXCCALLS {
+    if intrinsics.unlikely(getCcalls(L) >= LUAI_MAXCCALLS) {
         checkstackp(L, 0, func)? // free any use of EXTRA_STACK
         luaE_checkcstack(L)?
     }
