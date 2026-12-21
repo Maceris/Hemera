@@ -169,7 +169,7 @@ panicking`.
 * **linit opens only what this package holds.** `stdlibs` keeps upstream's ten entries in the order of their
   `LUA_<libname>K` bits, but io's and os's openers are in `os_lib` (package `lua_os` imports `lua`, so `lua` can't
   name them): their entries are placeholders with a null `func`, which `luaL_openselectedlibs` skips, and a host that
-  grants them opens them itself with `luaL_requiref` (`os_lib`'s `luaL_openoslibs`).
+  grants them opens them itself: through `luaL_setoslibs`, giving linit `os_lib`'s openers before `luaL_openlibs`, or with `luaL_requiref` after it.
 * **What the libraries ask of the OS goes through host functions**, set before `luaL_openlibs`, so this package does
   no I/O of its own: output through the write function (`lua_setwritef`), `debug.debug`'s input through
   `lua_setreadf`, and `require`'s file searches, file loads and `LUA_PATH` through `lua_setpackagef`. With none set,
