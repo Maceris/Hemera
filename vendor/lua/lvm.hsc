@@ -1836,11 +1836,8 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                         if b != 0 || c != 0 {
                             luaH_resize(L, t, c, b)? // idem
                         }
-                        if LGC_PORTED && G(L).GCdebt <= 0 {
-                            /*
-                             * checkGC(L, ra + 1): luaC_condGC; Upstream: no collector before L4 (plan.md), as
-                             * luaC_checkGC
-                             */
+                        if G(L).GCdebt <= 0 {
+                            // checkGC(L, ra + 1): luaC_condGC
                             ci.u.l.savedpc = pc
                             L.top.p = ra + 1
                             luaC_step(L)?
@@ -2273,11 +2270,8 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                         ci.u.l.savedpc = pc // ProtectNT
                         luaV_concat(L, n)?
                         trap = ci.u.l.trap
-                        if LGC_PORTED && G(L).GCdebt <= 0 {
-                            /*
-                             * checkGC(L, L.top.p): luaC_condGC; Upstream: no collector before L4 (plan.md), as
-                             * luaC_checkGC
-                             */
+                        if G(L).GCdebt <= 0 {
+                            // checkGC(L, L.top.p): luaC_condGC
                             ci.u.l.savedpc = pc // Upstream: and L->top.p = L->top.p, which does nothing
                             luaC_step(L)?
                             trap = ci.u.l.trap // updatetrap
@@ -2817,11 +2811,8 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                         ci.u.l.savedpc = pc // halfProtect
                         L.top.p = ci.top.p
                         pushclosure(L, np, lclosure_upvals(cl), base, ra)?
-                        if LGC_PORTED && G(L).GCdebt <= 0 {
-                            /*
-                             * checkGC(L, ra + 1): luaC_condGC; Upstream: no collector before L4 (plan.md), as
-                             * luaC_checkGC
-                             */
+                        if G(L).GCdebt <= 0 {
+                            // checkGC(L, ra + 1): luaC_condGC
                             ci.u.l.savedpc = pc
                             L.top.p = ra + 1
                             luaC_step(L)?

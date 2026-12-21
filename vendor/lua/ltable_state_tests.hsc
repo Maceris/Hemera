@@ -16,7 +16,13 @@ new_test_state :: fn(t : ptr[mut testing.T]) -> ptr[mut lua_State]? {
     L := lua_newstate(context.allocator, 0x2545F491)
     if L is_none {
         testing.fail(t, "lua_newstate found no memory")
+        return null
     }
+    /*
+     * The tests keep tables and strings nowhere the collector looks, so it mustn't run: making an error message can
+     * step it
+     */
+    G(bit_cast[ptr[mut lua_State]](L)).gcstp = GCSTPUSR
     return L
 }
 

@@ -214,8 +214,7 @@ luaM_free_ :: fn(L : ptr[mut lua_State], block : rawptr, osize : usize) {
 /** Runs an emergency collection, where one may run, and tries the allocation again; null if it still fails. */
 tryagain :: fn(L : ptr[mut lua_State], block : rawptr, osize : usize, nsize : usize) -> Result[rawptr, Thrown] {
     g := G(L)
-    if LGC_PORTED && cantryagain(g) {
-        // Upstream: no collector before L4 (plan.md)
+    if cantryagain(g) {
         luaC_fullgc(L, 1)? // try to free some memory...
         return .Ok(callfrealloc(g, block, osize, nsize)) // try again
     }

@@ -1476,7 +1476,7 @@ lua_setmetatable :: fn(L : ptr[mut lua_State], objindex : i32) -> Result[i32, Th
         if mt is_some {
             m := bit_cast[ptr[mut Table]](mt)
             luaC_objbarrier(L, gcvalue(obj), obj2gco(m))
-            luaC_checkfinalizer(L, gcvalue(obj), m)?
+            luaC_checkfinalizer(L, gcvalue(obj), m)
         }
     }
     else if t == LUA_TUSERDATA {
@@ -1484,7 +1484,7 @@ lua_setmetatable :: fn(L : ptr[mut lua_State], objindex : i32) -> Result[i32, Th
         if mt is_some {
             m := bit_cast[ptr[mut Table]](mt)
             luaC_objbarrier(L, obj2gco(uvalue(obj)), obj2gco(m))
-            luaC_checkfinalizer(L, gcvalue(obj), m)?
+            luaC_checkfinalizer(L, gcvalue(obj), m)
         }
     }
     else {
@@ -1781,8 +1781,8 @@ lua_gc :: fn(L : ptr[mut lua_State], what : i32, args : any...) -> Result[i32, T
             newdebt = -MAX_LMEM // set debt to mininum value
         }
         luaE_setdebt(g, newdebt)
-        // Upstream: luaC_condGC(L, (void)0, work = 1), written out; no collector before L4, as luaC_checkGC
-        if LGC_PORTED && g.GCdebt <= 0 {
+        // Upstream: luaC_condGC(L, (void)0, work = 1), written out
+        if g.GCdebt <= 0 {
             luaC_step(L)?
             work = 1
         }

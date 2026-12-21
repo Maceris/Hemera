@@ -306,10 +306,10 @@ luaE_threadsize :: fn(L : ptr[mut lua_State]) -> lu_mem {
 
 /**
  * Frees everything state L holds, its main thread's, and its global_State block, through its allocator: all objects
- * (with the collector's finalizers, once there are any), the string table and the main thread's stack. L must be the
- * main thread; a partly built state (lua_newstate's failure) is freed too.
+ * (their finalizers run first), the string table and the main thread's stack. L must be the main thread; a partly
+ * built state (lua_newstate's failure) is freed too.
  *
- * @return Raises only what a finalizer would; none do before L4, and none can outside a protected call.
+ * @return Raises only a raise a finalizer passes to the outermost protected call, of which there is none here.
  */
 close_state :: fn(L : ptr[mut lua_State]) -> Result[void, Thrown] {
     g := G(L)

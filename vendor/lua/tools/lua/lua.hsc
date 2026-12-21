@@ -717,10 +717,7 @@ pmain :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
     luai_openlibs(L)? // open standard libraries
     createargtable(L, argv, script)? // create table 'arg'
     _ = lua.lua_gc(L, lua.LUA_GCRESTART)? // start GC...
-    if lua.LGC_PORTED {
-        // Upstream: unconditional; lgc's modes aren't ported before L4
-        _ = lua.lua_gc(L, lua.LUA_GCGEN)? // ...in generational mode
-    }
+    _ = lua.lua_gc(L, lua.LUA_GCGEN)? // ...in generational mode
     if handle_luainit(L, interp)? != lua.LUA_OK {
         // run LUA_INIT
         return .Ok(0) // error running LUA_INIT

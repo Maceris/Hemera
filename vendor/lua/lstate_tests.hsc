@@ -49,6 +49,17 @@ open_counted :: fn(fail_at : u64) -> CountedState {
     return CountedState.{failing = failing, L = lua_newstate(memory.failing_allocator(failing), TEST_SEED)}
 }
 
+/**
+ * Stops L's state's emergency collections and collector steps (gcstopem, and GCSTPGC in gcstp), for a test of what a
+ * failed allocation does: lmem's tryagain would otherwise collect and try again, and the FailingAllocator's one
+ * failure would be made good. The state still closes as usual.
+ */
+stop_emergency_gc :: fn(L : ptr[mut lua_State]) {
+    g := G(L)
+    g.gcstopem = 1
+    g.gcstp |= GCSTPGC
+}
+
 /** Closes counted's state, if it has one, and checks every block it took was freed; then frees the allocator. */
 close_counted :: fn(t : ptr[mut testing.T], counted : CountedState, location := #caller_location) {
     if counted.L is_some {
@@ -170,6 +181,7 @@ extends_and_shrinks_the_callinfo_list #test :: fn(t : ptr[mut testing.T]) -> tes
 extendci_reports_no_memory #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     counted := open_counted(0)
     L := testing.require_some(t, counted.L, "a state")?
+    stop_emergency_gc(L) // the one failure is final
     counted.failing.fail_at = counted.failing.allocations + 1
     testing.expect(t, test_ok(luaE_extendCI(L, 0)) is_none, "no CallInfo when there's no memory")
     testing.expect_eq(t, L.nci, 0, "and none counted")
@@ -233,6 +245,7 @@ newthread_fails_cleanly_at_each_allocation #test :: fn(t : ptr[mut testing.T]) -
         failing := open_counted(0)
         Lk := testing.require_some(t, failing.L, "a state")?
         top := Lk.top.p
+        stop_emergency_gc(Lk) // the one failure is final
         failing.failing.fail_at = failing.failing.allocations + cast[u64](k)
         testing.expect_eq(t, luaD_rawrunprotected(Lk, new_thread_protected, null), LUA_ERRMEM, "a memory error")
         testing.expect(t, failing.failing.failed, "the failing allocation was reached")
@@ -281,6 +294,7 @@ nests_protected_calls #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     L := testing.require_some(t, counted.L, "a state")?
     inner : TStatus = LUA_OK
     nCcalls := L.nCcalls
+    stop_emergency_gc(L) // the one failure is final
     counted.failing.fail_at = counted.failing.allocations + 1
     testing.expect_eq(t, luaD_rawrunprotected(L, nested_protected, cast[rawptr](&inner)), LUA_OK, "outer sees OK")
     testing.expect_eq(t, inner, LUA_ERRMEM, "the inner one caught the memory error")

@@ -509,6 +509,7 @@ fails_cleanly_at_each_allocation_while_lexing #test :: fn(t : ptr[mut testing.T]
     for k in 1..=200 {
         counted := open_counted(0)
         L := testing.require_some(t, counted.L, "a state")?
+        stop_emergency_gc(L) // the one failure is final
         counted.failing.fail_at = counted.failing.allocations + cast[u64](k)
         run := new_lexrun(text)
         status := lex_run(L, run)

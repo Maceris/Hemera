@@ -133,6 +133,7 @@ keeps_the_table_when_resizing_fails #test :: fn(t : ptr[mut testing.T]) -> testi
     test_done(luaS_resize(L, 64))
     testing.expect_eq(t, tb.size, MINSTRTABSIZE, "a failed shrink keeps the size")
     testing.expect(t, a == test_ok(luaS_newlstr(L, "kept", 4)), "and the strings where they were")
+    stop_emergency_gc(L) // the one failure is final
     counted.failing.fail_at = counted.failing.allocations + 1
     test_done(luaS_resize(L, 1024))
     testing.expect_eq(t, tb.size, MINSTRTABSIZE, "a failed growth too")
@@ -267,6 +268,7 @@ raises_errmem_on_no_memory #test :: fn(t : ptr[mut testing.T]) -> testing.Outcom
     counted := open_counted(0)
     L := testing.require_some(t, counted.L, "a state")?
     nuse := G(L).strt.nuse
+    stop_emergency_gc(L) // the one failure is final
     counted.failing.fail_at = counted.failing.allocations + 1
     testing.expect_eq(t, luaD_rawrunprotected(L, new_string_protected, null), LUA_ERRMEM, "a memory error")
     testing.expect_eq(t, G(L).strt.nuse, nuse, "no string added")
@@ -294,6 +296,7 @@ frees_external_bytes_on_no_memory #test :: fn(t : ptr[mut testing.T]) -> testing
     frees := runtime.new(ExternalFrees)
     defer runtime.free(frees)
     nCcalls := L.nCcalls
+    stop_emergency_gc(L) // the one failure is final
     counted.failing.fail_at = counted.failing.allocations + 1
     call := ExternalCall.{frees = frees}
     status := luaD_rawrunprotected(L, new_external_protected, cast[rawptr](&call))

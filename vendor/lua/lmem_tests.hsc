@@ -97,6 +97,7 @@ keeps_a_vector_when_growing_fails #test :: fn(t : ptr[mut testing.T]) -> testing
         element^ = cast[i64](i * 11)
     }
     before := gettotalbytes(G(L))
+    stop_emergency_gc(L) // the one failure is final
     counted.failing.fail_at = counted.failing.allocations + 1
     testing.expect_eq(t, luaD_rawrunprotected(L, grow_to_five, cast[rawptr](vector)), LUA_ERRMEM, "a memory error")
     testing.expect_eq(t, vector.size, 4, "the size as it was")
