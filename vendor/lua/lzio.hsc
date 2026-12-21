@@ -117,7 +117,9 @@ luaZ_fill :: fn(z : ptr[mut ZIO]) -> Result[i32, Thrown] {
     size : usize = 0
     L := bit_cast[ptr[mut lua_State]](z.L)
     reader := z.reader
+    lua_unlock(L)
     buff := reader(L, z.data, &size)?
+    lua_lock(L)
     if buff.count == 0 || size == 0 {
         return .Ok(EOZ) // Upstream: buff == NULL; an empty string here
     }

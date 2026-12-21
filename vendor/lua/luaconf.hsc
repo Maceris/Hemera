@@ -17,7 +17,7 @@ LUA_INT_LONGLONG     :: 3
 LUA_FLOAT_FLOAT      :: 1
 LUA_FLOAT_DOUBLE     :: 2
 LUA_FLOAT_LONGDOUBLE :: 3
-LUA_COMPAT_GLOBAL    :: 1
+LUA_COMPAT_GLOBAL : i32 : #run (if LUA_TESTS { 0 } else { 1 }) // ltests.h turns it off
 
 /** The longest a chunk's name is shown in messages, '\0' included. */
 LUA_IDSIZE :: 60
@@ -26,7 +26,8 @@ LUA_IDSIZE :: 60
 LUA_IGMARK :: "-"
 
 /** The most slots a Lua stack may have. */
-LUAI_MAXSTACK :: 1000000
+// ltests.h: 68000, to make stack-overflow tests run faster
+LUAI_MAXSTACK : i32 : #run (if LUA_TESTS { 68000 } else { 1000000 })
 
 /** The largest lua_Integer. */
 LUA_MAXINTEGER : lua_Integer : 0x7FFF_FFFF_FFFF_FFFF
@@ -37,11 +38,15 @@ LUA_MININTEGER : lua_Integer : -0x7FFF_FFFF_FFFF_FFFF - 1
 /** The largest lua_Unsigned. */
 LUA_MAXUNSIGNED : lua_Unsigned : 0xFFFF_FFFF_FFFF_FFFF
 
+/** Whether an int has at least 32 bits (LUAI_IS32INT): 1, as Hemera's i32. */
+LUAI_IS32INT :: 1
+
 /** The room before each thread's lua_State for the host's own use, in bytes. */
-LUA_EXTRASPACE :: 8
+// ltests.h: sizeof(struct L_EXTRA), the lock and its pointer
+LUA_EXTRASPACE : usize : #run (if LUA_TESTS { 16 } else { 8 })
 
 /** The size of an auxiliary library buffer's first block, in bytes. */
-LUAL_BUFFERSIZE :: 16 * 8 * 8
+LUAL_BUFFERSIZE : usize : #run (if LUA_TESTS { 23 } else { 16 * 8 * 8 }) // ltests.h: 23, to give some bugs a chance
 
 /** How floats are written (LUA_NUMBER_FMT), and with enough digits to read back the same (LUA_NUMBER_FMT_N). */
 LUA_NUMBER_FMT :: "%.15g"

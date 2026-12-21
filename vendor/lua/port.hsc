@@ -21,11 +21,22 @@ not_ported :: fn(upstream : string, location := #caller_location) #never_returns
 }
 
 /**
+ * Whether this is the test build, upstream's ltests.h, which the suite's files that use T run under: on with
+ * `--setting=lua_tests=on`, off by default. It turns on LUAI_ASSERT, luai_tracegc, the lua_lock checks, the debug
+ * allocator (luaL_newstate's, ltests.hsc), the user-state hooks, and ltests.h's smaller limits (LUAL_BUFFERSIZE,
+ * MINSTRTABSIZE, MAXIWTHABS, STRCACHE_N and STRCACHE_M, MAXINDEXRK, LUAI_MAXSTACK, LUAI_MAXCCALLS, LUA_EXTRASPACE) and
+ * LUA_COMPAT_GLOBAL off, each where upstream defines it. MAXINDEXRK changes the code generated, so the unit tests run
+ * only without it (README, Tests).
+ */
+LUA_TESTS :: #run compiler.target_setting("lua_tests", default = "off") == "on"
+
+/**
  * Whether upstream's internal checks run: lua_assert and api_check, which upstream turns on with LUAI_ASSERT and
  * LUA_USE_APICHECK. On unless the build says `--setting=lua_assert=off`, as benchmarks and release builds do: with it
- * on, every instruction luaV_execute runs pays for out-of-line checks.
+ * on, every instruction luaV_execute runs pays for out-of-line checks. Always on in the test build (LUA_TESTS), as
+ * ltests.h defines LUAI_ASSERT.
  */
-LUAI_ASSERT :: #run compiler.target_setting("lua_assert", default = "on") != "off"
+LUAI_ASSERT :: LUA_TESTS || #run compiler.target_setting("lua_assert", default = "on") != "off"
 
 /** Ends the program for a stack index past the stack's end, which upstream's checks before each push rule out. */
 stack_overrun :: fn(location := #caller_location) #never_returns {

@@ -21,7 +21,7 @@ LSTATE_PORTED :: true
  * ** created/deleted
  *
  * Upstream's luai_userstateopen, luai_userstateclose, luai_userstatethread and luai_userstatefree do nothing unless
- * a build defines them; the port has none.
+ * a build defines them: the test build's (ltests.hsc) keep the lua_lock checks' lock.
  */
 
 /*
@@ -262,6 +262,7 @@ f_luaopen :: fn(L : ptr[mut lua_State], ud : rawptr) -> Result[void, Thrown] {
     luaX_init(L)?
     g.gcstp = 0 // allow gc
     setnilvalue(&g.nilvalue) // now state is complete
+    luai_userstateopen(L)
     return .Ok
 }
 
@@ -323,6 +324,7 @@ close_state :: fn(L : ptr[mut lua_State]) -> Result[void, Thrown] {
         _ = luaD_closeprotected(L, 1, LUA_OK)? // close all upvalues
         L.top.p = 1 // empty the stack to run finalizers
         luaC_freeallobjects(L)? // collect all objects
+        luai_userstateclose(L)
     }
     luaM_freearray(L, G(L).strt.hash)
     freestack(L)
@@ -330,6 +332,7 @@ close_state :: fn(L : ptr[mut lua_State]) -> Result[void, Thrown] {
     // Upstream: (*g->frealloc)(g->ud, g, sizeof(global_State), 0); g's own allocator here, read before g is freed
     allocator := g.allocator
     allocator.function(allocator.data, 0, LUAI_ALIGN, cast[rawptr](g), size_of(global_State)) // free main block
+    debug_closed(allocator) // Upstream: ltests' atexit(checkfinalmem), once the last state is closed
     return .Ok
 }
 
@@ -356,6 +359,7 @@ close_state_unprotected :: fn(L : ptr[mut lua_State]) {
  */
 lua_newthread :: fn(L : ptr[mut lua_State]) -> Result[ptr[mut lua_State], Thrown] {
     g := G(L)
+    lua_lock(L)
     luaC_checkGC(L)?
     // create new thread
     o := luaC_newobjdt(L, LUA_TTHREAD, size_of(LX), offset_of(LX, l))?
@@ -373,7 +377,9 @@ lua_newthread :: fn(L : ptr[mut lua_State]) -> Result[ptr[mut lua_State], Thrown
      * Upstream: memcpy(lua_getextraspace(L1), lua_getextraspace(mainthread(g)), LUA_EXTRASPACE); LX's extra_ here
      */
     fromstate(L1).extra_ = fromstate(mainthread(g)).extra_
+    luai_userstatethread(L, L1)
     stack_init(L1, L)? // init stack
+    lua_unlock(L)
     return .Ok(L1)
 }
 
@@ -382,6 +388,7 @@ luaE_freethread :: fn(L : ptr[mut lua_State], L1 : ptr[mut lua_State]) {
     l := fromstate(L1)
     luaF_closeupval(L1, 0) // close all upvalues
     lua_assert(L1.openupval is_none)
+    luai_userstatefree(L, L1)
     freestack(L1)
     luaM_free(L, l)
 }
@@ -421,12 +428,14 @@ luaE_resetthread :: fn(L : ptr[mut lua_State], status : TStatus) -> Result[TStat
  * @return The status, as the API gives it: LUA_OK, or the error closing raised.
  */
 lua_closethread :: fn(L : ptr[mut lua_State], from : ptr[mut lua_State]?) -> Result[i32, Thrown] {
+    lua_lock(L)
     L.nCcalls = if from is_some { getCcalls(bit_cast[ptr[mut lua_State]](from)) } else { 0 }
     status := luaE_resetthread(L, L.status)?
     if from is_some && bit_cast[ptr[mut lua_State]](from) == L {
         // closing itself?
         return .Error(luaD_throwbaselevel(L, status))
     }
+    lua_unlock(L)
     return .Ok(APIstatus(status))
 }
 
@@ -444,8 +453,12 @@ lua_closethread :: fn(L : ptr[mut lua_State], from : ptr[mut lua_State]?) -> Res
  */
 // Upstream: takes a lua_Alloc and its ud; a runtime.Allocator here
 lua_newstate :: fn(allocator : runtime.Allocator, seed : u32) -> ptr[mut lua_State]? {
-    // Upstream: (*f)(ud, NULL, LUA_TTHREAD, sizeof(global_State))
-    memory, error :: allocator.function(allocator.data, size_of(global_State), LUAI_ALIGN, null, 0)
+    /*
+     * Upstream: (*f)(ud, NULL, LUA_TTHREAD, sizeof(global_State)); a runtime.Allocator's old size is 0 for a new block,
+     * but the debug allocator takes upstream's type there (ltests.hsc, debug_allocfn)
+     */
+    tag : usize = if isdebugalloc(allocator) { LUA_TTHREAD } else { 0 }
+    memory, error :: allocator.function(allocator.data, size_of(global_State), LUAI_ALIGN, null, tag)
     if error is_some {
         return null
     }
@@ -528,6 +541,7 @@ lua_newstate :: fn(allocator : runtime.Allocator, seed : u32) -> ptr[mut lua_Sta
  * program there).
  */
 lua_close :: fn(L : ptr[mut lua_State]) {
+    lua_lock(L)
     main := mainthread(G(L)) // only the main thread can be closed
     close_state_unprotected(main)
 }

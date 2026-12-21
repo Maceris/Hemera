@@ -10,7 +10,8 @@ LDEBUG_PORTED :: true
 
 // ldebug.h's constants
 ABSLINEINFO :: -0x80
-MAXIWTHABS :: 128
+// ltests.h makes it 3, to give some bugs a chance
+MAXIWTHABS : i32 : #run (if LUA_TESTS { 3 } else { 128 })
 
 /** The index of the instruction before saved pc pc, in p's code: the one running (pcRel). */
 // Upstream: pc and p->code are pointers; pc is an index into the code here, so p isn't needed
@@ -231,6 +232,7 @@ lua_getstack :: fn(L : ptr[mut lua_State], level_ : i32, ar : ptr[mut lua_Debug]
     if level < 0 {
         return 0 // invalid (negative) level
     }
+    lua_lock(L)
     ci := L.ci
     loop {
         if !(level > 0 && ci != &L.base_ci) {
@@ -248,6 +250,7 @@ lua_getstack :: fn(L : ptr[mut lua_State], level_ : i32, ar : ptr[mut lua_Debug]
     else {
         status = 0 // no such level
     }
+    lua_unlock(L)
     return status
 }
 
@@ -352,6 +355,7 @@ arthread :: fn(L : ptr[mut lua_State], ar : ptr[lua_Debug]) -> ptr[mut lua_State
  * @return The name; null (nothing pushed) when there's no such local, or the top isn't a Lua function.
  */
 lua_getlocal :: fn(L : ptr[mut lua_State], ar : ptr[lua_Debug]?, n : i32) -> string? {
+    lua_lock(L)
     name : string? = null
     if ar is_none {
         // information about non-active function?
@@ -375,6 +379,7 @@ lua_getlocal :: fn(L : ptr[mut lua_State], ar : ptr[lua_Debug]?, n : i32) -> str
             api_incr_top(L)
         }
     }
+    lua_unlock(L)
     return name
 }
 
@@ -386,6 +391,7 @@ lua_getlocal :: fn(L : ptr[mut lua_State], ar : ptr[lua_Debug]?, n : i32) -> str
  * @return The local's name; null when there's no such local, and then nothing is popped.
  */
 lua_setlocal :: fn(L : ptr[mut lua_State], ar : ptr[lua_Debug], n : i32) -> string? {
+    lua_lock(L)
     pos : StkId = 0 // to avoid warnings
     L1 := arthread(L, ar) // Upstream: L; ci's slots are in its own thread (arthread)
     name := luaG_findlocal(L1, bit_cast[ptr[mut CallInfo]](ar.i_ci), n, &pos)
@@ -399,6 +405,7 @@ lua_setlocal :: fn(L : ptr[mut lua_State], ar : ptr[lua_Debug], n : i32) -> stri
         setobj2s(L1, pos, s2v(L, L.top.p - 1)) // Upstream: setobjs2s; two stacks
         L.top.p -= 1 // pop value
     }
+    lua_unlock(L)
     return name
 }
 
@@ -604,6 +611,7 @@ auxgetinfo :: fn(
  * @return 1, or 0 if an option is unknown. Raises a memory error ('L').
  */
 lua_getinfo :: fn(L : ptr[mut lua_State], what_ : string, ar : ptr[mut lua_Debug]) -> Result[i32, Thrown] {
+    lua_lock(L)
     what := what_
     ci : ptr[mut CallInfo]? = null
     func : ptr[mut TValue]
@@ -633,6 +641,7 @@ lua_getinfo :: fn(L : ptr[mut lua_State], what_ : string, ar : ptr[mut lua_Debug
     if cstr_chr(what, cast[u8]('L')) >= 0 {
         collectvalidlines(L, cl)?
     }
+    lua_unlock(L)
     return .Ok(status)
 }
 

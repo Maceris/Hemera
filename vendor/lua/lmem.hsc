@@ -51,6 +51,10 @@ callfrealloc :: fn(g : ptr[mut global_State], block : rawptr, osize : usize, nsi
     if nsize > old_size && g.memlimit > 0 && gettotalbytes(g) + cast[l_mem](nsize - old_size) > g.memlimit {
         return null // Upstream: an addition, the memory limit
     }
+    if isdebugalloc(g.allocator) {
+        // the debug allocator (ltests.hsc), in any build, takes upstream's osize, a new block's type included
+        return debug_realloc(g.allocator.data, block, osize, nsize)
+    }
     memory, error :: g.allocator.function(g.allocator.data, nsize, LUAI_ALIGN, block, old_size)
     if error is_some || nsize == 0 {
         return null

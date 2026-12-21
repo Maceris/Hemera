@@ -48,8 +48,11 @@ SParser :: struct {
  */
 Pfunc :: alias fn(L : ptr[mut lua_State], ud : rawptr) -> Result[void, Thrown]
 
-// ldo.h's constants
-LUAI_MAXCCALLS :: 200
+/*
+ * ldo.h's constants
+ * ltests.h makes it 180, as test mode uses more stack
+ */
+LUAI_MAXCCALLS : u32 : #run (if LUA_TESTS { 180 } else { 200 })
 
 /*
  ** {==================================================================
@@ -187,6 +190,7 @@ luaD_throw :: fn(L : ptr[mut lua_State], errcode : TStatus) -> Thrown {
          * (ltests' checkpanic catches it). A panic function that returns ends the program, as upstream's.
          */
         // call panic function (last chance to jump out)
+        lua_unlock(L) // release the lock... (a raise it returns comes back locked, through lua_error)
         match panic(L) {
             case Ok(n) => {}
             case Error(thrown) => return thrown
@@ -505,7 +509,9 @@ luaD_hook :: fn(
         }
         L.allowhook = 0 // cannot call hooks inside a hook
         ci.callstatus |= CIST_HOOKED
+        lua_unlock(L)
         hook(L, &ar)?
+        lua_lock(L)
         lua_assert(L.allowhook == 0)
         L.allowhook = 1
         ci.top.p = restorestack(L, ci_top)
@@ -788,7 +794,9 @@ precallC :: fn(L : ptr[mut lua_State], func : StkId, status : u32, f : lua_CFunc
         narg := cast[i32](L.top.p - func) - 1
         luaD_hook(L, LUA_HOOKCALL, -1, 1, narg)?
     }
+    lua_unlock(L)
     n := f(L)? // do the actual call
+    lua_lock(L)
     api_checknelems(L, n)
     luaD_poscall(L, ci, n)?
     return .Ok(n)
@@ -1070,7 +1078,9 @@ finishCcall :: fn(L : ptr[mut lua_State], ci : ptr[mut CallInfo]) -> Result[void
             status = finishpcallk(L, ci)? // finish it
         }
         adjustresults(L, LUA_MULTRET) // finish 'lua_callk'
+        lua_unlock(L)
         n = kf(L, APIstatus(status), ci.u.c.ctx)? // call continuation
+        lua_lock(L)
         api_checknelems(L, n)
     }
     luaD_poscall(L, ci, n)? // finish 'luaD_call'
@@ -1142,6 +1152,7 @@ resume_error :: fn(L : ptr[mut lua_State], msg : string, narg : i32) -> Result[i
     s := luaS_new(L, msg)?
     setsvalue2s(L, L.top.p, s) // push error message
     api_incr_top(L)
+    lua_unlock(L)
     return .Ok(LUA_ERRRUN)
 }
 
@@ -1188,7 +1199,9 @@ resume :: fn(L : ptr[mut lua_State], ud : rawptr) -> Result[void, Thrown] {
             if ci.u.c.k is_some {
                 // does it have a continuation function?
                 k := ci.u.c.k or_else abort_state("unreachable")
+                lua_unlock(L)
                 n = k(L, LUA_YIELD, ci.u.c.ctx)? // call continuation
+                lua_lock(L)
                 api_checknelems(L, n)
             }
             luaD_poscall(L, ci, n)? // finish 'luaD_call'
@@ -1242,6 +1255,7 @@ lua_resume :: fn(
     nargs : i32,
     nresults : ptr[mut i32]
 ) -> Result[i32, Thrown] {
+    lua_lock(L)
     if L.status == LUA_OK {
         // may be starting a coroutine
         ci := bit_cast[ptr[mut CallInfo]](L.ci)
@@ -1280,6 +1294,7 @@ lua_resume :: fn(
     }
     ci := bit_cast[ptr[mut CallInfo]](L.ci)
     nresults^ = if status == LUA_YIELD { ci.u2.nyield } else { cast[i32](L.top.p - (ci.func.p + 1)) }
+    lua_unlock(L)
     return .Ok(APIstatus(status))
 }
 
@@ -1303,6 +1318,7 @@ lua_yieldk :: fn(
     k : lua_KFunction?
 ) -> Result[i32, Thrown] {
     // Upstream: luai_userstateyield(L, nresults), which does nothing
+    lua_lock(L)
     ci := bit_cast[ptr[mut CallInfo]](L.ci)
     api_checkpop(L, nresults)
     if !yieldable(L) {
@@ -1330,6 +1346,7 @@ lua_yieldk :: fn(
         return .Error(luaD_throw(L, LUA_YIELD))
     }
     lua_assert((ci.callstatus & CIST_HOOKED) != 0) // must be inside a hook
+    lua_unlock(L)
     return .Ok(0) // return to 'luaD_hook'
 }
 

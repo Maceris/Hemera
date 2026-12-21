@@ -192,7 +192,7 @@ buffer_grows_from_its_init_space_into_a_box #test :: fn(t : ptr[mut testing.T]) 
     testing.expect_eq(t, cast[u8](cstr_at(s, 5 + 26)), cast[u8]('a'), "in order")
     testing.expect_eq(
         t,
-        cast[u8](cstr_at(s, 4 + LUAL_BUFFERSIZE)),
+        cast[u8](cstr_at(s, cast[int](4 + LUAL_BUFFERSIZE))),
         cast[u8]('a') + cast[u8]((LUAL_BUFFERSIZE - 1) % 26),
         "to the last"
     )

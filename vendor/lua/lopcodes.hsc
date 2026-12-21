@@ -456,7 +456,8 @@ CREATE_sJ :: fn(o : OpCode, j : i32, k : i32) -> Instruction {
 }
 
 /** The largest index of a constant an RK operand can name (for debugging, upstream lets it be set lower). */
-MAXINDEXRK :: MAXARG_B
+// ltests.h makes it 1, to give some bugs a chance (and the code generated differs: README, Tests)
+MAXINDEXRK : i32 : #run (if LUA_TESTS { 1 } else { MAXARG_B })
 
 /*
  * Maximum size for the stack of a Lua function. It must fit in 8 bits.

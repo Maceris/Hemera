@@ -549,9 +549,9 @@ PF_FIXED   :: 4
 UTF8BUFFSZ :: 8
 
 // lstate.h's constants
-EXTRA_STACK   :: 5
-STRCACHE_N    :: 53
-STRCACHE_M    :: 2
+EXTRA_STACK :: 5
+STRCACHE_N : u32 : #run (if LUA_TESTS { 23 } else { 53 }) // ltests.h: 23
+STRCACHE_M : u32 : #run (if LUA_TESTS { 5 } else { 2 }) // ltests.h: 5
 KGC_INC       :: 0
 KGC_GENMINOR  :: 1
 KGC_GENMAJOR  :: 2

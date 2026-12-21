@@ -523,7 +523,7 @@ savelineinfo :: fn(fs : ptr[mut FuncState], f : ptr[mut Proto], line : i32) -> R
     // Upstream: abs(linedif) >= LIMLINEDIFF || fs->iwthabs++ >= MAXIWTHABS, written out
     absolute := abs(linedif) >= LIMLINEDIFF
     if !absolute {
-        absolute = fs.iwthabs >= MAXIWTHABS
+        absolute = cast[i32](fs.iwthabs) >= MAXIWTHABS
         fs.iwthabs += 1
     }
     if absolute {
@@ -573,7 +573,7 @@ removelastlineinfo :: fn(fs : ptr[mut FuncState]) {
         }
         lua_assert(f.abslineinfo[cast[usize](last)].pc == pc)
         fs.nabslineinfo -= 1 // remove it
-        fs.iwthabs = MAXIWTHABS + 1 // force next line info to be absolute
+        fs.iwthabs = cast[lu_byte](MAXIWTHABS + 1) // force next line info to be absolute
     }
 }
 

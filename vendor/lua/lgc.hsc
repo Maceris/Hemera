@@ -2479,6 +2479,9 @@ incstep :: fn(L : ptr[mut lua_State], g : ptr[mut global_State]) -> Result[void,
  * @return Raises what the traced function raises.
  */
 luai_tracegc :: fn(L : ptr[mut lua_State], first : i32) -> Result[void, Thrown] {
+    if LUA_TESTS {
+        return luai_tracegctest(L, first)
+    }
     return .Ok
 }
 

@@ -24,7 +24,8 @@ Update these together whenever a release is brought over, so the next one knows 
 | `l*.hsc` | `lua` | One file for each of upstream's `.c` files, named as it is (`lvm.hsc` from `lvm.c`), with the types and macros of the matching header (`lobject.h` into `lobject.hsc`) |
 | `types.hsc` | `lua` | The core types every file uses: `lobject.h`'s `TValue`, `GCObject`, `TString`, `Table`, `Proto`, the closures and `UpVal`, `lstate.h`'s `lua_State`, `global_State` and `CallInfo`, and `llimits.h`'s |
 | `luaconf.hsc` | `lua` | `luaconf.h`'s choices (below) |
-| `port.hsc` | `lua` | The port's own helpers: `not_ported`, `LUAI_ASSERT` |
+| `port.hsc` | `lua` | The port's own helpers: `not_ported`, `LUAI_ASSERT`, `LUA_TESTS` |
+| `ltests.hsc`, `ltests_testc.hsc` | `lua` | `ltests.c` and `ltests.h`: the test build's lock checks, debug allocator, heap checker and T library (below) |
 | `package_info.hsc` | `lua` | The release followed |
 | `os_lib` | `lua_os`, imported from `vendor:lua/os_lib` | `loslib.c`, part of `liolib.c`, and the file loaders of `lauxlib.c`, at the Os tier |
 | `host` | `lua_host`, imported from `vendor:lua/host` | The port's own Hemera-styled layer over the C API: owned VM and reference handles, scripts that wait, budgets, reflection conversion |
@@ -204,6 +205,27 @@ panicking`.
 
 The port fixes `luaconf.h`'s choices: `lua_Integer` is `i64`, `lua_Number` is `f64`, `LUAI_MAXCCALLS` 200,
 `LUA_IDSIZE` 60, `LUAI_MAXSTACK` 1000000, `LUA_COMPAT_GLOBAL` on (upstream's default, which the suite expects: `global` isn't reserved) and every other `LUA_COMPAT_*` off, the decimal point always `'.'`.
+
+## The Test Build
+
+`--setting=lua_tests=on` (`LUA_TESTS` in `port.hsc`, off by default) builds what upstream builds with `ltests.h`, which
+the suite's internal tests need:
+
+* `LUAI_ASSERT` on, whatever `lua_assert` is set to.
+* `lua_lock` and `lua_unlock` check that the core is entered and left in turn; the lock is in each thread's extra space,
+  so `LUA_EXTRASPACE` is 16 and none of it is the host's. A raise leaves the core locked, as upstream's longjmp does.
+* `luaL_newstate` makes the state on the debug allocator (`debug_newstate`): each block with a header and marks, counted
+  in all and by type, under the limits `T.totalmem` and `T.alloccount` set. Closing the last state on it checks every
+  block came back.
+* `luai_tracegc` calls the registry's `tracegc` function, and `tools/lua` opens the `T` library.
+* `ltests.h`'s smaller limits, each a constant that follows the setting where upstream defines it: `LUAL_BUFFERSIZE` 23,
+  `MINSTRTABSIZE` 2, `MAXIWTHABS` 3, `STRCACHE_N` and `STRCACHE_M` 23 and 5, `MAXINDEXRK` 1, `LUAI_MAXSTACK` 68000,
+  `LUAI_MAXCCALLS` 180, and `LUA_COMPAT_GLOBAL` off.
+
+The code of `ltests.hsc` compiles in every build and its own tests run in the default one, on a state they make with
+`debug_newstate`. The port's unit tests run only without the setting: `MAXINDEXRK` changes the code generated, which
+they compare byte for byte with `luac`'s listings, the smaller limits change what others count, and many call the core
+directly, outside `lua_lock`.
 
 ## Tools
 

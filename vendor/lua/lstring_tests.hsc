@@ -151,7 +151,7 @@ caches_by_address #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     counted := open_counted(0)
     L := testing.require_some(t, counted.L, "a state")?
     text := "cached text, long enough to be a long string here"
-    row := point2uint(text.data) % STRCACHE_N
+    row := cast[usize](point2uint(text.data)) % G(L).strcache.count // Hemera: STRCACHE_N (lstring.hsc's luaS_new)
     old := G(L).strcache[row][0]
     first := test_ok(luaS_new(L, text))
     testing.expect_eq(t, first.tt, LUA_VLNGSTR, "a long string")
@@ -327,8 +327,10 @@ clears_the_string_cache #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     testing.expect(t, index == gtmname(g, .TM_INDEX), "the interned metamethod name, which is fixed")
     luaS_clearcache(g)
     found_index := false
-    for i in 0..<STRCACHE_N {
-        for j in 0..<STRCACHE_M {
+    for i in 0..<g.strcache.count {
+        // Hemera: STRCACHE_N, which the bounds prover can't see through #run
+        for j in 0..<g.strcache[i].count {
+            // Hemera: STRCACHE_M, as above
             entry := bit_cast[ptr[mut TString]](g.strcache[i][j])
             testing.expect(t, entry != fresh, "the white string gone")
             testing.expect(t, !iswhite(obj2gco(entry)), "only strings that won't be collected left")

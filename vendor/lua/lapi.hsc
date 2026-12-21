@@ -497,6 +497,7 @@ index2stack :: fn(L : ptr[mut lua_State], idx : i32) -> StkId {
  * @return 1 if there's room, 0 if the stack can't grow that far (LUAI_MAXSTACK) or there's no memory for it.
  */
 lua_checkstack :: fn(L : ptr[mut lua_State], n : i32) -> Result[i32, Thrown] {
+    lua_lock(L)
     res : i32
     ci := curci(L)
     api_check(L, n >= 0, "negative 'n'")
@@ -511,6 +512,7 @@ lua_checkstack :: fn(L : ptr[mut lua_State], n : i32) -> Result[i32, Thrown] {
     if res != 0 && cast[i64](ci.top.p) < cast[i64](L.top.p) + cast[i64](n) {
         ci.top.p = L.top.p + cast[u32](n) // adjust frame top
     }
+    lua_unlock(L)
     return .Ok(res)
 }
 
@@ -524,6 +526,7 @@ lua_xmove :: fn(from : ptr[mut lua_State], to : ptr[mut lua_State], n : i32) {
     }
     api_checkpop(from, n)
     api_check(from, cast[rawptr](G(from)) == cast[rawptr](G(to)), "moving among independent states")
+    lua_lock(to)
     api_check(from, cast[i64](curci(to).top.p) - cast[i64](to.top.p) >= cast[i64](n), "stack overflow")
     from.top.p -= cast[u32](n)
     for i in 0..<n {
@@ -531,6 +534,7 @@ lua_xmove :: fn(from : ptr[mut lua_State], to : ptr[mut lua_State], n : i32) {
         setobj2s(to, to.top.p, s2v(from, from.top.p + cast[u32](i)))
         to.top.p += 1 // stack already checked by previous 'api_check'
     }
+    lua_unlock(to)
 }
 
 /**
@@ -540,9 +544,11 @@ lua_xmove :: fn(from : ptr[mut lua_State], to : ptr[mut lua_State], n : i32) {
  * kept for hosts that read it.
  */
 lua_atpanic :: fn(L : ptr[mut lua_State], panicf : lua_CFunction?) -> lua_CFunction? {
+    lua_lock(L)
     g := G(L)
     old := g.panic
     g.panic = panicf
+    lua_unlock(L)
     return old
 }
 
@@ -575,6 +581,7 @@ lua_gettop :: fn(L : ptr[mut lua_State]) -> i32 {
  * @return Raises what a value's __close raises.
  */
 lua_settop :: fn(L : ptr[mut lua_State], idx : i32) -> Result[void, Thrown] {
+    lua_lock(L)
     ci := curci(L)
     func := ci.func.p
     diff : i64 // difference for new top
@@ -600,6 +607,7 @@ lua_settop :: fn(L : ptr[mut lua_State], idx : i32) -> Result[void, Thrown] {
         newtop = luaF_close(L, newtop, CLOSEKTOP, 0)?
     }
     L.top.p = newtop // correct top only after closing any upvalue
+    lua_unlock(L)
     return .Ok
 }
 
@@ -609,10 +617,12 @@ lua_settop :: fn(L : ptr[mut lua_State], idx : i32) -> Result[void, Thrown] {
  * @return Raises what its __close raises.
  */
 lua_closeslot :: fn(L : ptr[mut lua_State], idx : i32) -> Result[void, Thrown] {
+    lua_lock(L)
     level := index2stack(L, idx)
     api_check(L, (curci(L).callstatus & CIST_TBC) != 0 && L.tbclist.p == level, "no variable to close at given level")
     level = luaF_close(L, level, CLOSEKTOP, 0)?
     setnilvalue2s(L, level)
+    lua_unlock(L)
     return .Ok
 }
 
@@ -648,6 +658,7 @@ reverse :: fn(L : ptr[mut lua_State], from : StkId, to : StkId) {
  * most the number of values rotated, and no to-be-closed slot may be among them (api_check).
  */
 lua_rotate :: fn(L : ptr[mut lua_State], idx : i32, n : i32) {
+    lua_lock(L)
     t := L.top.p - 1 // end of stack segment being rotated
     p := index2stack(L, idx) // start of segment
     api_check(L, L.tbclist.p < p, "moving a to-be-closed slot")
@@ -656,10 +667,12 @@ lua_rotate :: fn(L : ptr[mut lua_State], idx : i32, n : i32) {
     reverse(L, p, m) // reverse the prefix with length 'n'
     reverse(L, m + 1, t) // reverse the suffix
     reverse(L, p, t) // reverse the entire segment
+    lua_unlock(L)
 }
 
 /** Copies the value at fromidx into valid index toidx, which may be an upvalue or the registry. */
 lua_copy :: fn(L : ptr[mut lua_State], fromidx : i32, toidx : i32) {
+    lua_lock(L)
     fr := index2value(L, fromidx)
     to := index2value(L, toidx)
     api_check(L, isvalid(L, to), "invalid index")
@@ -672,12 +685,15 @@ lua_copy :: fn(L : ptr[mut lua_State], fromidx : i32, toidx : i32) {
      * LUA_REGISTRYINDEX does not need gc barrier
      * (collector revisits it before finishing collection)
      */
+    lua_unlock(L)
 }
 
 /** Pushes a copy of the value at idx (nil for an acceptable index past the top). */
 lua_pushvalue :: fn(L : ptr[mut lua_State], idx : i32) {
+    lua_lock(L)
     setobj2s(L, L.top.p, index2value(L, idx))
     api_incr_top(L)
+    lua_unlock(L)
 }
 
 /*
@@ -741,6 +757,7 @@ lua_rawequal :: fn(L : ptr[mut lua_State], index1 : i32, index2 : i32) -> i32 {
  * @return Raises what the operation raises: a type error, integer division by zero, a metamethod's error.
  */
 lua_arith :: fn(L : ptr[mut lua_State], op : i32) -> Result[void, Thrown] {
+    lua_lock(L)
     if op != LUA_OPUNM && op != LUA_OPBNOT {
         api_checkpop(L, 2) // all other operations expect two operands
     }
@@ -753,6 +770,7 @@ lua_arith :: fn(L : ptr[mut lua_State], op : i32) -> Result[void, Thrown] {
     // first operand at top - 2, second at top - 1; result go to top - 2
     luaO_arith(L, op, s2v(L, L.top.p - 2), s2v(L, L.top.p - 1), L.top.p - 2)?
     L.top.p -= 1 // pop second operand
+    lua_unlock(L)
     return .Ok
 }
 
@@ -762,6 +780,7 @@ lua_arith :: fn(L : ptr[mut lua_State], op : i32) -> Result[void, Thrown] {
  * @return 1 if the comparison holds, 0 if not or if either index is non-valid; raises what the comparison raises.
  */
 lua_compare :: fn(L : ptr[mut lua_State], index1 : i32, index2 : i32, op : i32) -> Result[i32, Thrown] {
+    lua_lock(L)
     i : i32 = 0
     o1 := index2value(L, index1) // may call tag method
     o2 := index2value(L, index2)
@@ -780,6 +799,7 @@ lua_compare :: fn(L : ptr[mut lua_State], index1 : i32, index2 : i32, op : i32) 
             api_check(L, false, "invalid option")
         }
     }
+    lua_unlock(L)
     return .Ok(i)
 }
 
@@ -866,6 +886,7 @@ lua_toboolean :: fn(L : ptr[mut lua_State], idx : i32) -> i32 {
  *     number. Raises a memory error.
  */
 lua_tolstring :: fn(L : ptr[mut lua_State], idx : i32, len : ptr[mut usize]?) -> Result[string?, Thrown] {
+    lua_lock(L)
     o := index2value(L, idx)
     if !ttisstring(o) {
         if !cvt2str(o) {
@@ -873,12 +894,14 @@ lua_tolstring :: fn(L : ptr[mut lua_State], idx : i32, len : ptr[mut usize]?) ->
             if len is_some {
                 bit_cast[ptr[mut usize]](len)^ = 0
             }
+            lua_unlock(L)
             return .Ok(null)
         }
         luaO_tostring(L, o)?
         luaC_checkGC(L)?
         o = index2value(L, idx) // previous call may reallocate the stack
     }
+    lua_unlock(L)
     if len is_some {
         return .Ok(bytes_string(getlstr(tsvalue(o), bit_cast[ptr[mut usize]](len))))
     }
@@ -905,7 +928,10 @@ lua_rawlen :: fn(L : ptr[mut lua_State], idx : i32) -> lua_Unsigned {
         return cast[lua_Unsigned](uvalue(o).len)
     }
     else if tag == LUA_VTABLE {
-        return luaH_getn(L, hvalue(o))
+        lua_lock(L)
+        res := luaH_getn(L, hvalue(o))
+        lua_unlock(L)
+        return res
     }
     else {
         return 0
@@ -991,20 +1017,26 @@ lua_topointer :: fn(L : ptr[mut lua_State], idx : i32) -> rawptr {
 
 /** Pushes nil. */
 lua_pushnil :: fn(L : ptr[mut lua_State]) {
+    lua_lock(L)
     setnilvalue2s(L, L.top.p)
     api_incr_top(L)
+    lua_unlock(L)
 }
 
 /** Pushes float n. */
 lua_pushnumber :: fn(L : ptr[mut lua_State], n : lua_Number) {
+    lua_lock(L)
     setfltvalue(s2v(L, L.top.p), n)
     api_incr_top(L)
+    lua_unlock(L)
 }
 
 /** Pushes integer n. */
 lua_pushinteger :: fn(L : ptr[mut lua_State], n : lua_Integer) {
+    lua_lock(L)
     setivalue(s2v(L, L.top.p), n)
     api_incr_top(L)
+    lua_unlock(L)
 }
 
 /*
@@ -1018,10 +1050,12 @@ lua_pushinteger :: fn(L : ptr[mut lua_State], n : lua_Integer) {
  * @return The new string's bytes, valid while it's on the stack; raises a memory error.
  */
 lua_pushlstring :: fn(L : ptr[mut lua_State], s : string, len : usize) -> Result[string, Thrown] {
+    lua_lock(L)
     ts := if len == 0 { luaS_new(L, "")? } else { luaS_newlstr(L, s, len)? }
     setsvalue2s(L, L.top.p, ts)
     api_incr_top(L)
     luaC_checkGC(L)?
+    lua_unlock(L)
     return .Ok(bytes_string(getstr(ts)))
 }
 
@@ -1043,6 +1077,7 @@ lua_pushexternalstring :: fn(
     falloc : lua_Alloc?,
     ud #escaping : rawptr
 ) -> Result[string, Thrown] {
+    lua_lock(L)
     api_check(L, len <= MAX_SIZE, "string too large")
     bytes := string_bytes(s)
     api_check(L, len < bytes.count && bytes[len] == 0, "string not ending with zero")
@@ -1050,6 +1085,7 @@ lua_pushexternalstring :: fn(
     setsvalue2s(L, L.top.p, ts)
     api_incr_top(L)
     luaC_checkGC(L)?
+    lua_unlock(L)
     return .Ok(bytes_string(getstr(ts)))
 }
 
@@ -1061,6 +1097,7 @@ lua_pushexternalstring :: fn(
  * @return The new string's bytes; null when nil was pushed. Raises a memory error.
  */
 lua_pushstring :: fn(L : ptr[mut lua_State], s : string?) -> Result[string?, Thrown] {
+    lua_lock(L)
     ret : string? = null
     if s is_none {
         setnilvalue2s(L, L.top.p)
@@ -1072,6 +1109,7 @@ lua_pushstring :: fn(L : ptr[mut lua_State], s : string?) -> Result[string?, Thr
     }
     api_incr_top(L)
     luaC_checkGC(L)?
+    lua_unlock(L)
     return .Ok(ret)
 }
 
@@ -1082,8 +1120,10 @@ lua_pushstring :: fn(L : ptr[mut lua_State], s : string?) -> Result[string?, Thr
  *     than raises it). Raises only what a collection raises.
  */
 lua_pushvfstring :: fn(L : ptr[mut lua_State], fmt : string, argp : any[]) -> Result[string?, Thrown] {
+    lua_lock(L)
     ret := luaO_pushvfstring(L, fmt, argp)?
     luaC_checkGC(L)?
+    lua_unlock(L)
     return .Ok(ret)
 }
 
@@ -1093,12 +1133,14 @@ lua_pushvfstring :: fn(L : ptr[mut lua_State], fmt : string, argp : any[]) -> Re
  * @return The new string's bytes; raises a memory error.
  */
 lua_pushfstring :: fn(L : ptr[mut lua_State], fmt : string, args : any...) -> Result[string, Thrown] {
+    lua_lock(L)
     // Upstream: lobject.h's pushvfstring macro, which raises when luaO_pushvfstring fails
     ret := luaO_pushvfstring(L, fmt, args)?
     if ret is_none {
         return .Error(luaD_throw(L, LUA_ERRMEM))
     }
     luaC_checkGC(L)?
+    lua_unlock(L)
     return .Ok(ret or_else "")
 }
 
@@ -1109,6 +1151,7 @@ lua_pushfstring :: fn(L : ptr[mut lua_State], fmt : string, args : any...) -> Re
  * @return Raises a memory error.
  */
 lua_pushcclosure :: fn(L : ptr[mut lua_State], fn_ : lua_CFunction, n : i32) -> Result[void, Thrown] {
+    lua_lock(L)
     if n == 0 {
         setfvalue(s2v(L, L.top.p), fn_)
         api_incr_top(L)
@@ -1129,11 +1172,13 @@ lua_pushcclosure :: fn(L : ptr[mut lua_State], fn_ : lua_CFunction, n : i32) -> 
         api_incr_top(L)
         luaC_checkGC(L)?
     }
+    lua_unlock(L)
     return .Ok
 }
 
 /** Pushes true when b isn't 0, else false. */
 lua_pushboolean :: fn(L : ptr[mut lua_State], b : i32) {
+    lua_lock(L)
     if b != 0 {
         setbtvalue(s2v(L, L.top.p))
     }
@@ -1141,18 +1186,23 @@ lua_pushboolean :: fn(L : ptr[mut lua_State], b : i32) {
         setbfvalue(s2v(L, L.top.p))
     }
     api_incr_top(L)
+    lua_unlock(L)
 }
 
 /** Pushes light userdata p, which Lua only keeps and compares. */
 lua_pushlightuserdata :: fn(L : ptr[mut lua_State], p #escaping : rawptr) {
+    lua_lock(L)
     setpvalue(s2v(L, L.top.p), p)
     api_incr_top(L)
+    lua_unlock(L)
 }
 
 /** Pushes thread L itself; 1 if it's its state's main thread, else 0. */
 lua_pushthread :: fn(L : ptr[mut lua_State]) -> i32 {
+    lua_lock(L)
     setthvalue(L, s2v(L, L.top.p), cast[ptr[mut lua_State]](onheap(L)))
     api_incr_top(L)
+    lua_unlock(L)
     return if cast[rawptr](mainthread(G(L))) == cast[rawptr](L) { 1 } else { 0 }
 }
 
@@ -1177,6 +1227,7 @@ auxgetstr :: fn(L : ptr[mut lua_State], t : ptr[TValue], k : string) -> Result[i
         api_incr_top(L)
         tag = luaV_finishget(L, t, s2v(L, L.top.p - 1), L.top.p - 1, tag)?
     }
+    lua_unlock(L) // lock done by caller
     return .Ok(novariant(cast[i32](tag)))
 }
 
@@ -1194,6 +1245,7 @@ getGlobalTable :: fn(L : ptr[mut lua_State], gt : ptr[mut TValue]) {
 
 /** Pushes global name's value; its type. Raises what an __index of the globals raises. */
 lua_getglobal :: fn(L : ptr[mut lua_State], name : string) -> Result[i32, Thrown] {
+    lua_lock(L) // unlock done in 'auxgetstr'
     gt : TValue
     getGlobalTable(L, &gt)
     return auxgetstr(L, &gt, name)
@@ -1203,6 +1255,7 @@ lua_getglobal :: fn(L : ptr[mut lua_State], name : string) -> Result[i32, Thrown
  * Replaces the key on top with t[key], t the value at idx, with metamethods; its type. Raises what indexing raises.
  */
 lua_gettable :: fn(L : ptr[mut lua_State], idx : i32) -> Result[i32, Thrown] {
+    lua_lock(L)
     tag : lu_byte
     api_checkpop(L, 1)
     t := index2value(L, idx)
@@ -1210,16 +1263,19 @@ lua_gettable :: fn(L : ptr[mut lua_State], idx : i32) -> Result[i32, Thrown] {
     if tagisempty(tag) {
         tag = luaV_finishget(L, t, s2v(L, L.top.p - 1), L.top.p - 1, tag)?
     }
+    lua_unlock(L)
     return .Ok(novariant(cast[i32](tag)))
 }
 
 /** Pushes t[k], t the value at idx, with metamethods; its type. Raises what indexing raises. */
 lua_getfield :: fn(L : ptr[mut lua_State], idx : i32, k : string) -> Result[i32, Thrown] {
+    lua_lock(L) // unlock done in 'auxgetstr'
     return auxgetstr(L, index2value(L, idx), k)
 }
 
 /** Pushes t[n], t the value at idx, with metamethods; its type. Raises what indexing raises. */
 lua_geti :: fn(L : ptr[mut lua_State], idx : i32, n : lua_Integer) -> Result[i32, Thrown] {
+    lua_lock(L)
     tag : lu_byte
     t := index2value(L, idx)
     tag = luaV_fastgeti(t, n, s2v(L, L.top.p))
@@ -1229,6 +1285,7 @@ lua_geti :: fn(L : ptr[mut lua_State], idx : i32, n : lua_Integer) -> Result[i32
         tag = luaV_finishget(L, t, &key, L.top.p, tag)?
     }
     api_incr_top(L)
+    lua_unlock(L)
     return .Ok(novariant(cast[i32](tag)))
 }
 
@@ -1239,6 +1296,7 @@ finishrawget :: fn(L : ptr[mut lua_State], tag : lu_byte) -> i32 {
         setnilvalue2s(L, L.top.p)
     }
     api_incr_top(L)
+    lua_unlock(L)
     return novariant(cast[i32](tag))
 }
 
@@ -1251,6 +1309,7 @@ gettable :: fn(L : ptr[mut lua_State], idx : i32) -> ptr[mut Table] {
 
 /** Replaces the key on top with t[key], t the table at idx, without metamethods; its type. */
 lua_rawget :: fn(L : ptr[mut lua_State], idx : i32) -> i32 {
+    lua_lock(L)
     api_checkpop(L, 1)
     t := gettable(L, idx)
     tag := luaH_get(t, s2v(L, L.top.p - 1), s2v(L, L.top.p - 1))
@@ -1260,6 +1319,7 @@ lua_rawget :: fn(L : ptr[mut lua_State], idx : i32) -> i32 {
 
 /** Pushes t[n], t the table at idx, without metamethods; its type. */
 lua_rawgeti :: fn(L : ptr[mut lua_State], idx : i32, n : lua_Integer) -> i32 {
+    lua_lock(L)
     t := gettable(L, idx)
     tag := luaH_fastgeti(t, n, s2v(L, L.top.p))
     return finishrawget(L, tag)
@@ -1267,6 +1327,7 @@ lua_rawgeti :: fn(L : ptr[mut lua_State], idx : i32, n : lua_Integer) -> i32 {
 
 /** Pushes t[p], t the table at idx and p a light userdata, without metamethods; its type. */
 lua_rawgetp :: fn(L : ptr[mut lua_State], idx : i32, p #escaping : rawptr) -> i32 {
+    lua_lock(L)
     k : TValue
     t := gettable(L, idx)
     setpvalue(&k, p)
@@ -1279,6 +1340,7 @@ lua_rawgetp :: fn(L : ptr[mut lua_State], idx : i32, p #escaping : rawptr) -> i3
  * @return Raises a memory error, or "table overflow" for sizes past a table's limits.
  */
 lua_createtable :: fn(L : ptr[mut lua_State], narray : i32, nrec : i32) -> Result[void, Thrown] {
+    lua_lock(L)
     t := luaH_new(L)?
     sethvalue2s(L, L.top.p, t)
     api_incr_top(L)
@@ -1286,11 +1348,13 @@ lua_createtable :: fn(L : ptr[mut lua_State], narray : i32, nrec : i32) -> Resul
         luaH_resize(L, t, cast[u32](narray), cast[u32](nrec))?
     }
     luaC_checkGC(L)?
+    lua_unlock(L)
     return .Ok
 }
 
 /** Pushes the metatable of the value at objindex and gives 1; gives 0, pushing nothing, when it has none. */
 lua_getmetatable :: fn(L : ptr[mut lua_State], objindex : i32) -> i32 {
+    lua_lock(L)
     mt : ptr[mut Table]?
     res : i32 = 0
     obj := index2value(L, objindex)
@@ -1314,6 +1378,7 @@ lua_getmetatable :: fn(L : ptr[mut lua_State], objindex : i32) -> i32 {
         api_incr_top(L)
         res = 1
     }
+    lua_unlock(L)
     return res
 }
 
@@ -1322,6 +1387,7 @@ lua_getmetatable :: fn(L : ptr[mut lua_State], objindex : i32) -> i32 {
  * hasn't that many.
  */
 lua_getiuservalue :: fn(L : ptr[mut lua_State], idx : i32, n : i32) -> i32 {
+    lua_lock(L)
     t : i32
     o := index2value(L, idx)
     api_check(L, ttisfulluserdata(o), "full userdata expected")
@@ -1335,6 +1401,7 @@ lua_getiuservalue :: fn(L : ptr[mut lua_State], idx : i32, n : i32) -> i32 {
         t = ttype(s2v(L, L.top.p))
     }
     api_incr_top(L)
+    lua_unlock(L)
     return t
 }
 
@@ -1364,11 +1431,13 @@ auxsetstr :: fn(L : ptr[mut lua_State], t : ptr[TValue], k : string) -> Result[v
         luaV_finishset(L, t, s2v(L, L.top.p - 1), s2v(L, L.top.p - 2), hres)?
         L.top.p -= 2 // pop value and key
     }
+    lua_unlock(L) // lock done by caller
     return .Ok
 }
 
 /** Sets global name to the top value, popping it. Raises what a __newindex of the globals raises. */
 lua_setglobal :: fn(L : ptr[mut lua_State], name : string) -> Result[void, Thrown] {
+    lua_lock(L) // unlock done in 'auxsetstr'
     gt : TValue
     getGlobalTable(L, &gt)
     return auxsetstr(L, &gt, name)
@@ -1379,6 +1448,7 @@ lua_setglobal :: fn(L : ptr[mut lua_State], name : string) -> Result[void, Throw
  * assignment raises.
  */
 lua_settable :: fn(L : ptr[mut lua_State], idx : i32) -> Result[void, Thrown] {
+    lua_lock(L)
     hres : i32
     api_checkpop(L, 2)
     t := index2value(L, idx)
@@ -1390,16 +1460,19 @@ lua_settable :: fn(L : ptr[mut lua_State], idx : i32) -> Result[void, Thrown] {
         luaV_finishset(L, t, s2v(L, L.top.p - 2), s2v(L, L.top.p - 1), hres)?
     }
     L.top.p -= 2 // pop index and value
+    lua_unlock(L)
     return .Ok
 }
 
 /** Sets t[k] to the top value, t the value at idx, with metamethods, popping it. Raises what the assignment raises. */
 lua_setfield :: fn(L : ptr[mut lua_State], idx : i32, k : string) -> Result[void, Thrown] {
+    lua_lock(L) // unlock done in 'auxsetstr'
     return auxsetstr(L, index2value(L, idx), k)
 }
 
 /** Sets t[n] to the top value, t the value at idx, with metamethods, popping it. Raises what the assignment raises. */
 lua_seti :: fn(L : ptr[mut lua_State], idx : i32, n : lua_Integer) -> Result[void, Thrown] {
+    lua_lock(L)
     hres : i32
     api_checkpop(L, 1)
     t := index2value(L, idx)
@@ -1413,6 +1486,7 @@ lua_seti :: fn(L : ptr[mut lua_State], idx : i32, n : lua_Integer) -> Result[voi
         luaV_finishset(L, t, &temp, s2v(L, L.top.p - 1), hres)?
     }
     L.top.p -= 1 // pop value
+    lua_unlock(L)
     return .Ok
 }
 
@@ -1421,12 +1495,14 @@ lua_seti :: fn(L : ptr[mut lua_State], idx : i32, n : lua_Integer) -> Result[voi
  * it's on the stack). Raises "index is nil", "index is NaN", or a memory error.
  */
 aux_rawset :: fn(L : ptr[mut lua_State], idx : i32, key : ptr[mut TValue], n : i32) -> Result[void, Thrown] {
+    lua_lock(L)
     api_checkpop(L, n)
     t := gettable(L, idx)
     luaH_set(L, t, key, s2v(L, L.top.p - 1))?
     invalidateTMcache(t)
     luaC_barrierback(L, obj2gco(t), s2v(L, L.top.p - 1))
     L.top.p -= cast[u32](n)
+    lua_unlock(L)
     return .Ok
 }
 
@@ -1444,11 +1520,13 @@ lua_rawsetp :: fn(L : ptr[mut lua_State], idx : i32, p #escaping : rawptr) -> Re
 
 /** Sets t[n] raw to the top value, t the table at idx, popping it. Raises a memory error. */
 lua_rawseti :: fn(L : ptr[mut lua_State], idx : i32, n : lua_Integer) -> Result[void, Thrown] {
+    lua_lock(L)
     api_checkpop(L, 1)
     t := gettable(L, idx)
     luaH_setint(L, t, n, s2v(L, L.top.p - 1))?
     luaC_barrierback(L, obj2gco(t), s2v(L, L.top.p - 1))
     L.top.p -= 1
+    lua_unlock(L)
     return .Ok
 }
 
@@ -1459,6 +1537,7 @@ lua_rawseti :: fn(L : ptr[mut lua_State], idx : i32, n : lua_Integer) -> Result[
  * @return 1; raises what marking the object for finalization raises.
  */
 lua_setmetatable :: fn(L : ptr[mut lua_State], objindex : i32) -> Result[i32, Thrown] {
+    lua_lock(L)
     mt : ptr[mut Table]?
     api_checkpop(L, 1)
     obj := index2value(L, objindex)
@@ -1495,6 +1574,7 @@ lua_setmetatable :: fn(L : ptr[mut lua_State], objindex : i32) -> Result[i32, Th
         G(L).mt[t] = mt
     }
     L.top.p -= 1
+    lua_unlock(L)
     return .Ok(1)
 }
 
@@ -1504,6 +1584,7 @@ lua_setmetatable :: fn(L : ptr[mut lua_State], objindex : i32) -> Result[i32, Th
  * @return 1, or 0 (still popping) when the userdata hasn't that many user values.
  */
 lua_setiuservalue :: fn(L : ptr[mut lua_State], idx : i32, n : i32) -> i32 {
+    lua_lock(L)
     res : i32
     api_checkpop(L, 1)
     o := index2value(L, idx)
@@ -1519,6 +1600,7 @@ lua_setiuservalue :: fn(L : ptr[mut lua_State], idx : i32, n : i32) -> i32 {
         res = 1
     }
     L.top.p -= 1
+    lua_unlock(L)
     return res
 }
 
@@ -1551,6 +1633,7 @@ lua_callk :: fn(
     ctx : lua_KContext,
     k : lua_KFunction?
 ) -> Result[void, Thrown] {
+    lua_lock(L)
     api_check(L, k is_none || !isLua(curci(L)), "cannot use continuations inside hooks")
     api_checkpop(L, nargs + 1)
     api_check(L, L.status == LUA_OK, "cannot do calls on non-normal thread")
@@ -1568,6 +1651,7 @@ lua_callk :: fn(
         luaD_callnoyield(L, func, nresults)? // just do the call
     }
     adjustresults(L, nresults)
+    lua_unlock(L)
     return .Ok
 }
 
@@ -1604,6 +1688,7 @@ lua_pcallk :: fn(
     ctx : lua_KContext,
     k : lua_KFunction?
 ) -> Result[i32, Thrown] {
+    lua_lock(L)
     c : CallS
     status : TStatus
     func : int
@@ -1642,6 +1727,7 @@ lua_pcallk :: fn(
         status = LUA_OK // if it is here, there were no errors
     }
     adjustresults(L, nresults)
+    lua_unlock(L)
     return .Ok(APIstatus(status))
 }
 
@@ -1672,6 +1758,7 @@ lua_load :: fn(
     chunkname #escaping : string?,
     mode #escaping : string?
 ) -> Result[i32, Thrown] {
+    lua_lock(L)
     z : ZIO
     status : TStatus
     luaC_checkGC(L)?
@@ -1699,6 +1786,7 @@ lua_load :: fn(
             luaC_barrier(L, obj2gco(uv), &gt)
         }
     }
+    lua_unlock(L)
     return .Ok(APIstatus(status))
 }
 
@@ -1712,12 +1800,14 @@ lua_load :: fn(
  * @return 0, or the first non-zero result of writer, which stops the dump. Raises what writer raises.
  */
 lua_dump :: fn(L : ptr[mut lua_State], writer : lua_Writer, data : rawptr, strip : i32) -> Result[i32, Thrown] {
+    lua_lock(L)
     otop := savestack(L, L.top.p) // original top
     f := s2v(L, L.top.p - 1) // function to be dumped
     api_checkpop(L, 1)
     api_check(L, isLfunction(f), "Lua function expected")
     status := luaU_dump(L, getproto(f), writer, data, strip)?
     L.top.p = restorestack(L, otop) // restore top
+    lua_unlock(L)
     return .Ok(status)
 }
 
@@ -1738,11 +1828,13 @@ lua_status :: fn(L : ptr[mut lua_State]) -> i32 {
  *     every option while the collector is stopped internally. Raises what a collection raises.
  */
 lua_gc :: fn(L : ptr[mut lua_State], what : i32, args : any...) -> Result[i32, Thrown] {
+    lua_lock(L)
     next : usize = 0 // Upstream: the va_list's place
     res : i32 = 0
     g := G(L)
     if (g.gcstp & (GCSTPGC | GCSTPCLS)) != 0 {
         // internal stop?
+        lua_unlock(L)
         return .Ok(-1) // all options are invalid when stopped
     }
     // Upstream: a switch on what; an if-chain here, as a switch takes no named constants as cases
@@ -1819,6 +1911,7 @@ lua_gc :: fn(L : ptr[mut lua_State], what : i32, args : any...) -> Result[i32, T
     else {
         res = -1 // invalid option
     }
+    lua_unlock(L)
     return .Ok(res)
 }
 
@@ -1833,6 +1926,7 @@ lua_gc :: fn(L : ptr[mut lua_State], what : i32, args : any...) -> Result[i32, T
  * @return Always the error.
  */
 lua_error :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
+    lua_lock(L) // left locked: a Thrown in flight holds the lock (ltests.hsc, lua_lock)
     errobj := s2v(L, L.top.p - 1)
     api_checkpop(L, 1)
     // error object is the memory error message?
@@ -1851,6 +1945,7 @@ lua_error :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
  *     the table.
  */
 lua_next :: fn(L : ptr[mut lua_State], idx : i32) -> Result[i32, Thrown] {
+    lua_lock(L)
     api_checkpop(L, 1)
     t := gettable(L, idx)
     more := luaH_next(L, t, L.top.p - 1)?
@@ -1861,6 +1956,7 @@ lua_next :: fn(L : ptr[mut lua_State], idx : i32) -> Result[i32, Thrown] {
         // no more elements
         L.top.p -= 1 // pop key
     }
+    lua_unlock(L)
     return .Ok(more)
 }
 
@@ -1872,10 +1968,12 @@ lua_next :: fn(L : ptr[mut lua_State], idx : i32) -> Result[i32, Thrown] {
  *     the slot of a C function is named so (luaG_findlocal).
  */
 lua_toclose :: fn(L : ptr[mut lua_State], idx : i32) -> Result[void, Thrown] {
+    lua_lock(L)
     o := index2stack(L, idx)
     api_check(L, L.tbclist.p < o, "given index below or equal a marked one")
     luaF_newtbcupval(L, o)? // create new to-be-closed upvalue
     curci(L).callstatus |= CIST_TBC // mark that function has TBC slots
+    lua_unlock(L)
     return .Ok
 }
 
@@ -1884,6 +1982,7 @@ lua_toclose :: fn(L : ptr[mut lua_State], idx : i32) -> Result[void, Thrown] {
  * value. Raises what concatenation raises.
  */
 lua_concat :: fn(L : ptr[mut lua_State], n : i32) -> Result[void, Thrown] {
+    lua_lock(L)
     if n > 0 {
         api_checkpop(L, n)
         luaV_concat(L, n)?
@@ -1894,14 +1993,17 @@ lua_concat :: fn(L : ptr[mut lua_State], n : i32) -> Result[void, Thrown] {
         setsvalue2s(L, L.top.p, luaS_newlstr(L, "", 0)?) // push empty string
         api_incr_top(L)
     }
+    lua_unlock(L)
     return .Ok
 }
 
 /** Pushes the length of the value at idx, as Lua's # (with __len). Raises what # raises. */
 lua_len :: fn(L : ptr[mut lua_State], idx : i32) -> Result[void, Thrown] {
+    lua_lock(L)
     t := index2value(L, idx)
     luaV_objlen(L, L.top.p, t)?
     api_incr_top(L)
+    lua_unlock(L)
     return .Ok
 }
 
@@ -1923,9 +2025,11 @@ l_stateallocf :: fn(ud : rawptr, ptr_ : rawptr, osize : usize, nsize : usize) ->
  * @param ud When given, set to the function's ud, the state's global_State.
  */
 lua_getallocf :: fn(L : ptr[mut lua_State], ud : ptr[mut rawptr]?) -> lua_Alloc {
+    lua_lock(L)
     if ud is_some {
         bit_cast[ptr[mut rawptr]](ud)^ = cast[rawptr](G(L))
     }
+    lua_unlock(L)
     return l_stateallocf
 }
 
@@ -1935,7 +2039,9 @@ lua_getallocf :: fn(L : ptr[mut lua_State], ud : ptr[mut rawptr]?) -> lua_Alloc 
  * Upstream: takes a lua_Alloc and its ud; the state's memory is a runtime.Allocator here.
  */
 lua_setallocf :: fn(L : ptr[mut lua_State], a : runtime.Allocator) {
+    lua_lock(L)
     G(L).allocator = a
+    lua_unlock(L)
 }
 
 /**
@@ -1950,9 +2056,11 @@ lua_setwritef :: fn(L : ptr[mut lua_State], f : lua_WriteFunction?, ud #escaping
 
 /** Sets the function warnings go to, with ud passed to it; null turns warnings off. */
 lua_setwarnf :: fn(L : ptr[mut lua_State], f : lua_WarnFunction?, ud #escaping : rawptr) {
+    lua_lock(L)
     g := G(L)
     g.ud_warn = ud
     g.warnf = f
+    lua_unlock(L)
 }
 
 /**
@@ -1960,7 +2068,9 @@ lua_setwarnf :: fn(L : ptr[mut lua_State], f : lua_WarnFunction?, ud #escaping :
  * included; lauxlib's warning function writes it up to its first '\0', as upstream's C string ends there.
  */
 lua_warning :: fn(L : ptr[mut lua_State], msg : string, tocont : i32) {
+    lua_lock(L)
     luaE_warning(L, msg, tocont)
+    lua_unlock(L)
 }
 
 /**
@@ -1972,11 +2082,13 @@ lua_warning :: fn(L : ptr[mut lua_State], msg : string, tocont : i32) {
  * @return The userdata's memory, as long as it lives; raises a memory error.
  */
 lua_newuserdatauv :: fn(L : ptr[mut lua_State], size : usize, nuvalue : i32) -> Result[(mut u8[]), Thrown] {
+    lua_lock(L)
     api_check(L, 0 <= nuvalue && nuvalue < 0x7FFF, "invalid value")
     u := luaS_newudata(L, size, cast[u16](nuvalue))?
     setuvalue(L, s2v(L, L.top.p), u)
     api_incr_top(L)
     luaC_checkGC(L)?
+    lua_unlock(L)
     return .Ok(getudatamem(u))
 }
 
@@ -2045,12 +2157,14 @@ aux_upvalue :: fn(
  * @return Its name ("" for a C function's); null, pushing nothing, when the function hasn't upvalue n.
  */
 lua_getupvalue :: fn(L : ptr[mut lua_State], funcindex : i32, n : i32) -> string? {
+    lua_lock(L)
     val : ptr[mut TValue] = &G(L).nilvalue // to avoid warnings
     name := aux_upvalue(index2value(L, funcindex), n, &val, null)
     if name is_some {
         setobj2s(L, L.top.p, val)
         api_incr_top(L)
     }
+    lua_unlock(L)
     return name
 }
 
@@ -2060,6 +2174,7 @@ lua_getupvalue :: fn(L : ptr[mut lua_State], funcindex : i32, n : i32) -> string
  * @return Its name ("" for a C function's); null, popping nothing, when the function hasn't upvalue n.
  */
 lua_setupvalue :: fn(L : ptr[mut lua_State], funcindex : i32, n : i32) -> string? {
+    lua_lock(L)
     val : ptr[mut TValue] = &G(L).nilvalue // to avoid warnings
     owner : ptr[mut GCObject] = obj2gco(mainthread(G(L))) // to avoid warnings
     fi := index2value(L, funcindex)
@@ -2070,6 +2185,7 @@ lua_setupvalue :: fn(L : ptr[mut lua_State], funcindex : i32, n : i32) -> string
         setobj(L, val, s2v(L, L.top.p))
         luaC_barrier(L, owner, val)
     }
+    lua_unlock(L)
     return name
 }
 

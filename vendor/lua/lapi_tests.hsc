@@ -649,17 +649,21 @@ set_extra_byte :: fn(L : ptr[mut lua_State], i : int, v : u8) {
  * into the new thread's (lstate.c's lua_newthread memcpy); each thread's are its own after that.
  */
 extra_space_is_per_thread_and_copied_from_the_main_one #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    if LUA_TESTS {
+        return testing.skip(t, "the test build keeps its lock checks' lock in the extra space (ltests.hsc, L_EXTRA)")
+    }
     L := testing.require_some(t, state_for_tests(), "a state")?
     defer lua_close(L)
     for i in 0..<LUA_EXTRASPACE {
-        set_extra_byte(L, i, cast[u8](i + 1))
+        set_extra_byte(L, cast[int](i), cast[u8](i + 1))
     }
     testing.expect_eq(t, fromstate(L).extra_[0], 1, "the bytes before the state are its LX's extra_")
-    testing.expect_eq(t, fromstate(L).extra_[LUA_EXTRASPACE - 1], cast[u8](LUA_EXTRASPACE), "to the last")
+    // Hemera: extra_[LUA_EXTRASPACE - 1], which the bounds prover can't see through #run
+    testing.expect_eq(t, fromstate(L).extra_[fromstate(L).extra_.count - 1], cast[u8](LUA_EXTRASPACE), "to the last")
     L1 := test_ok(lua_newthread(L))
     testing.expect(t, lua_getextraspace(L1) != lua_getextraspace(L), "a new thread has its own")
     for i in 0..<LUA_EXTRASPACE {
-        testing.expect_eq(t, extra_byte(L1, i), cast[u8](i + 1), "a copy of the main thread's")
+        testing.expect_eq(t, extra_byte(L1, cast[int](i)), cast[u8](i + 1), "a copy of the main thread's")
     }
     set_extra_byte(L1, 0, 99)
     testing.expect_eq(t, extra_byte(L, 0), 1, "the main thread's doesn't change with the new one's")

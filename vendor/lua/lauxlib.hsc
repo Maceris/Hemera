@@ -1742,6 +1742,10 @@ luaL_makeseed :: fn(L : ptr[mut lua_State]?) -> u32 {
  * @return The state, or null when there's no memory for it.
  */
 luaL_newstate :: fn() -> ptr[mut lua_State]? {
+    if LUA_TESTS {
+        // ltests.h's luaL_newstate: the debug allocator, over the context's allocator
+        return debug_newstate(context.allocator, luaL_makeseed(null))
+    }
     L := lua_newstate(context.allocator, luaL_makeseed(null)) or_return null
     lua_atpanic(L, panic)
     lua_setwarnf(L, warnfon, cast[rawptr](onheap(L)))
