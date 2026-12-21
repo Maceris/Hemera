@@ -230,9 +230,9 @@ numbers through its own buffers, never `sprintf`), `LUA_USE_JUMPTABLE` 0 (`luaV_
 and `lua_number2strx` follow the setting: the default build writes `%a` with `lua_hexfloat_format` (glibc's printf's
 output, every flag and precision), and the test build with upstream's own writer, which raises for modifiers, as
 ltests.h's build does; both read hex numbers with upstream's own `lua_strx2number`. Two more follow the setting,
-constants in `lmathlib.hsc`: `LUA_COMPAT_MATHLIB` adds `math.atan2`, `cosh`, `sinh`, `tanh`, `pow` and `log10`, and `LUA_RAND32`
-runs the random generator on 32-bit halves (upstream's code for machines without a 64-bit integer, selected by an
-`#if`), which gives the same numbers as the 64-bit one.
+constants in `lmathlib.hsc`: `LUA_COMPAT_MATHLIB` adds `math.atan2`, `cosh`, `sinh`, `tanh`, `pow` and `log10`,
+and `LUA_RAND32` runs the random generator on 32-bit halves (upstream's code for machines without a 64-bit integer,
+selected by an `#if`), which gives the same numbers as the 64-bit one.
 
 The code of `ltests.hsc` compiles in every build and its own tests run in the default one, on a state they make with
 `debug_newstate`. The port's unit tests run only without the setting: `MAXINDEXRK` changes the code generated, which
