@@ -12,4 +12,8 @@ end
 local s = {}
 for i = 1, 200000 do s[#s + 1] = i * 2 end
 for i = #s, 1, -2 do s[i] = nil end
-print(sum, #s >= 0)
+-- # of an array with holes is any border (which one isn't fixed), so check it is one rather than print it
+local b = #s
+local left = 0
+for i = 1, 200000 do if s[i] then left = left + s[i] end end
+print(sum, b % 2 == 1 and s[b] == b * 2 and s[b + 1] == nil, left)

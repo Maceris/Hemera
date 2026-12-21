@@ -39,13 +39,14 @@ release's form.
 | `port.hsc` | `lua` | The port's own helpers: `not_ported`, `LUAI_ASSERT`, `LUA_TESTS` |
 | `lverify.hsc` | `lua` | None: the port's verifier of binary chunks (Binary Chunks, below) |
 | `*_tests.hsc` | `lua` | None: the port's unit tests, by the file they test |
+| `testdata` | | What the unit tests compare against, read with `#file_data`: `luac/`, chunks with C `luac -l -l`'s listings of them and an error corpus with `luac -p`'s messages (`luac_listing_tests.hsc`, written by `tools/luac_listings.py`), and C `luac`'s dumps of them, `NAME.luac` and `NAME.s.luac` with `-s` (`lundump_tests.hsc`, made by hand: `luac -o NAME.luac NAME.lua`); `vm/` and `ldo/`, scripts with C `lua`'s output (`lvm_tests.hsc`, `ldo_lua_tests.hsc`); `hexfloat_glibc.tsv`, glibc's `%a` (`lstrlib_tests.hsc`) |
 | `ltests.hsc`, `ltests_testc.hsc` | `lua` | `ltests.c` and `ltests.h`: the test build's lock checks, debug allocator, heap checker and T library (below) |
 | `package_info.hsc` | `lua` | The release followed |
-| `os_lib` | `lua_os`, imported from `vendor:lua/os_lib` | `loslib.c`, part of `liolib.c`, and the file loaders of `lauxlib.c`, at the Os tier |
+| `os_lib` | `lua_os`, imported from `vendor:lua/os_lib` | `loslib.c` and `liolib.c` whole, the file loaders of `lauxlib.c` and `lbaselib.c`'s `loadfile` and `dofile`, at the Os tier; `cfile.hsc` is C's `FILE` and `system.hsc` what the C library gives them (files, pipes, clocks, time zones) |
 | `host` | `lua_host`, imported from `vendor:lua/host` | The port's own Hemera-styled layer over the C API: owned VM and reference handles, scripts that wait, budgets, reflection conversion |
 | `tools/lua` | | `lua.c`, the standalone interpreter, which runs the test suite |
 | `test_suite` | | Upstream's suite, its `.lua` files unchanged under its license, `ltests.c` ported, and the driver that runs it |
-| `tools` | | Scripts for the skeleton and for syncs |
+| `tools` | | `skeleton.py`, which wrote the skeleton (Tools, below), and `luac_listings.py`, which writes `testdata/luac`'s listings and error messages from a C `luac` |
 | `tools/bench` | | Benchmarks against C Lua, and the retained-UI workload through `lua_host` (Benchmarks, below) |
 | `tools/fuzz` | | The differential fuzzer against C Lua (Fuzzing, below) |
 | `LICENSE.txt` | | Upstream's MIT license, which the port is under too |
@@ -56,8 +57,19 @@ release's form.
 2. Diff the new release's `src/` against the one recorded above, file by file.
 3. Apply each hunk to the file of the same name here, keeping the port's rules; where a hunk touches a line marked
    `// Upstream`, check whether the note still holds.
-4. Replace `test_suite/testes` with the new suite, reapply the port's patches (`test_suite/patches`), and run it.
-5. Update the table above and `LUA_RELEASE`.
+4. Replace `test_suite/testes` with the new suite and check the port's patches (`test_suite/patches`) still apply to
+   it: the driver applies them to a copy of the suite at every run and fails if one doesn't, so a patch that a release
+   made needless (its upstream fixes now in the suite) goes, and one whose context moved is made again. Then run it.
+5. Rebuild the C reference (plan.md 5.3) at the new release and remake what the unit tests compare against it
+   (`testdata`, Layout above): `python -I tools/luac_listings.py <luac> testdata/luac` for the listings and error
+   messages, each `NAME.luac` and `NAME.s.luac` with `luac -o` (and `-s`), and `vm/`'s and `ldo/`'s `.ref` files from
+   C `lua`'s output, normalized as their tests' comments say. Diff each against the old: a change is either the
+   release's (take it) or a port bug. `hexfloat_glibc.tsv` is glibc's `%a`, not Lua's: check it only when the release
+   changes `lua_number2strx` or `lstrlib.c`'s `%a`.
+6. Run the differential fuzzer (Fuzzing, below) with the new release's own C build as `--c`: the release has the
+   fixes the fixed reference (`fixed.patch`) adds to 5.5.1. `allow.py`'s entries for 5.5.1's bugs go with it, and a
+   fixed reference is made again only when bugs are listed against the new release.
+7. Update the table above and `LUA_RELEASE`.
 
 ## Names
 
@@ -147,11 +159,30 @@ embedder. Each change is marked `// Upstream` where it's made.
   the library's long loops charge the budget.
 * **`LUA_EXTRASPACE`** is a pointer's size in every build: the test build keeps its lock beside it (The Test Build).
 * **Dispatch is a `switch`** (C Lua's `LUA_USE_JUMPTABLE` 0): Hemera has no computed goto.
+* **Some objects are bigger.** An `UpVal` is 48 bytes, C's 40, since it keeps its stack level (`types.hsc`), and a
+  `Table` is bigger too, so `collectgarbage("count")` gives more than C's for the same objects, and the collector
+  paces itself on those bytes (a fresh `tools/lua` counts about 37 KB, C's 21 KB).
+* **A NaN is written `nan`, or `-nan` with its sign bit set**, on every platform, as glibc writes them (MSVC's C
+  library writes `-nan(ind)`): by `tostring`, `%g` and the other float conversions, and `%a`.
+* **Files are binary on every platform** (`os_lib/cfile.hsc`): `io` reads and writes `"\n"` as it is, where Windows'
+  C library turns it into `"\r\n"` for a file opened without `'b'`. A Windows console is the exception: the `"\r\n"`
+  ending a typed line is read as `"\n"`, as C's text mode reads it.
+* **`os` behaves as glibc's on every platform** (`os_lib/loslib.hsc`, `system.hsc`): `os.date` is the port's own
+  `strftime`, in the C locale, taking C99's conversions everywhere (upstream's Windows build takes fewer); `os.time`
+  normalizes fields as glibc's `mktime`; the local time zone comes from `TZ` (a zone file's name or path, or a POSIX
+  rule) or `/etc/localtime`, read as glibc reads them, except on Windows, where it's the system's; `os.clock` is the
+  process's CPU time (the UCRT's `clock` is wall time); `os.setlocale` knows only `"C"`.
+* **The standalone interpreter** (`tools/lua`) has no C signals, so Ctrl+C ends it rather than stopping the running
+  chunk; no readline library, so no line editing or history; and no `LUA_MAXINPUT`: a line is read whole, where
+  upstream's `fgets` takes one longer than 511 bytes as several.
 
-Speed: on the benchmarks, the port takes 1.1 to 1.6 times C Lua's time (the switch C Lua is built with, both without
-assertions), and less on coroutine-heavy code. Writing floats is the slow spot: Hemera's float formatting takes
-microseconds a number (`tostring` of a float, `string.format('%g')`), so float-heavy output runs several times slower
-than C's, and a budget charges each float conversion hundreds of steps or more (Memory and Budgets).
+Speed: on the benchmarks the port takes 1.0 to 1.8 times the time of C Lua as its users get it (computed goto), and
+0.95 to 1.7 times that of C Lua built with a `switch`, as the port dispatches, both without assertions; `tables` is
+the slowest on x86-64, and the Mac's dispatch-heavy ones are the furthest from the jump-table build (Benchmarks,
+Results, for each host and which targets are met). Coroutine-heavy code is faster than C's on Windows. Writing floats
+is the slow spot: Hemera's float formatting takes microseconds a number (`tostring` of a float,
+`string.format('%g')`), so float-heavy output runs several times slower than C's, and a budget charges each float
+conversion hundreds of steps or more (Memory and Budgets).
 
 ## Memory and Budgets
 
@@ -302,7 +333,8 @@ for host objects. It's built only on the C API's public functions. `host/package
 * **A workaround for a problem in Hemera itself has a comment starting `// Hemera:`**, with a minimal program showing
   it, so it can go when Hemera is fixed.
 * **A function not ported yet has the body `not_ported("lvm.c's luaV_concat")`**, which ends the program saying so.
-* **`lua_assert` and `api_check`** are `assert`s under `LUAI_ASSERT`, a package constant, on while the port is written.
+* **`lua_assert` and `api_check`** are `assert`s under `LUAI_ASSERT` (`port.hsc`): on by default, off with
+  `--setting=lua_assert=off` (Building and Testing), and always on in the test build.
 * **Number formats** are Hemera's: `"%.15g"` is `"%{.15g}"`; `%a` is the port's own writer, since Hemera has none.
 
 ## luaconf.h
@@ -332,7 +364,9 @@ and each a package constant in `port.hsc`:
 | `lua_hardmemtests=on`, `lua_hardstacktests=on` | The stress builds (below) |
 
 A Debug build (`-d`) carries symbols, so a trace names its functions, and passes the same tests as the Release one,
-the suite included, slower (all.lua in full mode takes about 9 s against 5 s). Routine runs use Release.
+the suite included, at about the same speed (on Windows, all.lua takes 1.0 s in basic mode either way and 4.2 s in
+full mode against Release's 4.0 s; `fib`, `loops` and `spectral` 0-7% longer, asserts on in both). Routine runs use
+Release.
 
 Upstream's suite runs from its driver, `test_suite`, which runs all.lua and each of its files alone, in basic mode (the
 default build, `_U` set) and full mode (the test build, with the T library), and checks each passes:
@@ -451,13 +485,18 @@ python -I tools/skeleton.py <upstream src> <ast folder> <output folder>
 
 ```
 hemera --setting=lua_assert=off tools/lua -o lua_bench.exe
-python -I tools/bench/bench.py RUNS c=<C Lua> port=<full path>/lua_bench.exe [more name=path] [--only=fib,spectral]
+python -I tools/bench/bench.py RUNS c=<C lua.exe> port=lua_bench.exe [name=path ...] [--only=fib,spectral] [--timeout=S]
 ```
 
-Each interpreter runs each benchmark RUNS times; the table gives the minimum and median wall time and the minimum's
-ratio to the first interpreter's. Outputs are compared with line endings made the same (C Lua writes `\r\n` on
-Windows), and a difference or a failed run is flagged on its row. Benchmarks need a quiet machine and a Release build
-without `--debug` (CodeView turns `luaV_execute`'s `switch` into a chain of compares, plan.md 2.8), with asserts off.
+Each `name=path` is an interpreter, the first the baseline; a path is taken from the folder `bench.py` is run in (the
+benchmarks run in `tools/bench`, so it's made absolute first), and a bare name not found there from the `PATH`. Each
+interpreter runs each benchmark once untimed, a warm-up, then RUNS timed times, the interpreters taking turns run by
+run so a drift in the machine's speed falls on all alike; the table gives the minimum and median wall time and the
+minimum's ratio to the baseline's. Every run's output is compared with the baseline's, line endings made the same (C
+Lua writes `\r\n` on Windows), and a difference, a nonzero exit, a run past the timeout (600 s) or an interpreter
+that doesn't start is flagged on its row rather than stopping the rest; an unknown `--only` name is an error.
+Benchmarks need a quiet machine and a Release build without `--debug` (CodeView turns `luaV_execute`'s `switch` into
+a chain of compares, plan.md 2.8), with asserts off.
 
 The reference is upstream's own build at `-O2 -DNDEBUG`, twice: `-DLUA_USE_JUMPTABLE=1` (computed goto, what C Lua's
 users get, and what the targets are against) and `=0` (a `switch`, the port's dispatch, which separates dispatch from
@@ -470,26 +509,128 @@ each frame runs 50 of them in turn with a budget of 100 steps, which about half 
 frames' times (minimum, median, 99th percentile, maximum, mean); the target is under 1 ms a frame.
 
 ```
-hemera tools/bench/ui -o lua_ui_bench.exe && lua_ui_bench.exe [FRAMES]
+hemera --setting=lua_assert=off tools/bench/ui -o lua_ui_bench.exe && lua_ui_bench.exe [FRAMES]
 ```
+
+To measure another host, cross-build the port for it from Windows (`--os=linux`; for the Mac `--arch=aarch64
+--vendor=apple --os=macosx --sysroot=<a macOS sysroot>`: without `--arch` the binary is x86-64 and runs under Rosetta)
+and build C Lua on the host (on macOS `clang -std=c99 -O2 -DNDEBUG -DLUA_USE_MACOSX -DLUA_USE_JUMPTABLE=1` over `src`'s
+files but `luac.c`, with `-lm -lreadline`). On a Mac run `bench.py` under `caffeinate -dimsu`: a Mac reached over SSH
+otherwise sleeps mid-run, and the medians take the sleep.
+
+### Results
+
+Measured at the end of L7 (21 Dec 2026), 7 timed runs each after a warm-up, the port with asserts off, its ratios from
+the minimums. Windows: an i9-12900K. Linux: a 4-core VMware VM on that machine (Debian 13), C Lua cross-compiled from
+Windows against glibc. macOS: an M2 Pro (arm64). Targets: 1.5x on `fib`, `loops`, `fannkuch`, `spectral`, `nbody`,
+`methods`; 1.2x on `binary_trees`, `strings`, `gsub`, `tables`; no target on `coro_ui`.
+
+Windows:
+
+| Benchmark | C jump table, min / median | C switch, min / median | Port, min / median | Port / jump table | Port / switch | Target |
+| --- | --- | --- | --- | --- | --- | --- |
+| `binary_trees` | 1.981 / 1.987 s | 2.023 / 2.026 s | 2.552 / 2.563 s | 1.29 | 1.26 | 1.2x: **missed** |
+| `coro_ui` | 0.900 / 0.902 s | 0.936 / 0.938 s | 0.253 / 0.257 s | 0.28 | 0.27 | none |
+| `fannkuch` | 0.912 / 0.916 s | 1.022 / 1.025 s | 1.419 / 1.423 s | 1.56 | 1.39 | 1.5x: **missed** |
+| `fib` | 0.358 / 0.361 s | 0.381 / 0.385 s | 0.478 / 0.481 s | 1.34 | 1.25 | 1.5x: met |
+| `gsub` | 0.720 / 0.725 s | 0.713 / 0.719 s | 0.784 / 0.788 s | 1.09 | 1.10 | 1.2x: met |
+| `loops` | 0.348 / 0.352 s | 0.489 / 0.491 s | 0.485 / 0.488 s | 1.39 | 0.99 | 1.5x: met |
+| `methods` | 0.748 / 0.752 s | 0.716 / 0.736 s | 0.934 / 0.944 s | 1.25 | 1.30 | 1.5x: met |
+| `nbody` | 1.127 / 1.161 s | 1.168 / 1.191 s | 1.403 / 1.440 s | 1.24 | 1.20 | 1.5x: met |
+| `spectral` | 0.285 / 0.288 s | 0.290 / 0.292 s | 0.361 / 0.362 s | 1.27 | 1.24 | 1.5x: met |
+| `strings` | 0.161 / 0.163 s | 0.167 / 0.168 s | 0.200 / 0.203 s | 1.24 | 1.20 | 1.2x: **missed** |
+| `tables` | 1.415 / 1.425 s | 1.428 / 1.430 s | 2.425 / 2.441 s | 1.71 | 1.70 | 1.2x: **missed** |
+
+Linux:
+
+| Benchmark | C jump table, min / median | C switch, min / median | Port, min / median | Port / jump table | Port / switch | Target |
+| --- | --- | --- | --- | --- | --- | --- |
+| `binary_trees` | 1.305 / 1.664 s | 1.314 / 1.353 s | 1.571 / 1.588 s | 1.20 | 1.20 | 1.2x: met |
+| `coro_ui` | 0.201 / 0.204 s | 0.248 / 0.251 s | 0.244 / 0.251 s | 1.21 | 0.98 | none |
+| `fannkuch` | 1.031 / 1.034 s | 1.107 / 1.108 s | 1.435 / 1.435 s | 1.39 | 1.30 | 1.5x: met |
+| `fib` | 0.361 / 0.362 s | 0.371 / 0.372 s | 0.495 / 0.497 s | 1.37 | 1.33 | 1.5x: met |
+| `gsub` | 0.690 / 0.704 s | 0.705 / 0.716 s | 0.690 / 0.691 s | 1.00 | 0.98 | 1.2x: met |
+| `loops` | 0.485 / 0.487 s | 0.508 / 0.523 s | 0.493 / 0.497 s | 1.02 | 0.97 | 1.5x: met |
+| `methods` | 0.794 / 0.800 s | 0.766 / 0.782 s | 1.069 / 1.087 s | 1.35 | 1.40 | 1.5x: met |
+| `nbody` | 1.238 / 1.244 s | 1.204 / 1.230 s | 1.479 / 1.484 s | 1.19 | 1.23 | 1.5x: met |
+| `spectral` | 0.271 / 0.272 s | 0.305 / 0.306 s | 0.403 / 0.406 s | 1.49 | 1.32 | 1.5x: met |
+| `strings` | 0.114 / 0.116 s | 0.119 / 0.120 s | 0.150 / 0.150 s | 1.32 | 1.26 | 1.2x: **missed** |
+| `tables` | 1.417 / 1.419 s | 1.422 / 1.423 s | 2.442 / 2.449 s | 1.72 | 1.72 | 1.2x: **missed** |
+
+macOS:
+
+| Benchmark | C jump table, min / median | C switch, min / median | Port, min / median | Port / jump table | Port / switch | Target |
+| --- | --- | --- | --- | --- | --- | --- |
+| `binary_trees` | 1.225 / 1.230 s | 1.359 / 1.360 s | 1.558 / 1.563 s | 1.27 | 1.15 | 1.2x: **missed** |
+| `coro_ui` | 0.225 / 0.230 s | 0.300 / 0.305 s | 0.250 / 0.251 s | 1.11 | 0.83 | none |
+| `fannkuch` | 1.092 / 1.097 s | 1.266 / 1.267 s | 1.589 / 1.592 s | 1.46 | 1.26 | 1.5x: met |
+| `fib` | 0.304 / 0.305 s | 0.439 / 0.440 s | 0.500 / 0.500 s | 1.64 | 1.14 | 1.5x: **missed** |
+| `gsub` | 0.589 / 0.591 s | 0.589 / 0.595 s | 0.683 / 0.685 s | 1.16 | 1.16 | 1.2x: met |
+| `loops` | 0.357 / 0.358 s | 0.602 / 0.604 s | 0.573 / 0.574 s | 1.61 | 0.95 | 1.5x: **missed** |
+| `methods` | 0.764 / 0.773 s | 0.842 / 0.848 s | 0.945 / 0.952 s | 1.24 | 1.12 | 1.5x: met |
+| `nbody` | 1.241 / 1.286 s | 1.431 / 1.466 s | 1.478 / 1.515 s | 1.19 | 1.03 | 1.5x: met |
+| `spectral` | 0.245 / 0.248 s | 0.390 / 0.391 s | 0.434 / 0.437 s | 1.77 | 1.11 | 1.5x: **missed** |
+| `strings` | 0.134 / 0.136 s | 0.140 / 0.140 s | 0.140 / 0.140 s | 1.04 | 1.00 | 1.2x: met |
+| `tables` | 1.894 / 1.909 s | 1.902 / 1.913 s | 2.599 / 2.607 s | 1.37 | 1.37 | 1.2x: **missed** |
+
+So plan.md 5.3's targets: the dispatch target (1.5x) is met on every benchmark on Linux, on all but `fannkuch` (1.56)
+on Windows, and on `fannkuch`, `nbody` and `methods` on macOS but missed on `fib`, `loops` and `spectral` (1.61-1.77).
+The collector and string target (1.2x) is met by `gsub` everywhere, `strings` on macOS and `binary_trees` on Linux
+(1.20), and missed by `tables` everywhere (1.37-1.72), `binary_trees` on Windows and macOS (1.27-1.29) and `strings`
+on Windows and Linux (1.24-1.32).
+
+The retained-UI workload (built with asserts off, three runs of 2000 frames of 50 runs each) has a median frame of
+42-43 us on Windows, 37 us on Linux and 29-31 us on macOS, a 99th percentile of 155-157, 78-80 and 61-78 us, and a
+slowest frame of 185-265, 102-226 and 67-112 us: the 1 ms target is met on every host. (With asserts on, as the
+L7 review's run was, Windows' median is about 49 us.)
+
+What the misses come from, as L7's speed work measured them; what's left of each needs a change to the compiler or
+Hemera's runtime, not the port:
+
+* **Dispatch, on the Mac** (`fib` 1.64, `loops` 1.61, `spectral` 1.77). There C Lua's own `switch` build is 1.45,
+  1.69 and 1.59 times its jump-table build on these, and the port is within 0.95-1.14 of the `switch` build: the cost
+  is a `switch` against computed goto, which Hemera doesn't have (plan.md 2.8's last step, a compiler feature). On
+  x86-64 the two C builds are within 1.13 of each other but for `loops` on Windows (1.40) and `coro_ui` on Linux
+  (1.23).
+* **Bounds checks in the VM and inlining** (`fannkuch` 1.56 on Windows, 1.39 against the `switch` build). Each
+  register access and `code[pc]` is checked against its view, which verified bytecode makes needless; with them
+  unchecked (an unsafe experiment) `fannkuch` was 9% faster and `spectral` 27%. Removing them needs a prover fact the
+  compiler doesn't have: that a verified function's operands are in range. And with no no-inline hint, LLVM inlines
+  `luaH_psetint` where keeping it out of line would let `luaH_fastseti` inline (8% on `fannkuch`).
+* **`tables`** (1.37-1.72, the same against the `switch` build, so not dispatch): `table.insert` and `remove` go
+  through `lua_geti`/`lua_seti`, whose `index2value` and `luaH_psetint` inline into them badly; a no-inline hint was
+  worth 19% in the experiment.
+* **`binary_trees`** (1.27-1.29 on Windows and macOS, 1.20 on Linux): every new block is zeroed (`lmem.hsc`, where
+  C's `realloc` leaves it as it is; about 5%), besides the dispatch and bounds costs above.
+* **`strings`** (1.24 on Windows, 1.32 on Linux, 1.04 on macOS): Hemera zeroes a `luaL_Buffer` on the stack though
+  it's declared `---` (a Hemera issue, about 5%); the rest isn't broken down.
+
+`coro_ui` has no target: on Windows the port takes 0.28 of C's time, since C Lua yields with `longjmp`, which Windows'
+C library does by unwinding the stack, and the port's yields are returns; elsewhere it's 1.11-1.21.
 
 ## Fuzzing
 
-`tools/fuzz` is a differential fuzzer: it runs random Lua programs on C Lua (the reference build, 5.5.1) and on the
-port's `tools/lua`, and compares what they print. It's a Python driver (`fuzz.py`, whose docstring gives every option)
-over a generator (`gen.py`) and an allow-list (`allow.py`). Every program is a function of its seed: program k of a
-run is seed + k, so `--seed S --programs 1` gives program S again, and a run repeats exactly.
+`tools/fuzz` is a differential fuzzer: it runs random Lua programs on C Lua and on the port's `tools/lua`, and
+compares what they print and how they end. It's a Python driver (`fuzz.py`, whose docstring gives every option) over
+a generator (`gen.py`) and an allow-list (`allow.py`). Every program is a function of its seed: program k of a run is
+seed + k, so `--seed S --programs 1` gives program S again, and a run repeats exactly.
+
+The reference is C Lua 5.5.1 with upstream's fixes for the 12 bugs the port carries (Where the Port Is, above):
+5.5.1's `src` copied, patched with those commits' hunks (and bd1578bdc5's), and built with the flags of the
+computed-goto reference build, out of this tree beside the other reference builds (its `build_fixed.sh` and
+`fixed.patch`). Against plain 5.5.1 instead, give `--c-551`: the allow-list's entries for 5.5.1's own bugs then apply.
 
 ```
 hemera --setting=lua_assert=off tools/lua -o lua_rel.exe
 hemera tools/lua -o lua_asserts.exe
-python -I tools/fuzz/fuzz.py --c <C lua.exe> --port lua_rel.exe --port lua_asserts.exe --minutes 30 --out <folder>
+python -I tools/fuzz/fuzz.py --c <fixed C lua.exe> --port lua_rel.exe --port lua_asserts.exe --minutes 30 --out <folder>
 ```
 
-`--port` may be given for several builds (both, as above: an assertion is a finding too); `--programs N` runs N
-programs instead of a time; `--jobs` sets how many run at once (6 by default). Findings go to the `--out` folder, one
-`.lua` file each, with both sides' output in a comment at its top, and a summary line ends the run: programs, cases,
-time, new findings and the allow-list's counts.
+`--out` is required; `--c` too, but in dump mode. `--port` may be given for several builds (both, as above: an
+assertion is a finding too); `--programs N` runs N programs instead of a time (100 when neither is given); `--cases`
+sets an expr program's cases (60); `--jobs` how many programs run at once (6). Findings go to the `--out` folder, one
+`.lua` file each, with both sides' output, exit and error output in a comment at its top, and a summary line ends the
+run: programs, cases, time, new findings and the allow-list's counts.
 
 It has three modes:
 
@@ -497,50 +638,72 @@ It has three modes:
   prints its results or its error message. The cases cover integers and floats at their edges, arithmetic, bitwise
   operators, integer division and modulo, comparisons, concatenation and coercions, `tostring`/`tonumber` (with
   bases), `string.format` (every conversion, flags, widths and precisions), the string library with random patterns
-  (`find`, `match`, `gmatch`, `gsub` with each kind of replacement), `string.pack`/`unpack`/`packsize`, the table
-  library and `sort`, numeric `for` loops at the edges, `utf8`, metamethods, coroutines, varargs, error messages, and
-  library functions called with arguments of any type (their argument checks). Literals are put behind a call now
-  and then, so both the constant folder and the VM compute each operation. A case whose line differs is run alone,
-  its expression tree shrunk while it still differs, and written to the findings folder.
+  (`find`, `match`, `gmatch`, `gsub` with each kind of replacement), `string.pack`/`unpack`/`packsize`, the math
+  library (`exp`, `log` with and without a base, the trigonometric functions), the table library and `sort`, numeric
+  `for` loops at the edges, `utf8` (its lax mode too), metamethods (the string metatable's called directly too),
+  coroutines (yields across `pcall`, `xpcall`'s handler, `sort`, `gsub` and from inside metamethods and `__close`),
+  varargs, error messages, error objects of every type through `pcall` and `xpcall`'s handlers (one with
+  `__tostring`), to-be-closed variables left every way, `goto` and closures over loop variables, `load` with an
+  environment, a reader and a mode, `math.random`'s sequences after `math.randomseed`, 5.5's syntax (`global`,
+  `...t`, const and close locals, read-only loop variables), float keys and their normalisation, and library
+  functions called with arguments of any type (their argument checks). A block that may not compile runs as a chunk
+  of its own, so its syntax error is its result. Literals are put behind a call now and then, so both the constant
+  folder and the VM compute each operation. A program may end with an uncaught error or `os.exit`, and every program
+  prints `@done` last. A case whose line differs, or that one side printed and the other didn't, is run alone, its
+  expression tree shrunk while it still differs, and written to the findings folder; one that differs only after the
+  cases before it is written with them (`context_*`). When every line agrees, different exit codes, error output or
+  a missing `@done` are a finding of the whole program (`exit_*`).
 * `--mode parse`: generated programs and windows of the suite's files, mutated by bytes and tokens, loaded on both
-  sides (the syntax errors compared); the generated ones that load also run, without `os` and `io` and under an
-  instruction limit. A case's results are compared only in sources without `^`, `%`, `fmod`, `sqrt` or a NaN, which a
-  mutated program can't tell apart as `expr` does; loads and runs are compared in all.
+  sides (the syntax errors compared); the generated ones that load also run, without `os`, `io` and `load` and under
+  an instruction limit. The outputs are compared source by source, line by line (a line one side lacks is a
+  difference), and then the exit codes and error output. What a source printed and how its run ended are compared
+  only in sources without `^`, `%`, `fmod`, `sqrt`, `exp`, `log`, a trigonometric function, a NaN or a hex float
+  format (`%a`, `%q`), which a mutated program can't tell apart as `expr` does; loads are compared in all.
 * `--mode dump`: the port alone. Functions are dumped with `string.dump`, their bytes changed, and loaded back in
   binary mode: lverify must refuse the chunk, or the chunk must run safely (in a coroutine, under an instruction
-  limit, in a small environment). A fault names its iteration, and the finding's rerun line runs that iteration
-  alone (its last two arguments are the first iteration and the count; a sixth saves the chunk, and the dump it came
-  from, to a file). A fault may need the state earlier iterations left, so rerun from an earlier first iteration when
-  it doesn't repeat alone.
+  limit, in a small environment), with the debug library reading its (mutated) line information: the active lines,
+  a line hook asking each event's frame for its source and line, and tracebacks. A fault names its iteration, and
+  the finding's rerun line runs that iteration alone (its last two arguments are the first iteration and the count; a
+  sixth saves the chunk, and the dump it came from, to a file). A fault may need the state earlier iterations left, so
+  rerun from an earlier first iteration when it doesn't repeat alone.
 
 On the port's side a timeout where C finishes, an exit code other than 0 or 1, or an abort is a fault, reported apart
 from divergences. Before comparing, the driver takes out what differs between Windows' and glibc's C libraries rather
-than between the implementations: C's text-mode `\r\n` line ends, a NaN's spelling (`-nan(ind)`) and `%p`'s addresses.
-What remains and isn't the port's bug is in `allow.py`, each entry with its reason:
+than between the implementations: C's text-mode `\r\n` line ends, a NaN's spelling (`-nan(ind)`), `%p`'s addresses
+and the interpreter's path in an error message. What remains and isn't the port's bug is in `allow.py`, each entry
+with its reason. The driver decides three of them by running parts of the diverging case alone:
 
-* `pow-last-bit`: std:math's `pow`, which `^` calls, is an ulp off libm's for some arguments (`lmathlib_tests.hsc`);
-  the driver checks each `^` in a diverging case on its own, since a later `%` or `floor` can make that ulp anything.
+* `libm-last-bits`: std:math's `pow` (which `^` calls), `exp`, `log` and trigonometric functions round differently
+  from libm's for some arguments (`lmathlib_tests.hsc`). Measured over 20,000 random arguments each against the
+  reference, each is at most 1 ulp off, and `math.log` with a base other than 2 and 10 (two logarithms divided) up
+  to 3. The driver runs each `^` and such call in the case alone, printing its result's bits, and allows the case
+  only when one of them differs, and each that does is within its limit (`ULP_LIMITS`: 2, and 4 for a log with a
+  base) or has one that differs inside it; a later `%`, `floor` or `tostring` can make those ulps any difference.
 * `nan-sign-and-spelling`: a NaN's sign comes from whichever C library function made it (`fmod(x, 0)` is a positive
-  NaN in UCRT, a negative one in std:math), and once it's a string or packed bytes, the difference can become any
-  other (a length, a match's position). The driver allows a divergence when a subexpression is a NaN on both sides.
+  NaN in UCRT, a negative one in std:math), and a negative one is spelled `-nan(ind)` by UCRT, `-nan` by the port;
+  once it's a string or packed bytes, the difference can become any other (a length, a match's position). The driver
+  allows a divergence when an expression in the case is a NaN on both sides with different bits, a negative NaN on
+  both, or a string that differs and holds `nan` on both sides; a positive NaN the sides agree on allows nothing.
+* `fmod-argument-order`: `math.fmod` with two bad arguments blames #1 here, #2 in the clang-built reference (upstream
+  checks them as `fmod`'s arguments, in an order C leaves unspecified; `lmathlib.hsc`'s `math_fmod`). Allowed only
+  when C, given the call's first argument and 1, blames #1 too.
+
+The others match the lines themselves:
+
 * `ucrt-subnormal-hex`: `%a` and `%q` write a subnormal as glibc does (`0x0.fffffffffffffp-1022`); the reference
   build's UCRT normalizes it (`0x1.ffffffffffffep-1023`), the same value.
 * `ucrt-hex-modifiers`: the reference build's UCRT has no flags, width or precision for `%a`, which the port writes as
   glibc does; a mutated format with them goes on, in the port, to what C never reaches.
 * `address-text`: an address the normalization can't see, since it reached the output escaped (`\ddd`) or, when a
   mutation broke the prelude's `esc`, only as a string's length (the port's `0x` makes it 2 longer).
-* `fmod-argument-order`: `math.fmod` with two bad arguments blames #1 here, #2 in the clang-built reference (upstream
-  checks them as `fmod`'s arguments, in an order C leaves unspecified; `lmathlib.hsc`'s `math_fmod`).
-* `border-choice`: the length of a table with holes is any of its borders, and which one depends on the table's
-  history; 5.5.1 bug 5's fix keeps the length hint when a rehash leaves the array part's size, where C 5.5.1 resets
-  it. The table cases record each `#t` and whether it's a border, so a divergence is allowed only when both sides gave
-  a border.
-* `5.5.1-bug-2`, `5.5.1-bug-3`, `5.5.1-bug-11`: C Lua 5.5.1's own bugs, which the port fixes
-  (`upstream_bugs_tests.hsc`): `for` loops with a NaN, `(-0.0 - 0)`, a hex float's long exponent.
+* Only with `--c-551`: `border-choice` (the length of a table with holes is any of its borders, and 5.5.1 bug 5's
+  fix keeps the length hint where C 5.5.1 resets it; allowed only when the traces have as many entries, first differ
+  at two borders, and every length the port gave is a border), and `5.5.1-bug-2`, `5.5.1-bug-3`, `5.5.1-bug-11`
+  (`for` loops with a NaN, `(-0.0 - 0)`, a hex float's long exponent; `upstream_bugs_tests.hsc`).
 
 `%a` with flags, width or precision isn't generated, since the reference build's UCRT has none (its tests are in
 `lstrlib_tests.hsc`, against glibc's output). The fuzzer runs on Windows against the reference build there; on
-another host give it that host's C Lua (the normalizations above are no-ops for glibc's output).
+another host give it that host's C Lua, built the same way (the normalizations above are no-ops for glibc's output).
 
 ## Licenses
 

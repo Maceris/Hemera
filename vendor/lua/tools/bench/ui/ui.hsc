@@ -15,8 +15,9 @@ import lua_host from "vendor:lua/host"
  * in, a struct out, and a table in with no result), then yields, or stops when its budget is spent.
  *
  * Usage: lua_ui_bench [FRAMES]   (2000 by default)
- * Prints the frames' times (min, median, 99th percentile, max, mean, in microseconds), how many runs yielded and how
- * many ran out of budget, and a checksum of the actions' work, the same in every run. Exits 1 if anything fails.
+ * Prints the measured frames' times (min, median, 99th percentile, max, mean, in microseconds), how many of their runs
+ * yielded and how many ran out of budget, and a checksum of all the actions' work, warm-up frames included: the same
+ * in every run with the same FRAMES, on every host. Exits 1 if anything fails.
  */
 
 /** How many scripts are suspended. */
@@ -111,6 +112,7 @@ main :: fn() -> int {
     yielded := 0
     out_of_budget := 0
     for frame in 0..<(WARMUP_FRAMES + frames) {
+        measured := frame >= WARMUP_FRAMES
         start := time.monotonic()
         for slot in 0..<RUNS_PER_FRAME {
             id := lua_host.first_ready(&vm) or_else {
@@ -118,14 +120,16 @@ main :: fn() -> int {
                 return 1
             }
             if run_once(&vm, id) {
-                yielded += 1
+                if measured {
+                    yielded += 1
+                }
             }
-            else {
+            else if measured {
                 out_of_budget += 1
             }
         }
         index := cast[usize](frame - WARMUP_FRAMES)
-        if frame >= WARMUP_FRAMES && index < times.count {
+        if measured && index < times.count {
             times[index] = micros(time.since(start))
         }
     }
