@@ -148,6 +148,28 @@ runs_the_table_library_as_upstream #test :: fn(t : ptr[mut testing.T]) -> testin
         "return table.move({}, 1, 2)",
         "false,strlib:1: bad argument #4 to 'move' (number expected, got no value)"
     )
+    /*
+     * move between two tables that __eq calls equal: as within one table, so an overlapping range is copied from its
+     * end (reads and writes logged by __index and __newindex); unequal, from its start. Either table's __eq counts.
+     */
+    expect_lua(
+        t,
+        L,
+        "local log = {} local mt = {__eq = function() return true end, __index = function(_, k) log[#log + 1] = \"r\" .. k return k end, __newindex = function(t, k, v) log[#log + 1] = \"w\" .. k rawset(t, k, v) end} local a, b = setmetatable({}, mt), setmetatable({}, mt) table.move(a, 1, 3, 2, b) return table.concat(log, \" \"), rawget(b, 2), rawget(b, 4)",
+        "true,r3 w4 r2 w3 r1 w2,1,3"
+    )
+    expect_lua(
+        t,
+        L,
+        "local log = {} local mt = {__eq = function() return false end, __index = function(_, k) log[#log + 1] = \"r\" .. k return k end, __newindex = function(t, k, v) log[#log + 1] = \"w\" .. k rawset(t, k, v) end} local a, b = setmetatable({}, mt), setmetatable({}, mt) table.move(a, 1, 3, 2, b) return table.concat(log, \" \")",
+        "true,r1 w2 r2 w3 r3 w4"
+    )
+    expect_lua(
+        t,
+        L,
+        "local log = {} local mt = {__index = function(_, k) log[#log + 1] = \"r\" .. k return k end, __newindex = function(t, k, v) log[#log + 1] = \"w\" .. k rawset(t, k, v) end} local a, b = setmetatable({}, mt), setmetatable({}, {__eq = function() return true end, __newindex = mt.__newindex}) table.move(a, 1, 3, 2, b) return table.concat(log, \" \")",
+        "true,r3 w4 r2 w3 r1 w2"
+    )
     // pack and unpack: n, holes, ranges, the "too many results" limit
     expect_lua(t, L, "local t = table.pack(1, nil, 3) return t.n, t[1], t[2], t[3]", "true,3,1,nil,3")
     expect_lua(t, L, "local t = table.pack() return t.n, #t", "true,0,0")
@@ -206,6 +228,16 @@ runs_the_table_library_as_upstream #test :: fn(t : ptr[mut testing.T]) -> testin
         t,
         L,
         "local t = {} for i = 1, 100 do t[i] = i % 7 end table.sort(t, function(a, b) return true end)",
+        "false,strlib:1: invalid order function for sorting"
+    )
+    /*
+     * the other invalid-order check, partition's j < i: with '<=' and the pivot 1, the scan up stops at the first 2
+     * (2 <= 1 is false), and the scan down, as 1 <= x holds for every x, passes both 2s and then the 1 below them
+     */
+    expect_lua(
+        t,
+        L,
+        "table.sort({1, 2, 1, 2, 1}, function(a, b) return a <= b end)",
         "false,strlib:1: invalid order function for sorting"
     )
     expect_lua(

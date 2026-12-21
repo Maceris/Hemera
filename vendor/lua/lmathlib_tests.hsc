@@ -7,12 +7,23 @@ import testing from "std:testing"
  * build's for the same chunk. The float functions' cases are those where C's results are exact or correctly rounded,
  * and the edge cases (signs, infinities, NaN as "x ~= x", integer and float results) every libm agrees on.
  *
- * Known divergences from the reference build, left out here (each from std:math, not lmathlib):
- * - a NaN's sign: MSVC's libm makes fmod(x, 0), log(-1), sqrt(-1)... "-nan(ind)" or "nan"; std:math's are
- *   "-nan" or "nan" by its own rules (luaconf's l_fmod says so for fmod).
- * - the last bit of exp, log, log2, tan and atan2 for some arguments (exp(1), log(3), tan(2.5), atan(5.3, -2)):
- *   std:math isn't always correctly rounded where MSVC's is; math.lua compares these with a tolerance.
- * - frexp(inf): MSVC gives exponent -1; std:math 0, as glibc (C leaves it unspecified).
+ * Known divergences from C's libms (the reference build's UCRT, and glibc), left out here; each is std:math's, not
+ * lmathlib's, and none changes which results are NaN, infinite or a signed zero:
+ * - the last bit, for some arguments, of:
+ *   - pow, and so the VM's '^' (lvm's luai_numpow): about 1 in 60 results is 1 ulp off glibc's correctly rounded
+ *     one (0.1^0.7 == 0.199526231496888 is true in C, false here);
+ *   - atan2, and so math.atan with one argument as well as two (about 1 in 12 vs glibc; atan(5.3, -2));
+ *   - exp, log and log2 (exp(1), log(3));
+ *   - sin, cos and tan, about 1 in 40 each, at other arguments than UCRT's own misses (tan(2.5));
+ *   - cosh and sinh, in the test build only (LUA_COMPAT_MATHLIB): cosh(1), cosh(10), sinh(2).
+ *   math.lua compares such results with a tolerance.
+ * - a NaN's sign ("nan" or "-nan" when printed):
+ *   - a NaN argument isn't passed through by asin, acos, log, log2 and log10: math.log(0/0) is "nan" here, "-nan" in
+ *     glibc (0/0 is a negative NaN on x86);
+ *   - a domain error in log, log2 or pow (log(-1), (-8)^(1/3)) gives +NaN here, -NaN in glibc;
+ *   - UCRT makes fmod(x, 0), sqrt(-1)... "-nan(ind)", others "nan"; std:math's follow its own rules (luaconf's
+ *     l_fmod says so for fmod).
+ * - frexp(inf): UCRT gives exponent -1; std:math 0, as glibc (C leaves it unspecified).
  */
 
 runs_the_math_library_as_upstream #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
@@ -83,6 +94,13 @@ runs_the_math_library_as_upstream #test :: fn(t : ptr[mut testing.T]) -> testing
         "true,true,true,true"
     )
     expect_lua(t, L, "return math.fmod(1)", "false,strlib:1: bad argument #2 to 'fmod' (number expected, got no value)")
+    // both bad: argument 1 is checked first (Upstream: C's order is unspecified; the clang-built reference blames #2)
+    expect_lua(
+        t,
+        L,
+        "return math.fmod(\"a\", \"b\")",
+        "false,strlib:1: bad argument #1 to 'fmod' (number expected, got string)"
+    )
     // modf: integer part (an integer when it fits) and fraction
     expect_lua(
         t,
@@ -215,6 +233,56 @@ runs_the_math_library_as_upstream #test :: fn(t : ptr[mut testing.T]) -> testing
         L,
         "math.randomseed(5) for i = 1, 1000 do local x = math.random() if x < 0 or x >= 1 then return \"out\", x end end return \"in [0, 1)\"",
         "true,in [0, 1)"
+    )
+    // random at the integer limits: the whole range (no rejection), intervals touching maxinteger or mininteger
+    expect_lua(
+        t,
+        L,
+        "math.randomseed(7) return math.random(math.mininteger, math.maxinteger), math.random(math.mininteger, math.maxinteger)",
+        "true,5146306769106196287,-2064542071139762985"
+    )
+    expect_lua(
+        t,
+        L,
+        "math.randomseed(7) return math.random(math.maxinteger - 1, math.maxinteger), math.random(math.maxinteger, math.maxinteger), math.random(math.mininteger, math.mininteger)",
+        "true,9223372036854775807,9223372036854775807,-9223372036854775808"
+    )
+    expect_lua(
+        t,
+        L,
+        "math.randomseed(7) return math.random(math.mininteger, math.mininteger + 2), math.random(-1, 0)",
+        "true,-9223372036854775806,0"
+    )
+    expect_lua(
+        t,
+        L,
+        "math.randomseed(7) return math.random(math.maxinteger), math.random(1 << 62)",
+        "true,5146306769106196288,2547143947287624920"
+    )
+    expect_lua(
+        t,
+        L,
+        "math.randomseed(7) return math.random(0, math.maxinteger), math.random(math.mininteger, -1), math.random(math.mininteger + 1, math.maxinteger)",
+        "true,5146306769106196287,-2064542071139762985,4580507543003503003"
+    )
+    // intervals whose size needs project's spreading to reach the low 32 bits
+    expect_lua(
+        t,
+        L,
+        "math.randomseed(7) return math.random(math.mininteger, 0), math.random(0, 1 << 40), math.random(-1, math.maxinteger), math.random(math.mininteger, math.maxinteger - 1)",
+        "true,-2064542071139762985,765051637945,308256026104371512,1839229384820434973"
+    )
+    expect_lua(
+        t,
+        L,
+        "return math.randomseed(math.maxinteger, math.mininteger)",
+        "true,9223372036854775807,-9223372036854775808"
+    )
+    expect_lua(
+        t,
+        L,
+        "math.randomseed(math.maxinteger, math.mininteger) return math.random(0), math.random(math.mininteger, math.maxinteger), math.random()",
+        "true,-2791550165717155446,-3405675707147436919,0.28371134512314644"
     )
     expect_lua(t, L, "return math.random(1, 2, 3)", "false,strlib:1: wrong number of arguments")
     expect_lua(t, L, "return math.random(3, 1)", "false,strlib:1: bad argument #1 to 'random' (interval is empty)")

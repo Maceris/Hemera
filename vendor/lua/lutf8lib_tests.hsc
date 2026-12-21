@@ -59,6 +59,37 @@ runs_the_utf8_library_as_upstream #test :: fn(t : ptr[mut testing.T]) -> testing
         "return utf8.len(\"\\xED\\xA0\\x80\"), utf8.len(\"\\xED\\xA0\\x80\", 1, -1, true), utf8.len(\"\\xF7\\xBF\\xBF\\xBF\"), utf8.len(\"\\xF7\\xBF\\xBF\\xBF\", 1, -1, true), utf8.len(\"\\xFD\\xBF\\xBF\\xBF\\xBF\\xBF\", 1, -1, true), utf8.len(\"\\xFE\")",
         "true,nil,1,nil,1,1,nil,1"
     )
+    // lax 5- and 6-byte forms: the shortest of each, their overlongs, and 0xFE/0xFF, which start no sequence
+    expect_lua(
+        t,
+        L,
+        "return utf8.len(\"\\xF8\\x88\\x80\\x80\\x80\", 1, -1, true), utf8.len(\"\\xFC\\x84\\x80\\x80\\x80\\x80\", 1, -1, true), utf8.len(\"\\xFC\\x80\\x80\\x80\\x80\\x80\", 1, -1, true), utf8.len(\"\\xF8\\x87\\xBF\\xBF\\xBF\", 1, -1, true), utf8.len(\"\\xFE\", 1, -1, true), utf8.len(\"\\xFF\\x80\", 1, -1, true)",
+        "true,1,1,nil,nil,nil,nil,1"
+    )
+    expect_lua(
+        t,
+        L,
+        "return utf8.char(0x200000) == \"\\xF8\\x88\\x80\\x80\\x80\", utf8.char(0x4000000) == \"\\xFC\\x84\\x80\\x80\\x80\\x80\", utf8.char(0x3FFFFFF) == \"\\xFB\\xBF\\xBF\\xBF\\xBF\"",
+        "true,true,true,true"
+    )
+    expect_lua(
+        t,
+        L,
+        "return utf8.codepoint(\"\\xF8\\x88\\x80\\x80\\x80\", 1, 1, true), utf8.codepoint(\"\\xFC\\x84\\x80\\x80\\x80\\x80\", 1, 1, true), utf8.codepoint(\"\\xFD\\xBF\\xBF\\xBF\\xBF\\xBF\", 1, 1, true)",
+        "true,2097152,67108864,2147483647"
+    )
+    expect_lua(
+        t,
+        L,
+        "return utf8.codepoint(\"\\xFC\\x80\\x80\\x80\\x80\\x80\", 1, 1, true)",
+        "false,strlib:1: invalid UTF-8 code"
+    )
+    expect_lua(
+        t,
+        L,
+        "return utf8.codepoint(\"\\xFC\\x84\\x80\\x80\\x80\\x80\", 1, 1)",
+        "false,strlib:1: invalid UTF-8 code"
+    )
     expect_lua(
         t,
         L,
@@ -186,7 +217,60 @@ runs_the_utf8_library_as_upstream #test :: fn(t : ptr[mut testing.T]) -> testing
     )
     expect_lua(t, L, "for p, c in utf8.codes(\"\\xED\\xA0\\x80x\") do end", "false,strlib:1: invalid UTF-8 code")
     expect_lua(t, L, "for p, c in utf8.codes(\"a\\xC3\\xA4\\x80\") do end", "false,strlib:1: invalid UTF-8 code")
+    // codes: lax 5- and 6-byte forms; errors from a truncated sequence, a strict 5-byte one, a lax overlong one
+    expect_lua(
+        t,
+        L,
+        "local r = {} for p, c in utf8.codes(\"\\xF8\\x88\\x80\\x80\\x80\\xFD\\xBF\\xBF\\xBF\\xBF\\xBFa\", true) do r[#r+1] = p .. \"=\" .. c end return table.concat(r, \" \")",
+        "true,1=2097152 6=2147483647 12=97"
+    )
+    expect_lua(
+        t,
+        L,
+        "for p, c in utf8.codes(\"\\xF8\\x88\\x80\\x80\\x80\") do end",
+        "false,strlib:1: invalid UTF-8 code"
+    )
+    expect_lua(t, L, "for p, c in utf8.codes(\"ab\\xE4\", true) do end", "false,strlib:1: invalid UTF-8 code")
+    expect_lua(
+        t,
+        L,
+        "for p, c in utf8.codes(\"\\xFC\\x80\\x80\\x80\\x80\\x80\", true) do end",
+        "false,strlib:1: invalid UTF-8 code"
+    )
+    /*
+     * the iterator called directly: the control past the end, a string, nil or a float as the control (read as
+     * lua_tointeger reads it, 0 when it isn't an integer), a control inside a character (skipped to the next), a
+     * continuation byte after a character, a non-string subject; which iterator, strict or lax, codes returned
+     */
     expect_lua(t, L, "local f, s, i = utf8.codes(\"abc\") return f(s, -5), f(s, 3), f(s, 2)", "true,nil,nil,3,99")
+    expect_lua(
+        t,
+        L,
+        "local f, s = utf8.codes(\"abc\") return f(s, 10), f(s, 3), f(s, \"1\"), f(s, nil), f(s, 0)",
+        "true,nil,nil,2,1,1,97"
+    )
+    expect_lua(t, L, "local f = utf8.codes(\"a\") return f(\"abc\", 1.5)", "true,1,97")
+    expect_lua(
+        t,
+        L,
+        "local f = utf8.codes(\"a\") return f(\"a\\xC3\\xA4b\", 2), f(\"a\\xC3\\xA4b\", 1), f(\"\\x80\\x80b\", 0)",
+        "true,4,2,3,98"
+    )
+    expect_lua(t, L, "local f = utf8.codes(\"a\") return f(\"a\\xC3\\xA4b\", 3)", "true,4,98")
+    expect_lua(t, L, "local f = utf8.codes(\"a\") return f(\"ab\\x80\", 1)", "false,strlib:1: invalid UTF-8 code")
+    expect_lua(
+        t,
+        L,
+        "local f = utf8.codes(\"a\") return f({}, 1)",
+        "false,strlib:1: bad argument #1 to 'f' (string expected, got table)"
+    )
+    expect_lua(t, L, "local f = utf8.codes(\"a\", true) return f(\"\\xED\\xA0\\x80\", 0)", "true,1,55296")
+    expect_lua(
+        t,
+        L,
+        "local f = utf8.codes(\"a\") return f(\"\\xED\\xA0\\x80\", 0)",
+        "false,strlib:1: invalid UTF-8 code"
+    )
     expect_lua(t, L, "local r = {} for p, c in utf8.codes(\"\") do r[#r+1] = p end return #r", "true,0")
     return .Ok
 }

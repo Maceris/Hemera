@@ -485,6 +485,10 @@ searchpath :: fn(
  */
 // Upstream: a lua_CFunction; its type is that function type's
 ll_searchpath :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
+    /*
+     * Upstream: the four checks are arguments of one call, in an order C leaves unspecified (the clang reference
+     * checks the last first: searchpath({}, {}) blames #2 there); here they run 1 to 4.
+     */
     name := luaL_checkstring(L, 1)?
     path := luaL_checkstring(L, 2)?
     sep := luaL_optstring(L, 3, ".")? or_else "."

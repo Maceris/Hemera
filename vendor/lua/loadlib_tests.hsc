@@ -241,6 +241,46 @@ searchpath_as_upstream #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     return expect_snippet_after(t, with_mem_files, code, expected)
 }
 
+/**
+ * package.searchpath's strings end at a '\0', as C's: in the name, the separator, the replacement and the path. Then
+ * an empty separator (no replacing), a separator of two characters, an empty replacement, and paths of empty
+ * templates.
+ */
+searchpath_cuts_and_separators #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    code : string :
+        \\print(package.searchpath("a\0b", "x/?.lua;y/?"))
+        \\print(package.searchpath("a.b", "x/?.lua", "\0.", "/"))
+        \\print(package.searchpath("a.b", "x/?.lua", ".", "\0/"))
+        \\print(package.searchpath("a.b", "x/?\0.lua;?", ".", "/"))
+        \\print(package.searchpath("a.b.c", "?", "", "/"))
+        \\print(package.searchpath("a.b.c", "?", ".", "%"))
+        \\print(package.searchpath("a-b", "?", "-", ""))
+        \\print(package.searchpath("a.b", "?", "ab", "XY"))
+        \\print(package.searchpath("a.b", "?;;?;", ".", "::"))
+        \\print(package.searchpath("", "?;"))
+        \\print(package.searchpath("x", ";"))
+    expected :: string.[
+        "nil\tno file 'x/a.lua'",
+        "\tno file 'y/a'",
+        "nil\tno file 'x/a.b.lua'",
+        "nil\tno file 'x/ab.lua'",
+        "nil\tno file 'x/a/b'",
+        "nil\tno file 'a.b.c'",
+        "nil\tno file 'a%b%c'",
+        "nil\tno file 'ab'",
+        "nil\tno file 'a.b'",
+        "nil\tno file 'a::b'",
+        "\tno file ''",
+        "\tno file 'a::b'",
+        "\tno file ''",
+        "nil\tno file ''",
+        "\tno file ''",
+        "nil\tno file ''",
+        "\tno file ''"
+    ]
+    return expect_snippet_after(t, with_mem_files, code, expected)
+}
+
 /** C libraries: never loaded, with the message of a C Lua built without dynamic libraries. */
 c_libraries_are_absent #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     code : string :

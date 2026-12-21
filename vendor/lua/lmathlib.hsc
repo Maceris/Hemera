@@ -8,7 +8,9 @@ import math from "std:math"
  * Standard mathematical library
  *
  * l_mathop(f) is std:math's function of the same meaning (plan 2.9), or an intrinsic where the CPU has the
- * instruction (floor, ceil, sqrt, fabs as copy_sign); each gives C's results on signs, infinities and NaN.
+ * instruction (floor, ceil, sqrt, fabs as copy_sign). The intrinsics are exact, as C's are. std:math's functions agree
+ * with C's on the signs of zeros, on infinities, and on which results are NaN, but not always on a NaN's sign or on a
+ * result's last bit: lmathlib_tests.hsc lists where they differ from C's libm.
  */
 
 /** Whether all of lmathlib.c is ported. */
@@ -180,6 +182,10 @@ math_fmod :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
         }
     }
     else {
+        /*
+         * Upstream: both checks are fmod's arguments, in an order C leaves unspecified; here argument 1 is checked
+         * first, so math.fmod("a", "b") blames #1 where the clang-built reference blames #2.
+         */
         x := luaL_checknumber(L, 1)?
         y := luaL_checknumber(L, 2)?
         lua_pushnumber(L, l_fmod(x, y))

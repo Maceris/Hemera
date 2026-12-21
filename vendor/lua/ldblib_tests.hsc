@@ -125,6 +125,86 @@ getinfo_as_upstream #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
 }
 
 /**
+ * debug.getinfo's options cut at a '\0', '>' first (its own message) or later (lua_getinfo's), the empty options; and
+ * getinfo and sethook given another thread: "f" and "L" moved from its stack, a function inspected through it, levels
+ * past its ends, a dead thread, a hook that runs only in that thread (getinfo inside it reading that thread's levels),
+ * a count hook, and gethook of a thread with none.
+ */
+getinfo_options_and_other_threads #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    code : string :
+        \\local t = debug.getinfo(1, "l\0X")
+        \\print(t.currentline, t.source, t.what)
+        \\print(pcall(debug.getinfo, 1, "S>"))
+        \\print(pcall(debug.getinfo, 1, ">S"))
+        \\print(pcall(debug.getinfo, print, ">S"))
+        \\print(pcall(debug.getinfo, print, "S>"))
+        \\local e = debug.getinfo(1, "")
+        \\print(next(e))
+        \\local function body (x)
+        \\  coroutine.yield(x)
+        \\end
+        \\local co = coroutine.create(body)
+        \\coroutine.resume(co, 1)
+        \\local i = debug.getinfo(co, 1, "fLSl")
+        \\print(i.func == body, i.currentline, i.what, i.activelines[10], i.activelines[11], i.activelines[9])
+        \\local c0 = debug.getinfo(co, 0, "fn")
+        \\print(c0.func == coroutine.yield, c0.name, c0.namewhat)
+        \\print(debug.getinfo(co, 2), debug.getinfo(co, -1))
+        \\local fi = debug.getinfo(co, body, "fS")
+        \\print(fi.func == body, fi.linedefined, fi.lastlinedefined)
+        \\print(pcall(debug.getinfo, co))
+        \\print(pcall(debug.getinfo, co, 1, ">f"))
+        \\print(pcall(debug.getinfo, co, 1, "fX"))
+        \\print(debug.gethook(co))
+        \\local ev = {}
+        \\debug.sethook(co, function (e, l)
+        \\  local d = debug.getinfo(2, "Sl")
+        \\  ev[#ev + 1] = e .. ":" .. tostring(l) .. ":" .. tostring(d and d.currentline)
+        \\end, "lr")
+        \\print(debug.gethook() == nil, select(2, debug.gethook(co)), select(3, debug.gethook(co)))
+        \\coroutine.resume(co)
+        \\for k = 1, #ev do print(ev[k]) end
+        \\print(coroutine.status(co), debug.getinfo(co, 0), debug.gethook(co) ~= nil)
+        \\debug.sethook(co)
+        \\print(debug.gethook(co))
+        \\local co2 = coroutine.create(function () for k = 1, 3 do coroutine.yield(k) end end)
+        \\local n = 0
+        \\debug.sethook(co2, function () n = n + 1 end, "", 1)
+        \\coroutine.resume(co2); coroutine.resume(co2)
+        \\print(n > 0, debug.gethook() == nil, select(3, debug.gethook(co2)))
+        \\local dead = coroutine.create(function () end)
+        \\coroutine.resume(dead)
+        \\print(debug.getinfo(dead, 0), debug.getinfo(dead, 1))
+        \\print(debug.getinfo(coroutine.running(), 1, "l").currentline)
+    expected :: string.[
+        "1\tnil\tnil",
+        "false\tbad argument #2 to 'debug.getinfo' (invalid option)",
+        "false\tbad argument #2 to 'debug.getinfo' (invalid option '>')",
+        "false\tbad argument #2 to 'debug.getinfo' (invalid option '>')",
+        "false\tbad argument #2 to 'debug.getinfo' (invalid option)",
+        "nil",
+        "true\t10\tLua\ttrue\ttrue\tnil",
+        "true\tyield\tfield",
+        "nil\tnil",
+        "true\t9\t11",
+        "false\tbad argument #2 to 'debug.getinfo' (number expected, got no value)",
+        "false\tbad argument #3 to 'debug.getinfo' (invalid option '>')",
+        "false\tbad argument #3 to 'debug.getinfo' (invalid option)",
+        "nil",
+        "true\trl\t0",
+        "return:nil:-1",
+        "line:11:11",
+        "return:nil:11",
+        "dead\tnil\ttrue",
+        "nil",
+        "true\ttrue\t1",
+        "nil\tnil",
+        "44"
+    ]
+    return expect_snippet(t, code, expected)
+}
+
+/**
  * debug.getlocal and setlocal: parameters, locals, varargs by negative index, a function's parameter names, a thread's,
  * and the errors.
  */
