@@ -166,10 +166,10 @@ panicking`.
 * **Library tables (`luaL_Reg`) are views without upstream's `{NULL, NULL}` sentinel**: `luaL_setfuncs(L, l, nup)`
   and `luaL_newlib` take a `luaL_Reg[]`, and a null `func` is a placeholder, as upstream's. `luaL_checkoption`'s list
   is a `string[]` likewise.
-* **linit opens only what this package holds.** `stdlibs` keeps upstream's ten entries in the order of their
+* **linit can't name io's and os's openers.** `stdlibs` keeps upstream's ten entries in the order of their
   `LUA_<libname>K` bits, but io's and os's openers are in `os_lib` (package `lua_os` imports `lua`, so `lua` can't
-  name them): their entries are placeholders with a null `func`, which `luaL_openselectedlibs` skips, and a host that
-  grants them opens them itself: through `luaL_setoslibs`, giving linit `os_lib`'s openers before `luaL_openlibs`, or with `luaL_requiref` after it.
+  name them). A host that grants them hands linit `os_lib`'s openers with `luaL_setoslibs` before `luaL_openlibs`,
+  which then opens or preloads them in upstream's order; with none handed over, `luaL_openselectedlibs` skips them.
 * **What the libraries ask of the OS goes through host functions**, set before `luaL_openlibs`, so this package does
   no I/O of its own: output through the write function (`lua_setwritef`), `debug.debug`'s input through
   `lua_setreadf`, and `require`'s file searches, file loads and `LUA_PATH` through `lua_setpackagef`. With none set,
