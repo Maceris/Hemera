@@ -79,10 +79,10 @@ stdlibs :: luaL_Reg.[
 
 /**
  * The libraries luaL_openselectedlibs opens or preloads so far: those whose openers are ported (L3: base, coroutine,
- * string). The others' openers are stubs that would end the program. Goes, with its use, when linit is ported whole
- * (LINIT_PORTED).
+ * string; L5: package, math, table, utf8). The others' openers are stubs that would end the program. Goes, with its
+ * use, when linit is ported whole (LINIT_PORTED).
  */
-LINIT_PORTED_LIBS :: LUA_GLIBK | LUA_LOADLIBK | LUA_COLIBK | LUA_STRLIBK
+LINIT_PORTED_LIBS :: LUA_GLIBK | LUA_LOADLIBK | LUA_COLIBK | LUA_STRLIBK | LUA_MATHLIBK | LUA_TABLIBK | LUA_UTF8LIBK
 
 /*
  ** require and preload selected standard libraries

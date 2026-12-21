@@ -62,22 +62,36 @@ ME_GROW_CHUNK :: "local ok, e = pcall(function () local t = {} for i = 1, 300 do
 
 /*
  * lua_newstate, then luaL_openlibs under lua_pcall, failing each allocation in turn: newstate gives null for one of its
- * own (lstate_tests has those), and a failure while opening the libraries is a memory error from lua_pcall.
+ * own (lstate_tests has those), and a failure while opening the libraries is a memory error from lua_pcall, but for
+ * the string table's growths, whose failure growstrtab ignores, as upstream does: the counting run records which
+ * allocations those are (StrtWatch), and the runs that open the libraries as if nothing failed must be exactly they.
  */
 opens_a_state_and_its_libraries_failing_each_allocation #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     if LUA_HARDSTACKTESTS {
         // condmovestack's reallocations are allocations too, and their failures are ignored, as upstream's
         return testing.skip(t, "LUA_HARDSTACKTESTS: the stack's moves add allocations whose failure is ignored")
     }
-    counted := open_counted(0)
+    watch := runtime.new(StrtWatch)
+    defer runtime.free(watch)
+    failing0 := memory.make_failing(0) or_else abort_state("no memory for a FailingAllocator")
+    watch^ = StrtWatch.{failing = failing0}
+    counted := CountedState.{
+        failing = failing0,
+        L = lua_newstate(runtime.Allocator.{strt_watch_function, cast[rawptr](watch)}, TEST_SEED),
+    }
     L := testing.require_some(t, counted.L, "a state with all the memory it wants")?
+    watch.g = G(L)
+    watch.size = G(L).strt.size
     _ = pause_emergency_gc(L)
     lua_pushcfunction(L, me_openlibs)
     testing.require_eq(t, test_ok(lua_pcall(L, 0, 0, 0)), LUA_OK, "the libraries open")?
     total := counted.failing.allocations
+    strt_watch_see(watch)
+    watch.g = null
     close_counted(t, counted)
     failed_in_newstate := 0
     failed_in_libraries := 0
+    failed_growths := 0
     for fail_at in 1..=total {
         failing := open_counted(fail_at)
         match failing.L {
@@ -96,12 +110,23 @@ opens_a_state_and_its_libraries_failing_each_allocation #test :: fn(t : ptr[mut 
                     testing.end_note(t)
                     failed_in_libraries += 1
                 }
+                else {
+                    // a failure the code allows for, the string table's growth (luaS_resize keeps the old one)
+                    growth := false
+                    for i in 0..<watch.growths.count {
+                        growth = growth || (i < watch.count && watch.growths[i] == fail_at)
+                    }
+                    testing.note(t, "allocation %", fail_at)
+                    testing.expect(t, growth, "only a string table growth fails unseen")
+                    testing.end_note(t)
+                    failed_growths += 1
+                }
             }
         }
         close_counted(t, failing)
     }
     testing.expect_gt(t, failed_in_newstate, 0, "some allocations are lua_newstate's")
-    testing.expect_eq(t, failed_in_newstate + failed_in_libraries, cast[int](total), "every one fails")
+    testing.expect_eq(t, failed_in_newstate + failed_in_libraries + failed_growths, cast[int](total), "every one fails")
     return .Ok
 }
 
