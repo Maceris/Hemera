@@ -136,26 +136,49 @@ CLOCK_PAGE_MAPPED : u32 : 2
 /** There's none, or mapping it failed; it isn't tried again. */
 CLOCK_PAGE_NONE : u32 : 3
 
-/** The number of size classes of PageHeap's blocks: 16 bytes, doubling, to 32 KiB. */
-PAGE_HEAP_CLASSES :: 12
 /**
- * The least size in bytes of the chunks each class's blocks are carved from, mapped one at a time as a class runs out:
- * 64 KiB, or for a class whose blocks are bigger, room for PAGE_HEAP_CHUNK_BLOCKS of them (page_heap_chunk).
+ * The number of size classes of PageHeap's blocks (heap_class): 16 to 128 bytes in steps of 16, then four to each
+ * doubling, to 32 KiB.
+ */
+PAGE_HEAP_CLASSES :: 40
+/** The biggest small block in bytes, the last class's; a bigger one gets pages of its own. */
+PAGE_HEAP_LARGEST : usize : 32768
+/**
+ * The size in bytes of a class's first chunk, which its blocks are carved from; each chunk after it is twice the last,
+ * up to PAGE_HEAP_CHUNK_MOST (page_heap_chunk).
  */
 PAGE_HEAP_CHUNK :: 65536
+/** The size in bytes a class's chunks stop doubling at. */
+PAGE_HEAP_CHUNK_MOST :: 1048576
 /** The fewest blocks a chunk holds, which makes the chunks of the biggest classes larger than PAGE_HEAP_CHUNK. */
 PAGE_HEAP_CHUNK_BLOCKS :: 4
 
 /**
- * A heap made from pages the system maps: blocks of up to 32 KiB come from one free list per size
- * class, carved from chunks of at least 64 KiB, and bigger ones are pages of their own. Every block has 16
- * bytes in front of it: its class, or for a block of its own pages, how many bytes of pages there
- * are, then where they start. One lock guards it all, held for a few instructions (or a chunk's
- * mapping). Chunks are kept for the rest of the process.
+ * One size class of a PageHeap: its free blocks, and the part of its newest chunk no block has been carved from yet.
+ * All zero until the class's first block.
+ */
+PageHeapClass :: struct {
+    /** The spin lock guarding the rest: 0 when free, 1 when held. */
+    lock : u32,
+    /** The free blocks, linked through their first word (FreeBlock), which may hold anything else; null for none. */
+    free : rawptr,
+    /** The address of the newest chunk's first byte no block has been carved from, which is still zero. */
+    unused : usize,
+    /** The address just past the newest chunk; unused == end when there's no room left in it, or no chunk. */
+    end : usize,
+    /** The size in bytes of the class's last chunk, or 0 before its first. */
+    chunk : usize,
+}
+
+/**
+ * A heap made from pages the system maps (page_heap.hsc). Blocks of up to PAGE_HEAP_LARGEST bytes, aligned to at most
+ * a page, belong to a size class, worked out from their size and alignment, and have no header: the size and alignment
+ * given back when they're freed or resized say their class. A class's blocks come from its free list, else are carved
+ * from its newest chunk of mapped pages, so they're zero until first used. Each class has a lock of its own, held for a
+ * few instructions, or while a chunk is mapped. Chunks are kept for the rest of the process. Bigger blocks get pages of
+ * their own, with 16 bytes in front of them (PagesBlockHeader).
  */
 PageHeap :: struct {
-    /** The spin lock guarding the free lists: 0 when free, 1 when held. */
-    lock : u32,
-    /** The free blocks of each class, by their headers, linked through their first word; null when a class has none. */
-    free_lists : rawptr[PAGE_HEAP_CLASSES],
+    /** The size classes, by heap_class. */
+    classes : PageHeapClass[PAGE_HEAP_CLASSES],
 }
