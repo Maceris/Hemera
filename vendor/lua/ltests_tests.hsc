@@ -606,3 +606,26 @@ debug_state_closes_clean #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome 
     testing.expect_eq(t, report.badmarks, 0, "no mark broken")
     return .Ok
 }
+
+/*
+ * debug_newstatelimit: with a limit too small for a state, as tools/lua's MEMLIMIT=100, no state, and every block
+ * given back; with one large enough, a state that can't grow past it; with 0, no limit, as debug_newstate.
+ */
+debug_newstatelimit_sets_the_limit_first #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    failing := testing.require_some(t, memory.make_failing(0), "a FailingAllocator")?
+    testing.expect(
+        t,
+        debug_newstatelimit(memory.failing_allocator(failing), TEST_SEED, 100) is_none,
+        "no state in 100 bytes"
+    )
+    testing.expect_eq(t, failing.live, 0, "every block, the Memcontrol's too, freed")
+    memory.free_failing(failing)
+    L := testing.require_some(t, debug_newstatelimit(context.allocator, TEST_SEED, 1_000_000), "a state in 1 MB")?
+    test_done(luaL_openlibs(L))
+    expect_chunk_ok(t, L, "assert(not pcall(string.rep, 'x', 2000000))", "a string past the limit fails")
+    expect_chunk_ok(t, L, "assert(#string.rep('x', 1000) == 1000)", "one within it doesn't")
+    lua_close(L)
+    unlimited := testing.require_some(t, debug_newstatelimit(context.allocator, TEST_SEED, 0), "a state")?
+    lua_close(unlimited)
+    return .Ok
+}

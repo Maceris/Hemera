@@ -768,14 +768,14 @@ doREPL :: fn(L : ptr[mut lua.lua_State], interp : ptr[mut Interpreter]) -> Resul
 // }==================================================================
 
 /**
- * Opens the standard libraries (luai_openlibs), then lua_os's io and os and its file loaders over the base library's;
- * in a test build (`--setting=lua_tests=on`, lua.LUA_TESTS), then the T library as global T, as ltests.h's
- * luai_openlibs does.
+ * Opens the standard libraries (luai_openlibs), io and os among them through the openers main gave linit
+ * (luaL_setoslibs), then lua_os's file loaders over the base library's; in a test build (`--setting=lua_tests=on`,
+ * lua.LUA_TESTS), then the T library as global T, as ltests.h's luai_openlibs does.
  */
 luai_openlibs :: fn(L : ptr[mut lua.lua_State]) -> Result[void, lua.Thrown] {
     lua.luaL_openselectedlibs(L, ~0, 0)? // The default is to open all standard libraries
-    // Upstream: none; io and os are lua_os's, and vendor:lua's loadfile and dofile read no files
-    lua_os.luaL_openoslibs(L)? // io and os, and the file-reading loadfile and dofile
+    // Upstream: none; vendor:lua's loadfile and dofile read no files
+    lua_os.luaopen_fileloaders(L)?
     if lua.LUA_TESTS {
         // ltests.h's luai_openlibs
         lua.luaL_requiref(L, "T", lua.luaB_opentests, 1)?
@@ -850,6 +850,34 @@ pmain :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
     return .Ok(1)
 }
 
+/**
+ * The state (luaL_newstate). In a test build (`--setting=lua_tests=on`), the debug allocator's limit comes from the
+ * environment variable MEMLIMIT, a count of bytes, as ltests.c's debug_realloc reads it (debug_newstatelimit); unset or
+ * not a number, no limit.
+ *
+ * @return The state, or null without memory.
+ */
+luai_newstate :: fn() -> ptr[mut lua.lua_State]? {
+    if lua.LUA_TESTS {
+        limit : u64 = 0
+        match os.get_environment("MEMLIMIT") {
+            case Ok(text) => {
+                // Upstream: strtoul, its leading digits
+                for c in text {
+                    if c < '0' || c > '9' {
+                        break
+                    }
+                    limit = limit * 10 + (cast[u64](c) - cast[u64]('0'))
+                }
+                strings.free_string(text)
+            }
+            case Error(error) => {}
+        }
+        return lua.debug_newstatelimit(context.allocator, lua.luaL_makeseed(null), limit)
+    }
+    return lua.luaL_newstate()
+}
+
 /** EXIT_SUCCESS and EXIT_FAILURE, as C's. */
 EXIT_SUCCESS :: 0
 EXIT_FAILURE :: 1
@@ -858,7 +886,7 @@ main :: fn() -> int {
     interp := runtime.new(Interpreter) // Upstream: lua.c's statics and argv
     interp.argv = os.arguments()
     interp.progname = LUA_PROGNAME
-    made := lua.luaL_newstate() // create state
+    made := luai_newstate() // create state
     if made is_none {
         // Upstream: l_message(argv[0], ...), through lua_writestringerror, which here needs a state
         runtime.write_error(if interp.argv.count > 0 { interp.argv[0] } else { LUA_PROGNAME })
@@ -870,6 +898,11 @@ main :: fn() -> int {
     lua_os.lua_setprocesswrite(L, &interp.output)
     lua_os.lua_setprocesspackage(L) // Upstream: none; package reaches files and the environment through these
     lua_os.lua_setprocessread(L) // Upstream: none; debug.debug reads stdin through this
+    /*
+     * Upstream: none; io and os are lua_os's, which linit opens (and package.loadlib's luaopen_ functions find) through
+     * these
+     */
+    lua.luaL_setoslibs(L, lua_os.luaopen_io, lua_os.luaopen_os)
     status : i32 = lua.LUA_ERRRUN
     result := 0
     // Upstream: a raise outside the protected calls calls the panic function, which ends the program
@@ -882,6 +915,14 @@ main :: fn() -> int {
                 case Error(thrown) => lua.Thrown_release(thrown)
             }
         }
+        case Error(thrown) => lua.Thrown_release(thrown)
+    }
+    /*
+     * Upstream: none; C's exit flushes every stream after lua_close, but io's standard files are the state's here, gone
+     * with it, so what's buffered in them is written first (fflush(NULL))
+     */
+    match lua_os.cf_flushall(L) {
+        case Ok => {}
         case Error(thrown) => lua.Thrown_release(thrown)
     }
     lua.lua_close(L)

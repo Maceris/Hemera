@@ -626,7 +626,19 @@ debug_allocator :: fn(mc #escaping : ptr[mut Memcontrol]) -> runtime.Allocator {
  * @return The state, or null without memory (the Memcontrol checked and freed, every block given back to inner).
  */
 debug_newstate :: fn(inner : runtime.Allocator, seed : u32) -> ptr[mut lua_State]? {
+    return debug_newstatelimit(inner, seed, 0)
+}
+
+/**
+ * debug_newstate with the Memcontrol's memlimit set first: the most bytes the state's blocks may total, 0 for none.
+ * Upstream: debug_realloc's first call reads the limit from the environment variable MEMLIMIT, which the package can't
+ * read; tools/lua reads it and calls this (main.lua's "not enough memory to create a state").
+ */
+debug_newstatelimit :: fn(inner : runtime.Allocator, seed : u32, memlimit : u64) -> ptr[mut lua_State]? {
     mc := newmemcontrol(inner) or_return null
+    if memlimit > 0 {
+        mc.memlimit = memlimit
+    }
     mc.nstates = 1 // held while the state is made
     L := lua_newstate(debug_allocator(mc), seed)
     releasememcontrol(mc) // the state, if made, holds it now

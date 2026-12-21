@@ -13,7 +13,7 @@ import time from "std:time"
  * Linux, with no flags. Here, on Windows, prepare cross-builds tools/lua for Linux (`--os=linux`), the suite's folder
  * (patched, with the interpreter in it) is copied to the machine with scp, and main.lua runs there over ssh:
  *
- *     cd <folder> && ./lua -e"dofile('prelude.lua')" main.lua
+ *     cd <folder> && ./lua main.lua
  *
  * once with the plain interpreter (LinuxBasic) and once with the test build (LinuxFull), each checked against
  * EXPECTED_FAILURES as the other runs are. On Linux itself the runs are local. The machine is HEMERA_LUA_LINUX_HOST
@@ -109,7 +109,7 @@ run_main_on_linux :: fn(
      */
     seconds := FILE_DEADLINE_MS / 1000
     command := strings.format(
-        "cd % && chmod +x lua && timeout % ./lua \"-edofile('prelude.lua')\" main.lua; s=$?; cd && rm -rf %; exit $s",
+        "cd % && chmod +x lua && timeout % ./lua main.lua; s=$?; cd && rm -rf %; exit $s",
         remote,
         seconds,
         remote

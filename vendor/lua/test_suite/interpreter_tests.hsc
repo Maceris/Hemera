@@ -215,7 +215,7 @@ CLI_CASES :: CliCase.[
     },
     .{command = "-E -e print(1)", exit_code = 0, output = "1\n", error_output = "", pending = ""},
     .{command = "-e return", exit_code = 0, output = "", error_output = "", pending = ""},
-    .{command = "-e os.exit(3)", exit_code = 3, output = "", error_output = "", pending = "os.exit: loslib (L5)"},
+    .{command = "-e os.exit(3)", exit_code = 3, output = "", error_output = "", pending = ""},
     .{
         command = "-l string",
         exit_code = 0,
@@ -247,7 +247,7 @@ CLI_CASES :: CliCase.[
         error_output = "",
         pending = "",
     },
-    .{command = "-e io.write('x')", exit_code = 0, output = "x", error_output = "", pending = "io.write: liolib (L5)"},
+    .{command = "-e io.write('x')", exit_code = 0, output = "x", error_output = "", pending = ""},
     .{command = "-e print(_PROMPT)", exit_code = 0, output = "nil\n", error_output = "", pending = ""}
 ]
 

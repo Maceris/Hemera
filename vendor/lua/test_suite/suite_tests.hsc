@@ -28,10 +28,6 @@ import lua from "vendor:lua"
  * stub ends the whole program (not_ported), and is stopped once it has run FILE_DEADLINE_MS, so a file that loops
  * waiting for something the port doesn't do fails, "timed out", rather than hanging the run.
  *
- * Each file runs with prelude.lua ahead of it (-e "dofile('prelude.lua')" after the flags): Lua stand-ins for the
- * libraries not merged yet, each used only while its library is missing, so a file runs as far as the port allows
- * rather than stopping at its first require. all.lua runs without it, as upstream's.
- *
  * main.lua needs a Unix shell, and _port skips it whole; it runs on a Linux machine instead (linux_vm.hsc). heavy.lua
  * and verybig.lua's heavy parts run on demand, behind LUA_SUITE_HEAVY.
  *
@@ -116,82 +112,10 @@ EXPECTED_FAILURES :: ExpectedFailure.[
     .{
         file = "main",
         modes = IN_LINUX_BASIC | IN_LINUX_FULL,
-        cause = "main.lua:14: 'os.execute' is not in the prelude (loslib, L5)",
-        reason = "os.execute at line 14 (os_lib/loslib.hsc, oslib), the file's start; main.lua runs on Linux only (linux_vm.hsc)",
-    },
-    .{
-        file = "db",
-        modes = IN_BOTH,
-        cause = "db.lua:434: bad argument #1 to 'setuservalue' (userdata expected, got function)",
-        reason = "io.stdin (os_lib/liolib.hsc, oslib): the prelude's io stand-in gives a function where the file's userdata is wanted; the debug library's tests before it pass",
-    },
-    .{
-        file = "strings",
-        modes = IN_BOTH,
-        cause = "strings.lua:178: assertion failed!",
-        reason = "string.format('%p', io.stdin) (os_lib/liolib.hsc, oslib): the prelude's io stand-in gives a function, not the file's userdata; the patterns, formats and conversions before it pass",
-    },
-    .{
-        file = "literals",
-        modes = IN_BOTH,
-        cause = "literals.lua:299: 'os.setlocale' is not in the prelude (loslib, L5)",
-        reason = "os.setlocale at line 299 (os_lib/loslib.hsc, oslib); the escapes, long strings and numerals before it pass",
-    },
-    .{
-        file = "attrib",
-        modes = IN_BOTH,
-        cause = "attrib.lua:67: assertion failed!",
-        reason = "require's message for a missing module, line 67: the prelude's file searcher adds a line of its own, until tools/lua installs os_lib's package functions (os_lib, oslib) and the searcher goes",
-    },
-    .{
-        file = "api",
-        modes = IN_FULL,
-        cause = "api.lua:406: assertion failed!",
-        reason = "T.testC's topointer of io.stdin at line 406 (os_lib/liolib.hsc, oslib), a full userdata the prelude can't give; the C API's tests before it pass",
-    },
-    .{
-        file = "memerr",
-        modes = IN_FULL,
-        cause = "memerr.lua:204: 'os.tmpname' is not in the prelude (loslib, L5)",
-        reason = "os.tmpname at line 204 (os_lib/loslib.hsc, oslib); every memory-error test before it passes; skipped in basic mode (no T)",
-    },
-    .{
-        file = "errors",
-        modes = IN_BOTH,
-        cause = "errors.lua:30: assertion failed!",
-        reason = "the message for 'for i = io.stdin, 10' at line 30 (checkmessage) names io.stdin's type (os_lib/liolib.hsc, oslib), which the prelude can't give",
-    },
-    .{
-        file = "sort",
-        modes = IN_BOTH,
-        cause = "sort.lua:295: 'os.clock' is not in the prelude (loslib, L5)",
-        reason = "os.clock at line 295 (os_lib/loslib.hsc, oslib), timing the sorts; the table functions before it pass",
-    },
-    .{
-        file = "verybig",
-        modes = IN_FULL,
-        cause = "verybig.lua:141: 'os.tmpname' is not in the prelude (loslib, L5)",
-        reason = "os.tmpname at line 141 (os_lib/loslib.hsc, oslib), past the RK tests; in basic mode _soft skips that part",
-    },
-    .{
-        file = "files",
-        modes = IN_BOTH,
-        cause = "files.lua:10: 'os.getenv' is not in the prelude (loslib, L5)",
-        reason = "os.getenv at line 10 (os_lib/loslib.hsc, oslib), the file's start",
-    },
-    .{
-        file = ALL_FILE,
-        modes = IN_BOTH,
-        cause = "all.lua:68: attempt to index a nil value (global 'os')",
-        reason = "os.clock at line 68 (os_lib/loslib.hsc, oslib); all.lua runs without the prelude, as upstream's, and its own dofile round-trips each file through string.dump (ldump.hsc and lundump.hsc, dump)",
+        cause = "attempt to index a nil value (field '/tmp/lua-",
+        reason = "os.tmpname's names (os_lib/loslib.hsc, oslib) hold a '-', \"/tmp/lua-<hex>\" where upstream's mkstemp template is \"/tmp/lua_XXXXXX\": main.lua's '-l <tmpname>' (line 240) then cuts the global's name at the '-' (lua.c's LUA_IGMARK), so the module's global isn't where the script looks",
     }
 ]
-
-/** The prelude each file runs with: stand-ins in Lua for the libraries not merged yet (require, table, math, debug). */
-PRELUDE :: #file_data("prelude.lua")
-
-/** Where prepare writes PRELUDE in a run's folder, which the interpreter runs from. */
-PRELUDE_FILE :: "prelude.lua"
 
 /** Leaves the runs of suite files out unless a run asks: they build the interpreter, and take a while. */
 LUA_SUITE :: testing.Tag.{name = "lua_suite", by_default = .Excluded}
@@ -420,9 +344,6 @@ prepare :: fn(t : ptr[mut testing.T], run : ptr[mut SuiteRun]) -> testing.Outcom
         testing.expect_none(t, os.make_directory(made), "a folder the suite uses is made")
         strings.free_string(made)
     }
-    prelude := strings.format("%/%", run.folder, PRELUDE_FILE) or_else ""
-    defer strings.free_string(prelude)
-    testing.require_none(t, os.write_entire_file(prelude, string_of(&PRELUDE[0], PRELUDE.count)), "the prelude writes")?
     linux := run.mode == .LinuxBasic || run.mode == .LinuxFull
     match os.get_environment(given_variable(run.mode)) {
         case Ok(given) => {
@@ -672,7 +593,7 @@ mode_flags :: fn(mode : SuiteMode) -> string {
 }
 
 /**
- * Runs each of files alone in run's folder, as `lua <flags> -e"dofile('prelude.lua')" <file>.lua` (mode_flags), each
+ * Runs each of files alone in run's folder, as `lua <flags> <file>.lua` (mode_flags), each
  * stopped at FILE_DEADLINE_MS, writing a line for each with its time, and checks each passes or fails as
  * EXPECTED_FAILURES says.
  */
@@ -687,8 +608,8 @@ run_files :: fn(t : ptr[mut testing.T], run : ptr[mut SuiteRun], files : string[
             strings.free_string(script)
             script = strings.clone(BIG_IN_A_COROUTINE) or_else ""
         }
-        with_flags := string.[flags, "-edofile('prelude.lua')", script]
-        without := string.["-edofile('prelude.lua')", script]
+        with_flags := string.[flags, script]
+        without := string.[script]
         arguments : string[] = if flags.count > 0 { with_flags[..] } else { without[..] }
         start :: time.monotonic()
         match run_file(t, run.interpreter, arguments, run.folder, FILE_DEADLINE_MS) {
@@ -713,7 +634,7 @@ run_files :: fn(t : ptr[mut testing.T], run : ptr[mut SuiteRun], files : string[
 BIG_IN_A_COROUTINE :: "-elocal f = coroutine.wrap(assert(loadfile('big.lua'))) assert(f() == 'b') assert(f() == 'a')"
 
 /**
- * Runs all.lua in run's folder as upstream's run_tests.sh does (`lua <flags> all.lua`, no prelude), stopped at
+ * Runs all.lua in run's folder as upstream's run_tests.sh does (`lua <flags> all.lua`), stopped at
  * ALL_DEADLINE_MS, and checks it ends in "final OK", or fails as EXPECTED_FAILURES' entry for ALL_FILE says.
  */
 run_all :: fn(t : ptr[mut testing.T], run : ptr[mut SuiteRun]) {
@@ -892,19 +813,6 @@ checks_a_failure_s_cause #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome 
     testing.expect(t, !testing.passed(&other_mode), "an entry holds only in its modes")
     testing.expect(t, check_run_against(&inner, SAMPLE_FAILURES, "errors", .Full, 0, ""), "where the run passes")
     testing.expect(t, testing.passed(&inner), "with no entry")
-    return .Ok
-}
-
-the_prelude_stands_in_only_for_what_is_missing #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    text :: string_of(&PRELUDE[0], PRELUDE.count)
-    testing.expect(
-        t,
-        strings.contains(text, "\nif package and package.searchers then\n"),
-        "it adds a searcher for files"
-    )
-    testing.expect(t, strings.contains(text, "\ndebug = debug or partial("), "and debug")
-    testing.expect(t, strings.contains(text, "\nos = os or partial("), "and os")
-    testing.expect(t, !strings.contains(text, "collectgarbage ="), "but not the collector, which L4 brings")
     return .Ok
 }
 
