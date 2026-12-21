@@ -707,8 +707,8 @@ warn_cuts_a_piece_at_its_nul #test :: fn(t : ptr[mut testing.T]) -> testing.Outc
     return expect_snippet(t, code, expected)
 }
 
-/* lundump.hsc's luaU_undump before L5: a binary chunk loads as a bad one would, nil and the message */
-load_gives_back_binary_chunks_as_not_ported #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+/* load gives back a bad binary chunk as nil and upstream's message, with the chunk's name shortened as upstream's */
+load_gives_back_bad_binary_chunks #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     code : string :
         \\print(load("\27Lua"))
         \\print(load("\27Lua", "=named"))
@@ -719,12 +719,12 @@ load_gives_back_binary_chunks_as_not_ported #test :: fn(t : ptr[mut testing.T]) 
         \\local i = 0
         \\print(load(function() i = i + 1 return parts[i] end, "=reader"))
     expected :: string.[
-        "nil\tbinary string: loading a binary chunk is not ported yet",
-        "nil\tnamed: loading a binary chunk is not ported yet",
-        "nil\tfile.luac: loading a binary chunk is not ported yet",
-        "nil\tchunk: loading a binary chunk is not ported yet",
+        "nil\tbinary string: bad binary format (truncated chunk)",
+        "nil\tnamed: bad binary format (truncated chunk)",
+        "nil\tfile.luac: bad binary format (truncated chunk)",
+        "nil\tchunk: bad binary format (truncated chunk)",
         "nil\tattempt to load a binary chunk (mode is 't')",
-        "nil\treader: loading a binary chunk is not ported yet"
+        "nil\treader: bad binary format (version mismatch)"
     ]
     return expect_snippet(t, code, expected)
 }

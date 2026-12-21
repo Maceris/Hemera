@@ -665,7 +665,6 @@ raises_for_what_isnt_ported_yet #test :: fn(t : ptr[mut testing.T]) -> testing.O
     expect_lua(t, L, "return string.pack(\"i4\", 1)", "false,strlib:1: 'string.pack' is not ported yet")
     expect_lua(t, L, "return string.unpack(\"i4\", \"abcd\")", "false,strlib:1: 'string.unpack' is not ported yet")
     expect_lua(t, L, "return string.packsize(\"i4\")", "false,strlib:1: 'string.packsize' is not ported yet")
-    expect_lua(t, L, "return string.dump(function() end)", "false,strlib:1: 'string.dump' is not ported yet")
     expect_lua(t, L, "return string.find(\"a+b\", \"+\", 1, true)", "true,2,2")
     return .Ok
 }

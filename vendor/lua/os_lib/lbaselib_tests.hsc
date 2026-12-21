@@ -244,7 +244,7 @@ loadfile_checks_its_mode_as_a_c_string #test :: fn(t : ptr[mut testing.T]) -> te
     return expect_base_snippet(t, folder.path, code, expected)
 }
 
-/** Binary chunks: refused by mode 't' (after a '#' line too), and not loaded before lundump (L5) with 'b'. */
+/** Binary chunks: refused by mode 't' (after a '#' line too), and checked by lundump's header with 'b'. */
 loadfile_meets_binary_chunks #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     folder := make_base_folder(t)?
     defer remove_base_folder(folder)
@@ -259,13 +259,13 @@ loadfile_meets_binary_chunks #test :: fn(t : ptr[mut testing.T]) -> testing.Outc
         \\P(pcall(dofile, f("lb_esc.lua")))
     expected :: "2\tnil\tattempt to load a binary chunk (mode is 't')\n"
         + "2\tnil\tattempt to load a binary chunk (mode is 't')\n"
-        // Upstream: lundump's checks of the header; until L5, luaU_undump's message
-        + "2\tnil\tlb_esc.lua: loading a binary chunk is not ported yet\n"
-        + "2\tnil\tlb_hashesc.lua: loading a binary chunk is not ported yet\n"
-        + "2\tnil\tbinary string: loading a binary chunk is not ported yet\n"
-        + "2\tnil\tbin: loading a binary chunk is not ported yet\n"
-        + "2\tnil\tfile.luac: loading a binary chunk is not ported yet\n"
-        + "2\tfalse\tlb_esc.lua: loading a binary chunk is not ported yet\n"
+        // lundump's checks of the header: "Lua" then the version byte, ' ' here, not 0x55
+        + "2\tnil\tlb_esc.lua: bad binary format (version mismatch)\n"
+        + "2\tnil\tlb_hashesc.lua: bad binary format (version mismatch)\n"
+        + "2\tnil\tbinary string: bad binary format (version mismatch)\n"
+        + "2\tnil\tbin: bad binary format (version mismatch)\n"
+        + "2\tnil\tfile.luac: bad binary format (version mismatch)\n"
+        + "2\tfalse\tlb_esc.lua: bad binary format (version mismatch)\n"
     return expect_base_snippet(t, folder.path, code, expected)
 }
 
