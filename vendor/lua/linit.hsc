@@ -6,7 +6,7 @@ package lua
  */
 
 /** Whether all of linit.c is ported. */
-LINIT_PORTED :: false
+LINIT_PORTED :: true
 
 // lualib.h's constants
 LUA_GLIBK :: 1
@@ -77,13 +77,6 @@ stdlibs :: luaL_Reg.[
     // Upstream: ends in {NULL, NULL}; the view's count ends it here
 ]
 
-/**
- * The libraries luaL_openselectedlibs opens or preloads so far: those whose openers are ported (L3: base, coroutine,
- * string; L5: package, math, table, utf8). The others' openers are stubs that would end the program. Goes, with its
- * use, when linit is ported whole (LINIT_PORTED).
- */
-LINIT_PORTED_LIBS :: LUA_GLIBK | LUA_LOADLIBK | LUA_COLIBK | LUA_STRLIBK | LUA_MATHLIBK | LUA_TABLIBK | LUA_UTF8LIBK
-
 /*
  ** require and preload selected standard libraries
  */
@@ -93,27 +86,25 @@ LINIT_PORTED_LIBS :: LUA_GLIBK | LUA_LOADLIBK | LUA_COLIBK | LUA_STRLIBK | LUA_M
  * LUA_<libname>K bit is set in load, and adds to the registry's _PRELOAD table each one whose bit is set in preload
  * but not in load. package.loaded and package.preload are those tables, once package is open.
  *
- * Upstream: opens every library selected; here only those of LINIT_PORTED_LIBS, and never io and os (stdlibs).
+ * Upstream: opens io and os too; here they're never opened (stdlibs).
  *
  * @param load The libraries to open: an OR of LUA_<libname>K bits; ~0 for all of them.
  * @param preload The libraries to preload, likewise.
  * @return Leaves the stack as it found it. Raises a memory error, or what a library's opener raises.
  */
 luaL_openselectedlibs :: fn(L : ptr[mut lua_State], load : i32, preload : i32) -> Result[void, Thrown] {
-    load_ported := load & LINIT_PORTED_LIBS // Upstream: load
-    preload_ported := preload & LINIT_PORTED_LIBS // Upstream: preload
     luaL_getsubtable(L, LUA_REGISTRYINDEX, LUA_PRELOAD_TABLE)?
     mask : i32 = 1
     for lib in stdlibs {
         if lib.func is_none {
             // Upstream: none; io and os are os_lib's (stdlibs)
         }
-        else if (load_ported & mask) != 0 {
+        else if (load & mask) != 0 {
             // selected?
             luaL_requiref(L, lib.name, bit_cast[lua_CFunction](lib.func), 1)? // require library
             lua_pop(L, 1)? // remove result from the stack
         }
-        else if (preload_ported & mask) != 0 {
+        else if (preload & mask) != 0 {
             // selected?
             lua_pushcfunction(L, bit_cast[lua_CFunction](lib.func))
             lua_setfield(L, -2, lib.name)? // add library to PRELOAD table

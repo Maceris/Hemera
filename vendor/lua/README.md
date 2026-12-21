@@ -166,12 +166,16 @@ panicking`.
 * **Library tables (`luaL_Reg`) are views without upstream's `{NULL, NULL}` sentinel**: `luaL_setfuncs(L, l, nup)`
   and `luaL_newlib` take a `luaL_Reg[]`, and a null `func` is a placeholder, as upstream's. `luaL_checkoption`'s list
   is a `string[]` likewise.
-* **linit opens only what this package holds and what's ported.** `stdlibs` keeps upstream's ten entries in the order
-  of their `LUA_<libname>K` bits, but io's and os's openers are in `os_lib` (package `lua_os` imports `lua`, so `lua`
-  can't name them): their entries are placeholders with a null `func`, which `luaL_openselectedlibs` skips, and a host
-  that grants them opens them itself with `luaL_requiref`. Until linit is ported whole (`LINIT_PORTED`),
-  `LINIT_PORTED_LIBS` masks `load` and `preload` to the libraries whose openers are ported, since the others' stubs
-  would end the program; it goes when they're all ported.
+* **linit opens only what this package holds.** `stdlibs` keeps upstream's ten entries in the order of their
+  `LUA_<libname>K` bits, but io's and os's openers are in `os_lib` (package `lua_os` imports `lua`, so `lua` can't
+  name them): their entries are placeholders with a null `func`, which `luaL_openselectedlibs` skips, and a host that
+  grants them opens them itself with `luaL_requiref` (`os_lib`'s `luaL_openoslibs`).
+* **What the libraries ask of the OS goes through host functions**, set before `luaL_openlibs`, so this package does
+  no I/O of its own: output through the write function (`lua_setwritef`), `debug.debug`'s input through
+  `lua_setreadf`, and `require`'s file searches, file loads and `LUA_PATH` through `lua_setpackagef`. With none set,
+  nothing is written, nothing is read, and `require` finds no file. `os_lib` installs the process's own
+  (`lua_setprocesswrite`, `lua_setprocessread`, `lua_setprocesspackage`). Package paths use POSIX defaults on every
+  platform (`"/"`, no `"!"`).
 * **A parameter whose pointer is stored on the heap is `#escaping`** (docs/memory.md, Escaping Parameters):
   `setsvalue(L, obj, x #escaping : ptr[mut TString])`, and so a function passing its own parameter on to one. Objects
   loaded through pointers or made by `luaC_newobj` are unrestricted already, so this is needed only along such chains.
@@ -223,9 +227,10 @@ the suite's internal tests need:
 Of the rest of `ltests.h`, four things don't apply to the port: `l_sprintf`'s prefill of its buffer (the port writes
 numbers through its own buffers, never `sprintf`), `LUA_USE_JUMPTABLE` 0 (`luaV_execute` is always a `switch`),
 `LUAI_STRICT_ADDRESS` 0 (stack slots are indexes, which a reallocation leaves valid), and the undefs of
-`lua_strx2number` and `lua_number2strx` (the port always uses upstream's own). Two are for L5 to make follow the
-setting, with the libraries they're in: `LUA_COMPAT_MATHLIB` (`math.atan2`, `cosh`, `sinh`, `tanh`, `pow`, `log10`) and
-`LUA_RAND32` (the random generator on 32-bit halves); `lmathlib.hsc` notes both.
+`lua_strx2number` and `lua_number2strx` (the port always uses upstream's own). Two more follow the setting, constants
+in `lmathlib.hsc`: `LUA_COMPAT_MATHLIB` adds `math.atan2`, `cosh`, `sinh`, `tanh`, `pow` and `log10`, and `LUA_RAND32`
+runs the random generator on 32-bit halves (upstream's code for machines without a 64-bit integer, selected by an
+`#if`), which gives the same numbers as the 64-bit one.
 
 The code of `ltests.hsc` compiles in every build and its own tests run in the default one, on a state they make with
 `debug_newstate`. The port's unit tests run only without the setting: `MAXINDEXRK` changes the code generated, which
