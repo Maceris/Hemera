@@ -1888,6 +1888,69 @@ lua_status :: fn(L : ptr[mut lua_State]) -> i32 {
     return APIstatus(L.status)
 }
 
+/**
+ * Runs f(L, ud) in protected mode, as 5.1's lua_cpcall did, but without a Lua call: f works on L's stack as the
+ * caller would, so ud may point anywhere, the caller's stack included (it isn't kept). On success the stack is as f
+ * left it; after an error, it's cut back to where it was at the call, with the error object pushed (passed through
+ * the message handler at errfunc first, when it isn't 0, for errors that run one: runtime errors, as lua_pcall).
+ *
+ * Upstream: an addition for lua_host, which does every raising step of its own (pinning a reference, loading a chunk,
+ * opening libraries) this way, so that an error comes back as a status rather than reaching a thread with no protected
+ * call (luaD_throw's panic).
+ *
+ * @param L A thread that can run calls: LUA_OK, the main thread or one inside a host function.
+ * @param errfunc 0, or the stack index of a message handler.
+ * @return LUA_OK or the error's status (LUA_ERRRUN, LUA_ERRMEM, LUA_ERRERR, LUA_ERRSYNTAX when f raises one). f must
+ *     not yield. Raises only a raise for L's outermost protected call (luaD_throwbaselevel), passed on.
+ */
+lua_cpcall :: fn(L : ptr[mut lua_State], f : Pfunc, ud : rawptr, errfunc : i32) -> Result[i32, Thrown] {
+    lua_lock(L)
+    api_check(L, L.status == LUA_OK, "cannot do calls on non-normal thread")
+    func : int = 0
+    if errfunc != 0 {
+        o := index2stack(L, errfunc)
+        api_check(L, ttisfunction(s2v(L, o)), "error handler must be a function")
+        func = cast[int](savestack(L, o))
+    }
+    status := luaD_pcall(L, f, ud, cast[int](savestack(L, L.top.p)), func)?
+    lua_unlock(L)
+    return .Ok(APIstatus(status))
+}
+
+/**
+ * Sets the memory cap (global_State.memlimit, README Memory): the most bytes the state may hold, counted as
+ * lua_memusage counts them. Past it an allocation first runs an emergency collection, then fails with LUA_ERRMEM
+ * ("not enough memory"), which pcall catches. A cap below the current usage lets nothing grow until enough is freed.
+ *
+ * Upstream: an addition for lua_host.
+ *
+ * @param limit The cap in bytes; 0 for none.
+ */
+lua_setmemlimit :: fn(L : ptr[mut lua_State], limit : usize) {
+    lua_lock(L)
+    G(L).memlimit = cast[l_mem](limit)
+    lua_unlock(L)
+}
+
+/**
+ * The memory cap in bytes (lua_setmemlimit); 0 for none.
+ *
+ * Upstream: an addition for lua_host.
+ */
+lua_getmemlimit :: fn(L : ptr[mut lua_State]) -> usize {
+    return cast[usize](G(L).memlimit)
+}
+
+/**
+ * Every byte the state holds from its allocator, the count the cap is checked against (capbytes): the collector's
+ * count plus the blocks held through l_stateallocf (luaL_Buffer's boxes and the strings made of them).
+ *
+ * Upstream: an addition for lua_host.
+ */
+lua_memusage :: fn(L : ptr[mut lua_State]) -> usize {
+    return cast[usize](capbytes(G(L)))
+}
+
 /*
  ** Garbage-collection function
  */
