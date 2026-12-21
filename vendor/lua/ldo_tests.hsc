@@ -275,7 +275,7 @@ overflows_raise_and_the_stack_shrinks #test :: fn(t : ptr[mut testing.T]) -> tes
     testing.expect_eq(t, pcall_at(L, func, 0), cast[TStatus](LUA_ERRRUN), "the Lua stack overflows")
     testing.expect_eq(t, string_at(L, func), "stack overflow", "the message")
     testing.expect(t, stacksize(L) <= 6 * LUA_MINSTACK, "shrunk back to a small stack")
-    testing.expect_eq(t, L.stack.count, stackslots(stacksize(L)), "with its slack")
+    testing.expect_eq(t, L.stack.count, stackslots(stacksize(L)), "and its EXTRA_STACK")
     testing.expect_eq(t, L.errfunc, cast[int](0), "errfunc back")
     L.top.p = func
     close_counted(t, counted)
@@ -729,8 +729,8 @@ a_raise_with_no_handler_moves_to_the_main_thread #test :: fn(t : ptr[mut testing
 }
 
 /*
- * Growing a stack erases the new segment from oldsize + EXTRA_STACK on (upstream's luaD_reallocstack). After a
- * shrink copies stale values into the slack, a growth must not bring them into the stack's usable part.
+ * Growing a stack erases the new segment from oldsize + EXTRA_STACK on (upstream's luaD_reallocstack): a growth after
+ * a shrink must not bring stale values into the stack's usable part.
  */
 growth_erases_the_old_slack #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     counted := open_counted(0)

@@ -366,7 +366,7 @@ luaD_reallocstack :: fn(L : ptr[mut lua_State], newsize : i32, raiseerror : i32)
     oldstack := L.stack
     /*
      * Upstream: luaM_reallocvector, which gives NULL on failure; luaM_realloc_ here, the port's equivalent. Slots are
-     * copied whole (a to-be-closed variable's delta lives in its slot), and FRAME_SLACK comes with every size.
+     * copied whole (a to-be-closed variable's delta lives in its slot).
      */
     oldbytes := oldstack.count * size_of(StackValue)
     made := luaM_realloc_(L, view_block(oldstack), oldbytes, stackslots(newsize) * size_of(StackValue))
@@ -384,8 +384,8 @@ luaD_reallocstack :: fn(L : ptr[mut lua_State], newsize : i32, raiseerror : i32)
     correctstack(L, 0) // change offsets back to pointers
     L.stack_last.p = cast[StkId](newsize)
     /*
-     * erase new segment: from oldsize + EXTRA_STACK, as upstream, not from the old block's end, since a shrink may have
-     * copied stale values into the old FRAME_SLACK; nothing to erase when the new stack ends before that
+     * erase new segment: from oldsize + EXTRA_STACK, as upstream; nothing to erase when the new stack ends before
+     * that
      */
     erase_from := cast[usize](cast[u32](oldsize)) + EXTRA_STACK
     if erase_from < L.stack.count {

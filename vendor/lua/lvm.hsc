@@ -385,18 +385,18 @@ forlimit :: fn(
  * Prepares a numerical for loop at register A of OP_FORPREP i: initial value, limit and step become the integer
  * loop's count, step and control variable, or the float loop's limit, step and control variable, all floats.
  *
- * Upstream: takes ra; the frame view and the instruction here, so A to A + 2 are reached through R with no check.
+ * Upstream: takes ra; the frame view and the instruction here, so A to A + 2 are reached through R (reg).
  *
  * @param R The running frame's view (frameregs).
  * @param i The OP_FORPREP instruction.
  * @return 1 to skip the loop, 0 to run it. Raises "'for' step is zero", or "'for' initial value must be a number"
  *     and its kin (luaG_forerror) for a value that isn't a number.
  */
-forprep :: fn(L : ptr[mut lua_State], R : ptr[mut StackValue[FRAME_VIEW]], i : Instruction) -> Result[i32, Thrown] {
+forprep :: fn(L : ptr[mut lua_State], R : mut StackValue[], i : Instruction) -> Result[i32, Thrown] {
     a := GETARG_A(i)
-    pinit := &R[a].val
-    plimit := &R[a + 1].val
-    pstep := &R[a + 2].val
+    pinit := reg(R, a)
+    plimit := reg(R, a + 1)
+    pstep := reg(R, a + 2)
     if ttisinteger(pinit) && ttisinteger(pstep) {
         // integer loop?
         init := ivalue(pinit)
@@ -470,20 +470,20 @@ forprep :: fn(L : ptr[mut lua_State], R : ptr[mut StackValue[FRAME_VIEW]], i : I
  * Steps the float loop forprep prepared at register A of OP_FORLOOP i: adds the step (A + 1) to the control variable
  * (A + 2) while it stays within the limit (A).
  *
- * Upstream: takes ra; the frame view and the instruction here, so A to A + 2 are reached through R with no check.
+ * Upstream: takes ra; the frame view and the instruction here, so A to A + 2 are reached through R (reg).
  *
  * @param R The running frame's view (frameregs).
  * @param i The OP_FORLOOP instruction.
  * @return 1 to run the body again (the control variable updated), 0 to leave the loop (left as it was).
  */
-floatforloop :: fn(L : ptr[mut lua_State], R : ptr[mut StackValue[FRAME_VIEW]], i : Instruction) -> i32 {
+floatforloop :: fn(L : ptr[mut lua_State], R : mut StackValue[], i : Instruction) -> i32 {
     a := GETARG_A(i)
-    step := fltvalue(&R[a + 1].val)
-    limit := fltvalue(&R[a].val)
-    idx := fltvalue(&R[a + 2].val) // control variable
+    step := fltvalue(reg(R, a + 1))
+    limit := fltvalue(reg(R, a))
+    idx := fltvalue(reg(R, a + 2)) // control variable
     idx = luai_numadd(L, idx, step) // increment index
     if (if 0 < step { idx <= limit } else { limit <= idx }) {
-        chgfltvalue(&R[a + 2].val, idx) // update control variable
+        chgfltvalue(reg(R, a + 2), idx) // update control variable
         return 1 // jump back
     }
     else {
@@ -1439,26 +1439,42 @@ luaV_finishOp :: fn(L : ptr[mut lua_State]) -> Result[void, Thrown] {
  * Upstream's macros for luaV_execute (RA, vRA, RB, KB, RC, KC, RKC, updatetrap, updatebase, updatestack, dojump,
  * donextjump, docondjump, savepc, savestate, Protect, ProtectNT, halfProtect, checkGC, vmfetch, and the op_ macros
  * above them) read and set its locals, so they're written out where they're used, each marked with its name. A
- * register is read through the frame view R (frameregs); a constant, an instruction, an upvalue and a nested proto
- * through the helpers below, each with its bounds check.
+ * register is read through the frame view R (frameregs, reg); a constant, an instruction, an upvalue and a nested
+ * proto through the helpers below; each with its bounds check.
  */
 
 /**
- * The FRAME_VIEW slots from base, as an array an 8-bit register field indexes with no check at run time (plan.md
- * 2.3): upstream's updatebase, and where the frame view is made.
+ * The stack from base to its end, which luaV_execute reads a frame's registers through (reg): upstream's updatebase,
+ * and where the frame view is made (plan.md 2.3).
  *
- * The pointer lives as long as the stack does: anything that may reallocate it sets the frames' trap
+ * The view lives as long as the stack does: anything that may reallocate it sets the frames' trap
  * (luaD_reallocstack), and luaV_execute makes the view again where it refreshes base.
  *
- * @param base A Lua frame's first register, below stack_last; every stack keeps EXTRA_STACK + FRAME_SLACK slots past
- *     stack_last, so base + FRAME_VIEW is within it (ends the program otherwise).
+ * @param base A Lua frame's first register, below stack_last (ends the program otherwise).
  */
-frameregs :: fn(L : ptr[mut lua_State], base : StkId) -> ptr[mut StackValue[FRAME_VIEW]] {
-    if cast[usize](base) + FRAME_VIEW > L.stack.count {
-        // Bounds: every stack keeps FRAME_SLACK slots past its last frame's registers (README)
+frameregs :: fn(L : ptr[mut lua_State], base : StkId) -> mut StackValue[] {
+    b := cast[usize](base)
+    if b > L.stack.count {
+        // Bounds: a frame's base is inside the stack
         stack_overrun()
     }
-    return cast[ptr[mut StackValue[FRAME_VIEW]]](cast[rawptr](&L.stack[base]))
+    return L.stack[b..<L.stack.count]
+}
+
+/**
+ * Register idx of frame view R, a register field or one an instruction reaches past it (OP_FORLOOP's A + 2,
+ * OP_TFORCALL's A + 5): upstream's s2v(base + idx).
+ *
+ * @param idx At least 0; the code generator and the loader keep it below the function's maxstacksize, which the stack
+ *     has above base (ends the program otherwise).
+ */
+reg :: fn(R : mut StackValue[], idx : i32) -> ptr[mut TValue] {
+    u := cast[usize](cast[u32](idx))
+    if u >= R.count {
+        // Bounds: the code generator keeps a register below maxstacksize, which luaD_precall makes room for
+        stack_overrun()
+    }
+    return &R[u].val
 }
 
 /**
@@ -1530,7 +1546,7 @@ protoof :: fn(L : ptr[mut lua_State], ci : ptr[CallInfo]) -> ptr[mut Proto] {
  * closing one as to-be-closed.
  *
  * Upstream: the body of luaV_execute's case, a function here so OP_TFORPREP's case can run on into OP_TFORCALL's code.
- * It reads the registers through the frame view R, A from instruction i, with no check.
+ * It reads the registers through the frame view R (reg), A from instruction i.
  *
  * @param R The running frame's view (frameregs).
  * @param i The OP_TFORPREP instruction.
@@ -1539,7 +1555,7 @@ protoof :: fn(L : ptr[mut lua_State], ci : ptr[CallInfo]) -> ptr[mut Proto] {
  */
 tforprep :: fn(
     L : ptr[mut lua_State],
-    R : ptr[mut StackValue[FRAME_VIEW]],
+    R : mut StackValue[],
     i : Instruction,
     ra : StkId
 ) -> Result[void, Thrown] {
@@ -1552,9 +1568,9 @@ tforprep :: fn(
      * as to-be-closed.
      */
     temp : TValue // to swap control and closing variables
-    setobj(L, &temp, &R[a + 3].val)
-    setobj(L, &R[a + 3].val, &R[a + 2].val) // Upstream: setobjs2s(L, ra + 3, ra + 2), through the frame view
-    setobj(L, &R[a + 2].val, &temp) // Upstream: setobj2s(L, ra + 2, &temp)
+    setobj(L, &temp, reg(R, a + 3))
+    setobj(L, reg(R, a + 3), reg(R, a + 2)) // Upstream: setobjs2s(L, ra + 3, ra + 2), through the frame view
+    setobj(L, reg(R, a + 2), &temp) // Upstream: setobj2s(L, ra + 2, &temp)
     // create to-be-closed upvalue (if closing var. is not nil)
     luaF_newtbcupval(L, ra + 2)?
     return .Ok
@@ -1564,7 +1580,7 @@ tforprep :: fn(
  * OP_TFORCALL's call: the iterator at ra with the state and control variable, its nresults results from ra + 3.
  *
  * Upstream: the body of luaV_execute's case, at the label l_tforcall. It copies the registers through the frame view
- * R, A from instruction i, with no check.
+ * R (reg), A from instruction i.
  *
  * @param R The running frame's view (frameregs); not valid after the call, which may move the stack.
  * @param i The OP_TFORCALL instruction.
@@ -1574,7 +1590,7 @@ tforprep :: fn(
  */
 tforcall :: fn(
     L : ptr[mut lua_State],
-    R : ptr[mut StackValue[FRAME_VIEW]],
+    R : mut StackValue[],
     i : Instruction,
     ra : StkId,
     nresults : i32
@@ -1588,9 +1604,9 @@ tforcall :: fn(
      * return will be the new value for the control variable.
      */
     // Upstream: setobjs2s(L, ra + n, ...); through the frame view here
-    setobj(L, &R[a + 5].val, &R[a + 3].val) // copy the control variable
-    setobj(L, &R[a + 4].val, &R[a + 1].val) // copy state
-    setobj(L, &R[a + 3].val, &R[a].val) // copy function
+    setobj(L, reg(R, a + 5), reg(R, a + 3)) // copy the control variable
+    setobj(L, reg(R, a + 4), reg(R, a + 1)) // copy state
+    setobj(L, reg(R, a + 3), reg(R, a)) // copy function
     L.top.p = ra + 3 + 3
     luaD_call(L, ra + 3, nresults)?
     return .Ok
@@ -1649,40 +1665,36 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                 switch GET_OPCODE(i) {
                     case .OP_MOVE:
                         // Upstream: setobjs2s(L, ra, RB(i)), through the frame view
-                        setobj(L, &R[GETARG_A(i)].val, &R[GETARG_B(i)].val)
+                        setobj(L, reg(R, GETARG_A(i)), reg(R, GETARG_B(i)))
                     case .OP_LOADI:
                         b := cast[lua_Integer](GETARG_sBx(i))
-                        setivalue(&R[GETARG_A(i)].val, b)
+                        setivalue(reg(R, GETARG_A(i)), b)
                     case .OP_LOADF:
                         b := GETARG_sBx(i)
-                        setfltvalue(&R[GETARG_A(i)].val, cast[lua_Number](b))
+                        setfltvalue(reg(R, GETARG_A(i)), cast[lua_Number](b))
                     case .OP_LOADK:
                         rb := kvalue(k, GETARG_Bx(i))
-                        setobj(L, &R[GETARG_A(i)].val, rb)
+                        setobj(L, reg(R, GETARG_A(i)), rb)
                     case .OP_LOADKX:
                         rb := kvalue(k, GETARG_Ax(instat(code, pc)))
                         pc += 1
-                        setobj(L, &R[GETARG_A(i)].val, rb)
-                    case .OP_LOADFALSE: setbfvalue(&R[GETARG_A(i)].val)
+                        setobj(L, reg(R, GETARG_A(i)), rb)
+                    case .OP_LOADFALSE: setbfvalue(reg(R, GETARG_A(i)))
                     case .OP_LFALSESKIP:
-                        setbfvalue(&R[GETARG_A(i)].val)
+                        setbfvalue(reg(R, GETARG_A(i)))
                         pc += 1 // skip next instruction
-                    case .OP_LOADTRUE: setbtvalue(&R[GETARG_A(i)].val)
+                    case .OP_LOADTRUE: setbtvalue(reg(R, GETARG_A(i)))
                     case .OP_LOADNIL:
                         a := GETARG_A(i)
                         last := a + GETARG_B(i) // Upstream: ra and b, counted down by do ... while (b--)
-                        if last >= FRAME_VIEW {
-                            // Bounds: the code generator keeps A + B below maxstacksize (at most 255)
-                            stack_overrun()
-                        }
                         for r in a..=last {
-                            setnilvalue(&R[r].val)
+                            setnilvalue(reg(R, r))
                         }
                     case .OP_GETUPVAL:
                         b := GETARG_B(i)
-                        setobj(L, &R[GETARG_A(i)].val, upvalue(cl, b))
+                        setobj(L, reg(R, GETARG_A(i)), upvalue(cl, b))
                     case .OP_SETUPVAL:
-                        vra := &R[GETARG_A(i)].val
+                        vra := reg(R, GETARG_A(i))
                         uv := upvalat(cl, GETARG_B(i))
                         setobj(L, bit_cast[ptr[mut TValue]](uv.v.p), vra)
                         luaC_barrier(L, obj2gco(uv), vra)
@@ -1691,7 +1703,7 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                         upval := upvalue(cl, GETARG_B(i))
                         rc := kvalue(k, GETARG_C(i))
                         key := tsvalue(rc) // key must be a short string
-                        tag := luaV_fastget(upval, key, &R[GETARG_A(i)].val, luaH_getshortstr)
+                        tag := luaV_fastget(upval, key, reg(R, GETARG_A(i)), luaH_getshortstr)
                         if tagisempty(tag) {
                             // Protect
                             ci.u.l.savedpc = pc // savestate
@@ -1701,15 +1713,15 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                         }
                     case .OP_GETTABLE:
                         ra := base + cast[StkId](GETARG_A(i))
-                        rb := &R[GETARG_B(i)].val
-                        rc := &R[GETARG_C(i)].val
+                        rb := reg(R, GETARG_B(i))
+                        rc := reg(R, GETARG_C(i))
                         tag : lu_byte
                         if ttisinteger(rc) {
                             // fast track for integers?
-                            tag = luaV_fastgeti(rb, ivalue(rc), &R[GETARG_A(i)].val)
+                            tag = luaV_fastgeti(rb, ivalue(rc), reg(R, GETARG_A(i)))
                         }
                         else {
-                            tag = luaV_fastget(rb, rc, &R[GETARG_A(i)].val, luaH_get)
+                            tag = luaV_fastget(rb, rc, reg(R, GETARG_A(i)), luaH_get)
                         }
                         if tagisempty(tag) {
                             // Protect
@@ -1720,9 +1732,9 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                         }
                     case .OP_GETI:
                         ra := base + cast[StkId](GETARG_A(i))
-                        rb := &R[GETARG_B(i)].val
+                        rb := reg(R, GETARG_B(i))
                         c := GETARG_C(i)
-                        tag := luaV_fastgeti(rb, cast[lua_Integer](c), &R[GETARG_A(i)].val)
+                        tag := luaV_fastgeti(rb, cast[lua_Integer](c), reg(R, GETARG_A(i)))
                         if tagisempty(tag) {
                             key : TValue
                             setivalue(&key, cast[lua_Integer](c))
@@ -1734,10 +1746,10 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                         }
                     case .OP_GETFIELD:
                         ra := base + cast[StkId](GETARG_A(i))
-                        rb := &R[GETARG_B(i)].val
+                        rb := reg(R, GETARG_B(i))
                         rc := kvalue(k, GETARG_C(i))
                         key := tsvalue(rc) // key must be a short string
-                        tag := luaV_fastget(rb, key, &R[GETARG_A(i)].val, luaH_getshortstr)
+                        tag := luaV_fastget(rb, key, reg(R, GETARG_A(i)), luaH_getshortstr)
                         if tagisempty(tag) {
                             // Protect
                             ci.u.l.savedpc = pc // savestate
@@ -1748,7 +1760,7 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                     case .OP_SETTABUP:
                         upval := upvalue(cl, GETARG_A(i))
                         rb := kvalue(k, GETARG_B(i))
-                        rc := if TESTARG_k(i) != 0 { kvalue(k, GETARG_C(i)) } else { &R[GETARG_C(i)].val } // RKC(i)
+                        rc := if TESTARG_k(i) != 0 { kvalue(k, GETARG_C(i)) } else { reg(R, GETARG_C(i)) } // RKC(i)
                         key := tsvalue(rb) // key must be a short string
                         hres := luaV_fastset(upval, key, rc, luaH_psetshortstr)
                         if hres == HOK {
@@ -1762,10 +1774,10 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                             trap = ci.u.l.trap // updatetrap
                         }
                     case .OP_SETTABLE:
-                        vra := &R[GETARG_A(i)].val
+                        vra := reg(R, GETARG_A(i))
                         hres : i32
-                        rb := &R[GETARG_B(i)].val // key (table is in 'ra')
-                        rc := if TESTARG_k(i) != 0 { kvalue(k, GETARG_C(i)) } else { &R[GETARG_C(i)].val } // value
+                        rb := reg(R, GETARG_B(i)) // key (table is in 'ra')
+                        rc := if TESTARG_k(i) != 0 { kvalue(k, GETARG_C(i)) } else { reg(R, GETARG_C(i)) } // value
                         if ttisinteger(rb) {
                             // fast track for integers?
                             hres = luaV_fastseti(vra, ivalue(rb), rc)
@@ -1784,9 +1796,9 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                             trap = ci.u.l.trap // updatetrap
                         }
                     case .OP_SETI:
-                        vra := &R[GETARG_A(i)].val
+                        vra := reg(R, GETARG_A(i))
                         b := GETARG_B(i)
-                        rc := if TESTARG_k(i) != 0 { kvalue(k, GETARG_C(i)) } else { &R[GETARG_C(i)].val } // RKC(i)
+                        rc := if TESTARG_k(i) != 0 { kvalue(k, GETARG_C(i)) } else { reg(R, GETARG_C(i)) } // RKC(i)
                         hres := luaV_fastseti(vra, cast[lua_Integer](b), rc)
                         if hres == HOK {
                             luaV_finishfastset(L, vra, rc)
@@ -1801,9 +1813,9 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                             trap = ci.u.l.trap // updatetrap
                         }
                     case .OP_SETFIELD:
-                        vra := &R[GETARG_A(i)].val
+                        vra := reg(R, GETARG_A(i))
                         rb := kvalue(k, GETARG_B(i))
-                        rc := if TESTARG_k(i) != 0 { kvalue(k, GETARG_C(i)) } else { &R[GETARG_C(i)].val } // RKC(i)
+                        rc := if TESTARG_k(i) != 0 { kvalue(k, GETARG_C(i)) } else { reg(R, GETARG_C(i)) } // RKC(i)
                         key := tsvalue(rb) // key must be a short string
                         hres := luaV_fastset(vra, key, rc, luaH_psetshortstr)
                         if hres == HOK {
@@ -1853,11 +1865,11 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                         luai_threadyield(L)
                     case .OP_SELF:
                         ra := base + cast[StkId](GETARG_A(i))
-                        rb := &R[GETARG_B(i)].val
+                        rb := reg(R, GETARG_B(i))
                         rc := kvalue(k, GETARG_C(i))
                         key := tsvalue(rc) // key must be a short string
                         setobj2s(L, ra + 1, rb)
-                        tag := luaV_fastget(rb, key, &R[GETARG_A(i)].val, luaH_getshortstr)
+                        tag := luaV_fastget(rb, key, reg(R, GETARG_A(i)), luaH_getshortstr)
                         if tagisempty(tag) {
                             // Protect
                             ci.u.l.savedpc = pc // savestate
@@ -1867,13 +1879,13 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                         }
                     case .OP_ADDI:
                         // op_arithI(L, l_addi, luai_numadd)
-                        v1 := &R[GETARG_B(i)].val
+                        v1 := reg(R, GETARG_B(i))
                         imm := GETARG_sC(i)
                         if ttisinteger(v1) {
                             iv1 := ivalue(v1)
                             pc += 1
                             setivalue(
-                                &R[GETARG_A(i)].val,
+                                reg(R, GETARG_A(i)),
                                 l_castU2S(l_castS2U(iv1) + l_castS2U(cast[lua_Integer](imm)))
                             )
                         }
@@ -1881,323 +1893,323 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                             nb := fltvalue(v1)
                             fimm := cast[lua_Number](imm)
                             pc += 1
-                            setfltvalue(&R[GETARG_A(i)].val, luai_numadd(L, nb, fimm))
+                            setfltvalue(reg(R, GETARG_A(i)), luai_numadd(L, nb, fimm))
                         }
                     case .OP_ADDK:
                         // op_arithK(L, l_addi, luai_numadd)
-                        v1 := &R[GETARG_B(i)].val
+                        v1 := reg(R, GETARG_B(i))
                         v2 := kvalue(k, GETARG_C(i))
                         lua_assert(ttisnumber(v2))
                         if ttisinteger(v1) && ttisinteger(v2) {
                             pc += 1
-                            setivalue(&R[GETARG_A(i)].val, l_castU2S(l_castS2U(ivalue(v1)) + l_castS2U(ivalue(v2))))
+                            setivalue(reg(R, GETARG_A(i)), l_castU2S(l_castS2U(ivalue(v1)) + l_castS2U(ivalue(v2))))
                         }
                         else {
                             n1 : lua_Number
                             n2 : lua_Number
                             if tonumberns(v1, &n1) && tonumberns(v2, &n2) {
                                 pc += 1
-                                setfltvalue(&R[GETARG_A(i)].val, luai_numadd(L, n1, n2))
+                                setfltvalue(reg(R, GETARG_A(i)), luai_numadd(L, n1, n2))
                             }
                         }
                     case .OP_SUBK:
                         // op_arithK(L, l_subi, luai_numsub)
-                        v1 := &R[GETARG_B(i)].val
+                        v1 := reg(R, GETARG_B(i))
                         v2 := kvalue(k, GETARG_C(i))
                         lua_assert(ttisnumber(v2))
                         if ttisinteger(v1) && ttisinteger(v2) {
                             pc += 1
-                            setivalue(&R[GETARG_A(i)].val, l_castU2S(l_castS2U(ivalue(v1)) - l_castS2U(ivalue(v2))))
+                            setivalue(reg(R, GETARG_A(i)), l_castU2S(l_castS2U(ivalue(v1)) - l_castS2U(ivalue(v2))))
                         }
                         else {
                             n1 : lua_Number
                             n2 : lua_Number
                             if tonumberns(v1, &n1) && tonumberns(v2, &n2) {
                                 pc += 1
-                                setfltvalue(&R[GETARG_A(i)].val, luai_numsub(L, n1, n2))
+                                setfltvalue(reg(R, GETARG_A(i)), luai_numsub(L, n1, n2))
                             }
                         }
                     case .OP_MULK:
                         // op_arithK(L, l_muli, luai_nummul)
-                        v1 := &R[GETARG_B(i)].val
+                        v1 := reg(R, GETARG_B(i))
                         v2 := kvalue(k, GETARG_C(i))
                         lua_assert(ttisnumber(v2))
                         if ttisinteger(v1) && ttisinteger(v2) {
                             pc += 1
-                            setivalue(&R[GETARG_A(i)].val, l_castU2S(l_castS2U(ivalue(v1)) * l_castS2U(ivalue(v2))))
+                            setivalue(reg(R, GETARG_A(i)), l_castU2S(l_castS2U(ivalue(v1)) * l_castS2U(ivalue(v2))))
                         }
                         else {
                             n1 : lua_Number
                             n2 : lua_Number
                             if tonumberns(v1, &n1) && tonumberns(v2, &n2) {
                                 pc += 1
-                                setfltvalue(&R[GETARG_A(i)].val, luai_nummul(L, n1, n2))
+                                setfltvalue(reg(R, GETARG_A(i)), luai_nummul(L, n1, n2))
                             }
                         }
                     case .OP_MODK:
                         // op_arithK(L, luaV_mod, luaV_modf)
                         ci.u.l.savedpc = pc // savestate
                         L.top.p = ci.top.p // in case of division by 0
-                        v1 := &R[GETARG_B(i)].val
+                        v1 := reg(R, GETARG_B(i))
                         v2 := kvalue(k, GETARG_C(i))
                         lua_assert(ttisnumber(v2))
                         if ttisinteger(v1) && ttisinteger(v2) {
                             pc += 1
-                            setivalue(&R[GETARG_A(i)].val, luaV_mod(L, ivalue(v1), ivalue(v2))?)
+                            setivalue(reg(R, GETARG_A(i)), luaV_mod(L, ivalue(v1), ivalue(v2))?)
                         }
                         else {
                             n1 : lua_Number
                             n2 : lua_Number
                             if tonumberns(v1, &n1) && tonumberns(v2, &n2) {
                                 pc += 1
-                                setfltvalue(&R[GETARG_A(i)].val, luaV_modf(L, n1, n2))
+                                setfltvalue(reg(R, GETARG_A(i)), luaV_modf(L, n1, n2))
                             }
                         }
                     case .OP_POWK:
                         // op_arithfK(L, luai_numpow)
-                        v1 := &R[GETARG_B(i)].val
+                        v1 := reg(R, GETARG_B(i))
                         v2 := kvalue(k, GETARG_C(i))
                         lua_assert(ttisnumber(v2))
                         n1 : lua_Number
                         n2 : lua_Number
                         if tonumberns(v1, &n1) && tonumberns(v2, &n2) {
                             pc += 1
-                            setfltvalue(&R[GETARG_A(i)].val, luai_numpow(L, n1, n2))
+                            setfltvalue(reg(R, GETARG_A(i)), luai_numpow(L, n1, n2))
                         }
                     case .OP_DIVK:
                         // op_arithfK(L, luai_numdiv)
-                        v1 := &R[GETARG_B(i)].val
+                        v1 := reg(R, GETARG_B(i))
                         v2 := kvalue(k, GETARG_C(i))
                         lua_assert(ttisnumber(v2))
                         n1 : lua_Number
                         n2 : lua_Number
                         if tonumberns(v1, &n1) && tonumberns(v2, &n2) {
                             pc += 1
-                            setfltvalue(&R[GETARG_A(i)].val, luai_numdiv(L, n1, n2))
+                            setfltvalue(reg(R, GETARG_A(i)), luai_numdiv(L, n1, n2))
                         }
                     case .OP_IDIVK:
                         // op_arithK(L, luaV_idiv, luai_numidiv)
                         ci.u.l.savedpc = pc // savestate
                         L.top.p = ci.top.p // in case of division by 0
-                        v1 := &R[GETARG_B(i)].val
+                        v1 := reg(R, GETARG_B(i))
                         v2 := kvalue(k, GETARG_C(i))
                         lua_assert(ttisnumber(v2))
                         if ttisinteger(v1) && ttisinteger(v2) {
                             pc += 1
-                            setivalue(&R[GETARG_A(i)].val, luaV_idiv(L, ivalue(v1), ivalue(v2))?)
+                            setivalue(reg(R, GETARG_A(i)), luaV_idiv(L, ivalue(v1), ivalue(v2))?)
                         }
                         else {
                             n1 : lua_Number
                             n2 : lua_Number
                             if tonumberns(v1, &n1) && tonumberns(v2, &n2) {
                                 pc += 1
-                                setfltvalue(&R[GETARG_A(i)].val, luai_numidiv(L, n1, n2))
+                                setfltvalue(reg(R, GETARG_A(i)), luai_numidiv(L, n1, n2))
                             }
                         }
                     case .OP_BANDK:
                         // op_bitwiseK(L, l_band)
-                        v1 := &R[GETARG_B(i)].val
+                        v1 := reg(R, GETARG_B(i))
                         v2 := kvalue(k, GETARG_C(i))
                         i1 : lua_Integer
                         i2 := ivalue(v2)
                         if tointegerns(v1, &i1) {
                             pc += 1
-                            setivalue(&R[GETARG_A(i)].val, l_castU2S(l_castS2U(i1) & l_castS2U(i2)))
+                            setivalue(reg(R, GETARG_A(i)), l_castU2S(l_castS2U(i1) & l_castS2U(i2)))
                         }
                     case .OP_BORK:
                         // op_bitwiseK(L, l_bor)
-                        v1 := &R[GETARG_B(i)].val
+                        v1 := reg(R, GETARG_B(i))
                         v2 := kvalue(k, GETARG_C(i))
                         i1 : lua_Integer
                         i2 := ivalue(v2)
                         if tointegerns(v1, &i1) {
                             pc += 1
-                            setivalue(&R[GETARG_A(i)].val, l_castU2S(l_castS2U(i1) | l_castS2U(i2)))
+                            setivalue(reg(R, GETARG_A(i)), l_castU2S(l_castS2U(i1) | l_castS2U(i2)))
                         }
                     case .OP_BXORK:
                         // op_bitwiseK(L, l_bxor)
-                        v1 := &R[GETARG_B(i)].val
+                        v1 := reg(R, GETARG_B(i))
                         v2 := kvalue(k, GETARG_C(i))
                         i1 : lua_Integer
                         i2 := ivalue(v2)
                         if tointegerns(v1, &i1) {
                             pc += 1
-                            setivalue(&R[GETARG_A(i)].val, l_castU2S(l_castS2U(i1) ~ l_castS2U(i2)))
+                            setivalue(reg(R, GETARG_A(i)), l_castU2S(l_castS2U(i1) ~ l_castS2U(i2)))
                         }
                     case .OP_SHLI:
-                        rb := &R[GETARG_B(i)].val
+                        rb := reg(R, GETARG_B(i))
                         ic := GETARG_sC(i)
                         ib : lua_Integer
                         if tointegerns(rb, &ib) {
                             pc += 1
-                            setivalue(&R[GETARG_A(i)].val, luaV_shiftl(cast[lua_Integer](ic), ib))
+                            setivalue(reg(R, GETARG_A(i)), luaV_shiftl(cast[lua_Integer](ic), ib))
                         }
                     case .OP_SHRI:
-                        rb := &R[GETARG_B(i)].val
+                        rb := reg(R, GETARG_B(i))
                         ic := GETARG_sC(i)
                         ib : lua_Integer
                         if tointegerns(rb, &ib) {
                             pc += 1
-                            setivalue(&R[GETARG_A(i)].val, luaV_shiftl(ib, -cast[lua_Integer](ic)))
+                            setivalue(reg(R, GETARG_A(i)), luaV_shiftl(ib, -cast[lua_Integer](ic)))
                         }
                     case .OP_ADD:
                         // op_arith(L, l_addi, luai_numadd)
-                        v1 := &R[GETARG_B(i)].val
-                        v2 := &R[GETARG_C(i)].val
+                        v1 := reg(R, GETARG_B(i))
+                        v2 := reg(R, GETARG_C(i))
                         if ttisinteger(v1) && ttisinteger(v2) {
                             pc += 1
-                            setivalue(&R[GETARG_A(i)].val, l_castU2S(l_castS2U(ivalue(v1)) + l_castS2U(ivalue(v2))))
+                            setivalue(reg(R, GETARG_A(i)), l_castU2S(l_castS2U(ivalue(v1)) + l_castS2U(ivalue(v2))))
                         }
                         else {
                             n1 : lua_Number
                             n2 : lua_Number
                             if tonumberns(v1, &n1) && tonumberns(v2, &n2) {
                                 pc += 1
-                                setfltvalue(&R[GETARG_A(i)].val, luai_numadd(L, n1, n2))
+                                setfltvalue(reg(R, GETARG_A(i)), luai_numadd(L, n1, n2))
                             }
                         }
                     case .OP_SUB:
                         // op_arith(L, l_subi, luai_numsub)
-                        v1 := &R[GETARG_B(i)].val
-                        v2 := &R[GETARG_C(i)].val
+                        v1 := reg(R, GETARG_B(i))
+                        v2 := reg(R, GETARG_C(i))
                         if ttisinteger(v1) && ttisinteger(v2) {
                             pc += 1
-                            setivalue(&R[GETARG_A(i)].val, l_castU2S(l_castS2U(ivalue(v1)) - l_castS2U(ivalue(v2))))
+                            setivalue(reg(R, GETARG_A(i)), l_castU2S(l_castS2U(ivalue(v1)) - l_castS2U(ivalue(v2))))
                         }
                         else {
                             n1 : lua_Number
                             n2 : lua_Number
                             if tonumberns(v1, &n1) && tonumberns(v2, &n2) {
                                 pc += 1
-                                setfltvalue(&R[GETARG_A(i)].val, luai_numsub(L, n1, n2))
+                                setfltvalue(reg(R, GETARG_A(i)), luai_numsub(L, n1, n2))
                             }
                         }
                     case .OP_MUL:
                         // op_arith(L, l_muli, luai_nummul)
-                        v1 := &R[GETARG_B(i)].val
-                        v2 := &R[GETARG_C(i)].val
+                        v1 := reg(R, GETARG_B(i))
+                        v2 := reg(R, GETARG_C(i))
                         if ttisinteger(v1) && ttisinteger(v2) {
                             pc += 1
-                            setivalue(&R[GETARG_A(i)].val, l_castU2S(l_castS2U(ivalue(v1)) * l_castS2U(ivalue(v2))))
+                            setivalue(reg(R, GETARG_A(i)), l_castU2S(l_castS2U(ivalue(v1)) * l_castS2U(ivalue(v2))))
                         }
                         else {
                             n1 : lua_Number
                             n2 : lua_Number
                             if tonumberns(v1, &n1) && tonumberns(v2, &n2) {
                                 pc += 1
-                                setfltvalue(&R[GETARG_A(i)].val, luai_nummul(L, n1, n2))
+                                setfltvalue(reg(R, GETARG_A(i)), luai_nummul(L, n1, n2))
                             }
                         }
                     case .OP_MOD:
                         // op_arith(L, luaV_mod, luaV_modf)
                         ci.u.l.savedpc = pc // savestate
                         L.top.p = ci.top.p // in case of division by 0
-                        v1 := &R[GETARG_B(i)].val
-                        v2 := &R[GETARG_C(i)].val
+                        v1 := reg(R, GETARG_B(i))
+                        v2 := reg(R, GETARG_C(i))
                         if ttisinteger(v1) && ttisinteger(v2) {
                             pc += 1
-                            setivalue(&R[GETARG_A(i)].val, luaV_mod(L, ivalue(v1), ivalue(v2))?)
+                            setivalue(reg(R, GETARG_A(i)), luaV_mod(L, ivalue(v1), ivalue(v2))?)
                         }
                         else {
                             n1 : lua_Number
                             n2 : lua_Number
                             if tonumberns(v1, &n1) && tonumberns(v2, &n2) {
                                 pc += 1
-                                setfltvalue(&R[GETARG_A(i)].val, luaV_modf(L, n1, n2))
+                                setfltvalue(reg(R, GETARG_A(i)), luaV_modf(L, n1, n2))
                             }
                         }
                     case .OP_POW:
                         // op_arithf(L, luai_numpow)
-                        v1 := &R[GETARG_B(i)].val
-                        v2 := &R[GETARG_C(i)].val
+                        v1 := reg(R, GETARG_B(i))
+                        v2 := reg(R, GETARG_C(i))
                         n1 : lua_Number
                         n2 : lua_Number
                         if tonumberns(v1, &n1) && tonumberns(v2, &n2) {
                             pc += 1
-                            setfltvalue(&R[GETARG_A(i)].val, luai_numpow(L, n1, n2))
+                            setfltvalue(reg(R, GETARG_A(i)), luai_numpow(L, n1, n2))
                         }
                     case .OP_DIV:
                         // float division (always with floats): op_arithf(L, luai_numdiv)
-                        v1 := &R[GETARG_B(i)].val
-                        v2 := &R[GETARG_C(i)].val
+                        v1 := reg(R, GETARG_B(i))
+                        v2 := reg(R, GETARG_C(i))
                         n1 : lua_Number
                         n2 : lua_Number
                         if tonumberns(v1, &n1) && tonumberns(v2, &n2) {
                             pc += 1
-                            setfltvalue(&R[GETARG_A(i)].val, luai_numdiv(L, n1, n2))
+                            setfltvalue(reg(R, GETARG_A(i)), luai_numdiv(L, n1, n2))
                         }
                     case .OP_IDIV:
                         // floor division: op_arith(L, luaV_idiv, luai_numidiv)
                         ci.u.l.savedpc = pc // savestate
                         L.top.p = ci.top.p // in case of division by 0
-                        v1 := &R[GETARG_B(i)].val
-                        v2 := &R[GETARG_C(i)].val
+                        v1 := reg(R, GETARG_B(i))
+                        v2 := reg(R, GETARG_C(i))
                         if ttisinteger(v1) && ttisinteger(v2) {
                             pc += 1
-                            setivalue(&R[GETARG_A(i)].val, luaV_idiv(L, ivalue(v1), ivalue(v2))?)
+                            setivalue(reg(R, GETARG_A(i)), luaV_idiv(L, ivalue(v1), ivalue(v2))?)
                         }
                         else {
                             n1 : lua_Number
                             n2 : lua_Number
                             if tonumberns(v1, &n1) && tonumberns(v2, &n2) {
                                 pc += 1
-                                setfltvalue(&R[GETARG_A(i)].val, luai_numidiv(L, n1, n2))
+                                setfltvalue(reg(R, GETARG_A(i)), luai_numidiv(L, n1, n2))
                             }
                         }
                     case .OP_BAND:
                         // op_bitwise(L, l_band)
-                        v1 := &R[GETARG_B(i)].val
-                        v2 := &R[GETARG_C(i)].val
+                        v1 := reg(R, GETARG_B(i))
+                        v2 := reg(R, GETARG_C(i))
                         i1 : lua_Integer
                         i2 : lua_Integer
                         if tointegerns(v1, &i1) && tointegerns(v2, &i2) {
                             pc += 1
-                            setivalue(&R[GETARG_A(i)].val, l_castU2S(l_castS2U(i1) & l_castS2U(i2)))
+                            setivalue(reg(R, GETARG_A(i)), l_castU2S(l_castS2U(i1) & l_castS2U(i2)))
                         }
                     case .OP_BOR:
                         // op_bitwise(L, l_bor)
-                        v1 := &R[GETARG_B(i)].val
-                        v2 := &R[GETARG_C(i)].val
+                        v1 := reg(R, GETARG_B(i))
+                        v2 := reg(R, GETARG_C(i))
                         i1 : lua_Integer
                         i2 : lua_Integer
                         if tointegerns(v1, &i1) && tointegerns(v2, &i2) {
                             pc += 1
-                            setivalue(&R[GETARG_A(i)].val, l_castU2S(l_castS2U(i1) | l_castS2U(i2)))
+                            setivalue(reg(R, GETARG_A(i)), l_castU2S(l_castS2U(i1) | l_castS2U(i2)))
                         }
                     case .OP_BXOR:
                         // op_bitwise(L, l_bxor)
-                        v1 := &R[GETARG_B(i)].val
-                        v2 := &R[GETARG_C(i)].val
+                        v1 := reg(R, GETARG_B(i))
+                        v2 := reg(R, GETARG_C(i))
                         i1 : lua_Integer
                         i2 : lua_Integer
                         if tointegerns(v1, &i1) && tointegerns(v2, &i2) {
                             pc += 1
-                            setivalue(&R[GETARG_A(i)].val, l_castU2S(l_castS2U(i1) ~ l_castS2U(i2)))
+                            setivalue(reg(R, GETARG_A(i)), l_castU2S(l_castS2U(i1) ~ l_castS2U(i2)))
                         }
                     case .OP_SHL:
                         // op_bitwise(L, luaV_shiftl)
-                        v1 := &R[GETARG_B(i)].val
-                        v2 := &R[GETARG_C(i)].val
+                        v1 := reg(R, GETARG_B(i))
+                        v2 := reg(R, GETARG_C(i))
                         i1 : lua_Integer
                         i2 : lua_Integer
                         if tointegerns(v1, &i1) && tointegerns(v2, &i2) {
                             pc += 1
-                            setivalue(&R[GETARG_A(i)].val, luaV_shiftl(i1, i2))
+                            setivalue(reg(R, GETARG_A(i)), luaV_shiftl(i1, i2))
                         }
                     case .OP_SHR:
                         // op_bitwise(L, luaV_shiftr)
-                        v1 := &R[GETARG_B(i)].val
-                        v2 := &R[GETARG_C(i)].val
+                        v1 := reg(R, GETARG_B(i))
+                        v2 := reg(R, GETARG_C(i))
                         i1 : lua_Integer
                         i2 : lua_Integer
                         if tointegerns(v1, &i1) && tointegerns(v2, &i2) {
                             pc += 1
-                            setivalue(&R[GETARG_A(i)].val, luaV_shiftr(i1, i2))
+                            setivalue(reg(R, GETARG_A(i)), luaV_shiftr(i1, i2))
                         }
                     case .OP_MMBIN:
-                        vra := &R[GETARG_A(i)].val
+                        vra := reg(R, GETARG_A(i))
                         pi := instat(code, pc - 2) // original arith. expression
-                        rb := &R[GETARG_B(i)].val
+                        rb := reg(R, GETARG_B(i))
                         tm := cast[TMS](cast[u8](GETARG_C(i)))
                         result := base + cast[StkId](GETARG_A(pi))
                         lua_assert(OpCode.OP_ADD <= GET_OPCODE(pi) && GET_OPCODE(pi) <= OpCode.OP_SHR)
@@ -2206,7 +2218,7 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                         luaT_trybinTM(L, vra, rb, result, tm)?
                         trap = ci.u.l.trap // updatetrap
                     case .OP_MMBINI:
-                        vra := &R[GETARG_A(i)].val
+                        vra := reg(R, GETARG_A(i))
                         pi := instat(code, pc - 2) // original arith. expression
                         imm := GETARG_sB(i)
                         tm := cast[TMS](cast[u8](GETARG_C(i)))
@@ -2217,7 +2229,7 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                         luaT_trybiniTM(L, vra, cast[lua_Integer](imm), flip, result, tm)?
                         trap = ci.u.l.trap // updatetrap
                     case .OP_MMBINK:
-                        vra := &R[GETARG_A(i)].val
+                        vra := reg(R, GETARG_A(i))
                         pi := instat(code, pc - 2) // original arith. expression
                         imm := kvalue(k, GETARG_B(i))
                         tm := cast[TMS](cast[u8](GETARG_C(i)))
@@ -2229,14 +2241,14 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                         trap = ci.u.l.trap // updatetrap
                     case .OP_UNM:
                         ra := base + cast[StkId](GETARG_A(i))
-                        rb := &R[GETARG_B(i)].val
+                        rb := reg(R, GETARG_B(i))
                         nb : lua_Number
                         if ttisinteger(rb) {
                             ib := ivalue(rb)
-                            setivalue(&R[GETARG_A(i)].val, l_castU2S(l_castS2U(0) - l_castS2U(ib)))
+                            setivalue(reg(R, GETARG_A(i)), l_castU2S(l_castS2U(0) - l_castS2U(ib)))
                         }
                         else if tonumberns(rb, &nb) {
-                            setfltvalue(&R[GETARG_A(i)].val, luai_numunm(L, nb))
+                            setfltvalue(reg(R, GETARG_A(i)), luai_numunm(L, nb))
                         }
                         else {
                             ci.u.l.savedpc = pc // savestate
@@ -2246,10 +2258,10 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                         }
                     case .OP_BNOT:
                         ra := base + cast[StkId](GETARG_A(i))
-                        rb := &R[GETARG_B(i)].val
+                        rb := reg(R, GETARG_B(i))
                         ib : lua_Integer
                         if tointegerns(rb, &ib) {
-                            setivalue(&R[GETARG_A(i)].val, l_castU2S(~l_castS2U(0) ~ l_castS2U(ib)))
+                            setivalue(reg(R, GETARG_A(i)), l_castU2S(~l_castS2U(0) ~ l_castS2U(ib)))
                         }
                         else {
                             ci.u.l.savedpc = pc // savestate
@@ -2258,18 +2270,18 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                             trap = ci.u.l.trap // updatetrap
                         }
                     case .OP_NOT:
-                        rb := &R[GETARG_B(i)].val
+                        rb := reg(R, GETARG_B(i))
                         if l_isfalse(rb) {
-                            setbtvalue(&R[GETARG_A(i)].val)
+                            setbtvalue(reg(R, GETARG_A(i)))
                         }
                         else {
-                            setbfvalue(&R[GETARG_A(i)].val)
+                            setbfvalue(reg(R, GETARG_A(i)))
                         }
                     case .OP_LEN:
                         ra := base + cast[StkId](GETARG_A(i))
                         ci.u.l.savedpc = pc // savestate
                         L.top.p = ci.top.p
-                        luaV_objlen(L, ra, &R[GETARG_B(i)].val)?
+                        luaV_objlen(L, ra, reg(R, GETARG_B(i)))?
                         trap = ci.u.l.trap // updatetrap
                     case .OP_CONCAT:
                         ra := base + cast[StkId](GETARG_A(i))
@@ -2308,8 +2320,8 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                         pc = cast[u32](cast[i32](pc) + GETARG_sJ(i)) // dojump(ci, i, 0)
                         trap = ci.u.l.trap // updatetrap
                     case .OP_EQ:
-                        vra := &R[GETARG_A(i)].val
-                        rb := &R[GETARG_B(i)].val
+                        vra := reg(R, GETARG_A(i))
+                        rb := reg(R, GETARG_B(i))
                         ci.u.l.savedpc = pc // savestate
                         L.top.p = ci.top.p // Protect
                         cond := luaV_equalobj(L, vra, rb)?
@@ -2325,9 +2337,9 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                         }
                     case .OP_LT:
                         // op_order(L, l_lti, LTnum, lessthanothers)
-                        vra := &R[GETARG_A(i)].val
+                        vra := reg(R, GETARG_A(i))
                         cond : i32
-                        rb := &R[GETARG_B(i)].val
+                        rb := reg(R, GETARG_B(i))
                         if ttisinteger(vra) && ttisinteger(rb) {
                             ia := ivalue(vra)
                             ib := ivalue(rb)
@@ -2353,9 +2365,9 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                         }
                     case .OP_LE:
                         // op_order(L, l_lei, LEnum, lessequalothers)
-                        vra := &R[GETARG_A(i)].val
+                        vra := reg(R, GETARG_A(i))
                         cond : i32
-                        rb := &R[GETARG_B(i)].val
+                        rb := reg(R, GETARG_B(i))
                         if ttisinteger(vra) && ttisinteger(rb) {
                             ia := ivalue(vra)
                             ib := ivalue(rb)
@@ -2380,7 +2392,7 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                             trap = ci.u.l.trap // updatetrap
                         }
                     case .OP_EQK:
-                        vra := &R[GETARG_A(i)].val
+                        vra := reg(R, GETARG_A(i))
                         rb := kvalue(k, GETARG_B(i))
                         // basic types do not use '__eq'; we can use raw equality
                         cond := luaV_rawequalobj(vra, rb)
@@ -2394,7 +2406,7 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                             trap = ci.u.l.trap // updatetrap
                         }
                     case .OP_EQI:
-                        vra := &R[GETARG_A(i)].val
+                        vra := reg(R, GETARG_A(i))
                         cond : i32
                         im := GETARG_sB(i)
                         if ttisinteger(vra) {
@@ -2417,7 +2429,7 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                         }
                     case .OP_LTI:
                         // op_orderI(L, l_lti, luai_numlt, 0, TM_LT)
-                        vra := &R[GETARG_A(i)].val
+                        vra := reg(R, GETARG_A(i))
                         cond : i32
                         im := GETARG_sB(i)
                         if ttisinteger(vra) {
@@ -2446,7 +2458,7 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                         }
                     case .OP_LEI:
                         // op_orderI(L, l_lei, luai_numle, 0, TM_LE)
-                        vra := &R[GETARG_A(i)].val
+                        vra := reg(R, GETARG_A(i))
                         cond : i32
                         im := GETARG_sB(i)
                         if ttisinteger(vra) {
@@ -2475,7 +2487,7 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                         }
                     case .OP_GTI:
                         // op_orderI(L, l_gti, luai_numgt, 1, TM_LT)
-                        vra := &R[GETARG_A(i)].val
+                        vra := reg(R, GETARG_A(i))
                         cond : i32
                         im := GETARG_sB(i)
                         if ttisinteger(vra) {
@@ -2504,7 +2516,7 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                         }
                     case .OP_GEI:
                         // op_orderI(L, l_gei, luai_numge, 1, TM_LE)
-                        vra := &R[GETARG_A(i)].val
+                        vra := reg(R, GETARG_A(i))
                         cond : i32
                         im := GETARG_sB(i)
                         if ttisinteger(vra) {
@@ -2532,7 +2544,7 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                             trap = ci.u.l.trap // updatetrap
                         }
                     case .OP_TEST:
-                        cond : i32 = if !l_isfalse(&R[GETARG_A(i)].val) { 1 } else { 0 }
+                        cond : i32 = if !l_isfalse(reg(R, GETARG_A(i))) { 1 } else { 0 }
                         if cond != GETARG_k(i) {
                             pc += 1
                         }
@@ -2543,12 +2555,12 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                             trap = ci.u.l.trap // updatetrap
                         }
                     case .OP_TESTSET:
-                        rb := &R[GETARG_B(i)].val
+                        rb := reg(R, GETARG_B(i))
                         if (if l_isfalse(rb) { 1 } else { 0 }) == GETARG_k(i) {
                             pc += 1
                         }
                         else {
-                            setobj(L, &R[GETARG_A(i)].val, rb)
+                            setobj(L, reg(R, GETARG_A(i)), rb)
                             // donextjump
                             ni := instat(code, pc)
                             pc = cast[u32](cast[i32](pc) + GETARG_sJ(ni) + 1) // dojump
@@ -2675,7 +2687,7 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                                 L.top.p = base - 1 // asked for no results
                             }
                             else {
-                                setobj2s(L, base - 1, &R[GETARG_A(i)].val) // at least this result
+                                setobj2s(L, base - 1, reg(R, GETARG_A(i))) // at least this result
                                 L.top.p = base
                                 loop {
                                     if intrinsics.likely(!(nres > 1)) {
@@ -2689,18 +2701,18 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                         }
                         break 2 // Upstream: the label ret follows, after the dispatch loop here
                     case .OP_FORLOOP:
-                        // Upstream: ra and s2v(ra + n); through the frame view here, with no check
+                        // Upstream: ra and s2v(ra + n); through the frame view here
                         a := GETARG_A(i)
-                        if ttisinteger(&R[a + 1].val) {
+                        if ttisinteger(reg(R, a + 1)) {
                             // integer loop?
-                            count := l_castS2U(ivalue(&R[a].val))
+                            count := l_castS2U(ivalue(reg(R, a)))
                             if count > 0 {
                                 // still more iterations?
-                                step := ivalue(&R[a + 1].val)
-                                idx := ivalue(&R[a + 2].val) // control variable
-                                chgivalue(&R[a].val, l_castU2S(count - 1)) // update counter
+                                step := ivalue(reg(R, a + 1))
+                                idx := ivalue(reg(R, a + 2)) // control variable
+                                chgivalue(reg(R, a), l_castU2S(count - 1)) // update counter
                                 idx = l_castU2S(l_castS2U(idx) + l_castS2U(step)) // add step to index
-                                chgivalue(&R[a + 2].val, idx) // update control variable
+                                chgivalue(reg(R, a + 2), idx) // update control variable
                                 pc -= cast[u32](GETARG_Bx(i)) // jump back
                             }
                         }
@@ -2745,8 +2757,8 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                             lua_assert(GET_OPCODE(i) == .OP_TFORLOOP && ra == base + cast[StkId](GETARG_A(i)))
                         }
                         {
-                            // Upstream: s2v(ra + 3); through the frame view here, with no check
-                            if !ttisnil(&R[GETARG_A(i) + 3].val) {
+                            // Upstream: s2v(ra + 3); through the frame view here
+                            if !ttisnil(reg(R, GETARG_A(i) + 3)) {
                                 // continue loop?
                                 pc -= cast[u32](GETARG_Bx(i)) // jump back
                             }
@@ -2769,15 +2781,15 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                         }
                         // Upstream: goto l_tforloop
                         {
-                            // Upstream: s2v(ra + 3); through the frame view here, with no check
-                            if !ttisnil(&R[GETARG_A(i) + 3].val) {
+                            // Upstream: s2v(ra + 3); through the frame view here
+                            if !ttisnil(reg(R, GETARG_A(i) + 3)) {
                                 // continue loop?
                                 pc -= cast[u32](GETARG_Bx(i)) // jump back
                             }
                         }
                     case .OP_TFORLOOP:
-                        // Upstream: s2v(ra + 3); through the frame view here, with no check
-                        if !ttisnil(&R[GETARG_A(i) + 3].val) {
+                        // Upstream: s2v(ra + 3); through the frame view here
+                        if !ttisnil(reg(R, GETARG_A(i) + 3)) {
                             // continue loop?
                             pc -= cast[u32](GETARG_Bx(i)) // jump back
                         }
@@ -2785,7 +2797,7 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                         ra := base + cast[StkId](GETARG_A(i))
                         n := cast[u32](GETARG_vB(i))
                         last := cast[u32](GETARG_vC(i))
-                        h := hvalue(&R[GETARG_A(i)].val)
+                        h := hvalue(reg(R, GETARG_A(i)))
                         if n == 0 {
                             n = cast[u32](L.top.p - ra) - 1 // get up to the top
                         }
@@ -2811,8 +2823,8 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                                 break
                             }
                             /*
-                             * Bounds: n may reach past the frame view (up to the top, after a call's or a vararg's
-                             * results), so this slot is read through s2v, checked, not R
+                             * Upstream: s2v(ra + n), as here; not through R, as n may reach past the frame (up to
+                             * the top, after a call's or a vararg's results)
                              */
                             val := s2v(L, ra + n)
                             obj2arr(h, last - 1, val)
@@ -2851,10 +2863,10 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                         trap = ci.u.l.trap // updatetrap
                     case .OP_GETVARG:
                         ra := base + cast[StkId](GETARG_A(i))
-                        rc := &R[GETARG_C(i)].val
+                        rc := reg(R, GETARG_C(i))
                         luaT_getvararg(L, ci, ra, rc)
                     case .OP_ERRNNIL:
-                        vra := &R[GETARG_A(i)].val
+                        vra := reg(R, GETARG_A(i))
                         if !ttisnil(vra) {
                             ci.u.l.savedpc = pc // halfProtect
                             L.top.p = ci.top.p

@@ -126,11 +126,6 @@ panicking`.
   `luaM_growvector(L, &v, n, &size, limit, "what")?`, `luaM_new(L, T)?`, `luaM_free(L, p)`. A new block is zeroed.
 * **A thread is stored as a handle**: `onheap(L)` (lstate.hsc) gives `L` as an `#unrestricted` `lua_StateHandle`, since
   `L` is passed through every raiser and `#escaping` would spread through them all.
-* **Every stack has FRAME_SLACK (256) slots past `stack_last + EXTRA_STACK`** (`stackslots(size)`, types.hsc), so a
-  Lua frame's 8-bit registers, `base` to `base + 255`, are always inside it and `luaV_execute` reads them through a
-  view of FRAME_VIEW (FRAME_SLACK + EXTRA_STACK) slots with no check at run time, an instruction's few slots past
-  its register A (a for loop's) too. `stacksize`, `stack_last` and `MAXSTACK` keep upstream's values, so
-  "stack overflow" comes where it does upstream. Every reallocation keeps the slack (`luaD_reallocstack`).
 * **Output goes through the state's write function.** The package reaches no files, so `lua_writestring`,
   `lua_writeline` and `lua_writestringerror` (types.hsc) write through the `lua_WriteFunction` that
   `lua_setwritef` sets; with none, output is dropped. `lua_writestringerror` takes a string, not a format: write the
@@ -190,8 +185,9 @@ panicking`.
   `// Upstream: goto <label>`.
 * **`break` inside a `switch` leaves the `switch`**, as in C, and counts as a level for `break N`. Hemera's cases
   don't fall through, so a `break` at a case's end can be left out; upstream's `vmbreak` is `break`.
-* **Registers are read through the frame view** `R`, FRAME_VIEW slots from `base`, made where upstream's `updatebase`
-  re-reads `base`: an 8-bit register field indexes it with no check at run time.
+* **Registers are read through the frame view** `R`, the stack from `base` on, made where upstream's `updatebase`
+  re-reads `base`, and indexed through `reg(R, idx)`, which checks `idx` against it (one compare per register access).
+  Stacks are upstream's size, with no slack: a suspended coroutine costs what it does in C (plan.md 2.3).
 * **A change in behavior has a comment starting `// Upstream`**, saying what upstream does and why this doesn't.
 * **A check that's only there for the bounds checks has a comment starting `// Bounds:`**, saying what it can't
   prove without it.

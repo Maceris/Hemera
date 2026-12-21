@@ -284,8 +284,7 @@ checkopm :: fn(i : Instruction, m : OpMode) -> bool {
  * The size bits of i at pos, as an unsigned value below 2^size.
  *
  * Upstream: an int; a u32 here, the instruction's own type, which the GETARG_ getters give as an i32, upstream's int.
- * Each getter's mask bounds what it gives, which reaches its callers through the i32: luaV_execute's frame view needs
- * R[GETARG_A(i)] proven below 256 (plan.md 2.3).
+ * Each getter's mask bounds what it gives, which reaches its callers through the i32 (an 8-bit field is below 256).
  */
 getarg :: fn(i : Instruction, pos : u32, size : u32) -> u32 {
     return (i >> pos) & MASK1(size, 0)

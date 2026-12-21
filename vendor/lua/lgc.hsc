@@ -1191,7 +1191,7 @@ traversethread :: fn(g : ptr[mut global_State], th : ptr[mut lua_State]) -> Resu
         if g.gcemergency == 0 {
             luaD_shrinkstack(th)? // do not change stack in emergency cycle
         }
-        // Upstream: up to stack_last + EXTRA_STACK; the FRAME_SLACK slots after it too, the whole allocation
+        // up to stack_last + EXTRA_STACK, the whole allocation
         for o in th.top.p..<cast[StkId](th.stack.count) {
             setnilvalue2s(th, o) // clear dead stack slice
         }
