@@ -213,7 +213,7 @@ lua_errors_through_pcall #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome 
 
 /*
  * Coroutines: yields across pcall (lua_pcallk's continuation: finishpcallk after a yield and after an error),
- * to-be-closed variables closed by coroutine.close and by a coroutine closing itself (luaD_throwbaselevel),
+ * to-be-closed variables closed by coroutine.close and by a coroutine closing itself (lua_closethread),
  * isyieldable, and resume's errors. Expected: C lua.exe's output.
  */
 lua_coroutines_and_yields_across_pcall #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
@@ -435,10 +435,11 @@ c_tbc_close_yields_as_it_returns #test :: fn(t : ptr[mut testing.T]) -> testing.
 }
 
 /*
- * A coroutine closing itself (luaD_throwbaselevel) inside a non-yieldable pcall, during a __close of an erroring
- * pcall, with a __close that raises, and twice over; yields in the __close of nested yieldable pcalls; an xpcall
- * handler that yields. testdata/ldo/selfclose.lua against lua.exe's output (vm_expect_script; the calls review's
- * co2.lua).
+ * A coroutine closing itself inside a non-yieldable pcall, during a __close of an erroring pcall, with a __close that
+ * raises, and twice over; yields in the __close of nested yieldable pcalls; an xpcall handler that yields.
+ * testdata/ldo/selfclose.lua against lua.exe's output (vm_expect_script; the calls review's co2.lua), with upstream's
+ * fixes for 5.5.1 bugs 4 and 6: closing itself where it can't yield is an error, "cannot close self when
+ * non-yieldable". C Lua 5.5.1 still closes the coroutine there (its output differs in the three cases that do).
  */
 coroutines_closing_themselves #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     return vm_expect_script(

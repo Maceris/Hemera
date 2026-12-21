@@ -385,6 +385,20 @@ Memcontrol :: struct {
     memlimit : u64,
     /** How many more allocations that change a size may succeed, or MEMCONTROL_NOLIMIT (countlimit). */
     countlimit : u64,
+    /*
+     * Upstream: added after 5.5.1 (commits 361c09007a, 7e5df65b1e, 02e4dddfa3), for the tests of 5.5.1 bugs 8 and 9
+     */
+    /**
+     * The failure history T.allocfailhist set, or null for none (failhist): each allocation reads its next byte, 'f'
+     * failing it, 'g' forcing a collector step at the next check, anything else nothing; the one after the last
+     * ends it. A view of the Lua string T.allocfailhist was given, which the caller keeps alive while it's read, as
+     * upstream's pointer into it.
+     */
+    failhist : string?,
+    /** The next byte of failhist to read. */
+    failhistpos : usize,
+    /** The state whose debt 'g' sets (upstream's Memcontrol.g): the one that last called T.allocfailhist. */
+    g : ptr[mut global_State]?,
     /** Blocks given and not freed, by the LUA_T* type they were made for (objcount). */
     objcount : u64[LUA_NUMTYPES],
     // Upstream: an addition, the allocator blocks come from (upstream's malloc and free)
@@ -489,6 +503,25 @@ debug_realloc :: fn(ud : rawptr, b : rawptr, oldsize0 : usize, size : usize) -> 
     if mc.failnext != 0 {
         mc.failnext = 0
         return null // fake a single memory allocation error
+    }
+    if mc.failhist is_some {
+        hist :: string_bytes(mc.failhist or_else "")
+        pos :: mc.failhistpos
+        if pos >= hist.count {
+            // end of history? (Upstream: its '\0')
+            mc.failhist = null
+        }
+        else {
+            c := hist[pos]
+            mc.failhistpos += 1
+            if c == cast[u8]('f') {
+                return null // fake a single memory allocation error
+            }
+            else if c == cast[u8]('g') && mc.g is_some {
+                // force a GC step in the next check
+                luaE_setdebt(bit_cast[ptr[mut global_State]](mc.g), -10)
+            }
+        }
     }
     if mc.countlimit != MEMCONTROL_NOLIMIT && size != oldsize {
         // count limit in use?
@@ -603,6 +636,9 @@ newmemcontrol :: fn(inner : runtime.Allocator) -> ptr[mut Memcontrol]? {
     }
     mc := cast[ptr[mut Memcontrol]](cast[rawptr](memory.data))
     mc.countlimit = MEMCONTROL_NOLIMIT
+    mc.failhist = null
+    mc.failhistpos = 0
+    mc.g = null
     mc.inner = inner
     return mc
 }
@@ -1547,6 +1583,28 @@ alloc_failnext :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
     return .Ok(0)
 }
 
+/**
+ * T.allocfailhist(hist): the allocations from the next on fail or not as hist's bytes say (Memcontrol.failhist): "f"
+ * fails one, "g" forces a collector step at the next check, any other byte lets one through. A leading "g" forces
+ * the step at once (alloc_failhist). Upstream: added after 5.5.1, for the tests of 5.5.1 bugs 8 and 9.
+ *
+ * @return No results. Raises an argument error when hist isn't a string.
+ */
+alloc_failhist :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
+    hist := luaL_checkstring(L, 1)?
+    mc := getmemcontrol(L)
+    start : usize = 0
+    bytes :: string_bytes(hist)
+    if bytes.count > 0 && bytes[0] == cast[u8]('g') {
+        luaE_setdebt(G(L), -10) // force a GC cycle on next check
+        start = 1
+    }
+    mc.g = G(L)
+    mc.failhist = hist
+    mc.failhistpos = start
+    return .Ok(0)
+}
+
 /** T.trick(o): keeps collectable o, or nothing for nil, in l_Trick, for debugging (settrick). */
 settrick :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
     mc := getmemcontrol(L)
@@ -2111,6 +2169,7 @@ tests_funcs :: luaL_Reg.[
     .{name = "totalmem", func = mem_query},
     .{name = "alloccount", func = alloc_count},
     .{name = "allocfailnext", func = alloc_failnext},
+    .{name = "allocfailhist", func = alloc_failhist},
     .{name = "trick", func = settrick},
     .{name = "udataval", func = udataval},
     .{name = "unref", func = unref},

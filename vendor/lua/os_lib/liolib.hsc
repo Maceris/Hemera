@@ -144,13 +144,45 @@ f_tostring :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
     return .Ok(1)
 }
 
-/** The open stream at index 1 (tofile); raises for a closed file or a value that isn't a file handle. */
-tofile :: fn(L : ptr[mut lua.lua_State]) -> Result[ptr[mut CFile], lua.Thrown] {
-    p := tolstream(L)?
+/*
+ ** The creation of strings while reading a file can trigger the GC,
+ ** and a finalizer can close the file being read. So, the read functions
+ ** that create strings must always recheck the file after those points.
+ */
+/**
+ * p's stream, for use until the next call that can make an object (and so run a finalizer, which can close p).
+ *
+ * Upstream: 5.5.1 bug 12 (commit 564aab7622), split from tofile. Here a closed CFile stays in its userdata, but its
+ * system file is closed (and its handle may be another file's by then) and a buffer setvbuf made is freed.
+ *
+ * @return p's CFile. Raises "attempt to use a closed file" when p is closed.
+ */
+getopenfile :: fn(L : ptr[mut lua.lua_State], p : ptr[LStream]) -> Result[ptr[mut CFile], lua.Thrown] {
     if intrinsics.unlikely(isclosed(p)) {
         _ = lua.luaL_error(L, "attempt to use a closed file")?
     }
     lua.lua_assert(p.f is_some)
+    return .Ok(cfile_of(p))
+}
+
+/**
+ * The file handle at index 1, open (toopenstream); Upstream: 5.5.1 bug 12 (commit 564aab7622).
+ *
+ * @return Its stream. Raises for a closed file, or a value that isn't a file handle.
+ */
+toopenstream :: fn(L : ptr[mut lua.lua_State]) -> Result[ptr[mut LStream], lua.Thrown] {
+    p := tolstream(L)?
+    _ = getopenfile(L, p)? // ensure stream is open
+    return .Ok(p)
+}
+
+/**
+ * The open stream at index 1 (tofile), for use until the next call that can make an object (getopenfile).
+ *
+ * @return Its CFile. Raises for a closed file, or a value that isn't a file handle.
+ */
+tofile :: fn(L : ptr[mut lua.lua_State]) -> Result[ptr[mut CFile], lua.Thrown] {
+    p := toopenstream(L)?
     return .Ok(cfile_of(p))
 }
 
@@ -191,7 +223,7 @@ aux_close :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
 /** file:close(): closes the file; its close function's results. */
 // Upstream: a lua_CFunction; its type is that function type's
 f_close :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
-    _ = tofile(L)? // make sure argument is an open stream
+    _ = toopenstream(L)? // make sure argument is an open stream
     return aux_close(L)
 }
 
@@ -216,7 +248,8 @@ f_gc :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
 }
 
 /*
- ** function to close regular files
+ ** Function to close regular files. Can only be called by 'aux_close',
+ ** which in turn is only called after checks that the stream is open.
  */
 /** Closes a file io.open or io.tmpfile made (io_fclose): luaL_fileresult's results. */
 // Upstream: a lua_CFunction; its type is that function type's
@@ -317,7 +350,7 @@ io_open :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
 }
 
 /*
- ** function to close 'popen' files
+ ** Function to close 'popen' files. See note in 'io_fclose'.
  */
 /** Closes a file io.popen made and waits for its command (io_pclose): luaL_execresult's results. */
 // Upstream: a lua_CFunction; its type is that function type's
@@ -375,8 +408,13 @@ io_tmpfile :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
     return .Ok(1)
 }
 
-/** The default input or output file's stream (getiofile); raises "default input file is closed" and its kin. */
-getiofile :: fn(L : ptr[mut lua.lua_State], findex : string) -> Result[ptr[mut CFile], lua.Thrown] {
+/**
+ * The default input or output file's stream (getiostream; Upstream: 5.5.1 bug 12 (commit 564aab7622), which gives the
+ * stream rather than its file, for getopenfile).
+ *
+ * @return The stream, open. Raises "default input file is closed" and its kin.
+ */
+getiostream :: fn(L : ptr[mut lua.lua_State], findex : string) -> Result[ptr[mut LStream], lua.Thrown] {
     _ = lua.lua_getfield(L, lua.LUA_REGISTRYINDEX, findex)?
     p := cast[ptr[mut LStream]](lua.lua_touserdata(L, -1))
     if intrinsics.unlikely(isclosed(p)) {
@@ -386,7 +424,7 @@ getiofile :: fn(L : ptr[mut lua.lua_State], findex : string) -> Result[ptr[mut C
             (if findex.count >= IOPREF_LEN { findex[IOPREF_LEN..] } else { findex })
         )?
     }
-    return .Ok(cfile_of(p))
+    return .Ok(p)
 }
 
 /** io.input and io.output: sets the default file f from a name (opened with mode) or a handle; returns the default. */
@@ -397,7 +435,7 @@ g_iofile :: fn(L : ptr[mut lua.lua_State], f : string, mode : string) -> Result[
             opencheck(L, filename or_else "", mode)?
         }
         else {
-            _ = tofile(L)? // check that it's a valid file handle
+            _ = toopenstream(L)? // check that it's a valid file handle
             lua.lua_pushvalue(L, 1)
         }
         lua.lua_setfield(L, lua.LUA_REGISTRYINDEX, f)?
@@ -449,7 +487,7 @@ aux_lines :: fn(L : ptr[mut lua.lua_State], toclose : bool) -> Result[void, lua.
 /** file:lines(...): an iterator reading the file with the formats given, which doesn't close it. */
 // Upstream: a lua_CFunction; its type is that function type's
 f_lines :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
-    _ = tofile(L)? // check that it's a valid file handle
+    _ = toopenstream(L)? // check that it's a valid file handle
     aux_lines(L, false)?
     return .Ok(1)
 }
@@ -473,7 +511,7 @@ io_lines :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
         // no file name?
         _ = lua.lua_getfield(L, lua.LUA_REGISTRYINDEX, IO_INPUT)? // get default input
         lua.lua_replace(L, 1)? // put it at index 1
-        _ = tofile(L)? // check that it's a valid file handle
+        _ = toopenstream(L)? // check that it's a valid file handle
         toclose = false // do not close it after iteration
     }
     else {
@@ -565,14 +603,21 @@ readdigits :: fn(rn : ptr[mut RN], hex : bool) -> i32 {
 /*
  ** Read a number: first reads a valid prefix of a numeral into a buffer.
  ** Then it calls 'lua_stringtonumber' to check whether the format is
- ** correct and to convert it to a Lua number.
+ ** correct and to convert it to a Lua number. This function allocates
+ ** nothing, so it cannot run a finalizer and it can use a FILE* without
+ ** rechecking it.
  */
-/** Reads a numeral from f and pushes its value (1), or pushes nil (0) when it isn't one. */
-read_number :: fn(L : ptr[mut lua.lua_State], f : ptr[mut CFile]) -> i32 {
+/**
+ * Reads a numeral from p's file and pushes its value (1), or pushes nil (0) when it isn't one.
+ *
+ * @return 1 or 0. Raises "attempt to use a closed file" (Upstream: 5.5.1 bug 12, commit 564aab7622).
+ */
+read_number :: fn(L : ptr[mut lua.lua_State], p : ptr[LStream]) -> Result[i32, lua.Thrown] {
     rn : RN
     count : i32 = 0
     hex := false
     decp : u8[2]
+    f := getopenfile(L, p)?
     rn.f = f
     rn.n = 0
     decp[0] = lua.lua_getlocaledecpoint() // get decimal point from locale
@@ -603,17 +648,22 @@ read_number :: fn(L : ptr[mut lua.lua_State], f : ptr[mut CFile]) -> i32 {
     cf_ungetc(rn.f, rn.c) // unread look-ahead char
     numeral := lua.cstr_string(rn.buff[..<min(cast[usize](rn.n), rn.buff.count)]) // finish string
     if intrinsics.likely(numeral.count > 0 && lua.lua_stringtonumber(L, numeral) != 0) {
-        return 1 // ok, it is a valid number
+        return .Ok(1) // ok, it is a valid number
     }
     else {
         // invalid format
         lua.lua_pushnil(L) // "result" to be removed
-        return 0 // read fails
+        return .Ok(0) // read fails
     }
 }
 
-/** Pushes "" and gives whether f has more to read (1), or is at its end (0). */
-test_eof :: fn(L : ptr[mut lua.lua_State], f : ptr[mut CFile]) -> Result[i32, lua.Thrown] {
+/**
+ * Pushes "" and gives whether p's file has more to read (1), or is at its end (0).
+ *
+ * @return 1 or 0. Raises "attempt to use a closed file" (Upstream: 5.5.1 bug 12, commit 564aab7622).
+ */
+test_eof :: fn(L : ptr[mut lua.lua_State], p : ptr[LStream]) -> Result[i32, lua.Thrown] {
+    f := getopenfile(L, p)?
     c := cf_getc(f)
     cf_ungetc(f, c) // no-op when c == EOF
     _ = lua.lua_pushliteral(L, "")?
@@ -621,10 +671,13 @@ test_eof :: fn(L : ptr[mut lua.lua_State], f : ptr[mut CFile]) -> Result[i32, lu
 }
 
 /**
- * Reads a line from f and pushes it, without its '\n' when chop is true; 1 if it read anything (a newline or
+ * Reads a line from p's file and pushes it, without its '\n' when chop is true; 1 if it read anything (a newline or
  * something else), else 0.
+ *
+ * @return 1 or 0. Raises a memory error, and "attempt to use a closed file" when a finalizer run by the buffer's
+ *     growth closed the file (Upstream: 5.5.1 bug 12, commit 564aab7622).
  */
-read_line :: fn(L : ptr[mut lua.lua_State], f : ptr[mut CFile], chop : bool) -> Result[i32, lua.Thrown] {
+read_line :: fn(L : ptr[mut lua.lua_State], p : ptr[LStream], chop : bool) -> Result[i32, lua.Thrown] {
     b : lua.luaL_Buffer
     c : i32 = 0
     lua.luaL_buffinit(L, &b)
@@ -632,6 +685,7 @@ read_line :: fn(L : ptr[mut lua.lua_State], f : ptr[mut CFile], chop : bool) -> 
         // may need to read several chunks to get whole line
         buff := lua.luaL_prepbuffer(&b)? // preallocate buffer space
         i : usize = 0
+        f := getopenfile(L, p)?
         loop {
             if i >= lua.LUAL_BUFFERSIZE || i >= buff.count {
                 break
@@ -655,15 +709,20 @@ read_line :: fn(L : ptr[mut lua.lua_State], f : ptr[mut CFile], chop : bool) -> 
     return .Ok(if c == cast[i32]('\n') || lua.lua_rawlen(L, -1) > 0 { 1 } else { 0 })
 }
 
-/** Reads the rest of f and pushes it. */
-read_all :: fn(L : ptr[mut lua.lua_State], f : ptr[mut CFile]) -> Result[void, lua.Thrown] {
+/**
+ * Reads the rest of p's file and pushes it.
+ *
+ * Raises a memory error, and "attempt to use a closed file" (Upstream: 5.5.1 bug 12, commit 564aab7622).
+ */
+read_all :: fn(L : ptr[mut lua.lua_State], p : ptr[LStream]) -> Result[void, lua.Thrown] {
     nr : usize = 0
     b : lua.luaL_Buffer
     lua.luaL_buffinit(L, &b)
     loop #at_least_once {
         // read file in chunks of LUAL_BUFFERSIZE bytes
-        p := lua.luaL_prepbuffer(&b)?
-        nr = cf_read(f, p[..<min(p.count, lua.LUAL_BUFFERSIZE)])
+        pbuff := lua.luaL_prepbuffer(&b)?
+        f := getopenfile(L, p)?
+        nr = cf_read(f, pbuff[..<min(pbuff.count, lua.LUAL_BUFFERSIZE)])
         lua.luaL_addsize(&b, nr)
     }
     while nr == lua.LUAL_BUFFERSIZE
@@ -671,36 +730,45 @@ read_all :: fn(L : ptr[mut lua.lua_State], f : ptr[mut CFile]) -> Result[void, l
     return .Ok
 }
 
-/** Reads up to n bytes from f and pushes them; 1 if it read any, else 0. */
-read_chars :: fn(L : ptr[mut lua.lua_State], f : ptr[mut CFile], n : usize) -> Result[i32, lua.Thrown] {
+/**
+ * Reads up to n bytes from p's file and pushes them.
+ *
+ * @return 1 if it read any, else 0. Raises a memory error, and "attempt to use a closed file" (Upstream: 5.5.1 bug 12,
+ *     commit 564aab7622).
+ */
+read_chars :: fn(L : ptr[mut lua.lua_State], p : ptr[LStream], n : usize) -> Result[i32, lua.Thrown] {
     b : lua.luaL_Buffer
     lua.luaL_buffinit(L, &b)
-    p := lua.luaL_prepbuffsize(&b, n)? // prepare buffer to read whole block
-    nr := cf_read(f, p[..<min(p.count, n)]) // try to read 'n' chars
+    pbuff := lua.luaL_prepbuffsize(&b, n)? // prepare buffer to read whole block
+    /* try to read 'n' chars */
+    nr := cf_read(getopenfile(L, p)?, pbuff[..<min(pbuff.count, n)])
     lua.luaL_addsize(&b, nr)
     lua.luaL_pushresult(&b)? // close buffer
     return .Ok(if nr > 0 { 1 } else { 0 }) // true iff read something
 }
 
 /**
- * Reads from f with the formats from index first on (a line without any), pushing a value for each, fail for the
- * first that fails and nothing after it; on a read error, fail, its message and errno instead.
+ * Reads from p's file with the formats from index first on (a line without any), pushing a value for each, fail for
+ * the first that fails and nothing after it; on a read error, fail, its message and errno instead.
  *
- * @return The number of results pushed. Raises "invalid format", and a memory error.
+ * Upstream: 5.5.1 bug 12 (commit 564aab7622): it takes the stream, and each read rechecks that it's open
+ * (getopenfile), as a finalizer run by a string's creation can close it.
+ *
+ * @return The number of results pushed. Raises "invalid format", a memory error, and "attempt to use a closed file".
  */
-g_read :: fn(L : ptr[mut lua.lua_State], f : ptr[mut CFile], first : i32) -> Result[i32, lua.Thrown] {
+g_read :: fn(L : ptr[mut lua.lua_State], p : ptr[LStream], first : i32) -> Result[i32, lua.Thrown] {
     nargs := lua.lua_gettop(L) - 1
     n : i32 = 0
     success : i32 = 0
-    cf_clearerr(f)
+    cf_clearerr(getopenfile(L, p)?)
     if nargs == 0 {
         // no arguments?
-        success = read_line(L, f, true)?
+        success = read_line(L, p, true)?
         n = first + 1 // to return 1 result
     }
     else {
         /* ensure stack space for all results and for auxlib's buffer */
-        lua.luaL_checkstack(L, nargs + lua.LUA_MINSTACK, "too many arguments")?
+        lua.luaL_checkstack(L, nargs + 5, "too many arguments")? // Upstream: 5.5.1 bug 12's commit (was LUA_MINSTACK)
         success = 1
         n = first
         loop {
@@ -710,28 +778,28 @@ g_read :: fn(L : ptr[mut lua.lua_State], f : ptr[mut CFile], first : i32) -> Res
             nargs -= 1
             if lua.lua_type(L, n) == lua.LUA_TNUMBER {
                 l := cast[usize](lua.luaL_checkinteger(L, n)?)
-                success = if l == 0 { test_eof(L, f)? } else { read_chars(L, f, l)? }
+                success = if l == 0 { test_eof(L, p)? } else { read_chars(L, p, l)? }
             }
             else {
-                p := lua.luaL_checkstring(L, n)?
+                opt := lua.luaL_checkstring(L, n)?
                 at : usize = 0
-                if p.count > 0 && p[0] == '*' {
+                if opt.count > 0 && opt[0] == '*' {
                     at = 1 // skip optional '*' (for compatibility)
                 }
-                option := if at < p.count { p[at] } else { '\0' }
+                option := if at < opt.count { opt[at] } else { '\0' }
                 switch option {
                     case 'n':
                         // number
-                        success = read_number(L, f)
+                        success = read_number(L, p)?
                     case 'l':
                         // line
-                        success = read_line(L, f, true)?
+                        success = read_line(L, p, true)?
                     case 'L':
                         // line with end-of-line
-                        success = read_line(L, f, false)?
+                        success = read_line(L, p, false)?
                     case 'a':
                         // file
-                        read_all(L, f)? // read entire file
+                        read_all(L, p)? // read entire file
                         success = 1 // always success
                     case _: return lua.luaL_argerror(L, n, "invalid format")
                 }
@@ -739,6 +807,7 @@ g_read :: fn(L : ptr[mut lua.lua_State], f : ptr[mut CFile], first : i32) -> Res
             n += 1
         }
     }
+    f := getopenfile(L, p)?
     if f.err != 0 {
         return lua.luaL_fileresult(L, 0, null, f.err, errno_text(f.err))
     }
@@ -752,13 +821,13 @@ g_read :: fn(L : ptr[mut lua.lua_State], f : ptr[mut CFile], first : i32) -> Res
 /** io.read(...): g_read over the default input. */
 // Upstream: a lua_CFunction; its type is that function type's
 io_read :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
-    return g_read(L, getiofile(L, IO_INPUT)?, 1)
+    return g_read(L, getiostream(L, IO_INPUT)?, 1)
 }
 
 /** file:read(...): g_read over the file. */
 // Upstream: a lua_CFunction; its type is that function type's
 f_read :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
-    return g_read(L, tofile(L)?, 2)
+    return g_read(L, toopenstream(L)?, 2)
 }
 
 /*
@@ -766,23 +835,20 @@ f_read :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
  */
 /**
  * The lines iterator: reads with its formats, giving what was read; at the end nothing (closing the file when it
- * opened it); raises a read error's message, and "file is already closed".
+ * opened it); raises a read error's message, and "attempt to use a closed file" (Upstream: 5.5.1 bug 12, commit
+ * 564aab7622; it was "file is already closed", checked only before reading).
  */
 // Upstream: a lua_CFunction; its type is that function type's
 io_readline :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
     p := cast[ptr[mut LStream]](lua.lua_touserdata(L, lua.lua_upvalueindex(1)))
     n := cast[i32](lua.lua_tointeger(L, lua.lua_upvalueindex(2)))
-    if isclosed(p) {
-        // file is already closed?
-        return lua.luaL_error(L, "file is already closed")
-    }
     lua.lua_settop(L, 1)?
     lua.luaL_checkstack(L, n, "too many arguments")?
     for i in 1..=n {
         // push arguments to 'g_read'
         lua.lua_pushvalue(L, lua.lua_upvalueindex(3 + i))
     }
-    n = g_read(L, cfile_of(p), 2)? // 'n' is number of results
+    n = g_read(L, p, 2)? // 'n' is number of results
     lua.lua_assert(n > 0) // should return at least a nil
     if lua.lua_toboolean(L, -n) != 0 {
         // read at least one value?
@@ -799,7 +865,7 @@ io_readline :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
             // generator created file?
             lua.lua_settop(L, 0)? // clear stack
             lua.lua_pushvalue(L, lua.lua_upvalueindex(1)) // push file at index 1
-            _ = aux_close(L)? // close it
+            _ = f_close(L)? // close it (Upstream: 5.5.1 bug 12, commit 564aab7622; was aux_close)
         }
         return .Ok(0)
     }
@@ -808,15 +874,20 @@ io_readline :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
 /* }====================================================== */
 
 /**
- * Writes the values from index arg on to f, numbers as tostring writes them; on an error, fail, its message, errno
- * and how many bytes were written.
+ * Writes the values from index arg on to p's file, numbers as tostring writes them; on an error, fail, its message,
+ * errno and how many bytes were written.
  *
- * @return 1 (the file, already on the top) or 4. Raises when a value is neither a string nor a number.
+ * Upstream: 5.5.1 bug 12 (commit 564aab7622): it takes the stream and checks it's open once, as nothing here makes an
+ * object.
+ *
+ * @return 1 (the file, already on the top) or 4. Raises when a value is neither a string nor a number, and "attempt
+ *     to use a closed file".
  */
-g_write :: fn(L : ptr[mut lua.lua_State], f : ptr[mut CFile], start : i32) -> Result[i32, lua.Thrown] {
+g_write :: fn(L : ptr[mut lua.lua_State], p : ptr[LStream], start : i32) -> Result[i32, lua.Thrown] {
     arg := start
     nargs := lua.lua_gettop(L) - arg
     totalbytes : usize = 0 // total number of bytes written
+    f := getopenfile(L, p)?
     loop {
         if nargs == 0 {
             break
@@ -832,7 +903,10 @@ g_write :: fn(L : ptr[mut lua.lua_State], f : ptr[mut CFile], start : i32) -> Re
             s = string_of(&buff[0], len)
         }
         else {
-            // must be a string
+            /*
+             * The argument 'arg' cannot be a number, due to the previous check, so the next function cannot create a
+             * string and therefore cannot activate the GC
+             */
             s = lua.luaL_checklstring(L, arg, &len)?
         }
         numbytes := cf_write(f, s) // bytes written in one call to 'fwrite'
@@ -852,15 +926,15 @@ g_write :: fn(L : ptr[mut lua.lua_State], f : ptr[mut CFile], start : i32) -> Re
 /** io.write(...): g_write to the default output; returns it. */
 // Upstream: a lua_CFunction; its type is that function type's
 io_write :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
-    return g_write(L, getiofile(L, IO_OUTPUT)?, 1)
+    return g_write(L, getiostream(L, IO_OUTPUT)?, 1)
 }
 
 /** file:write(...): g_write to the file; returns it. */
 // Upstream: a lua_CFunction; its type is that function type's
 f_write :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
-    f := tofile(L)?
+    p := toopenstream(L)?
     lua.lua_pushvalue(L, 1) // push file at the stack top (to be returned)
-    return g_write(L, f, 2)
+    return g_write(L, p, 2)
 }
 
 /** The names of f_seek's whence: "set", "cur", "end" (SEEK_SET, SEEK_CUR, SEEK_END). */
@@ -920,7 +994,7 @@ f_flush :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
 /** io.flush(): flushes the default output. */
 // Upstream: a lua_CFunction; its type is that function type's
 io_flush :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
-    return aux_flush(L, getiofile(L, IO_OUTPUT)?)
+    return aux_flush(L, cfile_of(getiostream(L, IO_OUTPUT)?))
 }
 
 /*

@@ -86,9 +86,10 @@ MAXABITS :: 31
 
 /*
  ** MAXASIZEB is the maximum number of elements in the array part such
- ** that the size of the array fits in 'size_t'.
+ ** that the size of the array fits in 'size_t'. (See 'concretesize'.)
  */
-MAXASIZEB : usize : MAX_SIZET / (size_of(Value) + 1)
+// Upstream: 5.5.1 bug 5's follow-up (commit 4510575c7e), the hint's unsigned taken out first
+MAXASIZEB : usize : (MAX_SIZET - size_of(u32)) / (size_of(Value) + 1)
 
 /*
  ** MAXASIZE is the maximum size of the array part. It is the minimum
@@ -934,119 +935,132 @@ concretesize :: fn(size : u32) -> usize {
     return cast[usize](size) * (size_of(Value) + 1) + size_of(u32)
 }
 
-/** Frees an array part of oldasize slots, which must be more than 0, at array: resizearray's freeing. */
-freearray :: fn(L : ptr[mut lua_State], array : rawptr, oldasize : u32) {
-    op :: array - cast[usize](oldasize) * size_of(Value) // original array's real address
-    luaM_freemem(L, op, concretesize(oldasize)) // free it
-}
+/*
+ * Upstream: 5.5.1 bug 5 (commit 65c3845d78, with its follow-ups 9c85631ecd, 1ef81bdd6c and 4510575c7e): luaH_resize
+ * allocates both new parts before it changes anything in the table, so an emergency collection while it allocates sees
+ * the table whole. resizearray, setnodevector and exchangehashpart went with it.
+ */
 
 /*
- ** Resize the array part of a table. If new size is equal to the old,
- ** do nothing. Else, if new size is zero, free the old array. (It must
- ** be present, as the sizes are different.) Otherwise, allocate a new
- ** array, move the common elements to new proper position, and then
- ** frees the old array.
- ** We could reallocate the array, but we still would need to move the
- ** elements to their new position, so the copy implicit in realloc is a
- ** waste. Moreover, most allocators will move the array anyway when the
- ** new size is double the old one (the most common case).
+ ** Allocate a new array part with the given size, or reuse the
+ ** original array if the size fits. Raises an error if there is
+ ** a memory allocation error. ('luaM_newblock' does that.)
  */
 
 /**
- * A new array part for t of newasize slots, holding its old one's first slots, the old one freed; t is left as it was.
+ * The block for t's new array part of newasize slots: t's own when its size is already newasize, else a new one,
+ * nothing in it set. t is left as it was.
  *
- * @return The new array pointer: t.array when the sizes are equal, null for newasize 0, and null when there wasn't the
- *     memory (the old array is then kept). Raises only what an emergency collection raises.
+ * @return The block's start (concretesize(newasize) bytes), not the array pointer into it; null for size 0. Raises a
+ *     memory error.
  */
-resizearray :: fn(
-    L : ptr[mut lua_State],
-    t : ptr[mut Table],
-    oldasize : u32,
-    newasize : u32
-) -> Result[rawptr, Thrown] {
-    if oldasize == newasize {
-        return .Ok(t.array) // nothing to be done
+allocarray :: fn(L : ptr[mut lua_State], t : ptr[mut Table], newasize : u32) -> Result[rawptr, Thrown] {
+    if t.asize == newasize {
+        // not changing size?
+        if t.array == null {
+            return .Ok(null) // Upstream: t->array - t->asize, NULL for no array
+        }
+        return .Ok(t.array - cast[usize](t.asize) * size_of(Value)) // keep original array
     }
-    else if newasize == 0 {
-        // erasing array?
-        freearray(L, t.array, oldasize)
-        return .Ok(null)
+    return luaM_newblock(L, concretesize(newasize))
+}
+
+/** Frees t's array part, if it has one; t is left as it was. */
+freearray :: fn(L : ptr[mut lua_State], t : ptr[mut Table]) {
+    if t.array != null {
+        luaM_freemem(L, t.array - cast[usize](t.asize) * size_of(Value), concretesize(t.asize))
     }
-    newasizeb :: concretesize(newasize)
-    np := luaM_realloc_(L, null, 0, newasizeb)? // Upstream: luaM_reallocvector(L, NULL, 0, newasizeb, lu_byte)
-    if np == null {
-        // allocation error?
-        return .Ok(null)
-    }
-    np = np + cast[usize](newasize) * size_of(Value) // shift pointer to the end of value segment
+}
+
+/*
+ ** Copy the values from the array part of 'oldt' to the array part of
+ ** 'newt'. (The number of elements to move is the smallest between
+ ** how many elements there are in 'oldt' and how many elements fit in
+ ** 'newt'.)
+ */
+
+/** Copies the first slots of oldt's array part, as many as both have, to newt's, values and tags (copyarray). */
+copyarray :: fn(oldt : ptr[mut Table], newt : ptr[mut Table]) {
+    oldasize :: oldt.asize
     if oldasize > 0 {
-        // move common elements to new position
-        oldasizeb :: concretesize(oldasize)
-        op :: t.array // original array
+        // is there an old array?
+        newasize :: newt.asize
         tomove :: if oldasize < newasize { oldasize } else { newasize }
-        tomoveb :: if oldasize < newasize { oldasizeb } else { newasizeb }
-        lua_assert(tomoveb > 0)
+        tomoveb :: concretesize(tomove) // size in bytes
         intrinsics.mem_copy_non_overlapping(
-            cast[mut rawptr](np - cast[usize](tomove) * size_of(Value)),
-            op - cast[usize](tomove) * size_of(Value),
+            cast[mut rawptr](newt.array - cast[usize](tomove) * size_of(Value)),
+            oldt.array - cast[usize](tomove) * size_of(Value),
             tomoveb
         )
-        freearray(L, op, oldasize) // free old block
     }
-    return .Ok(np)
+}
+
+/** Gives t the dummy node as its hash part: no nodes (setdummynode). */
+setdummynode :: fn(L : ptr[mut lua_State], t : ptr[mut Table]) {
+    t.node = dummynode(L) // use common 'dummynode'
+    t.lsizenode = 0
+    setdummy(t) // signal that it is using dummy node
+}
+
+/** Makes t's first size nodes free: no next, a nil key, an empty value (inithashempty). */
+inithashempty :: fn(t : ptr[mut Table], size : i32) {
+    for i in 0..<size {
+        // mark all entries as empty
+        n :: gnode(t, i)
+        setgnext(n, 0)
+        setnilkey(n)
+        setempty(gval(n))
+    }
 }
 
 /*
- ** Creates an array for the hash part of a table with the given
- ** size, or reuses the dummy node if size is zero.
- ** The computation for size overflow is in two steps: the first
- ** comparison ensures that the shift in the second one does not
- ** overflow.
+ ** Creates an array for the hash part of a table with the given size.
+ ** Returns a boolean, true iff there were no (allocation) errors. When
+ ** this function is called, the new array part has been already
+ ** allocated; so, if it allocates the new hash array successfully, no
+ ** more errors are possible and the code is free to modify the table.
  */
 
 /**
- * Gives t a new hash part of at least size nodes, rounded up to a power of 2, all free; the dummy node for 0. The old
- * one isn't freed.
+ * Gives t a new hash part of 2^lsize nodes, all free; the old one isn't freed. t is left as it was when there isn't
+ * the memory.
  *
- * @return Raises "table overflow" past MAXHSIZE nodes, or a memory error.
+ * @param lsize 0 to MAXHBITS.
+ * @return Whether it was allocated (false when there wasn't the memory, even after an emergency collection). Raises
+ *     only what the emergency collection raises (luaM_realloc_).
  */
-setnodevector :: fn(L : ptr[mut lua_State], t : ptr[mut Table], size : u32) -> Result[void, Thrown] {
-    if size == 0 {
-        // no elements to hash part?
-        t.node = dummynode(L) // use common 'dummynode'
-        t.lsizenode = 0
-        setdummy(t) // signal that it is using dummy node
-        return .Ok
-    }
-    lsize :: cast[i32](luaO_ceillog2(size))
-    if lsize > MAXHBITS || (1 << cast[u32](lsize)) > MAXHSIZE {
-        return .Error(luaG_runerror(L, "table overflow"))
-    }
-    n :: twoto(lsize)
+allochash :: fn(L : ptr[mut lua_State], t : ptr[mut Table], lsize : i32) -> Result[bool, Thrown] {
+    size :: twoto(lsize) // number of entries in the new array
     if lsize < LIMFORLAST {
-        // no 'lastfree' field?
-        t.node = luaM_newvector(L, cast[usize](n), Node)?
+        /*
+         * no 'lastfree' field?
+         * Upstream: luaM_reallocvector(L, NULL, 0, size, Node)
+         */
+        newhash :: luaM_realloc_(L, null, 0, cast[usize](size) * size_of(Node))?
+        if newhash == null {
+            return .Ok(false) // allocation error
+        }
+        t.node = view_of(cast[ptr[mut Node]](newhash), cast[usize](size))
     }
     else {
-        bsize :: cast[usize](n) * size_of(Node) + size_of(Limbox)
-        node :: luaM_newblock(L, bsize)?
-        t.node = view_of(cast[ptr[mut Node]](node + size_of(Limbox)), cast[usize](n))
+        // must add space for lastfree and initialize it
+        bsize :: cast[usize](size) * size_of(Node) + size_of(Limbox)
+        newhash :: luaM_realloc_(L, null, 0, bsize)? // Upstream: luaM_reallocvector(L, NULL, 0, bsize, char)
+        if newhash == null {
+            return .Ok(false) // allocation error
+        }
+        t.node = view_of(cast[ptr[mut Node]](newhash + size_of(Limbox)), cast[usize](size))
         t.lsizenode = cast[lu_byte](lsize) // Upstream: set below; getlastfree reads it first here
-        getlastfree(t).lastfree = cast[u32](n) // all positions are free
+        getlastfree(t).lastfree = cast[u32](size) // all positions are free
     }
     t.lsizenode = cast[lu_byte](lsize)
-    setnodummy(t)
-    for i in 0..<n {
-        nd :: gnode(t, i)
-        setgnext(nd, 0)
-        setnilkey(nd)
-        setempty(gval(nd))
-    }
-    return .Ok
+    setnodummy(t) // signal that it is not using dummy node
+    inithashempty(t, size) // mark all entries as empty
+    return .Ok(true) // no errors
 }
 
 /*
- ** (Re)insert all elements from the hash part of 'ot' into table 't'.
+ ** Insert all elements from the hash part of 'ot' into table 't'.
  */
 
 /** Inserts every entry of ot's hash part into t, which must have room for them. */
@@ -1064,41 +1078,26 @@ reinserthash :: fn(L : ptr[mut lua_State], ot : ptr[mut Table], t : ptr[mut Tabl
 }
 
 /*
- ** Exchange the hash part of 't1' and 't2'. (In 'flags', only the dummy
- ** bit must be exchanged:  The metamethod bits do not change during a
- ** resize, so the "real" table can keep their values.)
+ ** Insert into the hash part of table 'newt' the elements from the
+ ** vanishing slice of the array part in 'oldt'.
  */
 
-/** Swaps t1's and t2's hash parts: nodes, size and dummy bit. */
-exchangehashpart :: fn(t1 : ptr[mut Table], t2 : ptr[mut Table]) {
-    lsizenode :: t1.lsizenode
-    node :: t1.node
-    bitdummy1 :: t1.flags & BITDUMMY
-    t1.lsizenode = t2.lsizenode
-    t1.node = t2.node
-    t1.flags = (t1.flags & NOTBITDUMMY) | (t2.flags & BITDUMMY)
-    t2.lsizenode = lsizenode
-    t2.node = node
-    t2.flags = (t2.flags & NOTBITDUMMY) | bitdummy1
-}
-
-/*
- ** Re-insert into the new hash part of a table the elements from the
- ** vanishing slice of the array part.
+/**
+ * Inserts oldt's array entries from newt's array size to oldt's into newt's hash part, which must have room for them.
  */
-
-/** Inserts the array part's entries from newasize to oldasize into t's hash part, which must have room for them. */
-reinsertOldSlice :: fn(t : ptr[mut Table], oldasize : u32, newasize : u32) {
+reinsertOldSlice :: fn(oldt : ptr[mut Table], newt : ptr[mut Table]) {
+    oldasize :: oldt.asize
+    newasize :: newt.asize
     for i in newasize..<oldasize {
         // traverse vanishing slice
-        tag :: getArrTag(t, i)^
+        tag :: getArrTag(oldt, i)^
         if !tagisempty(tag) {
             // a non-empty entry?
             key : TValue
             aux : TValue
             setivalue(&key, l_castU2S(cast[lua_Unsigned](i)) + 1) // make the key
-            farr2val(t, i, tag, &aux) // copy value into 'aux'
-            insertkey(t, &key, &aux) // insert entry into the hash part
+            farr2val(oldt, i, tag, &aux) // copy value into 'aux'
+            insertkey(newt, &key, &aux) // insert entry into the hash part
         }
     }
 }
@@ -1114,64 +1113,103 @@ clearNewSlice :: fn(t : ptr[mut Table], oldasize : u32, newasize : u32) {
     }
 }
 
+/**
+ * Frees the block allocarray gave for t's new array part of newasize slots, unless it's t's own (luaH_resize's
+ * cleanup after its hash part's allocation failed).
+ */
+freeotherarray :: fn(L : ptr[mut lua_State], t : ptr[mut Table], otherarray : rawptr, newasize : u32) {
+    if newasize != t.asize {
+        // created a new array?
+        luaM_freemem(L, otherarray, concretesize(newasize)) // free it
+    }
+}
+
+/** freeotherarray, then gives thrown back: luaH_resize's cleanup when its hash part's allocation raised. */
+freeotherarray_raised :: fn(
+    L : ptr[mut lua_State],
+    t : ptr[mut Table],
+    otherarray : rawptr,
+    newasize : u32,
+    thrown : Thrown
+) -> Thrown {
+    freeotherarray(L, t, otherarray, newasize)
+    return thrown // Hemera: `.Error(thrown)` in the caller's match arm isn't seen as moving it (E4035)
+}
+
 /*
- ** Resize table 't' for the new given sizes. Both allocations (for
- ** the hash part and for the array part) can fail, which creates some
- ** subtleties. If the first allocation, for the hash part, fails, an
- ** error is raised and that is it. Otherwise, it copies the elements from
- ** the shrinking part of the array (if it is shrinking) into the new
- ** hash. Then it reallocates the array part.  If that fails, the table
- ** is in its original state; the function frees the new hash part and then
- ** raises the allocation error. Otherwise, it sets the new hash part
- ** into the table, initializes the new part of the array (if any) with
- ** nils and reinserts the elements of the old hash back into the new
- ** parts of the table.
+ ** Resize table 't' for the new given sizes. Both allocations (for the
+ ** array part and for the hash part) can fail, so the function first
+ ** allocates both parts, before changing anything in the table.  If the
+ ** first allocation, for the array part, fails, the allocation raised an
+ ** error and that is it.  (We could reallocate the array part, but we
+ ** still would need to move the elements to their new position, so the
+ ** copy implicit in realloc would be a waste. Moreover, most allocators
+ ** would allocate a new array anyway when the new size is double the old
+ ** one, the most common case.)  Then it allocates a new hash part. Then,
+ ** it handles the values of the vanishing array part (if any), first
+ ** copying those that fit into the new array part and then inserting
+ ** the others into the new hash part; then it frees the old array
+ ** part. Finally, it reinserts the elements from the old hash part into
+ ** the table and frees the old hash part.
+ **
  ** Note that if the new size for the array part ('newasize') is equal to
- ** the old one ('oldasize'), this function will do nothing with that
- ** part.
+ ** the old size, this function will do nothing with that part.
  */
 
 /**
- * Resizes t to an array part of newasize slots and a hash part of at least nhsize nodes, keeping every entry.
+ * Resizes t to an array part of newasize slots and a hash part of at least nhsize nodes, keeping every entry. Both new
+ * parts are allocated before t changes, so a collection while allocating (an emergency one) sees t as it was.
  *
  * @return Raises "table overflow" past MAXASIZE slots or MAXHSIZE nodes, or a memory error; t is then as it was.
  */
 luaH_resize :: fn(L : ptr[mut lua_State], t : ptr[mut Table], newasize : u32, nhsize : u32) -> Result[void, Thrown] {
-    newt : Table // to keep the new hash part
-    oldasize :: t.asize
-    if newasize > MAXASIZE {
+    origt : Table // to keep some of the original table's parts
+    lhsize : i32 = if nhsize == 0 { 0 } else { cast[i32](luaO_ceillog2(nhsize)) }
+    if newasize > MAXASIZE || lhsize > MAXHBITS || (1 << cast[u32](lhsize)) > MAXHSIZE {
         return .Error(luaG_runerror(L, "table overflow"))
     }
-    // create new hash part with appropriate size into 'newt'
-    newt.flags = 0
-    setnodevector(L, &newt, nhsize)?
-    if newasize < oldasize {
-        /*
-         * will array shrink?
-         * re-insert into the new hash the elements from vanishing slice
-         */
-        exchangehashpart(t, &newt) // pretend table has new hash
-        reinsertOldSlice(t, oldasize, newasize)
-        exchangehashpart(t, &newt) // restore old hash (in case of errors)
+    origt.flags = t.flags
+    origt.lsizenode = t.lsizenode
+    origt.asize = t.asize
+    origt.array = t.array
+    origt.node = t.node
+    otherarray :: allocarray(L, t, newasize)? // doesn't return if error
+    if nhsize == 0 {
+        // no hash part?
+        setdummynode(L, t)
     }
-    // allocate new array
-    newarray :: resizearray(L, t, oldasize, newasize)?
-    if newarray == null && newasize > 0 {
-        // allocation failed?
-        freehash(L, &newt) // release new hash part
-        return .Error(luaM_error(L)) // raise error (with array unchanged)
+    else {
+        // Upstream: else if (!allochash(...)); a raise from its emergency collection frees the new array too here
+        hashok := false
+        match allochash(L, t, lhsize) {
+            case Ok(ok) => hashok = ok
+            case Error(thrown) => return .Error(freeotherarray_raised(L, t, otherarray, newasize, thrown))
+        }
+        if !hashok {
+            // hash allocation failed?
+            freeotherarray(L, t, otherarray, newasize)
+            return .Error(luaM_error(L)) // raise memory error
+        }
     }
-    // allocation ok; initialize new part of the array
-    exchangehashpart(t, &newt) // 't' has the new hash ('newt' has the old)
-    t.array = newarray // set new array part
-    t.asize = newasize
-    if newarray != null {
-        lenhint(t)^ = newasize / 2 // set an initial hint
+    // both new parts allocated; no errors after this point
+    if newasize != t.asize {
+        // not reusing original array?
+        if newasize == 0 {
+            t.array = null
+            t.asize = 0
+        }
+        else {
+            t.array = otherarray + cast[usize](newasize) * size_of(Value) // points to the end of value segment
+            t.asize = newasize // now 't' is using the new arrays
+            clearNewSlice(t, origt.asize, newasize)
+            copyarray(&origt, t)
+            lenhint(t)^ = newasize / 2 // set a valid initial hint
+        }
+        reinsertOldSlice(&origt, t)
+        freearray(L, &origt) // free original array part
     }
-    clearNewSlice(t, oldasize, newasize)
-    // re-insert elements from old hash part into new parts
-    reinserthash(L, &newt, t) // 'newt' now has the old hash
-    freehash(L, &newt) // free old hash part
+    reinserthash(L, &origt, t)
+    freehash(L, &origt) // free original hash part
     return .Ok
 }
 
@@ -1245,7 +1283,7 @@ luaH_new :: fn(L : ptr[mut lua_State]) -> Result[ptr[mut Table], Thrown] {
     t.flags = maskflags // table has no metamethod fields
     t.array = null
     t.asize = 0
-    setnodevector(L, t, 0)? // Upstream: can't raise for size 0
+    setdummynode(L, t)
     return .Ok(t)
 }
 
@@ -1265,10 +1303,7 @@ luaH_size :: fn(t : ptr[mut Table]) -> lu_mem {
 /** Frees t, its hash part and its array part. */
 luaH_free :: fn(L : ptr[mut lua_State], t : ptr[mut Table]) {
     freehash(L, t)
-    // Upstream: resizearray(L, t, t->asize, 0), whose freeing path is freearray here, so this can't raise
-    if t.asize > 0 {
-        freearray(L, t.array, t.asize)
-    }
+    freearray(L, t)
     luaM_free(L, t)
 }
 

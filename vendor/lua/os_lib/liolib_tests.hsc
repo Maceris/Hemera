@@ -96,8 +96,9 @@ io_read_takes_every_format #test :: fn(t : ptr[mut testing.T]) -> testing.Outcom
 }
 
 /**
- * lines: formats per call, a file io.lines opened closing at its end, 'file is already closed' once it has, the
- * default input's lines, and MAXARGLINE (files.lua's line generators; C lua.exe gives the same).
+ * lines: formats per call, a file io.lines opened closing at its end, 'attempt to use a closed file' once it has, the
+ * default input's lines, and MAXARGLINE (files.lua's line generators; C lua.exe gives the same, but for 5.5.1's 'file
+ * is already closed', which upstream's bug 12 fix changed).
  */
 io_lines_iterates_and_closes #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     folder := make_base_folder(t)?
@@ -130,7 +131,7 @@ io_lines_iterates_and_closes #test :: fn(t : ptr[mut testing.T]) -> testing.Outc
         + "2\tc\td\n"
         + "2\t\n"
         + "\tlast\n"
-        + "2\tfalse\tfile is already closed\n"
+        + "2\tfalse\tattempt to use a closed file\n" // Upstream: 5.5.1 bug 12 (commit 564aab7622)
         + "1\t[ab\n"
         + "][cd\n"
         + "][\n"
@@ -485,4 +486,56 @@ stdin_has_one_reader #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
         "5\t01\t2\t1\t123\t10\n"
     )?
     return .Ok
+}
+
+/**
+ * Upstream: 5.5.1 bug 12 (commit 564aab7622), "Finalizer can close file while it is being read": the strings a read
+ * makes can run a finalizer that closes the file, and each read checks the file again after them, raising "attempt to
+ * use a closed file" (upstream's files.lua test, over a 1 MB file of zeros rather than /dev/zero, with each format
+ * that makes strings, and a buffer setvbuf made, which the close frees). C Lua 5.5.1 goes on reading the closed FILE,
+ * which can crash; this port went on reading through the closed system file (its handle maybe another file's by then)
+ * and the freed buffer.
+ */
+bug12_finalizer_closing_a_file_being_read #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    folder := make_base_folder(t)?
+    defer remove_base_folder(folder)
+    code : string :
+        \\local h = assert(io.open(f("zeros"), "wb"))
+        \\local chunk = string.rep("\0", 1 << 16)
+        \\for i = 1, 16 do h:write(chunk) end
+        \\h:close()
+        \\chunk = nil
+        \\local function run(how, ...)
+        \\  collectgarbage()
+        \\  assert(collectgarbage("isrunning"))
+        \\  local h = assert(io.open(f("zeros"), "rb"))
+        \\  if how == "setvbuf" then h:setvbuf("full", 64) end
+        \\  -- when collected, will close the file
+        \\  setmetatable({}, {__gc = function () h:close() end})
+        \\  local st, msg
+        \\  local rounds = 0
+        \\  repeat
+        \\    rounds = rounds + 1
+        \\    if how == "lines" then
+        \\      st, msg = pcall(h:lines(...))
+        \\      if st then h:seek("set") end
+        \\    else
+        \\      st, msg = pcall(h.read, h, ...)
+        \\      if st then h:seek("set") end
+        \\    end
+        \\  until not st or rounds > 100000
+        \\  P(how, msg, io.type(h))
+        \\end
+        \\run("counts", 2000, 2000, 2000, 2000, 2000)
+        \\run("setvbuf", 2000, 2000, 2000, 2000, 2000)
+        \\run("all", "a")
+        \\run("line", "l")
+        \\run("lines", 1000, 1000)
+        \\os.remove(f("zeros"))
+    expected :: "3\tcounts\tattempt to use a closed file\tclosed file\n"
+        + "3\tsetvbuf\tattempt to use a closed file\tclosed file\n"
+        + "3\tall\tattempt to use a closed file\tclosed file\n"
+        + "3\tline\tattempt to use a closed file\tclosed file\n"
+        + "3\tlines\tattempt to use a closed file\tclosed file\n"
+    return expect_base_snippet(t, folder.path, code, expected, oslibs = true)
 }

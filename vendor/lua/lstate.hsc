@@ -255,10 +255,10 @@ init_registry :: fn(L : ptr[mut lua_State], g : ptr[mut global_State]) -> Result
 f_luaopen :: fn(L : ptr[mut lua_State], ud : rawptr) -> Result[void, Thrown] {
     g := G(L)
     stack_init(L, L)? // init stack
-    init_registry(L, g)?
     luaS_init(L)?
     luaT_init(L)?
     luaX_init(L)?
+    init_registry(L, g)? // Upstream: after the string table, as upstream moved it with 5.5.1 bug 5's follow-up 9c85631ecd
     g.gcstp = 0 // allow gc
     setnilvalue(&g.nilvalue) // now state is complete
     luai_userstateopen(L)
@@ -281,7 +281,6 @@ preinit_thread :: fn(L #escaping : ptr[mut lua_State], g #escaping : ptr[mut glo
     // Upstream: L->errorJmp = NULL; no protected call is running
     L.nerrorJmp = 0
     L.errorstatus = LUA_OK
-    L.throwbase = false
     L.hook = null
     L.hookmask = 0
     L.basehookcount = 0
@@ -411,7 +410,7 @@ close_state :: fn(L : ptr[mut lua_State]) -> Result[void, Thrown] {
     else {
         // closing a fully built state
         resetCI(L)
-        _ = luaD_closeprotected(L, 1, LUA_OK)? // close all upvalues
+        _ = luaD_closeprotected(L, 1, LUA_OK) // close all upvalues
         L.top.p = 1 // empty the stack to run finalizers
         luaC_freeallobjects(L)? // collect all objects
         luai_userstateclose(L)
@@ -488,8 +487,8 @@ luaE_freethread :: fn(L : ptr[mut lua_State], L1 : ptr[mut lua_State]) {
  * stack slot 1 if there was an error, and shrinks its stack to its base CallInfo's.
  *
  * @param status How the thread ended; LUA_YIELD counts as LUA_OK.
- * @return The status after closing: status, or the error closing raised. Raises only a raise going to L's outermost
- *     protected call (luaD_throwbaselevel, from a __close closing its own thread), which luaD_closeprotected passes on.
+ * @return The status after closing: status, or the error closing raised. Raises nothing: luaD_closeprotected catches
+ *     what a __close raises, and the stack's shrinking can't fail (luaD_reallocstack's raiseerror 0).
  */
 luaE_resetthread :: fn(L : ptr[mut lua_State], status : TStatus) -> Result[TStatus, Thrown] {
     resetCI(L)
@@ -497,7 +496,7 @@ luaE_resetthread :: fn(L : ptr[mut lua_State], status : TStatus) -> Result[TStat
     if st == LUA_YIELD {
         st = LUA_OK
     }
-    st = luaD_closeprotected(L, 1, st)?
+    st = luaD_closeprotected(L, 1, st)
     if st != LUA_OK {
         // errors?
         luaD_seterrorobj(L, st, 1)
@@ -512,18 +511,29 @@ luaE_resetthread :: fn(L : ptr[mut lua_State], status : TStatus) -> Result[TStat
 
 /**
  * Closes thread L's upvalues and to-be-closed variables and resets it (luaE_resetthread), its C calls counted as
- * from's. A thread closing itself raises its status from there.
+ * from's. A thread closing itself (from is L) must be yieldable, inside a resume: it never returns, but raises its
+ * status (LUA_OK, or the error closing raised, its object on L's stack) to that resume, which returns it.
  *
  * @param from The thread calling, or null.
- * @return The status, as the API gives it: LUA_OK, or the error closing raised.
+ * @return The status, as the API gives it: LUA_OK, or the error closing raised. Raises "cannot close self when
+ *     non-yieldable" for a thread closing itself where it can't yield.
  */
 lua_closethread :: fn(L : ptr[mut lua_State], from : ptr[mut lua_State]?) -> Result[i32, Thrown] {
+    status : TStatus
     lua_lock(L)
-    L.nCcalls = if from is_some { getCcalls(bit_cast[ptr[mut lua_State]](from)) } else { 0 }
-    status := luaE_resetthread(L, L.status)?
-    if from is_some && bit_cast[ptr[mut lua_State]](from) == L {
-        // closing itself?
-        return .Error(luaD_throwbaselevel(L, status))
+    // Upstream: 5.5.1 bugs 4 and 6 (commits 15b2a78106, 4f620271f6)
+    if from is_none || bit_cast[ptr[mut lua_State]](from) != L {
+        // closing another coroutine?
+        L.nCcalls = if from is_some { getCcalls(bit_cast[ptr[mut lua_State]](from)) } else { 0 }
+        status = luaE_resetthread(L, L.status)?
+    }
+    else {
+        // closing itself
+        if !yieldable(L) {
+            return .Error(luaG_runerror(L, "cannot close self when non-yieldable"))
+        }
+        status = luaE_resetthread(L, L.status)?
+        return .Error(luaD_throw(L, status)) // jump back to 'resume'
     }
     lua_unlock(L)
     return .Ok(APIstatus(status))

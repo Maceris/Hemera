@@ -357,12 +357,18 @@ forlimit :: fn(
             }
             p^ = LUA_MAXINTEGER // truncate
         }
-        else {
-            // it is less than min integer
+        else if 0 > flim {
+            /*
+             * if it is negative, it is too small
+             * Upstream: 5.5.1 bug 2 (commit e8533201cd), a NaN limit no longer lands here
+             */
             if step > 0 {
                 return .Ok(1) // initial value must be greater than it
             }
             p^ = LUA_MININTEGER // truncate
+        }
+        else {
+            return .Ok(1) // limit is NaN (neither 0 nor positive nor negative); Upstream: 5.5.1 bug 2
         }
     }
     // not to run?
@@ -448,7 +454,8 @@ forprep :: fn(L : ptr[mut lua_State], R : mut StackValue[], i : Instruction) -> 
         if step == 0 {
             return .Error(luaG_runerror(L, "'for' step is zero"))
         }
-        if (if 0 < step { limit < init } else { init < limit }) {
+        // Upstream: 5.5.1 bug 2 (commit e8533201cd), the test negated so a NaN skips the loop
+        if !(if 0 >= step { init >= limit } else { limit >= init }) {
             return .Ok(1) // skip the loop
         }
         else {

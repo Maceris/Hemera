@@ -497,11 +497,16 @@ createvarargtab :: fn(L : ptr[mut lua_State], f : StkId, n : i32) -> Result[void
  **                 ^ ci->func                    ^ L->top
  ** final stack: func nil ... nil extra1 ... func arg1 ... argn
  **                                          ^ ci->func
+ **
+ ** If 'luaD_checkstack' raises a stack-overflow error, the message
+ ** handler should not have access to the varargs, as they are not
+ ** properly initialized yet.
  */
 
 /**
  * Moves a vararg call's function and fixed parameters above its extra arguments, which stay below as hidden ones,
- * and records their count, nextra, in ci.
+ * and records their count, nextra, in ci: 0 until the stack has grown, so a message handler run for its stack
+ * overflow sees no varargs.
  *
  * @return Raises a stack overflow or memory error.
  */
@@ -513,8 +518,10 @@ buildhiddenargs :: fn(
     nfixparams : i32,
     nextra : i32
 ) -> Result[void, Thrown] {
-    ci.u.l.nextraargs = nextra
+    // Upstream: 5.5.1 bug 10 (commit 0accc32969)
+    ci.u.l.nextraargs = 0 // in case of errors
     luaD_checkstack(L, cast[i32](p.maxstacksize) + 1)?
+    ci.u.l.nextraargs = nextra
     // copy function to the top of the stack, after extra arguments
     setobjs2s(L, L.top.p, ci.func.p)
     L.top.p += 1

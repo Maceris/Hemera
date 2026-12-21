@@ -17,6 +17,12 @@ after it.
 
 Update these together whenever a release is brought over, so the next one knows where to start.
 
+On top of 5.5.1 the port has upstream's fixes for the 12 bugs lua.org lists against it, from upstream's repository up
+to commit 564aab7622 (16 Dec 2026), each marked `// Upstream: 5.5.1 bug N (commit SHA)`; their tests are in
+`upstream_bugs_tests.hsc` (bug 12's in `os_lib/liolib_tests.hsc`), and where they change what 5.5.1's suite expects,
+`test_suite/patches` holds upstream's own changes to it. A later release has these fixes already: where its hunks meet
+a marked line, take the release's form.
+
 ## Layout
 
 | Folder or file | Package | What it holds, from upstream |
@@ -91,22 +97,12 @@ the `Thrown`; `luaD_rawrunprotected` is the one place a raise is caught. A yield
 
 `Thrown` is `#owned`, so a raise nothing passes on or catches is a compile error (E4035): no error can be lost.
 
-**A raise to the base level.** Upstream's `luaD_throwbaselevel` (from `lua_closethread` when a coroutine closes
-itself, from a `__close` or `coroutine.close` inside its own body) longjmps to the thread's *first* `errorJmp`,
-skipping every protected call inside it. The port can't skip frames, so it marks the raise instead:
-
-* `luaD_throwbaselevel` sets `L.throwbase` when L has protected calls running (`L.nerrorJmp > 0`), then raises as
-  `luaD_throw` does.
-* Each `luaD_rawrunprotected` still catches it, but while `throwbase` is set and an outer protected call remains, it
-  returns the status without restoring `L.errorstatus`, so the status stays recorded for the outermost; the outermost
-  clears `throwbase` and returns as for any raise.
-* A caller of `luaD_rawrunprotected` that acts on the status (restores `L.ci`, closes variables, runs a message
-  handler's recovery) first asks `passbaselevel(L)`, and if it's true returns `.Error(Thrown.{})` at once, touching
-  nothing, as the longjmp would have skipped it. `luaD_pcall` and `luaD_closeprotected` do, and every function
-  between them passes the `Thrown` on with `?` as usual.
-* The rest don't need to: `lua_resume` and `precover`'s `unroll` run on a coroutine whose protected calls they begin,
-  so theirs is always the outermost; `lua_newstate`'s `f_luaopen`, `lobject`'s `clearbuff` (`pushbuff`) and
-  `luaS_newextlstr`'s `f_newext` run no Lua code, so nothing in them can close a thread.
+**A coroutine closing itself.** `lua_closethread(L, L)` (`coroutine.close` of the running coroutine) closes its
+variables, then raises its status (`LUA_OK` when closing went well) with `luaD_throw`, ending the resume that ran
+it. It may do so only where the coroutine can yield, so the raise reaches that resume (unless a C function's
+`lua_pcall` with no continuation stands between, which catches it as a success, as upstream's does); elsewhere it
+raises "cannot close self when non-yieldable". This is upstream's fix for 5.5.1 bugs 4 and 6, which removed
+`luaD_throwbaselevel` (and with it the port's `throwbase` flag that let a raise skip inner protected calls).
 
 The public C API keeps this shape: a `lua_*`/`luaL_*` function that can raise returns `Result[..., Thrown]`, where
 upstream would call the panic function outside a protected call. `// Upstream: errors return to the host instead of

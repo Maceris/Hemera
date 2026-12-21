@@ -687,7 +687,8 @@ vm_script_comparisons #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
 /*
  * Numeric for loops at the integer edges (mininteger to maxinteger by maxinteger: 3; back by mininteger: 2), float
  * limits past the integers, NaN and infinite limits and steps, string operands, and their errors; generic for with
- * __call iterators and a closing value (missing test 6).
+ * __call iterators and a closing value (missing test 6). With upstream's fix for 5.5.1 bug 2, a loop with a NaN
+ * limit or initial value doesn't run (lines 30 and 46); C Lua 5.5.1 runs those two.
  */
 vm_script_for_loops #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     return vm_expect_script(t, "loops", #file_data("testdata/vm/loops.lua"), #file_data("testdata/vm/loops.ref"))

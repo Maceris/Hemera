@@ -168,7 +168,8 @@ luaD_seterrorobj :: fn(L : ptr[mut lua_State], errcode : TStatus, oldtop : StkId
  * upstream's abort.
  *
  * @param L The thread raising; its error object is on its stack's top, as upstream leaves it.
- * @param errcode The status: LUA_ERRRUN, LUA_ERRMEM, LUA_ERRERR, LUA_ERRSYNTAX, or LUA_YIELD for a yield.
+ * @param errcode The status: LUA_ERRRUN, LUA_ERRMEM, LUA_ERRERR, LUA_ERRSYNTAX, LUA_YIELD for a yield, or LUA_OK for
+ *     a coroutine that closed itself (lua_closethread), ending its resume.
  * @return The raise, for the caller to return: `return .Error(luaD_throw(L, LUA_ERRRUN))`.
  */
 luaD_throw :: fn(L : ptr[mut lua_State], errcode : TStatus) -> Thrown {
@@ -186,10 +187,8 @@ luaD_throw :: fn(L : ptr[mut lua_State], errcode : TStatus) -> Thrown {
         case Ok(reset) => status = reset
         case Error(thrown) => {
             /*
-             * Unreachable: luaE_resetthread raises only a raise for L's outermost protected call (luaD_throwbaselevel
-             * from a __close closing L itself), and L has none here: its luaD_closeprotected's own
-             * luaD_rawrunprotected is then the outermost, and catches it. Its luaD_reallocstack (raiseerror 0, the
-             * emergency collection stopped) raises nothing.
+             * Unreachable: luaE_resetthread raises nothing. Its luaD_closeprotected catches what a __close raises, and
+             * its luaD_reallocstack (raiseerror 0, the emergency collection stopped) raises nothing.
              */
             lua_assert(false)
             Thrown_release(thrown)
@@ -221,32 +220,16 @@ luaD_throw :: fn(L : ptr[mut lua_State], errcode : TStatus) -> Thrown {
     abort_state("an error with no protected call to catch it")
 }
 
-/**
- * Raises errcode at L's outermost protected call, skipping the inner ones; with none on L, as luaD_throw (to the main
- * thread). errcode may be LUA_OK: lua_closethread closing its own thread ends the coroutine's resume that way.
- *
- * Upstream: unrolls L->errorJmp to the first entry and longjmps there; here L.throwbase is set, every inner
- * luaD_rawrunprotected leaves the status for the outermost, and its caller (luaD_pcall, luaD_closeprotected) passes
- * the raise on (passbaselevel).
- *
- * @return The raise, for the caller to return.
+/*
+ * Upstream: 5.5.1 bugs 4 and 6 (commits 15b2a78106, 4f620271f6) removed luaD_throwbaselevel: a coroutine closes
+ * itself only where it's yieldable, and raises with luaD_throw from there.
  */
-luaD_throwbaselevel :: fn(L : ptr[mut lua_State], errcode : TStatus) -> Thrown {
-    if L.nerrorJmp > 0 {
-        // unroll error entries up to the first level
-        L.throwbase = true
-    }
-    return luaD_throw(L, errcode)
-}
 
 /**
  * Calls f(L, ud), catching what it raises: the one function that ends a raise (README, Errors and Yields).
  *
- * A raise for the outermost protected call (luaD_throwbaselevel) is caught only there: an inner call gives its status
- * with L.throwbase still set, and its caller must pass the raise on (passbaselevel) without touching the state, as
- * upstream's longjmp would skip it.
- *
- * @return LUA_OK, or the status the raise recorded (LUA_YIELD for a yield); L.nCcalls is as it was before the call.
+ * @return LUA_OK, or the status the raise recorded (LUA_YIELD for a yield; LUA_OK too for a coroutine that closed
+ *     itself, lua_closethread); L.nCcalls is as it was before the call.
  */
 luaD_rawrunprotected :: fn(L : ptr[mut lua_State], f : Pfunc, ud : rawptr) -> TStatus {
     oldnCcalls := L.nCcalls
@@ -260,34 +243,16 @@ luaD_rawrunprotected :: fn(L : ptr[mut lua_State], f : Pfunc, ud : rawptr) -> TS
         case Error(thrown) => {
             /*
              * A Thrown reaching here was made by luaD_throw on this thread while it had a handler, which recorded a
-             * status: a raise recorded on another thread (luaD_throw moving it to the main thread) would come back
-             * here as LUA_OK and be lost. Only luaD_throwbaselevel may raise LUA_OK.
+             * status (LUA_OK for a coroutine that closed itself).
              */
-            lua_assert(L.errorstatus != LUA_OK || L.throwbase)
             Thrown_release(thrown)
         }
     }
     status := L.errorstatus
     L.nerrorJmp -= 1 // restore old error handler
     L.nCcalls = oldnCcalls
-    if L.throwbase {
-        if L.nerrorJmp > 0 {
-            // Upstream: the longjmp skips this level; the status stays recorded for the outermost one
-            return status
-        }
-        L.throwbase = false // the outermost level catches it
-    }
     L.errorstatus = oldstatus
     return status
-}
-
-/**
- * Whether the luaD_rawrunprotected just run let a raise for L's outermost protected call through
- * (luaD_throwbaselevel). Its caller then returns `.Error(Thrown.{})` at once, touching nothing, as upstream's longjmp
- * skips it.
- */
-passbaselevel :: fn(L : ptr[lua_State]) -> bool {
-    return L.throwbase
 }
 
 /* raise a stack error while running the message handler */
@@ -889,7 +854,8 @@ luaD_pretailcall :: fn(
             ci.top.p = func + 1 + cast[StkId](fsize) // top for new function
             lua_assert(ci.top.p <= L.stack_last.p)
             ci.u.l.savedpc = 0 // starting point; Upstream: p->code
-            ci.callstatus |= CIST_TAIL
+            // set CIST_CCMT field and tail-call bit in callstatus; Upstream: 5.5.1 bug 7 (commit edb82e92e0)
+            ci.callstatus = (ci.callstatus & ~MAX_CCMT) | (status & MAX_CCMT) | CIST_TAIL
             L.top.p = func + cast[StkId](narg1) // set top
             return .Ok(-1)
         }
@@ -1404,10 +1370,9 @@ closepaux :: fn(L : ptr[mut lua_State], ud : rawptr) -> Result[void, Thrown] {
  *
  * @param level A stack index (savestack).
  * @param status The status being closed for: LUA_OK, or the error whose object is on L's top.
- * @return status, or the last error a __close raised. Raises only a raise for L's outermost protected call
- *     (luaD_throwbaselevel), passed on (Upstream: returns a TStatus; a longjmp would skip it).
+ * @return status, or the last error a __close raised.
  */
-luaD_closeprotected :: fn(L : ptr[mut lua_State], level : int, status : TStatus) -> Result[TStatus, Thrown] {
+luaD_closeprotected :: fn(L : ptr[mut lua_State], level : int, status : TStatus) -> TStatus {
     old_ci := L.ci
     old_allowhooks := L.allowhook
     st := status
@@ -1417,12 +1382,9 @@ luaD_closeprotected :: fn(L : ptr[mut lua_State], level : int, status : TStatus)
         pcl.level = restorestack(L, cast[StkId](level))
         pcl.status = st
         st = luaD_rawrunprotected(L, closepaux, cast[rawptr](&pcl))
-        if passbaselevel(L) {
-            return .Error(Thrown.{})
-        }
         if st == LUA_OK {
             // no more errors?
-            return .Ok(pcl.status)
+            return pcl.status
         }
         else {
             // an error occurred; restore saved state and repeat
@@ -1444,8 +1406,8 @@ luaD_closeprotected :: fn(L : ptr[mut lua_State], level : int, status : TStatus)
  *
  * @param old_top A stack index (savestack): where the error object goes.
  * @param ef The message handler's stack index, or 0 for none.
- * @return LUA_OK or the error's status. Raises only a raise for L's outermost protected call (luaD_throwbaselevel),
- *     passed on.
+ * @return LUA_OK or the error's status; LUA_OK too when func's coroutine closed itself (lua_closethread) inside it.
+ *     Raises nothing (its Result is luaD_shrinkstack's, which raises nothing either).
  */
 luaD_pcall :: fn(L : ptr[mut lua_State], func : Pfunc, u : rawptr, old_top : int, ef : int) -> Result[TStatus, Thrown] {
     old_ci := L.ci
@@ -1453,14 +1415,11 @@ luaD_pcall :: fn(L : ptr[mut lua_State], func : Pfunc, u : rawptr, old_top : int
     old_errfunc := L.errfunc
     L.errfunc = ef
     status := luaD_rawrunprotected(L, func, u)
-    if passbaselevel(L) {
-        return .Error(Thrown.{})
-    }
     if status != LUA_OK {
         // an error occurred?
         L.ci = old_ci
         L.allowhook = old_allowhooks
-        status = luaD_closeprotected(L, old_top, status)?
+        status = luaD_closeprotected(L, old_top, status)
         luaD_seterrorobj(L, status, restorestack(L, cast[StkId](old_top)))
         luaD_shrinkstack(L)? // restore stack size in case of overflow
     }

@@ -1915,7 +1915,7 @@ lua_status :: fn(L : ptr[mut lua_State]) -> i32 {
  * @param L A thread that can run calls: LUA_OK, the main thread or one inside a host function.
  * @param errfunc 0, or the stack index of a message handler.
  * @return LUA_OK or the error's status (LUA_ERRRUN, LUA_ERRMEM, LUA_ERRERR, LUA_ERRSYNTAX when f raises one). f must
- *     not yield. Raises only a raise for L's outermost protected call (luaD_throwbaselevel), passed on.
+ *     not yield. Raises nothing.
  */
 lua_cpcall :: fn(L : ptr[mut lua_State], f : Pfunc, ud : rawptr, errfunc : i32) -> Result[i32, Thrown] {
     lua_lock(L)

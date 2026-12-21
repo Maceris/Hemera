@@ -1,10 +1,10 @@
-nny selfclose in close | true | 
+nny selfclose in close | true | after | not reached false | 
 status | dead | 
-nny selfclose | true | 
-log | y(nil)z(nil) | dead | 
+nny selfclose | false | cannot close self when non-yieldable | 
+log |  | dead | 
 selfclose err nny pcall | false | zerr | 
 status | dead | 
-double selfclose | true | 
+double selfclose | false | cannot close self when non-yieldable | 
 log | cba | dead | 
 wrap selfclose | true | 
 pcall after | false | e2 | 

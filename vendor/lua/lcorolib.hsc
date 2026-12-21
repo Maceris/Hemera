@@ -237,11 +237,13 @@ luaB_corunning :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
 
 /**
  * coroutine.close([co]): closes a dead or suspended co's to-be-closed variables and makes it dead; the running
- * coroutine (by default) closes itself and never returns.
+ * coroutine (by default) closes itself and never returns: the resume that ran it returns what closing gave, true and
+ * no results, or false and the error closing raised.
  *
  * @return true, or false and the error closing raised (or the error that killed co). Raises an argument error when co
- *     isn't a thread, "cannot close a normal coroutine", "cannot close main thread", or, for the running coroutine,
- *     what its own close gives (luaD_throwbaselevel's status: its error, or LUA_OK's unwinding). The error closing
+ *     isn't a thread, "cannot close a normal coroutine", "cannot close main thread", "cannot close self when
+ *     non-yieldable" for the running coroutine where it can't yield, or, for the running coroutine, what its own close
+ *     gives (lua_closethread's status: its error, or LUA_OK, ending the resume). The error closing
  *     raised is raised rather than returned while the state's budget is exhausted (lua_setbudget; Upstream: an
  *     addition for lua_host).
  */

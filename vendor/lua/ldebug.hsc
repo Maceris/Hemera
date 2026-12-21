@@ -1310,11 +1310,6 @@ luaG_errormsg :: fn(L : ptr[mut lua_State]) -> Thrown {
  */
 luaG_runerror :: fn(L : ptr[mut lua_State], fmt : string, args : any...) -> Thrown {
     ci := bit_cast[ptr[mut CallInfo]](L.ci)
-    match luaC_checkGC(L) {
-        // error message uses memory
-        case Ok => {}
-        case Error(thrown) => return thrown
-    }
     // Upstream: lobject.h's pushvfstring macro
     msg := ""
     match luaO_pushvfstring(L, fmt, args) {
@@ -1336,6 +1331,14 @@ luaG_runerror :: fn(L : ptr[mut lua_State], fmt : string, args : any...) -> Thro
         }
         setobjs2s(L, L.top.p - 2, L.top.p - 1) // remove 'msg'
         L.top.p -= 1
+    }
+    /*
+     * check GC only after creating whole message; Upstream: 5.5.1 bug 8 (commit 7e5df65b1e), a collection before it
+     * could free a type name (a __name) the message was still to be built from
+     */
+    match luaC_checkGC(L) {
+        case Ok => {}
+        case Error(thrown) => return thrown
     }
     return luaG_errormsg(L)
 }

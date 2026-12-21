@@ -1864,9 +1864,12 @@ codebinK :: fn(
 /*
  * Try to code a binary operator negating its second operand.
  ** For the metamethod, 2nd operand must keep its original value.
+ ** As a special case, avoid the optimization for (exp - 0), because
+ ** (-0.0 - 0) is -0.0, while (-0.0 + 0) is +0.0.
  */
 /**
  * Makes e1 'e1 op -e2' when e2 is a literal integer whose value and negation fit sC; OP_MMBINI keeps e2's own value.
+ * Not for 'exp - 0', which must stay a subtraction so -0.0 - 0 keeps its sign.
  *
  * @return 1 if coded, 0 (nothing emitted) if not.
  */
@@ -1885,6 +1888,10 @@ finishbinexpneg :: fn(
         i2 := e2.u.ival
         if !(fitsC(i2) != 0 && fitsC(-i2) != 0) {
             return .Ok(0) // not in the proper range
+        }
+        // Upstream: 5.5.1 bug 3 (commit b35736b9d7)
+        if event == TMS.TM_SUB && i2 == 0 {
+            return .Ok(0) // do not optimize (exp - 0)
         }
         else {
             // operating a small integer constant

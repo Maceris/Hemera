@@ -278,9 +278,8 @@ gcrunning :: fn(g : ptr[global_State]) -> bool {
  *
  * Then, in a LUA_HARDMEMTESTS build, a full collection (condchangemem).
  *
- * @return Raises what luaC_step raises: a finalizer's error is a warning, so only a raise to L's outermost protected
- *     call (luaD_throwbaselevel, which GCTM's luaD_pcall passes on), or, in the test build, what luai_tracegc's traced
- *     function raises.
+ * @return Raises what luaC_step raises: a finalizer's error is a warning, so nothing but, in the test build, what
+ *     luai_tracegc's traced function raises.
  */
 luaC_checkGC :: fn(L : ptr[mut lua_State]) -> Result[void, Thrown] {
     if G(L).GCdebt <= 0 {
@@ -1515,7 +1514,7 @@ dothecall :: fn(L : ptr[mut lua_State], ud : rawptr) -> Result[void, Thrown] {
  * allgc. The call is protected, with collector steps and hooks stopped; its error becomes a warning, "error in __gc
  * (...)". Never in an emergency collection.
  *
- * @return Raises only a raise to L's outermost protected call (luaD_pcall's luaD_throwbaselevel), which it passes on.
+ * @return Raises nothing (luaD_pcall catches what the finalizer raises).
  */
 GCTM :: fn(L : ptr[mut lua_State]) -> Result[void, Thrown] {
     g := G(L)
@@ -2177,7 +2176,8 @@ checkmajorminor :: fn(L : ptr[mut lua_State], g : ptr[mut global_State]) -> Resu
         // generational mode?
         numbytes := gettotalbytes(g)
         addedbytes := numbytes - g.GCmajorminor
-        limit := applygcparam(g, LUA_GCPMAJORMINOR, addedbytes)
+        // Upstream: 5.5.1 bug 1 (commit 0b29f40843), a negative addedbytes counts as no limit
+        limit := if addedbytes < 0 { cast[l_mem](0) } else { applygcparam(g, LUA_GCPMAJORMINOR, addedbytes) }
         tobecollected := numbytes - g.GCmarked
         if tobecollected > limit {
             atomic2gen(L, g)? // return to generational mode
@@ -2513,8 +2513,7 @@ luai_tracegc :: fn(L : ptr[mut lua_State], first : i32) -> Result[void, Thrown] 
  * A step of the collector, in its mode, if it's running; stopped by the user, sets a debt of 20000 bytes. Never in an
  * emergency collection.
  *
- * @return Raises only a raise to L's outermost protected call (luaD_throwbaselevel from a finalizer, which GCTM's
- *     luaD_pcall passes on; a finalizer's error is a warning), or, in the test build, what luai_tracegc's traced
+ * @return Raises nothing (a finalizer's error is a warning) but, in the test build, what luai_tracegc's traced
  *     function raises.
  */
 luaC_step :: fn(L : ptr[mut lua_State]) -> Result[void, Thrown] {

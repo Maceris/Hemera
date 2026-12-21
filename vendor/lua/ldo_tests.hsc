@@ -660,19 +660,19 @@ closes_itself :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
     return .Ok(0)
 }
 
-/** A coroutine body calling closes_itself in a protected call; notes 1 if that call returns. */
-closes_itself_protected :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
+/** A coroutine body calling closes_itself in a call that can't yield (luaD_callnoyield); notes 1 if it returns. */
+closes_itself_noyield :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
     func := L.top.p
     push_cfunction(L, closes_itself)
-    c := TestCall.{func = func, nresults = 0}
-    _ = luaD_pcall(L, f_testcall, cast[rawptr](&c), cast[int](func), 0)?
+    luaD_callnoyield(L, func, 0)?
     note(L, 1, 1) // never reached
     return .Ok(0)
 }
 
 /*
- * A coroutine closing itself (lua_closethread(L, L), luaD_throwbaselevel with LUA_OK) goes straight to its resume,
- * past the protected call inside it, and ends the coroutine: LUA_OK, no results, dead.
+ * A coroutine closing itself (lua_closethread(L, L): luaD_throw with LUA_OK) goes straight to its resume and ends the
+ * coroutine: LUA_OK, no results, dead. Where it can't yield, it can't close itself: "cannot close self when
+ * non-yieldable", which kills it (5.5.1 bugs 4 and 6; C Lua 5.5.1 closes it there too, past the protected calls).
  */
 a_coroutine_closing_itself_ends_its_resume #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     counted := open_counted(0)
@@ -680,15 +680,20 @@ a_coroutine_closing_itself_ends_its_resume #test :: fn(t : ptr[mut testing.T]) -
     clear_notes(L)
     n : i32 = -1
     co := test_ok(lua_newthread(L))
-    push_cfunction(co, closes_itself_protected)
+    push_cfunction(co, closes_itself)
     testing.expect_eq(t, test_ok(lua_resume(co, L, 0, &n)), LUA_OK, "ends")
     testing.expect_eq(t, n, 0, "no results")
     testing.expect_eq(t, noted(L, 0), cast[u8](0), "lua_closethread didn't return")
-    testing.expect_eq(t, noted(L, 1), cast[u8](0), "nor the protected call")
     testing.expect_eq(t, co.nerrorJmp, 0, "no protected call left")
-    testing.expect(t, !co.throwbase, "the raise is over")
     testing.expect_eq(t, test_ok(lua_resume(co, L, 0, &n)), LUA_ERRRUN, "dead")
     testing.expect_eq(t, string_at(co, co.top.p - 1), "cannot resume dead coroutine", "the message")
+    co2 := test_ok(lua_newthread(L))
+    push_cfunction(co2, closes_itself_noyield)
+    testing.expect_eq(t, test_ok(lua_resume(co2, L, 0, &n)), LUA_ERRRUN, "an error where it can't yield")
+    testing.expect_eq(t, string_at(co2, co2.top.p - 1), "cannot close self when non-yieldable", "the message")
+    testing.expect_eq(t, noted(L, 0), cast[u8](0), "lua_closethread didn't return")
+    testing.expect_eq(t, noted(L, 1), cast[u8](0), "nor the call")
+    testing.expect_eq(t, lua_status(co2), LUA_ERRRUN, "dead")
     close_counted(t, counted)
     return .Ok
 }

@@ -307,12 +307,13 @@ luaO_codeparam :: fn(p : u32) -> lu_byte {
  * x times floating-point byte p (luaO_codeparam's).
  *
  * @param p The byte.
- * @param x A non-negative count, like bytes.
+ * @param x A non-negative count, like bytes; a negative one is a caller's error (asserted).
  * @return x times p's value, rounded down; MAX_LMEM where it would overflow.
  */
 luaO_applyparam :: fn(p : lu_byte, x : l_mem) -> l_mem {
     m := cast[l_mem](p & 0xF) // mantissa
     e := cast[i32](p >> 4) // exponent
+    lua_assert(x >= 0) // Upstream: 5.5.1 bug 1 (commit 0b29f40843)
     if e > 0 {
         // normalized?
         e -= 1 // correct exponent
@@ -640,8 +641,11 @@ lua_strx2number :: fn(s : string, endptr : ptr[mut int]) -> lua_Number {
     endptr^ = i // valid up to here
     e *= 4 // each digit multiplies/divides value by 2^4
     if cstr_at(s, i) == cast[i32]('p') || cstr_at(s, i) == cast[i32]('P') {
-        // exponent part?
-        exp1 : i32 = 0 // exponent value
+        /*
+         * exponent part?
+         * Upstream: 5.5.1 bug 11 (commit 750892d825), the exponent read without overflows
+         */
+        exp1 : u32 = 0 // exponent value
         i += 1 // skip 'p'
         neg1 := isneg(s, &i) // sign
         if !lisdigit(cstr_at(s, i)) {
@@ -651,13 +655,33 @@ lua_strx2number :: fn(s : string, endptr : ptr[mut int]) -> lua_Number {
             if !lisdigit(cstr_at(s, i)) {
                 break
             }
-            exp1 = exp1 * 10 + cstr_at(s, i) - cast[i32]('0') // read exponent
+            // read exponent
+            if exp1 < (0xFFFF_FFFF - 9) / 10 {
+                // avoid overflows; Upstream: (UINT_MAX - 9) / 10
+                exp1 = exp1 * 10 + cast[u32](cstr_at(s, i) - cast[i32]('0'))
+            }
             i += 1
         }
+        /*
+         * Upstream: compares e with cast_int(exp1 - cast_uint(INT_MAX)) and cast_int(cast_uint(INT_MAX) - exp1), which
+         * wrap around; the same bounds are computed in i64 here, where nothing wraps
+         */
         if neg1 != 0 {
-            exp1 = -exp1
+            if cast[i64](e) < cast[i64](exp1) - cast[i64](INT_MAX) {
+                e = -INT_MAX - 1 // Upstream: INT_MIN
+            }
+            else {
+                e = cast[i32](cast[i64](e) - cast[i64](exp1))
+            }
         }
-        e += exp1
+        else {
+            if cast[i64](e) > cast[i64](INT_MAX) - cast[i64](exp1) {
+                e = INT_MAX
+            }
+            else {
+                e = cast[i32](cast[i64](e) + cast[i64](exp1))
+            }
+        }
         endptr^ = i // valid up to here
     }
     if neg != 0 {
@@ -669,7 +693,8 @@ lua_strx2number :: fn(s : string, endptr : ptr[mut int]) -> lua_Number {
 /* }====================================================== */
 
 /* maximum length of a numeral to be converted to a number */
-L_MAXLENNUM :: 200
+// Upstream: 5.5.1 bug 11 (commit 750892d825); 1024 >= l_floatatt(MAX_10_EXP), 308 for a double, so 1024
+L_MAXLENNUM :: 1024
 
 /*
  ** Convert string 's' to a Lua number (put in 'result'). Return NULL on
@@ -713,7 +738,8 @@ l_str2dloc :: fn(s : string, result : ptr[mut lua_Number], mode : i32) -> int {
  ** - '.' just optimizes the search for the common case (no special chars)
  */
 /**
- * Reads s as a float numeral, decimal or hexadecimal, spaces around it allowed; inf and nan are refused.
+ * Reads s as a float numeral, decimal or hexadecimal, spaces around it allowed; inf and nan are refused, and so is a
+ * text longer than L_MAXLENNUM (1024) bytes.
  *
  * @param s The text; its first '\0', if any, ends it.
  * @param result Where the number goes; may be set even on failure.
@@ -726,14 +752,17 @@ l_str2d :: fn(s : string, result : ptr[mut lua_Number]) -> int {
         // reject 'inf' and 'nan'
         return -1
     }
+    len := cstr_len(s)
+    if len > L_MAXLENNUM {
+        return -1 // string too long; fail; Upstream: 5.5.1 bug 11 (commit 750892d825)
+    }
     endptr := l_str2dloc(s, result, mode) // try to convert
     if endptr == -1 {
         // failed? may be a different locale
         buff : u8[L_MAXLENNUM + 1]
         pdot := cstr_chr(s, cast[u8]('.'))
-        len := cstr_len(s)
-        if pdot == -1 || len > L_MAXLENNUM {
-            return -1 // string too long or no dot; fail
+        if pdot == -1 {
+            return -1 // no dot; fail
         }
         src :: string_bytes(s)
         for k in 0..<len {
@@ -1055,7 +1084,8 @@ initbuff :: fn(L : ptr[mut lua_State], buff : ptr[mut BuffFS]) {
 
 /*
  ** Push final result from 'luaO_pushvfstring'. This function may raise
- ** errors explicitly or through memory errors, so it must run protected.
+ ** errors explicitly or through allocation errors, so it must run
+ ** protected.
  */
 // Upstream: a Pfunc; its type is that function type's
 /**
@@ -1108,15 +1138,19 @@ pushbuff :: fn(L : ptr[mut lua_State], ud : rawptr) -> Result[void, Thrown] {
 /**
  * Ends building in buff: pushes its text as a string (pushbuff, protected) and frees the block it grew into.
  *
- * @return The pushed string's text, a view of its bytes, as long as the string lives; null on error, when the error
- *     object is on the stack's top instead.
+ * @return The pushed string's text, a view of its bytes, as long as the string lives; null on error (pushbuff can
+ *     only fail for memory), when "not enough memory" (LUA_ERRMEM's message) is pushed instead.
  */
 clearbuff :: fn(buff : ptr[mut BuffFS]) -> string? {
     L := bit_cast[ptr[mut lua_State]](buff.L)
     res : string?
     if luaD_rawrunprotected(L, pushbuff, cast[rawptr](buff)) != LUA_OK {
-        // errors?
-        res = null // error message is on the top of the stack
+        /*
+         * errors?
+         * Upstream: 5.5.1 bug 9 (commit cd5e9cb4bc), the memory error's message pushed, as the result promises
+         */
+        luaD_seterrorobj(L, LUA_ERRMEM, L.top.p)
+        res = null
     }
     else {
         res = bytes_string(getstr(tsvalue(s2v(L, L.top.p - 1))))
