@@ -40,6 +40,11 @@ luaL_Buffer_init :: struct #union {
  * A string being built (README, Buffers). Upstream's b points at init.b until the buffer grows into a box; Hemera
  * won't let a struct point into itself on the stack, so here b is the box's bytes (count == size) once there's a
  * box, and empty while init is used. Read the current bytes with luaL_buffaddr, never b.
+ *
+ * A local one is declared uninitialized (`= ---`), as C's is: luaL_buffinit sets every field before it's used, and only
+ * init's first n bytes are ever read, so zeroing init's LUAL_BUFFERSIZE bytes on each use (about 200 instructions, a
+ * tenth of a string-heavy loop's time) buys nothing. Hemera: the compiler zeroes a `---` local all the same for now
+ * (a compiler issue, reported in L7), so the saving comes with its fix.
  */
 luaL_Buffer :: struct {
     b    : mut u8[], // the box's bytes; empty while init's are used
@@ -465,7 +470,7 @@ luaL_traceback :: fn(
     msg : string?,
     level : i32
 ) -> Result[void, Thrown] {
-    b : luaL_Buffer
+    b : luaL_Buffer = ---
     ar : lua_Debug
     lv := level
     last := lastlevel(L1)
@@ -1597,7 +1602,7 @@ luaL_addgsub :: fn(b : ptr[mut luaL_Buffer], s : string, p : string, r : string)
 
 /** Pushes s with each p in it replaced by r (luaL_gsub), as luaL_addgsub; gives the pushed string's text. */
 luaL_gsub :: fn(L : ptr[mut lua_State], s : string, p : string, r : string) -> Result[string, Thrown] {
-    b : luaL_Buffer
+    b : luaL_Buffer = ---
     luaL_buffinit(L, &b)
     luaL_addgsub(&b, s, p, r)?
     luaL_pushresult(&b)?

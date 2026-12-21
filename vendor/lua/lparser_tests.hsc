@@ -236,8 +236,14 @@ parses_global_declarations #test :: fn(t : ptr[mut testing.T]) -> testing.Outcom
     expect_parses(t, "global *; x = 1")?
     expect_parses(t, "global <const> *; local y = x")?
     expect_parses(t, "global x; do global *; y = 1 end")?
-    // LUA_COMPAT_GLOBAL: "global" isn't reserved, so it's a name unless a declaration follows it
-    expect_parses(t, "global = 1; global.x = 2; global(1); local global = global")?
+    if LUA_COMPAT_GLOBAL != 0 {
+        // LUA_COMPAT_GLOBAL: "global" isn't reserved, so it's a name unless a declaration follows it
+        expect_parses(t, "global = 1; global.x = 2; global(1); local global = global")?
+    }
+    else {
+        // the test build's, without it: "global" is reserved, never a name
+        expect_parse_error(t, "global = 1", "test:1: <name> expected near '='")?
+    }
     expect_parse_error(t, "global x; y = 1", "test:1: variable 'y' not declared")?
     expect_parse_error(t, "global x; do global *; y = 1 end; z = 1", "test:1: variable 'z' not declared")?
     expect_parse_error(t, "global <const> x; x = 1", "test:1: attempt to assign to const variable 'x'")?

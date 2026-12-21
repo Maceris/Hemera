@@ -351,7 +351,7 @@ loadConstants :: fn(S : ptr[mut LoadState], f : ptr[mut Proto]) -> Result[void, 
     for i in 0..<f.k.count {
         setnilvalue(&f.k[i])
     }
-    for i in 0..<f.k.count {
+    for &slot in f.k {
         // Upstream: TValue *o = &f->k[i], set in each case; the value is made in o here, and stored once it's whole
         o : TValue
         t := loadByte(S)?
@@ -382,11 +382,7 @@ loadConstants :: fn(S : ptr[mut LoadState], f : ptr[mut Proto]) -> Result[void, 
         else {
             return .Error(error(S, "invalid constant"))
         }
-        // Bounds: loading can't change k, so i is still below its count
-        if i >= f.k.count {
-            abort_state("loadConstants: k changed under a load")
-        }
-        f.k[i] = o
+        slot^ = o
         f.source = null // Upstream: in the string case only; null in the others already
     }
     return .Ok
@@ -400,13 +396,9 @@ loadProtos :: fn(S : ptr[mut LoadState], f : ptr[mut Proto]) -> Result[void, Thr
     for i in 0..<f.p.count {
         f.p[i] = null
     }
-    for i in 0..<f.p.count {
+    for &slot in f.p {
         nested := luaF_newproto(S.L)?
-        // Bounds: luaF_newproto can't change p, so i is still below its count
-        if i >= f.p.count {
-            abort_state("loadProtos: p changed under a new proto")
-        }
-        f.p[i] = nested
+        slot^ = nested
         luaC_objbarrier(S.L, obj2gco(f), obj2gco(nested))
         loadFunction(S, nested)?
     }
@@ -428,18 +420,11 @@ loadUpvalues :: fn(S : ptr[mut LoadState], f : ptr[mut Proto]) -> Result[void, T
         // make array valid for GC
         f.upvalues[i].name = null
     }
-    for i in 0..<f.upvalues.count {
+    for &uv in f.upvalues {
         // following calls can raise errors
-        instack := loadByte(S)?
-        idx := loadByte(S)?
-        kind := loadByte(S)?
-        // Bounds: loadByte can't change upvalues, so i is still below its count
-        if i >= f.upvalues.count {
-            abort_state("loadUpvalues: upvalues changed under a load")
-        }
-        f.upvalues[i].instack = instack
-        f.upvalues[i].idx = idx
-        f.upvalues[i].kind = kind
+        uv.instack = loadByte(S)?
+        uv.idx = loadByte(S)?
+        uv.kind = loadByte(S)?
     }
     return .Ok
 }
@@ -478,33 +463,21 @@ loadDebug :: fn(S : ptr[mut LoadState], f : ptr[mut Proto]) -> Result[void, Thro
     for i in 0..<f.locvars.count {
         f.locvars[i].varname = null
     }
-    for i in 0..<f.locvars.count {
-        // Bounds: loading can't change locvars, so i is still below its count
-        if i >= f.locvars.count {
-            abort_state("loadDebug: locvars changed under a load")
-        }
-        slot := &f.locvars[i].varname
-        loadString(S, f, slot)?
-        startpc := loadInt(S)?
-        endpc := loadInt(S)?
-        // Bounds: loading can't change locvars, so i is still below its count
-        if i >= f.locvars.count {
-            abort_state("loadDebug: locvars changed under a load")
-        }
-        f.locvars[i].startpc = startpc
-        f.locvars[i].endpc = endpc
+    for &lv in f.locvars {
+        loadString(S, f, &lv.varname)?
+        lv.startpc = loadInt(S)?
+        lv.endpc = loadInt(S)?
     }
     n = loadInt(S)?
     if n != 0 {
         // does it have debug information?
         n = f.sizeupvalues // must be this many
     }
-    for i in 0..<cast[usize](cast[u32](n)) {
-        // Bounds: sizeupvalues is upvalues' count
-        if i >= f.upvalues.count {
-            abort_state("loadDebug: sizeupvalues past upvalues")
+    if n != 0 {
+        // Upstream: for i below n, f->sizeupvalues; the view's elements here, as many
+        for &uv in f.upvalues {
+            loadString(S, f, &uv.name)?
         }
-        loadString(S, f, &f.upvalues[i].name)?
     }
     return .Ok
 }

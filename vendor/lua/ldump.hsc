@@ -237,12 +237,9 @@ dumpCode :: fn(D : ptr[mut DumpState], f : ptr[Proto]) -> Result[void, Thrown] {
 dumpConstants :: fn(D : ptr[mut DumpState], f : ptr[Proto]) -> Result[void, Thrown] {
     n := f.sizek
     dumpInt(D, n)?
-    for i in 0..<cast[usize](cast[u32](n)) {
-        // Bounds: sizek is k's count
-        if i >= f.k.count {
-            abort_state("dumpConstants: sizek past k")
-        }
-        o := &f.k[i]
+    lua_assert(cast[usize](cast[u32](n)) == f.k.count)
+    for &o in f.k {
+        // Upstream: for i below n; the view's elements here, n of them
         tt := cast[lu_byte](ttypetag(o))
         dumpByte(D, cast[i32](tt))?
         // Upstream: a switch on the variant tags; an if-chain here (named constants can't be cases)
@@ -266,12 +263,10 @@ dumpConstants :: fn(D : ptr[mut DumpState], f : ptr[Proto]) -> Result[void, Thro
 dumpProtos :: fn(D : ptr[mut DumpState], f : ptr[Proto]) -> Result[void, Thrown] {
     n := f.sizep
     dumpInt(D, n)?
-    for i in 0..<cast[usize](cast[u32](n)) {
-        // Bounds: sizep is p's count
-        if i >= f.p.count {
-            abort_state("dumpProtos: sizep past p")
-        }
-        nested := f.p[i] or_else abort_state("dumpProtos: a null nested function")
+    lua_assert(cast[usize](cast[u32](n)) == f.p.count)
+    for p in f.p {
+        // Upstream: for i below n; the view's elements here, n of them
+        nested := p or_else abort_state("dumpProtos: a null nested function")
         dumpFunction(D, nested)?
     }
     return .Ok
@@ -281,12 +276,9 @@ dumpProtos :: fn(D : ptr[mut DumpState], f : ptr[Proto]) -> Result[void, Thrown]
 dumpUpvalues :: fn(D : ptr[mut DumpState], f : ptr[Proto]) -> Result[void, Thrown] {
     n := f.sizeupvalues
     dumpInt(D, n)?
-    for i in 0..<cast[usize](cast[u32](n)) {
-        // Bounds: sizeupvalues is upvalues' count
-        if i >= f.upvalues.count {
-            abort_state("dumpUpvalues: sizeupvalues past upvalues")
-        }
-        uv := f.upvalues[i]
+    lua_assert(cast[usize](cast[u32](n)) == f.upvalues.count)
+    for uv in f.upvalues {
+        // Upstream: for i below n; the view's elements here, n of them
         dumpByte(D, cast[i32](uv.instack))?
         dumpByte(D, cast[i32](uv.idx))?
         dumpByte(D, cast[i32](uv.kind))?
@@ -314,24 +306,23 @@ dumpDebug :: fn(D : ptr[mut DumpState], f : ptr[Proto]) -> Result[void, Thrown] 
     }
     n = if D.strip != 0 { 0 } else { f.sizelocvars }
     dumpInt(D, n)?
-    for i in 0..<cast[usize](cast[u32](n)) {
-        // Bounds: sizelocvars is locvars' count
-        if i >= f.locvars.count {
-            abort_state("dumpDebug: sizelocvars past locvars")
+    if D.strip == 0 {
+        // Upstream: for i below n, which is 0 when stripping; the view's elements here, n of them
+        lua_assert(cast[usize](cast[u32](n)) == f.locvars.count)
+        for lv in f.locvars {
+            dumpString(D, lv.varname)?
+            dumpInt(D, lv.startpc)?
+            dumpInt(D, lv.endpc)?
         }
-        lv := f.locvars[i]
-        dumpString(D, lv.varname)?
-        dumpInt(D, lv.startpc)?
-        dumpInt(D, lv.endpc)?
     }
     n = if D.strip != 0 { 0 } else { f.sizeupvalues }
     dumpInt(D, n)?
-    for i in 0..<cast[usize](cast[u32](n)) {
-        // Bounds: sizeupvalues is upvalues' count
-        if i >= f.upvalues.count {
-            abort_state("dumpDebug: sizeupvalues past upvalues")
+    if D.strip == 0 {
+        // Upstream: for i below n, which is 0 when stripping; the view's elements here, n of them
+        lua_assert(cast[usize](cast[u32](n)) == f.upvalues.count)
+        for uv in f.upvalues {
+            dumpString(D, uv.name)?
         }
-        dumpString(D, f.upvalues[i].name)?
     }
     return .Ok
 }

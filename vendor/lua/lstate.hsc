@@ -466,6 +466,7 @@ lua_newthread :: fn(L : ptr[mut lua_State]) -> Result[ptr[mut lua_State], Thrown
      * Upstream: memcpy(lua_getextraspace(L1), lua_getextraspace(mainthread(g)), LUA_EXTRASPACE); LX's extra_ here
      */
     fromstate(L1).extra_ = fromstate(mainthread(g)).extra_
+    fromstate(L1).lock_ = fromstate(mainthread(g)).lock_ // Upstream: the lock is in the extra space there
     luai_userstatethread(L, L1)
     stack_init(L1, L)? // init stack
     lua_unlock(L)

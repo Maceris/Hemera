@@ -41,12 +41,29 @@ test_done :: fn(result : Result[void, Thrown], location := #caller_location) {
 CountedState :: struct {
     failing : ptr[mut memory.FailingAllocator],
     L : ptr[mut lua_State]?,
+    /** Whether the test is inside the core (open_counted_in_core), which close_counted leaves before closing. */
+    in_core : bool,
 }
 
 /** A new state over a new FailingAllocator that fails its fail_at'th allocation (0: none). */
 open_counted :: fn(fail_at : u64) -> CountedState {
     failing := memory.make_failing(fail_at) or_else abort_state("no memory for a FailingAllocator")
     return CountedState.{failing = failing, L = lua_newstate(memory.failing_allocator(failing), TEST_SEED)}
+}
+
+/**
+ * open_counted for a test that calls the core's own functions (luaD_call, luaD_pcall...) as the API does: the state,
+ * when there is one, is entered (lua_lock), so the test runs where upstream's API would, and a C function the core
+ * calls leaves it and comes back, which the test build checks (ltests.hsc). The test calls the API (lua_*) only
+ * between lua_unlock and lua_lock; close_counted leaves the core before closing.
+ */
+open_counted_in_core :: fn(fail_at : u64) -> CountedState {
+    counted := open_counted(fail_at)
+    if counted.L is_some {
+        lua_lock(bit_cast[ptr[mut lua_State]](counted.L))
+        counted.in_core = true
+    }
+    return counted
 }
 
 /**
@@ -60,9 +77,28 @@ stop_emergency_gc :: fn(L : ptr[mut lua_State]) {
     g.gcstp |= GCSTPGC
 }
 
+/**
+ * How many times a string table of size buckets has doubled from MINSTRTABSIZE: what lua_newstate grows it by while it
+ * makes the state's first strings, 0 but in the test build, whose MINSTRTABSIZE is 2. Each growth's allocation may
+ * fail unseen, as luaS_resize keeps the old table when it does.
+ */
+strt_doublings :: fn(size : i32) -> i32 {
+    n : i32 = 0
+    s := MINSTRTABSIZE
+    loop {
+        s *= 2
+        n += 1
+    }
+    while s < size
+    return n
+}
+
 /** Closes counted's state, if it has one, and checks every block it took was freed; then frees the allocator. */
 close_counted :: fn(t : ptr[mut testing.T], counted : CountedState, location := #caller_location) {
     if counted.L is_some {
+        if counted.in_core {
+            lua_unlock(bit_cast[ptr[mut lua_State]](counted.L))
+        }
         lua_close(bit_cast[ptr[mut lua_State]](counted.L))
     }
     testing.expect_eq(t, counted.failing.live, 0, "closing the state frees every block it allocated", location)
@@ -85,7 +121,14 @@ opens_and_closes_freeing_every_block #test :: fn(t : ptr[mut testing.T]) -> test
     testing.expect(t, L.ci == &L.base_ci, "the base CallInfo is current")
     testing.expect_eq(t, L.nci, 0, "no CallInfo past the base one")
     testing.expect(t, ttistable(&g.l_registry), "the registry is a table")
-    testing.expect_eq(t, g.strt.size, MINSTRTABSIZE, "the string table starts at MINSTRTABSIZE")
+    if LUA_TESTS {
+        // the test build's MINSTRTABSIZE, 2, has doubled while the state's first strings were made
+        doubled := MINSTRTABSIZE << cast[u32](strt_doublings(g.strt.size))
+        testing.expect_eq(t, g.strt.size, doubled, "the string table is MINSTRTABSIZE, doubled")
+    }
+    else {
+        testing.expect_eq(t, g.strt.size, MINSTRTABSIZE, "the string table starts at MINSTRTABSIZE")
+    }
     testing.expect(t, (L.nCcalls & 0xffff0000) != 0, "the main thread is never yieldable (incnny)")
     testing.expect_eq(t, gettotalbytes(g) > cast[l_mem](size_of(global_State)), true, "the state holds more than g")
     testing.expect_gt(t, counted.failing.live, 1, "blocks past the global_State's are live while it's open")
@@ -107,16 +150,21 @@ opens_and_closes_through_base_allocators #test :: fn(t : ptr[mut testing.T]) -> 
  */
 fails_cleanly_at_each_allocation #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     counted := open_counted(0)
-    testing.require(t, counted.L is_some, "a state with all the memory it wants")?
+    L := testing.require_some(t, counted.L, "a state with all the memory it wants")?
+    growths := strt_doublings(G(L).strt.size)
     total := counted.failing.allocations // before closing, which allocates nothing
     close_counted(t, counted)
     testing.require_gt(t, total, 10, "opening a state takes many allocations")?
+    unseen := 0
     for fail_at in 1..=total {
         failing := open_counted(fail_at)
-        testing.expect(t, failing.L is_none, "lua_newstate gives null when an allocation fails")
+        if failing.L is_some {
+            unseen += 1 // a string table growth, whose failure luaS_resize ignores
+        }
         testing.expect(t, failing.failing.failed, "the failing allocation was reached")
         close_counted(t, failing)
     }
+    testing.expect_eq(t, unseen, growths, "lua_newstate gives null when an allocation fails, but the string table's")
     return .Ok
 }
 
@@ -252,6 +300,11 @@ newthread_fails_cleanly_at_each_allocation #test :: fn(t : ptr[mut testing.T]) -
         stop_emergency_gc(Lk) // the one failure is final
         failing.failing.fail_at = failing.failing.allocations + cast[u64](k)
         testing.expect_eq(t, luaD_rawrunprotected(Lk, new_thread_protected, null), LUA_ERRMEM, "a memory error")
+        /*
+         * lua_newthread's raise left the core locked, as upstream's longjmp out of its lock does; the protected call
+         * catching it is the test's, outside the core, so the test leaves it (the test build counts the lock)
+         */
+        lua_unlock(Lk)
         testing.expect(t, failing.failing.failed, "the failing allocation was reached")
         // the LX, made before the stack failed, is anchored on the stack
         testing.expect_eq(t, Lk.top.p, top + cast[StkId](k - 1), "a thread pushed only once its LX is made")

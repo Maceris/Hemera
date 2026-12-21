@@ -215,7 +215,7 @@ coroutines_charge_the_one_budget #test :: fn(t : ptr[mut testing.T]) -> testing.
     defer lua_close(L)
     test_done(luaL_openlibs(L))
     code : string :
-        \\local s = string.rep("a", 100000)
+        \\local s = string.rep(("a"):rep(1000), 100) -- 100 copies: string.rep charges each (LIBCOPY_STEPS)
         \\local co = coroutine.wrap(function() return pcall(string.find, s, ".-b") end)
         \\local ok, e = co()
         \\local t = {} for i = 1, 5000 do t[i] = -i end
@@ -486,7 +486,8 @@ allocations_charge_the_budget #test :: fn(t : ptr[mut testing.T]) -> testing.Out
     L := testing.require_some(t, state_for_tests(), "a state")?
     defer lua_close(L)
     test_done(luaL_openlibs(L))
-    code :: "made = 0 local s = string.rep('x', 1 << 22) made = 1 for i = 1, 100 do local u = s .. s made = made + 1 end"
+    // 4 MB in 1024 copies of 4 KB, so the copies (LIBCOPY_STEPS) charge little and the bytes most
+    code :: "made = 0 local s = string.rep(('x'):rep(4096), 1 << 10) made = 1 for i = 1, 100 do local u = s .. s end"
     run := run_budgeted(L, code, "=bytes", 100000, 1000, false)
     co := testing.require_some(t, lua_tothread(L, -1), "the thread")?
     testing.expect_eq(t, run.status, LUA_ERRRUN, "it runs out")
@@ -530,6 +531,67 @@ table_functions_charge_their_elements #test :: fn(t : ptr[mut testing.T]) -> tes
     testing.require_eq(t, api_run(L, "local t = table.move({1, 2, 3}, 1, 3, 2) return #t", "=small"), LUA_OK, "fits")?
     testing.expect_eq(t, lua_tointeger(L, -1), 4, "moved")
     testing.expect_le(t, lua_getbudget(L), 1000 - 3, "a step per element")
+    lua_setbudget(L, LUA_NOBUDGET)
+    return .Ok
+}
+
+/**
+ * What L's state's budget spent running code (as chunk "=lib") from a budget of 100000000, which code must not
+ * exhaust; -1 if code raised.
+ */
+spent_on :: fn(L : ptr[mut lua_State], code #escaping : string) -> i64 {
+    lua_setbudget(L, 100000000)
+    status := api_run(L, code, "=lib")
+    spent := 100000000 - lua_getbudget(L)
+    lua_setbudget(L, LUA_NOBUDGET)
+    test_done(lua_settop(L, 0))
+    return if status == LUA_OK { spent } else { -1 }
+}
+
+/*
+ * The string library's loops that write a byte or a value at a time charge a step for each (LIBCOPY_STEPS), more for
+ * %q's bytes, string.format's conversions and utf8.char's arguments, before the work, beside what their allocations
+ * charge: string.rep of one byte took 3.2 ns a copy, and was charged 1/8 of a step (about 0.3 ns) by its bytes alone.
+ */
+string_functions_charge_their_loops #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    L := testing.require_some(t, state_for_tests(), "a state")?
+    defer lua_close(L)
+    test_done(luaL_openlibs(L))
+    testing.expect_ge(t, spent_on(L, "string.rep('x', 1000000)"), 1000000, "string.rep: a step per copy")
+    testing.expect_ge(t, spent_on(L, "string.rep('x', 500000, ',')"), 1000000, "and per separator")
+    big :: spent_on(L, "string.rep(('x'):rep(1000), 1000)")
+    testing.expect_lt(t, big, 1000000, "fewer for long copies, which mem_copy makes fast")
+    testing.expect_ge(t, big, 1000000 / cast[i64](LUAI_BUDGETBYTES), "their bytes still charged")
+    // no collection from here, which would shrink the stack the unpacked values grew, and charge its regrowth again
+    s :: "S = ('ab'):rep(5000) T = {} for i = 1, 5000 do T[i] = 65 end collectgarbage('stop')"
+    testing.require_eq(t, api_run(L, s, "=setup"), LUA_OK, "the setup")?
+    test_done(lua_settop(L, 0))
+    // table.unpack's own steps, apart: its first runs grow the stack (which charges its bytes), later ones don't
+    unpacked := spent_on(L, "table.unpack(T)")
+    for i in 0..<3 {
+        unpacked = min(unpacked, spent_on(L, "table.unpack(T)"))
+    }
+    testing.expect_ge(t, spent_on(L, "string.char(table.unpack(T))") - unpacked, 5000, "string.char: a step per value")
+    testing.expect_ge(t, spent_on(L, "string.byte(S, 1, -1)"), 10000, "string.byte: a step per value")
+    testing.expect_ge(t, spent_on(L, "utf8.char(table.unpack(T))") - unpacked, 5000 * 10, "utf8.char: UTFCHAR_STEPS")
+    testing.expect_ge(t, spent_on(L, "string.format('%q', S)"), 10000 * 2, "%q: QUOTE_STEPS a byte")
+    testing.expect_ge(t, spent_on(L, "string.format(S)"), 10000, "a format's bytes")
+    items :: spent_on(L, "string.format(('%d'):rep(1000), table.unpack(T, 1, 1000))")
+    testing.expect_ge(t, items, 1000 * cast[i64](FORMAT_ITEM_STEPS), "a format's conversions")
+    packing :: spent_on(L, "string.pack(('i4'):rep(1000), table.unpack(T, 1, 1000))")
+    testing.expect_ge(t, packing, 1000 * cast[i64](PACK_ITEM_STEPS), "string.pack: PACK_ITEM_STEPS an option")
+    unpacking :: spent_on(L, "string.unpack(('i4'):rep(1000), ('x'):rep(4000))")
+    testing.expect_ge(t, unpacking, 1000 * cast[i64](PACK_ITEM_STEPS), "string.unpack: PACK_ITEM_STEPS an option")
+    tried :: spent_on(L, "string.gsub(S, 'c', 'x')")
+    testing.expect_ge(t, tried, 10000 * cast[i64](GSUB_STEPS), "string.gsub: GSUB_STEPS a position")
+    replaced :: spent_on(L, "string.gsub(S, 'a', 'x')")
+    testing.expect_ge(t, replaced - tried / 2, 5000 * cast[i64](GSUB_MATCH_STEPS), "and GSUB_MATCH_STEPS a match")
+    testing.expect_ge(t, spent_on(L, "table.concat(T)"), 5000 * cast[i64](CONCAT_STEPS), "table.concat")
+    // charged before the work: a budget short of it raises in the library, before the copies
+    lua_setbudget(L, 100000)
+    testing.expect_eq(t, api_run(L, "made = 0 local s = string.rep('x', 1 << 20) made = 1", "=rep"), LUA_ERRRUN, "out")
+    testing.expect_eq(t, api_top_text(L), "budget exceeded", "the budget's, raised in string.rep")
+    testing.expect_eq(t, global_integer(L, "made"), 0, "no result")
     lua_setbudget(L, LUA_NOBUDGET)
     return .Ok
 }

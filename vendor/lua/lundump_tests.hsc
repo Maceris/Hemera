@@ -210,6 +210,9 @@ stripped_chunks_dump_back_as_luacs #test :: fn(t : ptr[mut testing.T]) -> testin
 
 /** The whole corpus of testdata/luac, each chunk dumped and loaded both ways against the C build's luac. */
 dumps_are_luacs_byte_for_byte #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    if LUA_TESTS {
+        return testing.skip(t, LUAC_TESTS_SKIP)
+    }
     expect_dump_corpus(
         t,
         "arith",

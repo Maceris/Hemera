@@ -2091,8 +2091,11 @@ lua_gc :: fn(L : ptr[mut lua_State], what : i32, args : any...) -> Result[i32, T
 /**
  * Sets the budget of L's state: the steps code running in it, on any of its threads, may still take. Charged to it:
  * - each instruction a thread with a count hook runs (luaG_traceexec), whatever the hook and its count;
- * - a long library call's steps (luai_budgetcheck: a pattern match's items, a plain find's bytes, table.sort's
- *   comparisons, the elements table.move, insert, remove, concat and unpack go through);
+ * - a long library call's steps (luai_budgetcheck and luai_budgetcharge: a pattern match's items, a plain find's
+ *   bytes, table.sort's comparisons, the elements table.move, insert, remove, concat and unpack go through, and the
+ *   pieces the string library's loops write one at a time: string.rep's copies, string.byte's and string.char's
+ *   values, string.format's bytes and conversions and %q's bytes, string.pack's and string.unpack's options,
+ *   string.gsub's positions and replacements, utf8.char's arguments; lstrlib.hsc and lutf8lib.hsc say each's steps);
  * - a step per LUAI_BUDGETBYTES bytes the state allocates (callfrealloc; freeing gives nothing back).
  *
  * Once it's spent (0), the budget is exhausted until the host sets another: "budget exceeded" is raised before each

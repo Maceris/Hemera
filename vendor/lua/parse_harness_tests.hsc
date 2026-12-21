@@ -29,8 +29,31 @@ read_chunk :: fn(L : ptr[mut lua_State], ud : rawptr, sz : ptr[mut usize]) -> Re
 }
 
 /**
+ * Enters L's state's core (lua_lock) unless a test is in it already, as the API enters it; leave_core leaves it again.
+ * Only the test build counts the lock (ltests.hsc): a test calling the core's own functions holds it as the API
+ * would, so a C function or reader the core calls can leave it and come back, as the test build checks.
+ *
+ * @return Whether it entered, to give leave_core; always false outside the test build.
+ */
+enter_core :: fn(L : ptr[mut lua_State]) -> bool {
+    if !LUA_TESTS || bit_cast[ptr[mut i32]](getlock(L).plock)^ != 0 {
+        return false
+    }
+    lua_lock(L)
+    return true
+}
+
+/** Leaves the core when entered, enter_core's result, is true (lua_unlock). */
+leave_core :: fn(L : ptr[mut lua_State], entered : bool) {
+    if entered {
+        lua_unlock(L)
+    }
+}
+
+/**
  * Compiles text as a chunk named name through luaD_protectedparser: on LUA_OK its closure is pushed, else the error's
- * message, and the status is returned (LUA_ERRSYNTAX, LUA_ERRMEM; LUA_ERRRUN for "C stack overflow").
+ * message, and the status is returned (LUA_ERRSYNTAX, LUA_ERRMEM; LUA_ERRRUN for "C stack overflow"). It enters the
+ * core around the parse as lua_load does, unless the caller is in it already (enter_core).
  *
  * @param text The chunk: Lua source, or a binary chunk (which isn't read before L6). Kept till the parse ends.
  * @param name The chunk's name, like "=stdin" or "@file.lua", as upstream's chunkname.
@@ -47,7 +70,9 @@ parse_chunk :: fn(
     chunk.text = text
     z : ZIO
     luaZ_init(L, &z, read_chunk, cast[rawptr](chunk))
+    entered := enter_core(L) // as lua_load: the parser leaves the core to read (luaZ_fill), which the test build checks
     result := luaD_protectedparser(L, &z, name, mode)
+    leave_core(L, entered)
     match compiler.take(&result) {
         case Ok(status) => return status
         case Error(thrown) => {

@@ -301,13 +301,19 @@ runs_the_math_library_as_upstream #test :: fn(t : ptr[mut testing.T]) -> testing
         "false,strlib:1: bad argument #1 to 'randomseed' (number has no integer representation)"
     )
     expect_lua(t, L, "local a, b = math.randomseed() return math.type(a), math.type(b)", "true,integer,integer")
-    // what LUA_COMPAT_MATHLIB alone adds is absent here
-    expect_lua(
-        t,
-        L,
-        "return math.atan2, math.cosh, math.sinh, math.tanh, math.pow, math.log10",
-        "true,nil,nil,nil,nil,nil,nil"
-    )
+    if !LUA_COMPAT_MATHLIB {
+        // what LUA_COMPAT_MATHLIB alone adds is absent here
+        expect_lua(
+            t,
+            L,
+            "return math.atan2, math.cosh, math.sinh, math.tanh, math.pow, math.log10",
+            "true,nil,nil,nil,nil,nil,nil"
+        )
+    }
+    else {
+        // the test build's (ltests.h turns it on): each a function
+        expect_lua(t, L, "local m = math return #{m.atan2, m.cosh, m.sinh, m.tanh, m.pow, m.log10}", "true,6")
+    }
     return .Ok
 }
 

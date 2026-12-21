@@ -42,7 +42,7 @@ limits_are_upstreams #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     testing.expect_eq(t, OFFSET_sC, 127, "OFFSET_sC")
     testing.expect_eq(t, MAX_FSTACK, 255, "MAX_FSTACK")
     testing.expect_eq(t, NO_REG, 255, "NO_REG")
-    testing.expect_eq(t, MAXINDEXRK, 255, "MAXINDEXRK")
+    testing.expect_eq(t, MAXINDEXRK, if LUA_TESTS { 1 } else { 255 }, "MAXINDEXRK (1 in the test build, as ltests.h)")
     testing.expect_eq(t, NUM_OPCODES, 85, "85 opcodes in 5.5.1")
     return .Ok
 }

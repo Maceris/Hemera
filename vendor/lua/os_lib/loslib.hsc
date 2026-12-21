@@ -684,7 +684,7 @@ os_date :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
     }
     else {
         cc : u8[4] // buffer for individual conversion specifiers
-        b : lua.luaL_Buffer
+        b : lua.luaL_Buffer = ---
         cc[0] = '%'
         lua.luaL_buffinit(L, &b)
         loop {

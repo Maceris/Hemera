@@ -41,9 +41,17 @@ LUA_MAXUNSIGNED : lua_Unsigned : 0xFFFF_FFFF_FFFF_FFFF
 /** Whether an int has at least 32 bits (LUAI_IS32INT): 1, as Hemera's i32. */
 LUAI_IS32INT :: 1
 
-/** The room before each thread's lua_State for the host's own use, in bytes. */
-// ltests.h: sizeof(struct L_EXTRA), the lock and its pointer
-LUA_EXTRASPACE : usize : #run (if LUA_TESTS { 16 } else { 8 })
+/** The room before each thread's lua_State for the host's own use, in bytes: a pointer's size, in every build. */
+LUA_EXTRASPACE : usize : size_of(rawptr)
+
+/**
+ * The room before a thread's extra space for the test build's lock checks (ltests.h's struct L_EXTRA, the lock and its
+ * pointer), in bytes: 16 in the test build, none otherwise.
+ *
+ * Upstream: ltests.h makes LUA_EXTRASPACE sizeof(struct L_EXTRA) and keeps the lock in it, leaving the host none;
+ * here the lock has room of its own beside it, so a host (and the unit tests) has LUA_EXTRASPACE in every build.
+ */
+LUAI_LOCKSPACE : usize : #run (if LUA_TESTS { 16 } else { 0 })
 
 /** The size of an auxiliary library buffer's first block, in bytes. */
 LUAL_BUFFERSIZE : usize : #run (if LUA_TESTS { 23 } else { 16 * 8 * 8 }) // ltests.h: 23, to give some bugs a chance

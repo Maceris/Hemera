@@ -219,19 +219,30 @@ pushutfchar :: fn(L : ptr[mut lua_State], arg : i32) -> Result[void, Thrown] {
     return .Ok
 }
 
+/**
+ * Steps of the budget (plan 9.5) utf8.char charges for each argument, a step being about an instruction's time
+ * (lstrlib.hsc's LIBCOPY_STEPS): each makes a string through lua_pushfstring and adds it to the buffer, 37 ns
+ * measured (-O2, x86-64), about 15 steps, of which its string's allocation is charged about 4.
+ */
+UTFCHAR_STEPS : u64 : 10
+
 /*
  ** utfchar(n1, n2, ...)  -> char(n1)..char(n2)...
  */
-/** utf8.char(...): the arguments' UTF-8 sequences, concatenated. @return 1 result. Raises as pushutfchar. */
+/**
+ * utf8.char(...): the arguments' UTF-8 sequences, concatenated. @return 1 result. Raises as pushutfchar, and "budget
+ * exceeded" when the state's budget hasn't UTFCHAR_STEPS steps left for each argument.
+ */
 // Upstream: a lua_CFunction; its type is that function type's
 utfchar :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
     n := lua_gettop(L) // number of arguments
+    luai_budgetcharge(L, cast[u64](n) * UTFCHAR_STEPS)? // Upstream: plan 9.5, steps for each argument
     if n == 1 {
         // optimize common case of single char
         pushutfchar(L, 1)?
     }
     else {
-        b : luaL_Buffer
+        b : luaL_Buffer = ---
         luaL_buffinit(L, &b)
         for i in 1..=n {
             pushutfchar(L, i)?

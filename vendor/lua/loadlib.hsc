@@ -212,7 +212,7 @@ setpath :: fn(L : ptr[mut lua_State], fieldname : string, envname : string, dft 
             // path contains a ";;": insert default path in its place
             len := cstr_len(path)
             mark := cast[usize](dftmark)
-            b : luaL_Buffer
+            b : luaL_Buffer = ---
             luaL_buffinit(L, &b)
             if mark > 0 {
                 // is there a prefix before ';;'?
@@ -429,7 +429,7 @@ getnextfilename :: fn(list : string, at : ptr[mut usize]) -> string? {
  */
 /** Pushes "no file '<name>'" for each name in path, separated by "\n\t". Raises a memory error. */
 pusherrornotfound :: fn(L : ptr[mut lua_State], path : string) -> Result[void, Thrown] {
-    b : luaL_Buffer
+    b : luaL_Buffer = ---
     luaL_buffinit(L, &b)
     luaL_addstring(&b, "no file '")?
     luaL_addgsub(&b, path, LUA_PATH_SEP, "'\n\tno file '")?
@@ -455,7 +455,7 @@ searchpath :: fn(
     dirsep : string
 ) -> Result[string?, Thrown] {
     name := name_
-    buff : luaL_Buffer
+    buff : luaL_Buffer = ---
     // separator is non-empty and appears in 'name'?
     if cstr_at(sep, 0) != 0 && cstr_chr(name, cast[u8](cstr_at(sep, 0))) != -1 {
         name = luaL_gsub(L, name, sep, dirsep)? // replace it by 'dirsep'
@@ -679,7 +679,7 @@ searcher_preload :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
  *     on a line of its own when none finds it, or what a searcher raises.
  */
 findloader :: fn(L : ptr[mut lua_State], name : string) -> Result[void, Thrown] {
-    msg : luaL_Buffer // to build error message
+    msg : luaL_Buffer = --- // to build error message
     // push 'package.searchers' to index 3 in the stack
     if intrinsics.unlikely(lua_getfield(L, lua_upvalueindex(1), "searchers")? != LUA_TTABLE) {
         luaL_error(L, "'package.searchers' must be a table")?

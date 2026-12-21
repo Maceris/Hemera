@@ -1088,7 +1088,8 @@ coroutines_keep_the_budget_body :: fn(t : ptr[mut testing.T], vm : ptr[mut Vm]) 
     library := env_script(
         vm,
         &env,
-        "coroutine.wrap(function() return string.find(string.rep('a', 100000), '.-.-b') end)()",
+        // 100 copies of 1000 bytes: string.rep charges each copy (LIBCOPY_STEPS), so 100000 of one byte would spend it
+        "coroutine.wrap(function() return string.find(string.rep(('a'):rep(1000), 100), '.-.-b') end)()",
         "library"
     )
     expect_step(t, run(vm, library, budget), "failed library:1: budget exceeded")
@@ -1377,7 +1378,8 @@ budget_charges_allocations_body :: fn(t : ptr[mut testing.T], vm : ptr[mut Vm]) 
     big := env_script(
         vm,
         &env,
-        "local s = string.rep('x', 1 << 22) for i = 1, 1000 do local u = s .. s end return 'done'",
+        // 1024 copies of 4 KB, so string.rep's copies charge little (LIBCOPY_STEPS) and its 4 MB the most
+        "local s = string.rep(('x'):rep(4096), 1 << 10) for i = 1, 1000 do local u = s .. s end return 'done'",
         "concat"
     )
     expect_step(t, run(vm, big, 10000), "failed concat:1: budget exceeded")

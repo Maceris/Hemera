@@ -649,9 +649,6 @@ set_extra_byte :: fn(L : ptr[mut lua_State], i : int, v : u8) {
  * into the new thread's (lstate.c's lua_newthread memcpy); each thread's are its own after that.
  */
 extra_space_is_per_thread_and_copied_from_the_main_one #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    if LUA_TESTS {
-        return testing.skip(t, "the test build keeps its lock checks' lock in the extra space (ltests.hsc, L_EXTRA)")
-    }
     L := testing.require_some(t, state_for_tests(), "a state")?
     defer lua_close(L)
     for i in 0..<LUA_EXTRASPACE {

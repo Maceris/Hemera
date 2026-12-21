@@ -10,7 +10,9 @@ import lua from "vendor:lua"
  * - one step per VM instruction, charged by the VM itself (luaG_traceexec) on every thread with a count hook: a
  *   budget's thread gets budget_hook, and the coroutines it makes inherit it (lua_newthread);
  * - one step per library step (a pattern's item, a byte compared, a sort's comparison, an element table.move,
- *   insert, remove, concat or unpack goes through), charged by luai_budgetcheck in the library;
+ *   insert, remove, concat or unpack goes through), and steps for each piece the string library's loops write one at
+ *   a time (string.rep's copies, string.char's values, string.format's conversions, string.pack's options...),
+ *   charged by luai_budgetcheck and luai_budgetcharge in the library (lua_setbudget lists them);
  * - one step per LUAI_BUDGETBYTES bytes the state allocates (a concatenation, string.rep, a table growing), charged as
  *   they're allocated.
  *

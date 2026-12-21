@@ -261,7 +261,7 @@ push_view :: fn(L : ptr[mut lua.lua_State], index : i32) -> Result[void, lua.Thr
  */
 sandbox_print :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
     n := lua.lua_gettop(L)
-    b : lua.luaL_Buffer
+    b : lua.luaL_Buffer = ---
     lua.luaL_buffinit(L, &b)
     for i in 1..=n {
         if i > 1 {

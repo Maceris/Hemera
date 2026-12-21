@@ -132,7 +132,7 @@ closable_by :: fn(L : ptr[mut lua_State], f : lua_CFunction) -> ptr[mut Table] {
  * at the function's slot, as many as wanted, missing ones nil, and the top just past them; L.ci and nCcalls are back.
  */
 calls_and_returns_every_arity #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    counted := open_counted(0)
+    counted := open_counted_in_core(0)
     L := testing.require_some(t, counted.L, "a state")?
     wanteds :: i32.[-1, 0, 1, 2, 3, 7]
     ncalls := L.nCcalls
@@ -169,7 +169,7 @@ calls_and_returns_every_arity #test :: fn(t : ptr[mut testing.T]) -> testing.Out
  * luaD_precall calls a C function at once and gives null; a Lua function gets a CallInfo to run, missing params nil.
  */
 precall_prepares_lua_frames #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    counted := open_counted(0)
+    counted := open_counted_in_core(0)
     L := testing.require_some(t, counted.L, "a state")?
     func := L.top.p
     push_cfunction(L, last_two)
@@ -202,7 +202,7 @@ precall_prepares_lua_frames #test :: fn(t : ptr[mut testing.T]) -> testing.Outco
  * counter's 4 bits), the 16th raises "'__call' chain too long", as upstream.
  */
 calls_through_call_metamethods #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    counted := open_counted(0)
+    counted := open_counted_in_core(0)
     L := testing.require_some(t, counted.L, "a state")?
     fv : TValue
     setfvalue(&fv, echo)
@@ -243,14 +243,18 @@ calls_through_call_metamethods #test :: fn(t : ptr[mut testing.T]) -> testing.Ou
 
 /** Calls itself till the C stack overflows. */
 recurse :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
+    lua_lock(L) // into the core, as the API is when it calls it (ltests' lock checks); a raise leaves it locked
     push_cfunction(L, recurse)
     luaD_call(L, L.top.p - 1, 0)?
+    lua_unlock(L)
     return .Ok(0)
 }
 
 /** Asks for more stack than MAXSTACK. */
 overflow :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
+    lua_lock(L) // into the core, as the API is when it calls it (ltests' lock checks); a raise leaves it locked
     luaD_checkstack(L, MAXSTACK)?
+    lua_unlock(L)
     return .Ok(0)
 }
 
@@ -260,7 +264,7 @@ overflow :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
  * L.ci, nCcalls and errfunc, and shrinks the stack back from ERRORSTACKSIZE.
  */
 overflows_raise_and_the_stack_shrinks #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    counted := open_counted(0)
+    counted := open_counted_in_core(0)
     L := testing.require_some(t, counted.L, "a state")?
     ncalls := L.nCcalls
     func := L.top.p
@@ -284,7 +288,9 @@ overflows_raise_and_the_stack_shrinks #test :: fn(t : ptr[mut testing.T]) -> tes
 
 /** A message handler that asks for more stack again, as a handler running out of stack would. */
 grows_in_handler :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
+    lua_lock(L) // into the core, as the API is when it calls it (ltests' lock checks); a raise leaves it locked
     luaD_checkstack(L, ERRORSTACKSIZE)?
+    lua_unlock(L)
     return .Ok(1)
 }
 
@@ -297,6 +303,7 @@ adds_100 :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
 
 /** Raises integer 7 as its error object. */
 raises_7 :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
+    lua_lock(L) // into the core, as the API is when it calls it (ltests' lock checks); a raise leaves it locked
     push_int(L, 7)
     return .Error(luaG_errormsg(L))
 }
@@ -306,7 +313,7 @@ raises_7 :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
  * while the stack is at ERRORSTACKSIZE raises "error in error handling" (LUA_ERRERR), as errors.lua expects.
  */
 message_handlers_and_error_in_error_handling #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    counted := open_counted(0)
+    counted := open_counted_in_core(0)
     L := testing.require_some(t, counted.L, "a state")?
     handler := L.top.p
     push_cfunction(L, adds_100)
@@ -352,7 +359,7 @@ record_hook :: fn(L : ptr[mut lua_State], ar : ptr[mut lua_Debug]) -> Result[voi
  * allowed again, the CallInfo unmarked, and the results where they belong.
  */
 hooks_see_the_transfers #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    counted := open_counted(0)
+    counted := open_counted_in_core(0)
     L := testing.require_some(t, counted.L, "a state")?
     clear_notes(L)
     note(L, 7, 1)
@@ -396,17 +403,20 @@ close_recorder :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
 
 /** Opens a to-be-closed variable below its results (as lua_toclose), then returns 11 and 22. */
 returns_with_tbc :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
+    lua_lock(L) // into the core, as the API is when it calls it (ltests' lock checks); a raise leaves it locked
     sethvalue2s(L, L.top.p, closable_by(L, close_recorder))
     L.top.p += 1
     luaF_newtbcupval(L, L.top.p - 1)?
     bit_cast[ptr[mut CallInfo]](L.ci).callstatus |= CIST_TBC // as lua_toclose marks it
     push_int(L, 11)
     push_int(L, 22)
+    lua_unlock(L)
     return .Ok(2)
 }
 
 /** Opens a to-be-closed variable, then raises integer 9. */
 raises_with_tbc :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
+    lua_lock(L) // into the core, as the API is when it calls it (ltests' lock checks); a raise leaves it locked
     sethvalue2s(L, L.top.p, closable_by(L, close_recorder))
     L.top.p += 1
     luaF_newtbcupval(L, L.top.p - 1)?
@@ -420,7 +430,7 @@ raises_with_tbc :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
  * second argument (luaD_pcall's luaD_closeprotected), and the error stays the call's.
  */
 closes_variables_on_return_and_error #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    counted := open_counted(0)
+    counted := open_counted_in_core(0)
     L := testing.require_some(t, counted.L, "a state")?
     for wanted in i32.[1, 2, LUA_MULTRET] {
         clear_notes(L)
@@ -451,6 +461,7 @@ closes_variables_on_return_and_error #test :: fn(t : ptr[mut testing.T]) -> test
 
 /** A __close that notes the error it was closed for, then raises 100 more than its count of calls (note 0). */
 close_raiser :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
+    lua_lock(L) // into the core, as the API is when it calls it (ltests' lock checks); a raise leaves it locked
     n := noted(L, 0) + 1
     note(L, 0, n)
     base := bit_cast[ptr[mut CallInfo]](L.ci).func.p
@@ -461,6 +472,7 @@ close_raiser :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
 
 /** Opens two to-be-closed variables whose __close raises, then raises integer 9. */
 raises_with_two_raising_tbcs :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
+    lua_lock(L) // into the core, as the API is when it calls it (ltests' lock checks); a raise leaves it locked
     for i in 0..<2 {
         sethvalue2s(L, L.top.p, closable_by(L, close_raiser))
         L.top.p += 1
@@ -475,7 +487,7 @@ raises_with_two_raising_tbcs :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown
  * error is the call's: the higher variable gets 9 and raises 101, the lower gets 101 and raises 102.
  */
 closing_goes_on_after_errors #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    counted := open_counted(0)
+    counted := open_counted_in_core(0)
     L := testing.require_some(t, counted.L, "a state")?
     clear_notes(L)
     func := L.top.p
@@ -494,7 +506,7 @@ closing_goes_on_after_errors #test :: fn(t : ptr[mut testing.T]) -> testing.Outc
 
 /** The tag methods' callers go through luaD_call: luaT_callTMres puts one result at res, luaT_callTM none. */
 tag_method_calls #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    counted := open_counted(0)
+    counted := open_counted_in_core(0)
     L := testing.require_some(t, counted.L, "a state")?
     f : TValue
     setfvalue(&f, echo)
@@ -582,6 +594,7 @@ yields_and_continues #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
 
 /** A coroutine body raising "boom 7". */
 boom :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
+    lua_lock(L) // into the core, as the API is when it calls it (ltests' lock checks); a raise leaves it locked
     return .Error(luaG_runerror(L, "boom %d", 7))
 }
 
@@ -598,7 +611,9 @@ resumes_itself :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
 yields_through_noyield :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
     push_cfunction(L, plain_yielder)
     push_int(L, 1)
+    lua_lock(L) // into the core, as the API would be (ltests' lock checks)
     luaD_callnoyield(L, L.top.p - 2, 0)?
+    lua_unlock(L)
     return .Ok(0)
 }
 
@@ -646,7 +661,9 @@ coroutine_errors #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     func := L.top.p
     push_cfunction(L, plain_yielder)
     push_int(L, 1)
+    lua_lock(L) // into the core, as the API would be (ltests' lock checks)
     testing.expect_eq(t, pcall_at(L, func, 0), cast[TStatus](LUA_ERRRUN), "the main thread can't yield")
+    lua_unlock(L)
     testing.expect_eq(t, string_at(L, func), "attempt to yield from outside a coroutine", "the message")
     L.top.p = func
     close_counted(t, counted)
@@ -664,7 +681,9 @@ closes_itself :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
 closes_itself_noyield :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
     func := L.top.p
     push_cfunction(L, closes_itself)
+    lua_lock(L) // into the core, as the API would be (ltests' lock checks); the raise leaves it locked
     luaD_callnoyield(L, func, 0)?
+    lua_unlock(L)
     note(L, 1, 1) // never reached
     return .Ok(0)
 }
@@ -722,7 +741,9 @@ a_raise_with_no_handler_moves_to_the_main_thread #test :: fn(t : ptr[mut testing
     c := OtherCall.{L1 = L1, func = L1.top.p}
     push_cfunction(L1, boom)
     top := L.top.p
+    lua_lock(L) // into the core, as the API would be (ltests' lock checks)
     status := test_ok(luaD_pcall(L, calls_on_other_thread, cast[rawptr](&c), cast[int](top), 0))
+    lua_unlock(L)
     testing.expect_eq(t, status, cast[TStatus](LUA_ERRRUN), "the main thread's protected call catches it")
     testing.expect_eq(t, string_at(L, top), "boom 7", "the message, moved")
     testing.expect_eq(t, L1.status, cast[TStatus](LUA_ERRRUN), "the thread marked dead")

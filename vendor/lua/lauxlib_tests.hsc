@@ -15,6 +15,13 @@ aux_state :: fn() -> ptr[mut lua_State]? {
     return luaL_newstate()
 }
 
+/**
+ * Why the tests of lauxlib's warning functions are left out of the test build: those functions switch with
+ * lua_setwarnf, an API call, from inside lua_warning's lock, which ltests.h's lock checks refuse; upstream's test build
+ * never installs them (its luaL_newstate sets no warning function, and the T library sets ltests' warnf).
+ */
+LAUXLIB_WARNINGS_SKIP :: "the test build's lock checks refuse lauxlib's warning functions, as upstream's would"
+
 /** What a state's write function was given: the text, both outputs together, and how much went to the error output. */
 Captured :: struct {
     text : u8[2048],
@@ -189,7 +196,10 @@ buffer_grows_from_its_init_space_into_a_box #test :: fn(t : ptr[mut testing.T]) 
     testing.require_eq(t, bytes.count, 5 + LUAL_BUFFERSIZE, "the result's bytes")?
     testing.expect_eq(t, bytes_string(head_bytes(bytes, 5)), "hello", "the init space's bytes were copied into the box")
     testing.expect_eq(t, cast[u8](cstr_at(s, 5)), cast[u8]('a'), "then the added bytes")
-    testing.expect_eq(t, cast[u8](cstr_at(s, 5 + 26)), cast[u8]('a'), "in order")
+    if LUAL_BUFFERSIZE > 26 {
+        // the alphabet comes round again (not in the test build, whose LUAL_BUFFERSIZE is 23)
+        testing.expect_eq(t, cast[u8](cstr_at(s, 5 + 26)), cast[u8]('a'), "in order")
+    }
     testing.expect_eq(
         t,
         cast[u8](cstr_at(s, cast[int](4 + LUAL_BUFFERSIZE))),
@@ -468,6 +478,9 @@ loadstring_and_dostring #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
 
 /** luaL_newstate's warnings: on, to the error output; "@off" and "@on" switch them; pieces continue a line. */
 warnings_as_upstream #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    if LUA_TESTS {
+        return testing.skip(t, LAUXLIB_WARNINGS_SKIP)
+    }
     L := testing.require_some(t, aux_state(), "a state")?
     defer lua_close(L)
     c := runtime.new(Captured)
@@ -795,6 +808,9 @@ gsub_and_refs_edges #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
 
 /** warnfcont writes a message up to its first '\0', as upstream's lua_writestringerror("%s", message). */
 warning_stops_at_a_nul #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    if LUA_TESTS {
+        return testing.skip(t, LAUXLIB_WARNINGS_SKIP)
+    }
     L := testing.require_some(t, aux_state(), "a state")?
     defer lua_close(L)
     c := runtime.new(Captured)

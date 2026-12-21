@@ -430,6 +430,8 @@ lua_State :: struct {
  ** thread state + extra space
  */
 LX :: struct {
+    /** Upstream: an addition, the test build's L_EXTRA (ltests.hsc), which ltests.h keeps in extra_. */
+    lock_ : lu_byte[LUAI_LOCKSPACE],
     extra_ : lu_byte[LUA_EXTRASPACE],
     l : lua_State,
 }

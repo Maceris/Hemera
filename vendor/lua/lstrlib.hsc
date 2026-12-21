@@ -250,7 +250,7 @@ str_sub :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
 // Upstream: a lua_CFunction; its type is that function type's
 str_reverse :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
     l : usize = 0
-    b : luaL_Buffer
+    b : luaL_Buffer = ---
     s :: string_bytes(luaL_checklstring(L, 1, &l)?)
     p :: luaL_buffinitsize(L, &b, l)?
     // Bounds: the free area has at least l bytes, and l is s's length
@@ -269,7 +269,7 @@ str_reverse :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
 // Upstream: a lua_CFunction; its type is that function type's
 str_lower :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
     l : usize = 0
-    b : luaL_Buffer
+    b : luaL_Buffer = ---
     s :: string_bytes(luaL_checklstring(L, 1, &l)?)
     p :: luaL_buffinitsize(L, &b, l)?
     // Bounds: the free area has at least l bytes, and l is s's length
@@ -285,7 +285,7 @@ str_lower :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
 // Upstream: a lua_CFunction; its type is that function type's
 str_upper :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
     l : usize = 0
-    b : luaL_Buffer
+    b : luaL_Buffer = ---
     s :: string_bytes(luaL_checklstring(L, 1, &l)?)
     p :: luaL_buffinitsize(L, &b, l)?
     // Bounds: the free area has at least l bytes, and l is s's length
@@ -303,7 +303,8 @@ str_upper :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
  */
 /**
  * string.rep(s, n [, sep]): n copies of s with sep (empty by default) between them; "" for n at most 0. Raises
- * "resulting string too large" when the result's length would pass MAX_SIZE.
+ * "resulting string too large" when the result's length would pass MAX_SIZE, and "budget exceeded" before copying
+ * when the state's budget hasn't a step left for each copy, the separators' included (LIBCOPY_STEPS).
  */
 // Upstream: a lua_CFunction; its type is that function type's
 str_rep :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
@@ -320,7 +321,9 @@ str_rep :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
     }
     else {
         totallen :: (cast[usize](n) * (len + lsep)) - lsep
-        b : luaL_Buffer
+        // Upstream: plan 9.5, a step per copy, the bytes' own allocation charged apart (luai_budgetbytes)
+        luai_budgetcharge(L, cast[u64](n) * (if lsep > 0 { 2 } else { 1 }) * LIBCOPY_STEPS)?
+        b : luaL_Buffer = ---
         p :: luaL_buffinitsize(L, &b, totallen)?
         // Upstream: the pointer p, moved along; an index here
         at : usize = 0
@@ -344,7 +347,8 @@ str_rep :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
 
 /**
  * string.byte(s [, i [, j]]): the bytes of s from position i (1 by default) to j (i by default), as integers 0 to 255;
- * none for an empty range. Raises "string slice too long" past INT_MAX bytes or the stack's room.
+ * none for an empty range. Raises "string slice too long" past INT_MAX bytes or the stack's room, and "budget exceeded"
+ * when the state's budget hasn't a step left for each value (LIBCOPY_STEPS).
  */
 // Upstream: a lua_CFunction; its type is that function type's
 str_byte :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
@@ -362,6 +366,7 @@ str_byte :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
     }
     n :: cast[i32](pose - posi) + 1
     luaL_checkstack(L, n, "string slice too long")?
+    luai_budgetcharge(L, cast[u64](n) * LIBCOPY_STEPS)? // Upstream: plan 9.5, a step per value pushed
     for i in 0..<n {
         at :: posi + cast[usize](i) - 1
         // Bounds: posi is at least 1 and pose at most l, s's length
@@ -371,11 +376,15 @@ str_byte :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
     return .Ok(n)
 }
 
-/** string.char(...): a string of its arguments as bytes, each an integer 0 to 255 ("value out of range" else). */
+/**
+ * string.char(...): a string of its arguments as bytes, each an integer 0 to 255 ("value out of range" else). Raises
+ * "budget exceeded" when the state's budget hasn't a step left for each argument (LIBCOPY_STEPS).
+ */
 // Upstream: a lua_CFunction; its type is that function type's
 str_char :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
     n :: lua_gettop(L) // number of arguments
-    b : luaL_Buffer
+    luai_budgetcharge(L, cast[u64](n) * LIBCOPY_STEPS)? // Upstream: plan 9.5, a step per argument
+    b : luaL_Buffer = ---
     p :: luaL_buffinitsize(L, &b, cast[usize](n))?
     for i in 1..=n {
         c :: cast[lua_Unsigned](luaL_checkinteger(L, i)?)
@@ -423,7 +432,7 @@ writer :: fn(L : ptr[mut lua_State], b : rawptr, size : usize, ud : rawptr) -> R
  */
 // Upstream: a lua_CFunction; its type is that function type's
 str_dump :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
-    state : str_Writer
+    state : str_Writer = --- // init set below; B by the writer's luaL_buffinit
     strip :: lua_toboolean(L, 2)
     luaL_argcheck(L, lua_type(L, 1) == LUA_TFUNCTION && lua_iscfunction(L, 1) == 0, 1, "Lua function expected")?
     // ensure function is on the top of the stack and vacate slot 1
@@ -623,6 +632,43 @@ msL :: fn(ms : ptr[mut MatchState]) -> ptr[mut lua_State] {
 matchcharge :: fn(ms : ptr[mut MatchState], n : int) -> Result[void, Thrown] {
     return budgetcharge(msL(ms), &ms.budgetsteps, n)
 }
+
+/*
+ * What the library's loops that write one piece at a time charge the budget (plan 9.5), as steps, a step being about
+ * an instruction's time (2 to 2.5 ns, lstate.hsc's LUAI_BUDGETBYTES), measured on the port (-O2, lua_assert off,
+ * x86-64, Windows). The bytes they allocate are charged apart, a step per LUAI_BUDGETBYTES (8), which covers a copy
+ * by mem_copy (string.rep of 8 bytes and more, sub, upper, lower, reverse: 0.06 to 0.5 ns a byte) but not a loop that
+ * goes round once for each byte or value: string.rep of one byte took 3.2 ns a copy, charged 1/8 of a step.
+ */
+
+/**
+ * Steps for one piece a library loop copies or pushes in turn: a copy of string.rep's (3.2 ns for one byte), a value
+ * string.byte pushes or string.char reads (2.7 ns), a byte of string.format's format (copied or parsed one at a time).
+ */
+LIBCOPY_STEPS : u64 : 1
+
+/** Steps for each byte string.format's %q quotes: 5.3 ns a byte of binary text (addquoted), 2.2 steps. */
+QUOTE_STEPS : u64 : 2
+
+/**
+ * Steps for each conversion string.format makes, on top of its format's bytes: %d took 36 ns, about 15 steps; a width
+ * adds its bytes, charged as they're allocated. A float's conversion takes far longer (%g 3.9 us, %.99f 22 us: base's
+ * float formatting, runtime/format.hsc), and is charged the same: that cost is base's to fix, not the budget's to
+ * reflect.
+ */
+FORMAT_ITEM_STEPS : int : 16
+
+/** Steps for each option string.pack packs or string.unpack unpacks: 19.5 ns and 11.7 ns an "i4", 8 and 5 steps. */
+PACK_ITEM_STEPS : int : 8
+
+/**
+ * Steps for each position string.gsub tries, on top of what the matcher charges: a position with no match took 7.8 ns,
+ * about 3 steps, of which the matcher charges 1.
+ */
+GSUB_STEPS : int : 2
+
+/** Steps for each replacement string.gsub makes, on top of GSUB_STEPS: one took 19 to 22 ns, about 8 steps. */
+GSUB_MATCH_STEPS : int : 5
 
 /**
  * Charges n steps of a library loop's work to a count of steps left (steps^, at most LUAI_BUDGETSTEP), calling
@@ -1565,7 +1611,9 @@ add_value :: fn(ms : ptr[mut MatchState], b : ptr[mut luaL_Buffer], s : int, e :
 
 /**
  * string.gsub(s, pattern, repl [, n]): s with each of the first n (all by default) matches of pattern replaced by repl,
- * a string, a table or a function (add_value), and how many matches there were.
+ * a string, a table or a function (add_value), and how many matches there were. Charges the budget (plan 9.5) what
+ * the matcher does, GSUB_STEPS for each position tried and GSUB_MATCH_STEPS for each replacement, raising "budget
+ * exceeded" once it's spent.
  *
  * @return 2: the result (s itself when nothing changed) and the count.
  */
@@ -1582,7 +1630,7 @@ str_gsub :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
     anchor :: cstr_at(p, 0) == cast[i32]('^')
     n : lua_Integer = 0 // replacement count
     changed : i32 = 0 // change flag
-    b : luaL_Buffer
+    b : luaL_Buffer = ---
     luaL_argexpected(
         L,
         tr == LUA_TNUMBER || tr == LUA_TSTRING || tr == LUA_TFUNCTION || tr == LUA_TTABLE,
@@ -1603,9 +1651,11 @@ str_gsub :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
         }
         reprepstate(&ms) // (re)prepare state for new match
         e :: match_(&ms, s, 0)?
+        matchcharge(&ms, GSUB_STEPS)? // Upstream: plan 9.5, an addition
         if e != -1 && e != lastmatch {
             // match?
             n += 1
+            matchcharge(&ms, GSUB_MATCH_STEPS)? // Upstream: plan 9.5, an addition
             changed = if add_value(&ms, &b, s, e, tr)? != 0 || changed != 0 { 1 } else { 0 }
             s = e
             lastmatch = e
@@ -2264,6 +2314,7 @@ addliteral :: fn(L : ptr[mut lua_State], b : ptr[mut luaL_Buffer], arg : i32) ->
     if t == LUA_TSTRING {
         len : usize = 0
         s :: lua_tolstring(L, arg, &len)? or_else ""
+        luai_budgetcharge(L, cast[u64](len) * QUOTE_STEPS)? // Upstream: plan 9.5, steps for each byte quoted
         addquoted(b, s, len)?
     }
     else if t == LUA_TNUMBER {
@@ -2408,7 +2459,8 @@ addlenmod :: fn(form : ptr[mut u8[MAX_FORMAT]], lenmod : string) {
 /**
  * string.format(fmt, ...): fmt with each conversion replaced by the next argument formatted as C's printf would,
  * plus %q (a Lua literal) and %s of any value (through __tostring). Raises upstream's errors for bad conversions,
- * missing arguments, and arguments of the wrong type.
+ * missing arguments, and arguments of the wrong type, and "budget exceeded" when the state's budget hasn't the steps
+ * for the format's bytes (LIBCOPY_STEPS each), its conversions (FORMAT_ITEM_STEPS) and %q's bytes (QUOTE_STEPS).
  */
 // Upstream: a lua_CFunction; its type is that function type's
 str_format :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
@@ -2416,10 +2468,13 @@ str_format :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
     arg : i32 = 1
     sfl : usize = 0
     strfrmt :: luaL_checklstring(L, arg, &sfl)?
+    // Upstream: plan 9.5, a step for each byte of the format, copied or read one at a time
+    luai_budgetcharge(L, cast[u64](sfl) * LIBCOPY_STEPS)?
+    steps : int = cast[int](LUAI_BUDGETSTEP) // Upstream: plan 9.5, steps left before a budget check
     // Upstream: the pointer strfrmt, moved along to strfrmt_end; an index from 0 to sfl here
     at : usize = 0
     flags := ""
-    b : luaL_Buffer
+    b : luaL_Buffer = ---
     luaL_buffinit(L, &b)
     loop {
         if cstr_at(strfrmt, cast[int](at)) != cast[i32](L_ESC) {
@@ -2433,6 +2488,7 @@ str_format :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
         }
         else {
             // format item
+            budgetcharge(L, &steps, FORMAT_ITEM_STEPS)? // Upstream: plan 9.5, steps for each item
             at += 1
             form : u8[MAX_FORMAT] // to store the format ('%...')
             maxitem : u32 = MAX_ITEM // maximum length for the result
@@ -2866,13 +2922,14 @@ from_native_bytes :: fn(bytes : u8[8]) -> u64 {
 /**
  * string.pack(fmt, v1, v2, ...): the values packed as fmt's options say. Raises upstream's errors for bad options and
  * for values that don't fit ("integer overflow", "unsigned overflow", "string longer than given size", "string length
- * does not fit in given size", "string contains zeros", "result too long").
+ * does not fit in given size", "string contains zeros", "result too long"), and "budget exceeded" once the state's
+ * budget is spent, charged PACK_ITEM_STEPS for each option (plan 9.5).
  *
  * @return 1, the packed string.
  */
 // Upstream: a lua_CFunction; its type is that function type's
 str_pack :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
-    b : luaL_Buffer
+    b : luaL_Buffer = ---
     h : Header
     fmt :: luaL_checkstring(L, 1)? // format string
     // Upstream: the pointer fmt, moved along; an index here
@@ -2882,6 +2939,7 @@ str_pack :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
     initheader(L, &h)
     lua_pushnil(L) // mark to separate arguments from string buffer
     luaL_buffinit(L, &b)
+    steps : int = cast[int](LUAI_BUDGETSTEP) // Upstream: plan 9.5, an addition: steps left before a check
     loop {
         if cstr_at(fmt, cast[int](at)) == 0 {
             break
@@ -2889,6 +2947,7 @@ str_pack :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
         ntoalign : u32 = 0
         size : usize = 0
         opt :: getdetails(&h, totalsize, fmt, &at, &size, &ntoalign)?
+        budgetcharge(L, &steps, PACK_ITEM_STEPS)? // Upstream: plan 9.5, an addition
         luaL_argcheck(L, size + cast[usize](ntoalign) <= MAX_SIZE - totalsize, arg, "result too long")?
         totalsize += cast[usize](ntoalign) + size
         loop {
@@ -3076,7 +3135,8 @@ unpackint :: fn(
 /**
  * string.unpack(fmt, s [, pos]): the values packed in s from position pos (1 by default) as fmt's options say, then
  * the position after them. Raises "initial position out of string", "data string too short", "unfinished string for
- * format 'z'", "too many results", and the options' errors.
+ * format 'z'", "too many results", the options' errors, and "budget exceeded" once the state's budget is spent,
+ * charged PACK_ITEM_STEPS for each option (plan 9.5).
  *
  * @return How many values were pushed: the values and the next position.
  */
@@ -3092,6 +3152,7 @@ str_unpack :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
     n : i32 = 0 // number of results
     luaL_argcheck(L, pos <= ld, 3, "initial position out of string")?
     initheader(L, &h)
+    steps : int = cast[int](LUAI_BUDGETSTEP) // Upstream: plan 9.5, an addition: steps left before a check
     loop {
         if cstr_at(fmt, cast[int](at)) == 0 {
             break
@@ -3099,6 +3160,7 @@ str_unpack :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
         ntoalign : u32 = 0
         size : usize = 0
         opt :: getdetails(&h, pos, fmt, &at, &size, &ntoalign)?
+        budgetcharge(L, &steps, PACK_ITEM_STEPS)? // Upstream: plan 9.5, an addition
         luaL_argcheck(L, cast[usize](ntoalign) + size <= ld - pos, 2, "data string too short")?
         pos += cast[usize](ntoalign) // skip alignment
         // stack space for item + next position

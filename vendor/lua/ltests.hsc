@@ -40,8 +40,11 @@ LTESTS_PORTED :: true
  */
 
 /**
- * The lock's count and where it is, in each thread's extra space (struct L_EXTRA): plock is the main thread's lock,
- * which a new thread's extra space, a copy of the main thread's, points to too.
+ * The lock's count and where it is, in each thread's LX before its extra space (struct L_EXTRA): plock is the main
+ * thread's lock, which a new thread's, a copy of the main thread's, points to too.
+ *
+ * Upstream: in the extra space itself (LUA_EXTRASPACE is sizeof(struct L_EXTRA)); here in room of its own, LX's
+ * lock_ (LUAI_LOCKSPACE bytes), so the host's extra space is the same in every build.
  */
 L_EXTRA :: struct {
     /** The main thread's count of lua_lock calls not yet unlocked: 1 inside the core, 0 in C code. */
@@ -50,9 +53,9 @@ L_EXTRA :: struct {
     plock : ptr[mut i32]?,
 }
 
-/** Thread l's L_EXTRA, its LUA_EXTRASPACE bytes (getlock); only the test build makes the room for it. */
+/** Thread l's L_EXTRA, its LX's lock_ (getlock); only the test build makes the room for it. */
 getlock :: fn(l : ptr[mut lua_State]) -> ptr[mut L_EXTRA] {
-    return cast[ptr[mut L_EXTRA]](lua_getextraspace(l))
+    return cast[ptr[mut L_EXTRA]](cast[rawptr](&fromstate(l).lock_))
 }
 
 /**

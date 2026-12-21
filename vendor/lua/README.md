@@ -38,6 +38,7 @@ a marked line, take the release's form.
 | `tools/lua` | | `lua.c`, the standalone interpreter, which runs the test suite |
 | `test_suite` | | Upstream's suite, its `.lua` files unchanged under its license, `ltests.c` ported, and the driver that runs it |
 | `tools` | | Scripts for the skeleton and for syncs |
+| `tools/bench` | | Benchmarks against C Lua, and the retained-UI workload through `lua_host` (Benchmarks, below) |
 | `LICENSE.txt` | | Upstream's MIT license, which the port is under too |
 
 ## Bringing Later Releases Over
@@ -212,8 +213,10 @@ The port fixes `luaconf.h`'s choices: `lua_Integer` is `i64`, `lua_Number` is `f
 the suite's internal tests need:
 
 * `LUAI_ASSERT` on, whatever `lua_assert` is set to.
-* `lua_lock` and `lua_unlock` check that the core is entered and left in turn; the lock is in each thread's extra space,
-  so `LUA_EXTRASPACE` is 16 and none of it is the host's. A raise leaves the core locked, as upstream's longjmp does.
+* `lua_lock` and `lua_unlock` check that the core is entered and left in turn. A raise leaves the core locked, as
+  upstream's longjmp does. The lock (ltests.h's `struct L_EXTRA`) has 16 bytes of its own in each thread's `LX`,
+  before the extra space (`LUAI_LOCKSPACE`), where ltests.h makes it the whole extra space: a host has its
+  `LUA_EXTRASPACE` in every build.
 * `luaL_newstate` makes the state on the debug allocator (`debug_newstate`): each block with a header and marks, counted
   in all and by type, under the limits `T.totalmem` and `T.alloccount` set. Each state on it (`T.newstate`'s share it)
   is counted, and when the last one closes, `checkfinalmem` asserts every block came back, as upstream's `atexit` check
@@ -235,9 +238,19 @@ and `LUA_RAND32` runs the random generator on 32-bit halves (upstream's code for
 selected by an `#if`), which gives the same numbers as the 64-bit one.
 
 The code of `ltests.hsc` compiles in every build and its own tests run in the default one, on a state they make with
-`debug_newstate`. The port's unit tests run only without the setting: `MAXINDEXRK` changes the code generated, which
-they compare byte for byte with `luac`'s listings, the smaller limits change what others count, and many call the core
-directly, outside `lua_lock`.
+`debug_newstate`. The port's unit tests run in both builds (`hemera --test --setting=lua_tests=on .`). Under the
+setting:
+
+* A test calling the core's own functions (`luaD_call`, `luaD_pcall`, the lexer) holds the lock as the API would
+  (`open_counted_in_core`, `enter_core`), and so does a test C function that does, so the C functions and readers
+  the core calls leave it and come back as the checks expect.
+* Expectations that depend on a limit follow it: the string table's size (`MINSTRTABSIZE` 2 grows while the state is
+  made, and those growths are the allocations whose failure a new state survives), `MAXINDEXRK`, `MAXIWTHABS`'s
+  absolute lines in `T.listcode`, `LUA_COMPAT_GLOBAL` and `LUA_COMPAT_MATHLIB`, and `%a` without modifiers.
+* Left out, each saying why: the comparisons with `luac`'s listings and dumps (`MAXINDEXRK` and `MAXIWTHABS` change
+  the code), two tests needing more stack than `LUAI_MAXSTACK` 68000, `%a`'s modifiers, and lauxlib's warning
+  functions, which switch with `lua_setwarnf` inside `lua_warning`'s lock, which the checks refuse (upstream's test
+  build never installs them).
 
 ### Stress Builds
 
@@ -281,6 +294,42 @@ again for a new release into an empty folder and the result diffed against the p
 ```
 clang -std=c99 -DLUA_USE_JUMPTABLE=0 -Xclang -ast-dump=json -fsyntax-only lvm.c > <ast folder>/lvm.json  (each .c)
 python -I tools/skeleton.py <upstream src> <ast folder> <output folder>
+```
+
+## Benchmarks
+
+`tools/bench` holds the benchmarks the port is measured by against C Lua 5.5.1, and `bench.py`, which runs them:
+
+| Benchmark | What it exercises |
+| --- | --- |
+| `fib`, `loops`, `fannkuch`, `spectral`, `nbody`, `methods` | Dispatch: calls, integer and float arithmetic, `for` loops, array reads and writes, method calls through `__index` |
+| `binary_trees` | The collector: many small tables made and dropped |
+| `strings`, `gsub` | Strings: concatenation, `string.format`, `rep`, `upper`; patterns, captures, `gsub` with a string, a table and a function, `gmatch`, a plain `find` |
+| `tables` | `table.insert` and `table.remove` at the end and in the middle (through `lua_geti`/`lua_seti`), `#` |
+| `coro_ui` | 1000 coroutines, 50 resumed per frame, in plain Lua |
+
+```
+hemera --setting=lua_assert=off tools/lua -o lua_bench.exe
+python -I tools/bench/bench.py RUNS c=<C Lua> port=<full path>/lua_bench.exe [more name=path] [--only=fib,spectral]
+```
+
+Each interpreter runs each benchmark RUNS times; the table gives the minimum and median wall time and the minimum's
+ratio to the first interpreter's. Outputs are compared with line endings made the same (C Lua writes `\r\n` on
+Windows), and a difference or a failed run is flagged on its row. Benchmarks need a quiet machine and a Release build
+without `--debug` (CodeView turns `luaV_execute`'s `switch` into a chain of compares, plan.md 2.8), with asserts off.
+
+The reference is upstream's own build at `-O2 -DNDEBUG`, twice: `-DLUA_USE_JUMPTABLE=1` (computed goto, what C Lua's
+users get, and what the targets are against) and `=0` (a `switch`, the port's dispatch, which separates dispatch from
+everything else). The targets (plan.md 5.3): within 1.5x of the jump-table build on dispatch-heavy code, 1.2x on
+collector- and string-heavy code.
+
+`tools/bench/ui` is the retained-UI workload through `lua_host`, with no C counterpart: 1000 scripts suspended in one
+Vm, each in a sandboxed env granting two actions (a table converted to a struct and back, and a table with no result);
+each frame runs 50 of them in turn with a budget of 100 steps, which about half spend before they yield. It prints the
+frames' times (minimum, median, 99th percentile, maximum, mean); the target is under 1 ms a frame.
+
+```
+hemera tools/bench/ui -o lua_ui_bench.exe && lua_ui_bench.exe [FRAMES]
 ```
 
 ## Licenses

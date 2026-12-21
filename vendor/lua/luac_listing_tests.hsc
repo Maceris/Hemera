@@ -557,6 +557,12 @@ REFERENCE_LUAC :: "D:/Documents/Programming/lua/build/jumptable/luac.exe"
 /** Leaves out the comparison over the whole suite unless a run asks for it: it needs the C build and takes a while. */
 LUA_SUITE :: testing.Tag.{name = "lua_suite", by_default = .Excluded}
 
+/**
+ * Why a comparison with the C build's luac is left out of the test build: its MAXINDEXRK, 1, and MAXIWTHABS, 3 (as
+ * ltests.h's), change the code and line information generated, which these compare byte for byte.
+ */
+LUAC_TESTS_SKIP :: "the test build's MAXINDEXRK and MAXIWTHABS change the code luac's listings and dumps show"
+
 /** A seen address and the name the normalization gives it. */
 SeenAddress :: struct {
     // Upstream: none of this is upstream's. The address's FNV-1a hash, so the list keeps no view of the listing
@@ -737,6 +743,9 @@ expect_chunk_listing :: fn(
     expected : u8[],
     location := #caller_location
 ) -> testing.Outcome {
+    if LUA_TESTS {
+        return testing.skip(t, LUAC_TESTS_SKIP)
+    }
     chunk_name :: strings.format("@%.lua", name) or_else abort_state("no memory")
     defer strings.free_string(chunk_name)
     // #file_data's bytes are given as a value here: a copy on the heap for the parse, which keeps a view of it
@@ -1272,6 +1281,9 @@ setting :: fn(name : string, fallback : string) -> string {
  * file that differs fails with its first differing line; a file luac can't compile is compared by its error message.
  */
 lists_the_whole_suite #test #tags(LUA_SUITE) :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    if LUA_TESTS {
+        return testing.skip(t, LUAC_TESTS_SKIP)
+    }
     suite :: setting("HEMERA_LUA_SUITE", LUA_SUITE_FOLDER)
     luac :: setting("HEMERA_LUAC", REFERENCE_LUAC)
     if !os.is_directory(suite) {

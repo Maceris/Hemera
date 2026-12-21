@@ -158,7 +158,9 @@ lex_run :: fn(L : ptr[mut lua_State], run : LexRunHandle) -> TStatus {
     luaZ_initbuffer(L, &run.buff)
     run.out = strings.make_builder()
     oldtop := L.top.p
+    entered := enter_core(L) // the lexer leaves the core to read (luaZ_fill), which the test build checks
     status := luaD_rawrunprotected(L, lex_body, cast[rawptr](run))
+    leave_core(L, entered)
     if status == LUA_ERRSYNTAX {
         strings.builder_append(&run.out, "error ")
         strings.builder_append(&run.out, parse_message(L))
@@ -233,8 +235,14 @@ lexes_every_symbol #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
 lexes_reserved_words_and_names #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     words :: "and break do else elseif end false for function goto if in local nil not or repeat return then true until while"
     expect_lex(t, words, "@1 " + words + " <eof> ")
-    // LUA_COMPAT_GLOBAL: "global" isn't reserved
-    expect_lex(t, "global", "@1 <name:global> <eof> ")
+    if LUA_COMPAT_GLOBAL != 0 {
+        // LUA_COMPAT_GLOBAL: "global" isn't reserved
+        expect_lex(t, "global", "@1 <name:global> <eof> ")
+    }
+    else {
+        // the test build's, without it: "global" is a reserved word
+        expect_lex(t, "global", "@1 global <eof> ")
+    }
     // a reserved word's case and its neighbors don't make it one
     expect_lex(
         t,

@@ -457,18 +457,28 @@ debug_allocator_checks_after_the_last_state #test :: fn(t : ptr[mut testing.T]) 
 debug_newstate_fails_cleanly_at_each_allocation #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     counting := testing.require_some(t, memory.make_failing(0), "a FailingAllocator")?
     L := testing.require_some(t, debug_newstate(memory.failing_allocator(counting), TEST_SEED), "a state")?
+    growths := strt_doublings(G(L).strt.size)
     total := counting.allocations
     lua_close(L)
     testing.expect_eq(t, counting.live, 0, "a closed state gives every block back")
     memory.free_failing(counting)
     testing.require_gt(t, total, 10, "opening a state takes many allocations")?
+    unseen := 0
     for fail_at in 1..=total {
         failing := testing.require_some(t, memory.make_failing(fail_at), "a FailingAllocator")?
-        testing.expect(t, debug_newstate(memory.failing_allocator(failing), TEST_SEED) is_none, "no state")
+        made := debug_newstate(memory.failing_allocator(failing), TEST_SEED)
+        match made {
+            case Some(Lf) => {
+                unseen += 1 // a string table growth, whose failure luaS_resize ignores
+                lua_close(Lf)
+            }
+            case None => {}
+        }
         testing.expect(t, failing.failed, "the failing allocation was reached")
         testing.expect_eq(t, failing.live, 0, "every block, the Memcontrol's too, freed once")
         memory.free_failing(failing)
     }
+    testing.expect_eq(t, unseen, growths, "no state when an allocation fails, but the string table's growth's")
     return .Ok
 }
 
@@ -559,11 +569,17 @@ t_queries #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
         \\assert(code[1] == '( 0 -    1)    0 - ADDI           1    0  128', code[1])
         \\assert(code[2] == '( 0 -    1)    1 - MMBINI         0  128    6', code[2])
         \\assert(code[3] == '( 0 -    1)    2 - RETURN1        1    2    0', code[3])
-        \\assert(code[4] == '( 0 -    1)    3 - RETURN0        1    1    0', code[4])
+        \\assert(code[4] == (ABS3 and '(__' or '( 0') .. ' -    1)    3 - RETURN0        1    1    0', code[4])
         \\local k = T.listk(function () return 'str', 1.5 end)
         \\assert(#k == 2 and k[1] == 'str' and k[2] == 1.5)
         \\local l1, l2 = T.listlocals(function (x) local y = 1 return x + y end, 2)
         \\assert(l1 == 'x' and l2 == 'y', tostring(l1) .. tostring(l2))
+    /*
+     * pc 3's line is absolute (ltests' "(__") when MAXIWTHABS, the instructions between two such, is 3: the test
+     * build's
+     */
+    lua_pushboolean(L, if MAXIWTHABS <= 3 { 1 } else { 0 })
+    test_done(lua_setglobal(L, "ABS3"))
     expect_chunk_ok(t, L, listing, "listcode, listk, listlocals")
     numbers : string :
         \\assert(T.s2d(T.d2s(1.5)) == 1.5)

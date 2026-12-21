@@ -37,7 +37,7 @@ new_pieces :: fn() -> ptr[mut Pieces] {
 }
 
 reads_bytes_across_pieces #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    counted := open_counted(0)
+    counted := open_counted_in_core(0)
     L := testing.require_some(t, counted.L, "a state")?
     state := new_pieces()
     defer runtime.free(state)
@@ -63,7 +63,7 @@ reads_bytes_across_pieces #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome
 }
 
 reads_blocks_across_pieces #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    counted := open_counted(0)
+    counted := open_counted_in_core(0)
     L := testing.require_some(t, counted.L, "a state")?
     state := new_pieces()
     defer runtime.free(state)
@@ -87,7 +87,7 @@ reads_blocks_across_pieces #test :: fn(t : ptr[mut testing.T]) -> testing.Outcom
 
 /* Upstream: luaZ_getaddr gives NULL when the bytes asked for aren't all in the current block. */
 getaddr_needs_a_whole_block #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    counted := open_counted(0)
+    counted := open_counted_in_core(0)
     L := testing.require_some(t, counted.L, "a state")?
     state := new_pieces()
     defer runtime.free(state)

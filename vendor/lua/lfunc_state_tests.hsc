@@ -77,6 +77,9 @@ tbc_list_links_variables #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome 
  * Needs a stack of more than MAXDELTA slots, so the stack grows first.
  */
 tbc_list_bridges_long_gaps #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    if LUA_TESTS {
+        return testing.skip(t, "2 * MAXDELTA slots are past the test build's LUAI_MAXSTACK")
+    }
     L := state_for_tests() or_return testing.require(t, false, "a state")
     defer lua_close(L)
     far := 2 * MAXDELTA + 10

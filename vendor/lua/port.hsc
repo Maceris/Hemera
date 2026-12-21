@@ -24,7 +24,8 @@ not_ported :: fn(upstream : string, location := #caller_location) #never_returns
  * Whether this is the test build, upstream's ltests.h, which the suite's files that use T run under: on with
  * `--setting=lua_tests=on`, off by default. It turns on LUAI_ASSERT, luai_tracegc, the lua_lock checks, the debug
  * allocator (luaL_newstate's, ltests.hsc), the user-state hooks, and ltests.h's smaller limits (LUAL_BUFFERSIZE,
- * MINSTRTABSIZE, MAXIWTHABS, STRCACHE_N and STRCACHE_M, MAXINDEXRK, LUAI_MAXSTACK, LUAI_MAXCCALLS, LUA_EXTRASPACE) and
+ * MINSTRTABSIZE, MAXIWTHABS, STRCACHE_N and STRCACHE_M, MAXINDEXRK, LUAI_MAXSTACK, LUAI_MAXCCALLS), room for the lock
+ * beside the extra space (LUAI_LOCKSPACE) and
  * LUA_COMPAT_GLOBAL off, each where upstream defines it. MAXINDEXRK changes the code generated, so the unit tests run
  * only without it (README, Tests).
  */

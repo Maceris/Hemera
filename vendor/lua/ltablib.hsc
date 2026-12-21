@@ -242,21 +242,32 @@ addfield :: fn(L : ptr[mut lua_State], b : ptr[mut luaL_Buffer], i : lua_Integer
 }
 
 /**
+ * Steps table.concat charges for each element (plan 9.5): one took 15.6 ns ("ab" elements), about 6 steps, beside the
+ * bytes the result allocates.
+ */
+CONCAT_STEPS : u64 : 6
+
+/**
  * table.concat(t [, sep [, i [, j]]]): t[i] .. sep .. ... .. sep .. t[j], i 1 and j #t by default.
  *
  * @return 1 result, the string; "" for an empty range. Raises what addfield raises, a type error, a memory error, or
- *     "budget exceeded" when the state's budget hasn't a step left for each element (luai_budgetcharge, plan 9.5).
+ *     "budget exceeded" when the state's budget hasn't CONCAT_STEPS left for each element (luai_budgetcharge, plan
+ *     9.5).
  */
 // Upstream: a lua_CFunction; its type is that function type's
 tconcat :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
-    b : luaL_Buffer
+    b : luaL_Buffer = ---
     last := aux_getn(L, 1, TAB_R)?
     lsep : usize = 0
     sep := luaL_optlstring(L, 2, "", &lsep)? or_else ""
     i := luaL_optinteger(L, 3, 1)?
     last = luaL_optinteger(L, 4, last)?
     if i <= last {
-        luai_budgetcharge(L, l_castS2U(last) - l_castS2U(i) + 1)? // Upstream: plan 9.5, a step per element
+        /*
+         * Upstream: plan 9.5, CONCAT_STEPS per element; past 2^48 of them (where the product could wrap) the charge
+         * stays 2^48 times, more than any budget a host gives (weeks of steps)
+         */
+        luai_budgetcharge(L, min(l_castS2U(last) - l_castS2U(i) + 1, cast[u64](1) << 48) * CONCAT_STEPS)?
     }
     luaL_buffinit(L, &b)
     loop {

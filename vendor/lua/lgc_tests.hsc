@@ -561,6 +561,12 @@ switches_between_minor_and_major_by_the_parameters #test :: fn(t : ptr[mut testi
     L := testing.require_some(t, counted.L, "a state")?
     test_done(luaL_openlibs(L))
     gc_run(t, L, "collectgarbage('generational') collectgarbage('param', 'minormajor', 1)")
+    /*
+     * majorminor high, so a major collection, once one comes, lasts till kinds_seen looks: with the default, each
+     * collects enough of SWITCH_CHUNK's garbage to go back to minor ones at once, and whether a look catches one
+     * depends on how the build's sizes pace the collector (the test build's don't)
+     */
+    gc_run(t, L, "collectgarbage('param', 'majorminor', 1000)")
     seen := kinds_seen(t, L, SWITCH_CHUNK, 100)
     testing.expect_ne(t, seen & (1 << cast[u32](KGC_GENMAJOR)), 0, "minormajor 1: a major collection comes")
     gc_run(t, L, "collectgarbage('param', 'minormajor', 70) collectgarbage('param', 'majorminor', 1)")

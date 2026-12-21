@@ -82,6 +82,9 @@ opens_a_state_and_its_libraries_failing_each_allocation #test :: fn(t : ptr[mut 
     L := testing.require_some(t, counted.L, "a state with all the memory it wants")?
     watch.g = G(L)
     watch.size = G(L).strt.size
+    // the string table's growths inside lua_newstate, which the watch can't see: the test build's MINSTRTABSIZE's
+    newstate_growths := strt_doublings(watch.size)
+    newstate_allocations := counted.failing.allocations
     _ = pause_emergency_gc(L)
     lua_pushcfunction(L, me_openlibs)
     testing.require_eq(t, test_ok(lua_pcall(L, 0, 0, 0)), LUA_OK, "the libraries open")?
@@ -92,6 +95,7 @@ opens_a_state_and_its_libraries_failing_each_allocation #test :: fn(t : ptr[mut 
     failed_in_newstate := 0
     failed_in_libraries := 0
     failed_growths := 0
+    failed_newstate_growths : i32 = 0
     for fail_at in 1..=total {
         failing := open_counted(fail_at)
         match failing.L {
@@ -116,6 +120,10 @@ opens_a_state_and_its_libraries_failing_each_allocation #test :: fn(t : ptr[mut 
                     for i in 0..<watch.growths.count {
                         growth = growth || (i < watch.count && watch.growths[i] == fail_at)
                     }
+                    if fail_at <= newstate_allocations {
+                        growth = true // counted against newstate_growths below
+                        failed_newstate_growths += 1
+                    }
                     testing.note(t, "allocation %", fail_at)
                     testing.expect(t, growth, "only a string table growth fails unseen")
                     testing.end_note(t)
@@ -126,6 +134,7 @@ opens_a_state_and_its_libraries_failing_each_allocation #test :: fn(t : ptr[mut 
         close_counted(t, failing)
     }
     testing.expect_gt(t, failed_in_newstate, 0, "some allocations are lua_newstate's")
+    testing.expect_eq(t, failed_newstate_growths, newstate_growths, "lua_newstate's own unseen are its table's growths")
     testing.expect_eq(t, failed_in_newstate + failed_in_libraries + failed_growths, cast[int](total), "every one fails")
     return .Ok
 }

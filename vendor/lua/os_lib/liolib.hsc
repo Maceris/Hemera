@@ -678,7 +678,7 @@ test_eof :: fn(L : ptr[mut lua.lua_State], p : ptr[LStream]) -> Result[i32, lua.
  *     growth closed the file (Upstream: 5.5.1 bug 12, commit 564aab7622).
  */
 read_line :: fn(L : ptr[mut lua.lua_State], p : ptr[LStream], chop : bool) -> Result[i32, lua.Thrown] {
-    b : lua.luaL_Buffer
+    b : lua.luaL_Buffer = ---
     c : i32 = 0
     lua.luaL_buffinit(L, &b)
     loop #at_least_once {
@@ -716,7 +716,7 @@ read_line :: fn(L : ptr[mut lua.lua_State], p : ptr[LStream], chop : bool) -> Re
  */
 read_all :: fn(L : ptr[mut lua.lua_State], p : ptr[LStream]) -> Result[void, lua.Thrown] {
     nr : usize = 0
-    b : lua.luaL_Buffer
+    b : lua.luaL_Buffer = ---
     lua.luaL_buffinit(L, &b)
     loop #at_least_once {
         // read file in chunks of LUAL_BUFFERSIZE bytes
@@ -737,7 +737,7 @@ read_all :: fn(L : ptr[mut lua.lua_State], p : ptr[LStream]) -> Result[void, lua
  *     commit 564aab7622).
  */
 read_chars :: fn(L : ptr[mut lua.lua_State], p : ptr[LStream], n : usize) -> Result[i32, lua.Thrown] {
-    b : lua.luaL_Buffer
+    b : lua.luaL_Buffer = ---
     lua.luaL_buffinit(L, &b)
     pbuff := lua.luaL_prepbuffsize(&b, n)? // prepare buffer to read whole block
     /* try to read 'n' chars */

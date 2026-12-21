@@ -561,8 +561,18 @@ runs_the_string_library_as_upstream #test :: fn(t : ptr[mut testing.T]) -> testi
     expect_lua(t, L, "return string.format(\"%a\", 1.5)", "true,0x1.8p+0")
     expect_lua(t, L, "return string.format(\"%A\", 0.1)", "true,0X1.999999999999AP-4")
     // the default build's %a has modifiers, as C99's printf (the test build's, as ltests.h's, has none)
-    expect_lua(t, L, "return string.format(\"%5a\", 1.5)", "true,0x1.8p+0")
-    expect_lua(t, L, "return string.format(\"%.3a\", 1.5)", "true,0x1.800p+0")
+    if !LUA_TESTS {
+        expect_lua(t, L, "return string.format(\"%5a\", 1.5)", "true,0x1.8p+0")
+        expect_lua(t, L, "return string.format(\"%.3a\", 1.5)", "true,0x1.800p+0")
+    }
+    else {
+        expect_lua(
+            t,
+            L,
+            "return string.format(\"%5a\", 1.5)",
+            "false,strlib:1: modifiers for format '%a'/'%A' not implemented"
+        )
+    }
     expect_lua(
         t,
         L,
@@ -905,6 +915,9 @@ expect_lua_hex :: fn(
 formats_hexadecimal_floats_as_glibc #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     if !LVM_PORTED {
         return testing.skip(t, "needs lvm (luaV_execute)")
+    }
+    if LUA_TESTS {
+        return testing.skip(t, "the test build writes %a with upstream's own writer, which has no modifiers (README)")
     }
     L := strlib_state()
     defer lua_close(L)
