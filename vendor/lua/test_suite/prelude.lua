@@ -1,10 +1,10 @@
--- The suite driver's stand-ins for what L3 doesn't have yet, run ahead of each L3 file (suite_tests.hsc) so that the
--- file runs its L3 parts rather than stopping at its first 'require'. The port's own, not upstream's.
+-- The suite driver's stand-ins for the libraries L5 brings, run ahead of each L3 and L4 file (suite_tests.hsc) so that
+-- the file runs its L3 and L4 parts rather than stopping at its first 'require'. The port's own, not upstream's.
 --
--- Each stand-in is plain Lua over L3's base, coroutine and string libraries, and only as much of its library as the L3
--- files need. A name the prelude doesn't stand in for raises "'lib.name' is not in the prelude (milestone)", so a file
--- that reaches one stops there, with the piece and its milestone named, rather than running on with a wrong value.
--- The collector is left alone: collectgarbage("collect") raises that lgc's full collection is not ported (L4).
+-- Each stand-in is plain Lua over the base, coroutine and string libraries, and only as much of its library as the L3
+-- and L4 files need. A name the prelude doesn't stand in for raises "'lib.name' is not in the prelude (milestone)", so
+-- a file that reaches one stops there, with the piece and its milestone named, rather than running on with a wrong
+-- value. The collector (collectgarbage) and T are the port's own, never stood in for.
 
 -- A table whose missing fields are functions raising that they're not stood in for, naming what brings them.
 local function partial (lib, milestone, fields)
@@ -94,8 +94,18 @@ math = partial("math", "lmathlib, L5", {
   end,
 })
 
--- debug (ldblib, L5): nothing stood in
-debug = partial("debug", "ldblib, L5", {})
+-- debug (ldblib, L5): setmetatable on a table, as the base's (which is debug's but for __metatable and other types),
+-- for tracegc.lua, which gc.lua and cstack.lua load, and getregistry in the test build; anything else raises
+debug = partial("debug", "ldblib, L5", {
+  setmetatable = function (t, mt)
+    if type(t) ~= "table" or (mt ~= nil and getmetatable(t) ~= nil and rawget(getmetatable(t), "__metatable") ~= nil) then
+      error("'debug.setmetatable' on a " .. type(t) .. " is not in the prelude (ldblib, L5)", 2)
+    end
+    return setmetatable(t, mt)
+  end,
+  -- the registry, through T's stack interpreter, in the test build only (api.lua)
+  getregistry = T and function () return T.testC("pushvalue R; return 1") end or nil,
+})
 
 -- os and io (loslib, liolib, L5)
 os = partial("os", "loslib, L5", {})

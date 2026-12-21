@@ -677,11 +677,19 @@ doREPL :: fn(L : ptr[mut lua.lua_State], interp : ptr[mut Interpreter]) -> Resul
 
 // }==================================================================
 
-/** Opens the standard libraries (luai_openlibs), then lua_os's file loaders over the base library's. */
+/**
+ * Opens the standard libraries (luai_openlibs), then lua_os's file loaders over the base library's; in a test build
+ * (`--setting=lua_tests=on`, lua.LUA_TESTS), then the T library as global T, as ltests.h's luai_openlibs does.
+ */
 luai_openlibs :: fn(L : ptr[mut lua.lua_State]) -> Result[void, lua.Thrown] {
     lua.luaL_openselectedlibs(L, ~0, 0)? // The default is to open all standard libraries
     // Upstream: none; vendor:lua's loadfile and dofile read no files
     lua_os.luaopen_fileloaders(L)?
+    if lua.LUA_TESTS {
+        // ltests.h's luai_openlibs
+        lua.luaL_requiref(L, "T", lua.luaB_opentests, 1)?
+        lua.lua_pop(L, 1)?
+    }
     return .Ok
 }
 

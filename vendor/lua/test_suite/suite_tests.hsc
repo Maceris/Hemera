@@ -18,24 +18,47 @@ import lua from "vendor:lua"
  * that fails must be in EXPECTED_FAILURES, with the cause it stops at and why, and one that passes mustn't be: an
  * entry is removed as the port catches up. The cause is checked against the first line the run wrote to standard
  * error, so a new, earlier failure fails the test rather than hiding behind the old entry. Each file runs in a process
- * of its own, since a stub ends the whole program (not_ported).
+ * of its own, since a stub ends the whole program (not_ported), and is stopped once it has run FILE_DEADLINE_MS, so a
+ * file that loops waiting for something the port doesn't do fails, "timed out", rather than hanging the run.
  *
- * L3's files run with prelude.lua ahead of them (-e "dofile('prelude.lua')" after the -e above): Lua stand-ins for
- * require, table, math and debug, which L3 doesn't have, so a file runs its L3 parts rather than stopping at its first
- * require. A name the prelude doesn't stand in for raises an error naming it and its milestone.
+ * L4's files run as upstream's ltests build runs them, through a test build of the interpreter
+ * (`--setting=lua_tests=on`: T, the debug allocator, ltests.h's limits), without _U, so T's tests and the heavy parts
+ * run:
  *
- * The interpreter is built from vendor/lua/tools/lua with the `hemera` on the PATH, or HEMERA_LUA_INTERPRETER names
- * one already built.
+ *     lua -e"_port=true" gc.lua
+ *
+ * L3's and L4's files run with prelude.lua ahead of them (-e "dofile('prelude.lua')" after the -e above): Lua
+ * stand-ins for require, table, math and debug, which L5 brings, so a file runs its L3 and L4 parts rather than
+ * stopping at its first require. A name the prelude doesn't stand in for raises an error naming it and its milestone.
+ *
+ * The interpreters are built from vendor/lua/tools/lua with the `hemera` on the PATH, or HEMERA_LUA_INTERPRETER and
+ * HEMERA_LUA_TEST_INTERPRETER name ones already built (the test build for the second).
  */
 
 /** The files run by default: L3's targets (plan.md, section 6), the language and the core libraries. */
 L3_FILES :: string.["constructs", "calls", "closure", "vararg", "goto", "locals", "coroutine", "errors"]
 
-/** The rest of what all.lua runs, in its order (tracegc and bwcoercion are modules the others load). */
+/**
+ * L4's targets (plan.md, section 6), the collector's files and those that need T, in all.lua's order (tracegc is a
+ * module gc.lua and cstack.lua load, run alone too): run through the test build, as upstream's ltests build runs them.
+ */
+L4_FILES :: string.["gc", "tracegc", "gengc", "cstack", "api", "memerr"]
+
+/** The rest of what all.lua runs, in its order (bwcoercion is a module the others load). */
 LATER_FILES :: string.[
-    "main", "gc", "db", "strings", "literals", "tpack", "attrib", "gengc", "code", "big", "cstack", "nextvar", "pm",
-    "utf8", "api", "memerr", "events", "math", "sort", "bitwise", "verybig", "files"
+    "main", "db", "strings", "literals", "tpack", "attrib", "code", "big", "nextvar", "pm", "utf8", "events", "math",
+    "sort", "bitwise", "verybig", "files"
 ]
+
+/**
+ * How long a suite file may run, in milliseconds, before the driver stops it and reports it as timed out: a file that
+ * waits for something the port doesn't do yet (closure.lua's loop until a collection frees a weak value) fails rather
+ * than hanging the run. Far above any file's time in the test build: the slowest, gc.lua, takes about 1s in C Lua's.
+ */
+FILE_DEADLINE_MS : u64 : 120000
+
+/** What a timed-out run's cause is, the first line check_file_run sees: "timed out after <seconds>s". */
+TIMED_OUT :: "timed out after"
 
 /** A suite file that's expected to fail, where, and why: what the port doesn't do yet, and which file owns it. */
 ExpectedFailure :: struct {
@@ -51,8 +74,8 @@ ExpectedFailure :: struct {
 }
 
 /**
- * The suite files that fail for now, with the prelude ahead of L3's, each with its cause and reason; remove an entry
- * when its file passes.
+ * The suite files that fail for now, with the prelude ahead of L3's and L4's, each with its cause and reason; remove an
+ * entry when its file passes.
  */
 EXPECTED_FAILURES :: ExpectedFailure.[
     .{
@@ -67,13 +90,13 @@ EXPECTED_FAILURES :: ExpectedFailure.[
     },
     .{
         file = "closure",
-        cause = "'luaC_fullgc' is not ported yet",
-        reason = "collectgarbage() at line 26 reaches lgc's luaC_fullgc (L4); past it, line 38 loops until a collection frees a weak value",
+        cause = "closure.lua:252: 'debug.upvalueid' is not in the prelude (ldblib, L5)",
+        reason = "debug.upvalueid at line 252 (ldblib, L5); the closures before it pass, the collections at lines 26 and 32 and the loop at 38 until one frees a weak value among them",
     },
     .{
         file = "goto",
-        cause = "'luaC_fullgc' is not ported yet",
-        reason = "collectgarbage() at line 10 reaches lgc's luaC_fullgc (L4); then string.find's patterns at line 14 (lstrlib, L5)",
+        cause = "goto.lua:14: pattern matching is not ported yet",
+        reason = "string.find's patterns at line 14 (lstrlib's matcher, L5), in errmsg, which most of the file uses; the collection at line 10 before it runs",
     },
     .{
         file = "locals",
@@ -89,10 +112,36 @@ EXPECTED_FAILURES :: ExpectedFailure.[
         file = "errors",
         cause = "errors.lua:35: pattern matching is not ported yet",
         reason = "string.find's patterns at line 35 (lstrlib's matcher, L5), in checksyntax, which most of the file uses",
+    },
+    // L4's files, through the test build
+    .{
+        file = "gc",
+        cause = "gc.lua:139: pattern matching is not ported yet",
+        reason = "string.gsub's patterns at line 139 (lstrlib's matcher, L5); the modes, parameters, steps and collections before it pass, and gc reports the rest passes with its two gsub calls stubbed",
+    },
+    .{
+        file = "gengc",
+        cause = "gengc.lua:142: 'debug.setuservalue' is not in the prelude (ldblib, L5)",
+        reason = "debug.setuservalue at line 142 (ldblib, L5); the generational ages before it pass, checked with T.gcage, and in basic mode the whole file passes",
+    },
+    .{
+        file = "cstack",
+        cause = "cstack.lua:39: pattern matching is not ported yet",
+        reason = "string.match's patterns at line 39 (lstrlib's matcher, L5), its recursion test; the deep calls and stack overflows before it pass",
+    },
+    .{
+        file = "api",
+        cause = "api.lua:40: 'string.pack' is not ported yet",
+        reason = "string.pack at line 40 (lstrlib, L5); T.testC's registry and absindex tests and T.d2s before it pass (debug.getregistry stood in for through T.testC)",
+    },
+    .{
+        file = "memerr",
+        cause = "memerr.lua:204: 'os.tmpname' is not in the prelude (loslib, L5)",
+        reason = "os.tmpname at line 204 (loslib, L5); every memory-error test before it passes, by allocation count and by bytes under T's limits: states, tables, strings, coroutines, varargs, to-be-closed variables, threads, external strings, load",
     }
 ]
 
-/** The prelude L3's files run with: stand-ins in Lua for what L3 doesn't have (require, table, math, debug). */
+/** The prelude L3's and L4's files run with: stand-ins in Lua for what L5 brings (require, table, math, debug). */
 PRELUDE :: #file_data("prelude.lua")
 
 /** Where prepare writes PRELUDE in a run's folder, which the interpreter runs from. */
@@ -260,6 +309,11 @@ replace_once :: fn(text : string, old : string, new : string) -> Result[string, 
 
 /** A folder holding the suite, patched, and the interpreter: what run_files runs in. */
 SuiteRun :: struct {
+    /**
+     * Whether the interpreter is the test build (`--setting=lua_tests=on`, with T and ltests.h's limits), set before
+     * prepare; HEMERA_LUA_TEST_INTERPRETER names one built already, as HEMERA_LUA_INTERPRETER does the other.
+     */
+    tests_build : bool,
     /** The temporary folder, with the suite's files and the patched ones in it. */
     folder : string,
     /** The interpreter's path. */
@@ -311,7 +365,8 @@ prepare :: fn(t : ptr[mut testing.T], run : ptr[mut SuiteRun]) -> testing.Outcom
     prelude := strings.format("%/%", run.folder, PRELUDE_FILE) or_else ""
     defer strings.free_string(prelude)
     testing.require_none(t, os.write_entire_file(prelude, string_of(&PRELUDE[0], PRELUDE.count)), "the prelude writes")?
-    match os.get_environment("HEMERA_LUA_INTERPRETER") {
+    given_variable := if run.tests_build { "HEMERA_LUA_TEST_INTERPRETER" } else { "HEMERA_LUA_INTERPRETER" }
+    match os.get_environment(given_variable) {
         case Ok(given) => {
             run.interpreter = given
             return .Ok
@@ -325,7 +380,9 @@ prepare :: fn(t : ptr[mut testing.T], run : ptr[mut SuiteRun]) -> testing.Outcom
     defer strings.free_string(package_option)
     tool := strings.format("%/tools/lua", LUA_FOLDER) or_else ""
     defer strings.free_string(tool)
-    built := run_tool(t, "hemera", string.[package_option, tool, "-o", run.interpreter], null)?
+    plain := string.[package_option, tool, "-o", run.interpreter]
+    tests := string.[package_option, tool, "--setting=lua_tests=on", "-o", run.interpreter]
+    built := run_tool(t, "hemera", if run.tests_build { tests[..] } else { plain[..] }, null)?
     defer strings.free_string(built.output)
     defer strings.free_string(built.error_output)
     testing.note(t, "building tools/lua: %%", built.output, built.error_output)
@@ -378,9 +435,8 @@ first_line :: fn(text : string) -> string {
  * can't be run. Every process the driver starts goes through here: the interpreter on each suite file, and hemera
  * building it.
  *
- * A run has no time limit yet, so a file that loops (one waiting for a collection, before L4) hangs the test. This is
- * where the limit goes once std:os's run_process takes one (l3_review.md, libs 12): the run is stopped past it, and
- * reported as timed out.
+ * This has no time limit: hemera's build and the interpreter's command lines end. A suite file's run has one, through
+ * run_file (deadline.hsc).
  *
  * @return What the process wrote and its exit code, which the caller frees (output and error_output).
  */
@@ -395,6 +451,39 @@ run_tool :: fn(
         case Error(error) => {
             testing.note(t, "running %: %", program, error)
             testing.fail(t, "the program runs")
+            testing.end_note(t)
+            return .Error(.Failed)
+        }
+    }
+}
+
+/**
+ * Runs the interpreter on a suite file's arguments in folder, stopping it at FILE_DEADLINE_MS (deadline.hsc), and
+ * failing the test with the reason when it can't be run.
+ *
+ * @return What it wrote and its exit code, which the caller frees (output and error_output); when it timed out, its
+ *     error_output is "timed out after <seconds>s" followed by what it wrote to standard error, so that's its first
+ *     line.
+ */
+run_file :: fn(
+    t : ptr[mut testing.T],
+    interpreter #escaping : string,
+    arguments : string[],
+    folder : string
+) -> Result[os.ProcessResult, testing.Stopped] {
+    match run_with_deadline(interpreter, arguments, folder, FILE_DEADLINE_MS) {
+        case Ok(timed) => {
+            result := timed.result
+            if timed.timed_out {
+                stderr := strings.format("% %s\n%", TIMED_OUT, FILE_DEADLINE_MS / 1000, result.error_output) or_else ""
+                strings.free_string(result.error_output)
+                result.error_output = stderr
+            }
+            return .Ok(result)
+        }
+        case Error(error) => {
+            testing.note(t, "running %: %", interpreter, error)
+            testing.fail(t, "the interpreter runs")
             testing.end_note(t)
             return .Error(.Failed)
         }
@@ -435,19 +524,21 @@ check_file_run :: fn(t : ptr[mut testing.T], file : string, exit_code : int, err
 }
 
 /**
- * Runs each of files in run's folder, as `lua -e"_U=true _port=true" <file>.lua` (with `-e"dofile('prelude.lua')"`
- * before the file when prelude is true), writing a line for each, and checks each passes or fails as
- * EXPECTED_FAILURES says.
+ * Runs each of files in run's folder, as `lua -e"_U=true _port=true" <file>.lua`, or in the test build as upstream's
+ * ltests run, `lua -e"_port=true" <file>.lua`, so T's tests and the heavy parts run (with `-e"dofile('prelude.lua')"`
+ * before the file when prelude is true), each stopped at FILE_DEADLINE_MS, writing a line for each, and checks each
+ * passes or fails as EXPECTED_FAILURES says.
  */
 run_files :: fn(t : ptr[mut testing.T], run : ptr[mut SuiteRun], files : string[], prelude : bool) {
     passed := 0
+    flags := if run.tests_build { "-e_port=true" } else { "-e_U=true _port=true" }
     for file in files {
         script := strings.format("%.lua", file) or_else ""
         defer strings.free_string(script)
-        with_prelude := string.["-e_U=true _port=true", "-edofile('prelude.lua')", script]
-        alone := string.["-e_U=true _port=true", script]
+        with_prelude := string.[flags, "-edofile('prelude.lua')", script]
+        alone := string.[flags, script]
         arguments : string[] = if prelude { with_prelude[..] } else { alone[..] }
-        match run_tool(t, run.interpreter, arguments, run.folder) {
+        match run_file(t, run.interpreter, arguments, run.folder) {
             case Ok(result) => {
                 if check_file_run(t, file, result.exit_code, result.error_output) {
                     passed += 1
@@ -471,7 +562,20 @@ runs_the_l3_files #test #tags(LUA_SUITE) :: fn(t : ptr[mut testing.T]) -> testin
 }
 
 /**
- * The rest of all.lua's files, for the milestones after L3, without the prelude: listed as they fail, not yet checked.
+ * L4's target files, through the test build (T, ltests.h's limits) with the prelude ahead of each, pass, or fail where
+ * EXPECTED_FAILURES says.
+ */
+runs_the_l4_files #test #tags(LUA_SUITE) :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    run : SuiteRun
+    run.tests_build = true
+    defer clean_up(&run)
+    prepare(t, &run)?
+    run_files(t, &run, L4_FILES, true)
+    return .Ok
+}
+
+/**
+ * The rest of all.lua's files, for the milestones after L4, without the prelude: listed as they fail, not yet checked.
  */
 runs_the_later_files #test #tags(LUA_SUITE_REST) :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     run : SuiteRun
@@ -532,6 +636,9 @@ knows_each_expected_failures_file #test :: fn(t : ptr[mut testing.T]) -> testing
         for file in L3_FILES {
             listed = listed || file == entry.file
         }
+        for file in L4_FILES {
+            listed = listed || file == entry.file
+        }
         for file in LATER_FILES {
             listed = listed || file == entry.file
         }
@@ -572,5 +679,34 @@ the_prelude_is_lua_for_the_l3_files #test :: fn(t : ptr[mut testing.T]) -> testi
     testing.expect(t, strings.contains(text, "\nmath = partial("), "and math")
     testing.expect(t, strings.contains(text, "\ndebug = partial("), "and debug")
     testing.expect(t, !strings.contains(text, "collectgarbage ="), "but not the collector, which L4 brings")
+    return .Ok
+}
+
+/*
+ * run_with_deadline stops a run that's still going at its deadline, reporting it timed out with what it wrote till
+ * then, and leaves one that ends before it alone: the interpreter looping forever, and printing.
+ */
+stops_a_run_at_its_deadline #test #tags(LUA_SUITE) :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    run : SuiteRun
+    defer clean_up(&run)
+    prepare(t, &run)?
+    loop_arguments := string.["-eprint('started') while true do end"]
+    stopped := testing.require_ok(
+        t,
+        run_with_deadline(run.interpreter, loop_arguments[..], run.folder, 500),
+        "it runs"
+    )?
+    testing.expect(t, stopped.timed_out, "a loop is stopped at the deadline")
+    testing.expect_ne(t, stopped.result.exit_code, 0, "and doesn't exit with 0")
+    testing.expect_eq(t, strings.trim(stopped.result.output), "started", "what it wrote before is kept")
+    strings.free_string(stopped.result.output)
+    strings.free_string(stopped.result.error_output)
+    quick := string.["-eprint(1 + 1)"]
+    ended := testing.require_ok(t, run_with_deadline(run.interpreter, quick[..], run.folder, 60000), "it runs")?
+    testing.expect(t, !ended.timed_out, "a run that ends before its deadline isn't stopped")
+    testing.expect_eq(t, ended.result.exit_code, 0, "it exits as it would")
+    testing.expect_eq(t, strings.trim(ended.result.output), "2", "with its output")
+    strings.free_string(ended.result.output)
+    strings.free_string(ended.result.error_output)
     return .Ok
 }

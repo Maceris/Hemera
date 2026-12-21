@@ -1979,7 +1979,7 @@ externstr :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
         to[i] = if i < from.count { from[i] } else { 0 }
     }
     // create external string
-    lua_pushexternalstring(L, bytes_string(to[..<len]), len, allocf, ud)?
+    lua_pushexternalstring(L, bytes_string(to), len, allocf, ud)?
     return .Ok(1)
 }
 
