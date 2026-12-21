@@ -21,9 +21,15 @@ LoadRequest :: struct #scoped {
 }
 
 /**
+ * The main thread's slots load_step uses at most, which load_chunk makes room for: the chunk name, the source, the
+ * function (or the error), the env, and two more for luaL_ref above the function.
+ */
+LOAD_ROOM : i32 : 6
+
+/**
  * The load step on the main thread: the chunk name ("=" and the name), the chunk compiled, its _ENV set, and the
  * function pinned. A chunk that doesn't load isn't raised: its status goes in the request, and its message stays on
- * top, above the chunk name, for load_chunk to read.
+ * top, above the chunk name, for load_chunk to read. Pushes at most LOAD_ROOM values.
  */
 load_step :: fn(L : ptr[mut lua.lua_State], data : rawptr) -> Result[void, lua.Thrown] {
     request := cast[ptr[mut LoadRequest]](data)
@@ -62,6 +68,9 @@ load_chunk :: fn(
         assert(bit_cast[ptr[Ref]](env).host == vm.host, "an env from another Vm")
     }
     L := vm.L
+    if !has_room(L, LOAD_ROOM) {
+        return .Error(no_room_error("no room to load a chunk", allocator))
+    }
     base := lua.lua_gettop(L)
     request := LoadRequest.{
         source = source,

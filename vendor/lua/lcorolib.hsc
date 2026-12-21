@@ -58,12 +58,16 @@ auxresume :: fn(L : ptr[mut lua_State], co : ptr[mut lua_State], narg : i32) -> 
  * coroutine.resume(co, ...): resumes co with the arguments.
  *
  * @return true and what co yielded or returned, or false and the error message. Raises an argument error when co
- *     isn't a thread.
+ *     isn't a thread, and co's error itself while the state's budget is exhausted (lua_setbudget; Upstream: an
+ *     addition for lua_host).
  */
 // Upstream: a lua_CFunction; its type is that function type's
 luaB_coresume :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
     co := getco(L)?
     r := auxresume(L, co, lua_gettop(L) - 1)?
+    if r < 0 && lua_budgetspent(L) {
+        return lua_error(L) // Upstream: an addition for lua_host, uncatchable while the budget is exhausted
+    }
     if r < 0 {
         lua_pushboolean(L, 0)
         lua_insert(L, -2)
@@ -237,7 +241,9 @@ luaB_corunning :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
  *
  * @return true, or false and the error closing raised (or the error that killed co). Raises an argument error when co
  *     isn't a thread, "cannot close a normal coroutine", "cannot close main thread", or, for the running coroutine,
- *     what its own close gives (luaD_throwbaselevel's status: its error, or LUA_OK's unwinding).
+ *     what its own close gives (luaD_throwbaselevel's status: its error, or LUA_OK's unwinding). The error closing
+ *     raised is raised rather than returned while the state's budget is exhausted (lua_setbudget; Upstream: an
+ *     addition for lua_host).
  */
 // Upstream: a lua_CFunction; its type is that function type's
 luaB_close :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
@@ -251,8 +257,12 @@ luaB_close :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
             return .Ok(1)
         }
         else {
-            lua_pushboolean(L, 0)
             lua_xmove(co, L, 1) // move error message
+            if lua_budgetspent(L) {
+                return lua_error(L) // Upstream: an addition for lua_host, uncatchable while the budget is exhausted
+            }
+            lua_pushboolean(L, 0)
+            lua_insert(L, -2) // Upstream: pushes false before moving the message
             return .Ok(2)
         }
     }

@@ -311,13 +311,13 @@ charges_the_budget_while_sorting #test :: fn(t : ptr[mut testing.T]) -> testing.
     testing.expect_eq(t, lua_getbudget(L), LUA_NOBUDGET, "with no budget, a big sort charges nothing")
     // a few comparisons (fewer than LUAI_BUDGETSTEP) never reach a check, even with the budget spent
     lua_setbudget(L, 0)
-    expect_lua(t, L, "local s = {3, 1, 2} table.sort(s) return table.concat(s, \",\")", "true,1,2,3")
+    expect_lua(t, L, "local s = {3, 1, 2} table.sort(s) return s[1], s[2], s[3]", "true,1,2,3")
     // a big sort with the budget spent raises from inside the sort, as a runtime error with no position
     expect_lua(t, L, SORT_SETUP, "true")
-    expect_lua(t, L, "table.sort(t)", "false,budget exceeded")
+    expect_budget_exceeded(t, L, "table.sort(t)")
     testing.expect_eq(t, lua_getbudget(L), 0, "the budget stays spent")
     // and from inside a sort with an order function, between its calls
-    expect_lua(t, L, "table.sort(t, function(a, b) return a > b end)", "false,budget exceeded")
+    expect_budget_exceeded(t, L, "table.sort(t, function(a, b) return a > b end)")
     // enough budget for the whole sort: 3000 elements take fewer than 64 checks' worth of comparisons
     step :: cast[i64](LUAI_BUDGETSTEP)
     lua_setbudget(L, 64 * step)
@@ -328,7 +328,6 @@ charges_the_budget_while_sorting #test :: fn(t : ptr[mut testing.T]) -> testing.
         "true,1,2,3000"
     )
     testing.expect(t, lua_getbudget(L) < 64 * step && lua_getbudget(L) > 0, "the sort charged some of it, not all")
-    testing.expect_eq(t, lua_getbudget(L) % step, 0, "in whole steps")
     lua_setbudget(L, LUA_NOBUDGET)
     return .Ok
 }

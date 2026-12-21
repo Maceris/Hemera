@@ -448,11 +448,25 @@ global_State :: struct {
     // Upstream: an addition, the most bytes the state may hold (capbytes), or 0 for no limit (README, Memory)
     memlimit : l_mem,
     /*
-     * Upstream: plan 9.5, an addition: the steps whatever runs in this state may still take (luai_budgetcheck, and
-     * lua_host's count hook), or LUA_NOBUDGET (negative) for no limit, as every state starts. One count for all the
-     * state's threads, so a coroutine's work is charged to the budget of the code that resumed it (lua_setbudget)
+     * Upstream: plan 9.5, an addition: the steps whatever runs in this state may still take (lua_setbudget: hooked
+     * threads' instructions, library steps, bytes allocated), or LUA_NOBUDGET (negative) for no limit, as every state
+     * starts; 0 is exhausted. One count for all the state's threads, so a coroutine's work is charged to the budget of
+     * the code that resumed it
      */
     budget : i64,
+    /*
+     * Upstream: plan 9.5, an addition: the bytes allocated (callfrealloc) since the budget was last charged for them,
+     * fewer than LUAI_BUDGETBYTES; counted only while there's a budget
+     */
+    budgetbytes : usize,
+    /*
+     * Upstream: plan 9.5, an addition: while the budget is at or under it, every instruction of a thread with a count
+     * hook is a count event (luaG_traceexec), so the hook runs on whichever thread is running; negative for none
+     * (lua_setbudgetmark)
+     */
+    budgetmark : i64,
+    // Upstream: an addition for lua_host, the host's pointer for the whole state (lua_sethostdata), null at first
+    hostdata : rawptr,
     /*
      * Upstream: an addition, the bytes held through l_stateallocf (lauxlib's buffer boxes, and the external strings
      * luaL_pushresult makes of them), which the collector doesn't count; the cap counts them (capbytes), pacing doesn't

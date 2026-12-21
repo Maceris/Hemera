@@ -102,7 +102,8 @@ tcreate :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
  * table.insert(t, [pos,] v): v at the end of t, or at pos with the elements from pos on moved up one.
  *
  * @return No results. Raises "wrong number of arguments to 'insert'" unless given 2 or 3 arguments, "bad argument #2
- *     to 'insert' (position out of bounds)" for a pos outside [1, #t + 1], or what t's metamethods raise.
+ *     to 'insert' (position out of bounds)" for a pos outside [1, #t + 1], what t's metamethods raise, or "budget
+ *     exceeded" when the state's budget hasn't a step left for each element to move (luai_budgetcharge, plan 9.5).
  */
 // Upstream: a lua_CFunction; its type is that function type's
 tinsert :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
@@ -119,6 +120,7 @@ tinsert :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
         pos = luaL_checkinteger(L, 2)? // 2nd argument is the position
         // check whether 'pos' is in [1, e]
         luaL_argcheck(L, cast[lua_Unsigned](pos) - 1 < cast[lua_Unsigned](e), 2, "position out of bounds")?
+        luai_budgetcharge(L, cast[u64](e - pos))? // Upstream: plan 9.5, a step per element moved up
         i := e
         loop {
             // move up elements
@@ -139,7 +141,8 @@ tinsert :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
  * table.remove(t [, pos]): removes t[pos] (pos #t by default), moving the elements after it down one.
  *
  * @return 1 result, the element removed. Raises "bad argument #2 to 'remove' (position out of bounds)" for a pos other
- *     than #t outside [1, #t + 1], or what t's metamethods raise.
+ *     than #t outside [1, #t + 1], what t's metamethods raise, or "budget exceeded" when the state's budget hasn't a
+ *     step left for each element to move (luai_budgetcharge, plan 9.5).
  */
 // Upstream: a lua_CFunction; its type is that function type's
 tremove :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
@@ -151,6 +154,9 @@ tremove :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
          * check whether 'pos' is in [1, size + 1]
          */
         luaL_argcheck(L, cast[lua_Unsigned](pos) - 1 <= cast[lua_Unsigned](size), 2, "position out of bounds")?
+    }
+    if pos < size {
+        luai_budgetcharge(L, cast[u64](size - pos))? // Upstream: plan 9.5, a step per element moved down
     }
     lua_geti(L, 1, pos)? // result = t[pos]
     loop {
@@ -174,8 +180,9 @@ tremove :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
  * table.move(a1, f, e, t [, a2]): a2[t..] = a1[f..e], a2 a1 by default, through metamethods.
  *
  * @return 1 result, a2. Raises "bad argument #3 to 'move' (too many elements to move)" when e - f + 1 overflows,
- *     "bad argument #4 to 'move' (destination wrap around)" when t + (e - f) does, type errors, or what the tables'
- *     metamethods raise.
+ *     "bad argument #4 to 'move' (destination wrap around)" when t + (e - f) does, type errors, what the tables'
+ *     metamethods raise, or "budget exceeded", before moving anything, when the state's budget hasn't a step left for
+ *     each element of the range, empty ones included (luai_budgetcharge, plan 9.5).
  */
 // Upstream: a lua_CFunction; its type is that function type's
 tmove :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
@@ -190,6 +197,7 @@ tmove :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
         luaL_argcheck(L, f > 0 || e < LUA_MAXINTEGER + f, 3, "too many elements to move")?
         n := e - f + 1 // number of elements to move
         luaL_argcheck(L, t <= LUA_MAXINTEGER - n + 1, 4, "destination wrap around")?
+        luai_budgetcharge(L, cast[u64](n))? // Upstream: plan 9.5, a step per element moved
         // Upstream: one condition; lua_compare runs only when the others are false, as C's ||
         forward := t > e || t <= f
         if !forward && tt != 1 {
@@ -236,7 +244,8 @@ addfield :: fn(L : ptr[mut lua_State], b : ptr[mut luaL_Buffer], i : lua_Integer
 /**
  * table.concat(t [, sep [, i [, j]]]): t[i] .. sep .. ... .. sep .. t[j], i 1 and j #t by default.
  *
- * @return 1 result, the string; "" for an empty range. Raises what addfield raises, a type error, or a memory error.
+ * @return 1 result, the string; "" for an empty range. Raises what addfield raises, a type error, a memory error, or
+ *     "budget exceeded" when the state's budget hasn't a step left for each element (luai_budgetcharge, plan 9.5).
  */
 // Upstream: a lua_CFunction; its type is that function type's
 tconcat :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
@@ -246,6 +255,9 @@ tconcat :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
     sep := luaL_optlstring(L, 2, "", &lsep)? or_else ""
     i := luaL_optinteger(L, 3, 1)?
     last = luaL_optinteger(L, 4, last)?
+    if i <= last {
+        luai_budgetcharge(L, l_castS2U(last) - l_castS2U(i) + 1)? // Upstream: plan 9.5, a step per element
+    }
     luaL_buffinit(L, &b)
     loop {
         addfield(L, &b, i)?
@@ -293,7 +305,8 @@ tpack :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
  * table.unpack(t [, i [, j]]): t[i], ..., t[j], through metamethods; i 1 and j #t by default.
  *
  * @return j - i + 1 results, none when i > j. Raises "too many results to unpack" when they're INT_MAX or more or
- *     the stack can't hold them, or what t's metamethods raise.
+ *     the stack can't hold them, what t's metamethods raise, or "budget exceeded" when the state's budget hasn't a step
+ *     left for each (luai_budgetcharge, plan 9.5).
  */
 // Upstream: a lua_CFunction; its type is that function type's
 tunpack :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
@@ -314,6 +327,7 @@ tunpack :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
     if intrinsics.unlikely(toomany) {
         return luaL_error(L, "too many results to unpack")
     }
+    luai_budgetcharge(L, n)? // Upstream: plan 9.5, a step per element
     loop {
         // push arg[i..e - 1] (to avoid overflows)
         lua_geti(L, 1, i)?

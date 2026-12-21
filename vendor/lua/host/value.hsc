@@ -23,8 +23,9 @@ Ref :: struct #owned(release_ref) #unrestricted {
 }
 
 /**
- * Unpins ref's value (luaL_unref on the main thread): the collector may free it once nothing else holds it. Uses one
- * slot of the main thread's stack, which lua_host keeps free (as any C API call needs).
+ * Unpins ref's value (luaL_unref on the main thread): the collector may free it once nothing else holds it. Needs one
+ * slot of the main thread's stack, which it makes room for; in the one case it can't (the stack can't grow, no
+ * memory), the value stays pinned until close_vm, and the Ref counts as released all the same.
  */
 release_ref :: fn(ref : Ref) {
     host := ref.host
@@ -35,7 +36,7 @@ release_ref :: fn(ref : Ref) {
 
 /** release_ref's work: frees reference id of host's Vm, and counts the Ref gone. */
 unpin :: fn(host : ptr[mut HostState], id : i32) {
-    if id >= 0 {
+    if id >= 0 && has_room(host.vm.L, 1) {
         match lua.luaL_unref(host.vm.L, lua.LUA_REGISTRYINDEX, id) {
             case Ok => {}
             case Error(thrown) => {
@@ -47,25 +48,38 @@ unpin :: fn(host : ptr[mut HostState], id : i32) {
     host.live_refs -= 1
 }
 
-/** new_ref's step on the main thread: pops the value on top into the registry, its reference into data (an i32). */
+/**
+ * new_ref's step on the main thread: pops the value on top into the registry, its reference into data (an i32).
+ * luaL_ref uses two slots above the value, which new_ref made room for (PIN_ROOM).
+ */
 pin_step :: fn(L : ptr[mut lua.lua_State], data : rawptr) -> Result[void, lua.Thrown] {
     cast[ptr[mut i32]](data)^ = lua.luaL_ref(L, lua.LUA_REGISTRYINDEX)?
     return .Ok
 }
 
+/** The main thread's slots new_ref needs: the value, and two more for luaL_ref. */
+PIN_ROOM : i32 : 3
+
 /**
  * Pins the value at index of L's stack. L may be any thread of the Vm, a suspended or finished script's included: the
- * value is copied to the main thread to be pinned there, so L needs one free stack slot (as any push), and the main
- * thread must be able to run (it is, unless the host is inside lua_close).
+ * value is copied to the main thread to be pinned there. It makes the room it needs on both (one slot on L, three on
+ * the main thread), so it works however full their frames are: after a call that took every result, or inside a host
+ * function that has used all of its own. The main thread must be able to run (it is, unless the host is inside
+ * lua_close).
  *
  * @param index A valid stack index of L (absolute or relative to the top; not a pseudo-index other than the
  *     registry's own LUA_REGISTRYINDEX).
  * @param allocator Where an error's copies come from.
- * @return The Ref, the caller's to release; a Memory error when the registry can't grow (the cap, or the allocator).
+ * @return The Ref, the caller's to release; a Memory error when the registry can't grow (the cap, or the allocator:
+ *     "not enough memory"), or a stack can't ("stack overflow (no room to pin a value)"). Nothing is left pushed
+ *     either way.
  */
 new_ref :: fn(L : ptr[mut lua.lua_State], index : i32, allocator := context.allocator) -> Result[Ref, HostError] {
     host := host_of(L)
     main := host.vm.L
+    if !has_room(L, 1) || !has_room(main, PIN_ROOM) {
+        return .Error(no_room_error("no room to pin a value", allocator))
+    }
     lua.lua_pushvalue(L, index)
     if L != main {
         lua.lua_xmove(L, main, 1)
@@ -98,13 +112,19 @@ copy_ref :: fn(ref : ptr[Ref], allocator := context.allocator) -> Result[Ref, Ho
 /** copy_ref's work, for reference id of host's Vm. */
 copy_pinned :: fn(host : ptr[mut HostState], id : i32, allocator : runtime.Allocator) -> Result[Ref, HostError] {
     main := host.vm.L
+    if !has_room(main, 1) {
+        return .Error(no_room_error("no room to pin a value", allocator))
+    }
     _ = lua.lua_rawgeti(main, lua.LUA_REGISTRYINDEX, cast[lua.lua_Integer](id))
     result := new_ref(main, -1, allocator)
     restore_top(main, -2)
     return result
 }
 
-/** The Lua type of ref's value: lua.LUA_TNIL, LUA_TTABLE, LUA_TFUNCTION and the rest. */
+/**
+ * The Lua type of ref's value: lua.LUA_TNIL, LUA_TTABLE, LUA_TFUNCTION and the rest; lua.LUA_TNONE only when the main
+ * thread's stack has no room for one more value and can't grow (no memory).
+ */
 ref_type :: fn(ref : ptr[Ref]) -> i32 {
     return pinned_type(ref.host, ref.id)
 }
@@ -112,6 +132,9 @@ ref_type :: fn(ref : ptr[Ref]) -> i32 {
 /** ref_type's work, for reference id of host's Vm. */
 pinned_type :: fn(host : ptr[mut HostState], id : i32) -> i32 {
     main := host.vm.L
+    if !has_room(main, 1) {
+        return lua.LUA_TNONE
+    }
     kind := lua.lua_rawgeti(main, lua.LUA_REGISTRYINDEX, cast[lua.lua_Integer](id))
     restore_top(main, -2)
     return kind
@@ -133,8 +156,13 @@ release_string_copy :: fn(copy : StringCopy) {
 
 /**
  * A Lua value as Hemera holds it: nil, a boolean, an integer, a float, a copy of a string, or a Ref to anything else
- * (a table, function, thread or userdata, light userdata included). Owned when it holds a string or a Ref:
- * release_value gives it back.
+ * (a table, function, thread or userdata, light userdata included). It holds something to give back when it's a
+ * String or a Ref; but to the compiler every Value is an owner, whichever case it holds (a union can't name its own
+ * release function), so a local one is ended with release_value, which does nothing for nil, booleans and numbers:
+ *
+ *     turn := Value.Int(7)
+ *     defer release_value(turn)
+ *     reached := post_tag(vm, "game.turn", &turn)
  */
 Value :: union {
     Nil,
@@ -272,10 +300,9 @@ PushRequest :: struct #scoped {
     values : Value[],
 }
 
-/** push_values' step on the main thread: room for the values, then each pushed. */
+/** push_values' step on the main thread: each value pushed, in the room push_values made. */
 push_values_step :: fn(L : ptr[mut lua.lua_State], data : rawptr) -> Result[void, lua.Thrown] {
     request := cast[ptr[PushRequest]](data)
-    lua.luaL_checkstack(L, cast[i32](request.values.count), "too many values")?
     for &value in request.values {
         push_value(L, value)?
     }
@@ -284,9 +311,12 @@ push_values_step :: fn(L : ptr[mut lua.lua_State], data : rawptr) -> Result[void
 
 /**
  * Pushes values onto to's stack, in order, protected: from the host at any time, onto any thread of vm (a suspended
- * script's, for lua_resume, included). They're pushed on the main thread and moved over (lua_xmove).
+ * script's, for lua_resume, included). They're pushed on the main thread and moved over (lua_xmove); room is made on
+ * both, however full their frames are.
  *
- * @return An error, with nothing pushed, when there's no memory for the strings or for to's stack.
+ * @param values At most MAX_VALUES.
+ * @return An error, with nothing pushed, when there's no memory for the strings, or a Memory error "stack overflow
+ *     (too many values)" when a stack can't grow to hold them.
  */
 push_values :: fn(
     vm : ptr[mut Vm],
@@ -295,16 +325,12 @@ push_values :: fn(
     allocator := context.allocator
 ) -> Result[void, HostError] {
     main := vm.L
+    if values.count > cast[usize](MAX_VALUES) {
+        return .Error(no_room_error("too many values", allocator))
+    }
     count := cast[i32](values.count)
-    if to != main {
-        grown := false
-        match lua.lua_checkstack(to, count) {
-            case Ok(ok) => grown = ok != 0
-            case Error(thrown) => lua.Thrown_release(thrown)
-        }
-        if !grown {
-            return .Error(make_host_error(.Memory, "stack overflow (too many values)", "", allocator))
-        }
+    if !has_room(main, count) || (to != main && !has_room(to, count)) {
+        return .Error(no_room_error("too many values", allocator))
     }
     request := PushRequest.{values = values}
     protected(main, push_values_step, cast[rawptr](&request), allocator)?
@@ -372,10 +398,17 @@ CallRequest :: struct #scoped {
     arguments : Value[],
 }
 
-/** call's step on the main thread: room, the message handler, the function and the arguments pushed. */
+/**
+ * The most values push_values pushes, or call passes, at once: a Lua stack's limit (LUAI_MAXSTACK). Past it they're
+ * refused as a stack overflow.
+ */
+MAX_VALUES : i32 : lua.LUAI_MAXSTACK
+
+/**
+ * call's step on the main thread: the message handler, the function and the arguments pushed, in the room call made.
+ */
 call_step :: fn(L : ptr[mut lua.lua_State], data : rawptr) -> Result[void, lua.Thrown] {
     request := cast[ptr[CallRequest]](data)
-    lua.luaL_checkstack(L, cast[i32](request.arguments.count) + 2, "too many arguments")?
     lua.lua_pushcfunction(L, traceback_handler)
     push_ref(L, request.function)
     for &value in request.arguments {
@@ -385,19 +418,51 @@ call_step :: fn(L : ptr[mut lua.lua_State], data : rawptr) -> Result[void, lua.T
 }
 
 /**
- * Calls function's value with arguments on vm's main thread, protected, to completion: no budget, so for trusted code
- * (scripts run under a budget). It may not yield (a yield outside a coroutine is an error, "attempt to yield from
- * outside a coroutine"). May be called from a host function running in vm.
+ * Calls function's value with arguments on vm's main thread, protected, to completion: trusted code, with no budget
+ * (scripts run under one: run). It may not yield (a yield outside a coroutine is an error, "attempt to yield from
+ * outside a coroutine").
+ *
+ * The call runs inside the Vm's ScriptContext (vm, app VmOptions.app; thread and script null, since the code running
+ * isn't a script's), so actions and release functions it reaches find the app.
+ *
+ * It may be called from a host function running in vm, a script's included. Inside a budgeted run it still runs
+ * unbudgeted and unhooked, to its end however long that takes: the state's budget is put aside for the call (no
+ * library check raises "budget exceeded" in it, and none of its work is charged to the script) and given back after,
+ * as it was. A host function that calls it lets a script start as much work as the call does, so it is for work the
+ * host bounds itself.
  *
  * @param function A function, or a value with __call.
+ * @param arguments At most MAX_VALUES - 2; more is a Memory error "stack overflow (too many arguments)".
  * @param allocator Where the results, their copies and an error's come from.
- * @return Every result, the caller's to release (release_values); or the error, with a traceback for a runtime error.
+ * @return Every result (any number: the stack makes room for them), the caller's to release (release_values); or the
+ *     error, with a traceback for a runtime error. The main thread's stack is as it was either way.
  */
 call :: fn(
     vm : ptr[mut Vm],
     function : ptr[Ref],
     arguments : Value[],
     allocator := context.allocator
+) -> Result[Value[..], HostError] {
+    L := vm.L
+    if arguments.count > cast[usize](MAX_VALUES - 2) || !has_room(L, cast[i32](arguments.count) + 2) {
+        return .Error(no_room_error("too many arguments", allocator))
+    }
+    saved := pause_budget(vm)
+    result : Result[Value[..], HostError]
+    node := runtime.extension_node(&vm.host.context)
+    push_context calling (extensions = &node) {
+        result = call_unbudgeted(vm, function, arguments, allocator)
+    }
+    restore_budget(vm, saved)
+    return result
+}
+
+/** call's work, with the budget put aside and the context pushed. */
+call_unbudgeted :: fn(
+    vm : ptr[mut Vm],
+    function : ptr[Ref],
+    arguments : Value[],
+    allocator : runtime.Allocator
 ) -> Result[Value[..], HostError] {
     L := vm.L
     base := lua.lua_gettop(L)
@@ -411,7 +476,7 @@ call :: fn(
     if status != lua.LUA_OK {
         if status == LUA_RAISED {
             restore_top(L, base)
-            return .Error(make_host_error(.Runtime, "a raise passed through to the thread's base level", "", allocator))
+            return .Error(make_host_error(.Runtime, RAISED_MESSAGE, "", allocator))
         }
         error := error_at(L, -1, status, allocator)
         restore_top(L, base)

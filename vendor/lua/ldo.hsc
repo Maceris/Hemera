@@ -1260,6 +1260,10 @@ precover :: fn(L : ptr[mut lua_State], status0 : TStatus) -> TStatus {
         if !errorstatus(status) {
             break
         }
+        if G(L).budget == 0 {
+            // Upstream: an addition for lua_host, no pcall recovers while the budget is exhausted (lua_setbudget)
+            break
+        }
         ci := findpcall(L) or_break
         L.ci = ci // go down to recovery functions
         setcistrecst(ci, cast[i32](status)) // status to finish 'pcall'

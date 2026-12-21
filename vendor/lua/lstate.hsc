@@ -296,8 +296,10 @@ preinit_thread :: fn(L #escaping : ptr[mut lua_State], g #escaping : ptr[mut glo
 }
 
 /*
- * Upstream: plan 9.5, an addition. Library functions that can run long without running Lua code (lstrlib's matcher,
- * table.sort) charge their work against the state's budget, which the count hook can't see.
+ * Upstream: plan 9.5, an addition: the state's budget (lua_setbudget says what charges it). Library functions that can
+ * run long without running Lua code (lstrlib's matcher, table.sort, table.move and the like) charge their work against
+ * it, as the VM charges a hooked thread's instructions (luaG_traceexec) and the allocator the bytes it hands out
+ * (luai_budgetbytes). Once it's 0 the budget is exhausted, and no protected call of Lua code catches an error.
  */
 
 /**
@@ -314,9 +316,9 @@ LUAI_BUDGETSTEP : i32 : 1024
 /**
  * Charges LUAI_BUDGETSTEP library steps to the budget of L's state (`G(L).budget`, which all its threads share). With
  * no budget (negative, LUA_NOBUDGET) it does nothing. Otherwise, when fewer than LUAI_BUDGETSTEP steps are left, it
- * sets the budget to 0 (spent: every later check raises too, until the host sets a new budget) and raises "budget
- * exceeded" as a normal runtime error (LUA_ERRRUN, no position: it's raised from inside a C function); otherwise it
- * takes the steps off.
+ * sets the budget to 0 (spent: every later check raises too, until the host sets a new budget, and no pcall catches
+ * the error meanwhile) and raises "budget exceeded" as a runtime error (LUA_ERRRUN, no position: it's raised from
+ * inside a C function); otherwise it takes the steps off.
  */
 // Upstream: plan 9.5
 luai_budgetcheck :: fn(L : ptr[mut lua_State]) -> Result[void, Thrown] {
@@ -326,10 +328,62 @@ luai_budgetcheck :: fn(L : ptr[mut lua_State]) -> Result[void, Thrown] {
     }
     if g.budget < cast[i64](LUAI_BUDGETSTEP) {
         g.budget = 0
+        lua_lock(L) // raised from a library function, outside the core: a raise leaves it locked, as lua_error does
         return .Error(luaG_runerror(L, "budget exceeded"))
     }
     g.budget -= cast[i64](LUAI_BUDGETSTEP)
     return .Ok
+}
+
+/**
+ * Charges n library steps to the budget of L's state at once, before the work they stand for: a library function
+ * that knows its loop's length (table.move's elements) charges it whole. With no budget it does nothing; when fewer
+ * than n steps are left, it sets the budget to 0 (spent) and raises "budget exceeded" as luai_budgetcheck does, before
+ * any of the work.
+ *
+ * @param n The steps, any count (a range of 2^63 elements raises at once).
+ */
+// Upstream: plan 9.5, an addition
+luai_budgetcharge :: fn(L : ptr[mut lua_State], n : u64) -> Result[void, Thrown] {
+    g := G(L)
+    if g.budget < 0 {
+        return .Ok
+    }
+    if cast[u64](g.budget) < n {
+        g.budget = 0
+        lua_lock(L) // raised from a library function, outside the core: a raise leaves it locked, as lua_error does
+        return .Error(luaG_runerror(L, "budget exceeded"))
+    }
+    g.budget -= cast[i64](n)
+    return .Ok
+}
+
+/**
+ * How many bytes allocated cost one step of the budget (luai_budgetbytes): about as many as the time of one
+ * instruction allocates and fills, so a budget bounds a script's time whether it runs instructions or makes big values.
+ * Measured on the port (-O2, lua_assert off, x86-64): an instruction of a tight ADD/FORLOOP loop takes about 2 ns;
+ * concatenating fresh strings takes 0.24 ns a byte (1 KB results) to 0.45 ns a byte (8 MB results), allocation,
+ * copying and the collection that frees them included: 4.5 to 8 bytes an instruction. 8 charges a big value's bytes
+ * at about an instruction's time each step, and small values a little under.
+ */
+LUAI_BUDGETBYTES : usize : 8
+
+/**
+ * Charges n bytes just allocated to g's budget, a step per LUAI_BUDGETBYTES bytes (the rest kept in g.budgetbytes for
+ * the next allocation), down to 0 at most; never raises (an allocation can't): once the budget is 0, the next
+ * instruction or library check raises "budget exceeded". Called only while the budget is above 0.
+ */
+// Upstream: plan 9.5, an addition
+luai_budgetbytes :: fn(g : ptr[mut global_State], n : usize) {
+    total := g.budgetbytes + n
+    steps := total / LUAI_BUDGETBYTES
+    g.budgetbytes = total % LUAI_BUDGETBYTES
+    if steps >= cast[usize](g.budget) {
+        g.budget = 0
+    }
+    else {
+        g.budget -= cast[i64](steps)
+    }
 }
 
 /** The bytes thread L holds: its LX, its CallInfos past the base one, and its stack once it has one. */
@@ -519,6 +573,9 @@ lua_newstate :: fn(allocator : runtime.Allocator, seed : u32) -> ptr[mut lua_Sta
     g.allocator = allocator // Upstream: g->frealloc = f; g->ud = ud
     g.memlimit = 0 // Upstream: an addition, no limit
     g.budget = LUA_NOBUDGET // Upstream: plan 9.5, no budget
+    g.budgetbytes = 0 // Upstream: plan 9.5
+    g.budgetmark = -1 // Upstream: plan 9.5, no mark
+    g.hostdata = null // Upstream: an addition for lua_host
     g.allocfbytes = 0 // Upstream: an addition, nothing held through l_stateallocf yet
     g.warnf = null
     g.ud_warn = null

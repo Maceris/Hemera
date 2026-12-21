@@ -1,5 +1,6 @@
 package lua
 
+import runtime from "base:runtime"
 import testing from "std:testing"
 
 /*
@@ -205,7 +206,10 @@ sets_and_reads_the_budget #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome
     return .Ok
 }
 
-/* A coroutine's library work charges the state's one budget: a coroutine is no way out of it. */
+/*
+ * A coroutine's library work charges the state's one budget: a coroutine is no way out of it. Once string.find has
+ * spent the budget, its "budget exceeded" goes through the pcall and the coroutine's resume uncaught (lua_setbudget).
+ */
 coroutines_charge_the_one_budget #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     L := testing.require_some(t, state_for_tests(), "a state")?
     defer lua_close(L)
@@ -218,8 +222,8 @@ coroutines_charge_the_one_budget #test :: fn(t : ptr[mut testing.T]) -> testing.
         \\local ok2, e2 = pcall(table.sort, t)
         \\return tostring(ok) .. " " .. tostring(e) .. " " .. tostring(ok2) .. " " .. tostring(e2)
     lua_setbudget(L, 50000)
-    testing.require_eq(t, api_run(L, code, "=cb"), LUA_OK, "it runs")?
-    testing.expect_eq(t, api_top_text(L), "false budget exceeded false budget exceeded", "both raise")
+    testing.require_eq(t, api_run(L, code, "=cb"), LUA_ERRRUN, "it fails")?
+    testing.expect_eq(t, api_top_text(L), "cb:3: budget exceeded", "raised through pcall and wrap")
     testing.expect_eq(t, lua_getbudget(L), 0, "and the budget is spent")
     return .Ok
 }
@@ -295,5 +299,252 @@ hook_yields_at_every_count_event #test :: fn(t : ptr[mut testing.T]) -> testing.
     testing.expect_eq(t, sliced.status, LUA_OK, "it ends")
     testing.expect_ge(t, sliced.yields, 199, "a yield every 1000 instructions")
     testing.expect_le(t, sliced.yields, 201, "a yield every 1000 instructions")
+    return .Ok
+}
+
+/** A count hook that does nothing: with it a thread's instructions charge the state's budget (luaG_traceexec). */
+noop_count_hook :: fn(L : ptr[mut lua_State], ar : ptr[mut lua_Debug]) -> Result[void, Thrown] {
+    return .Ok
+}
+
+/**
+ * Loads text as chunk "=name" on a new thread of L and resumes it till it ends under a budget of budget steps (set
+ * before the first resume), with a count hook of count: budget_yield_hook when yielding (yielding the thread every
+ * count instructions, as lua_host's runs are sliced), noop_count_hook otherwise. The thread is left on L's top, its
+ * results or error on its own top; the budget is LUA_NOBUDGET again.
+ */
+run_budgeted :: fn(
+    L : ptr[mut lua_State],
+    text #escaping : string,
+    name #escaping : string,
+    budget : i64,
+    count : i32,
+    yielding : bool
+) -> SlicedRun {
+    co := test_ok(lua_newthread(L))
+    run := SlicedRun.{yields = 0, status = api_load(co, text, name), results = 0}
+    if run.status != LUA_OK {
+        return run
+    }
+    if yielding {
+        mark_budgeted(co)
+        lua_sethook(co, budget_yield_hook, LUA_MASKCOUNT, count)
+    }
+    else {
+        lua_sethook(co, noop_count_hook, LUA_MASKCOUNT, count)
+    }
+    lua_setbudget(L, budget)
+    loop {
+        nres : i32 = 0
+        run.status = test_ok(lua_resume(co, L, 0, &nres))
+        run.results = nres
+        if run.status != LUA_YIELD {
+            break
+        }
+        run.yields += 1
+    }
+    lua_setbudget(L, LUA_NOBUDGET)
+    return run
+}
+
+/** The integer global name of L's state (0 when it isn't one). */
+global_integer :: fn(L : ptr[mut lua_State], name : string) -> lua_Integer {
+    _ = test_ok(lua_getglobal(L, name))
+    n := lua_tointeger(L, -1)
+    test_done(lua_pop(L, 1))
+    return n
+}
+
+/** The string on thread co's top, "(not a string)" when it isn't one. */
+thread_top_text :: fn(co : ptr[mut lua_State]) -> string {
+    if lua_type(co, -1) != LUA_TSTRING {
+        return "(not a string)"
+    }
+    return api_str(test_ok(lua_tostring(co, -1)))
+}
+
+/** Whether text ends with suffix. */
+text_ends_with :: fn(text : string, suffix : string) -> bool {
+    a := string_bytes(text)
+    b := string_bytes(suffix)
+    if b.count > a.count {
+        return false
+    }
+    for i in 0..<b.count {
+        j := a.count - b.count + i
+        if j >= a.count || a[j] != b[i] {
+            return false
+        }
+    }
+    return true
+}
+
+/**
+ * Scripts that catch errors in a loop, each bounded (200 catches) so that it ends either way: with the budget
+ * exhausted nothing catches "budget exceeded", so each fails at its first catch, n (the catches) staying 0. xpcall's
+ * handler can't run either (its first instruction raises), so it fails with "error in error handling" (LUA_ERRERR).
+ */
+CATCHING_SCRIPTS :: string.[
+    "n = 0 for k = 1, 200 do pcall(function() while true do end end) n = n + 1 end",
+    "n = 0 for k = 1, 200 do xpcall(function() while true do end end, function(m) return m end) n = n + 1 end",
+    "n = 0 coroutine.wrap(function() for k = 1, 200 do pcall(function() while true do end end) n = n + 1 end end)()",
+    "n = 0 for k = 1, 200 do coroutine.resume(coroutine.create(function() while true do end end)) n = n + 1 end",
+    "n = 0 table.sort({2, 1}, function(a, b) for k = 1, 200 do pcall(function() while true do end end) n = n + 1 end return a < b end)",
+    "n = 0 for k = 1, 200 do local co = coroutine.create(function() local x <close> = setmetatable({}, {__close = function() while true do end end}) coroutine.yield() end) coroutine.resume(co) coroutine.close(co) n = n + 1 end",
+    "n = 0 for k = 1, 200 do pcall(function() local x <close> = setmetatable({}, {__close = function() while true do end end}) while true do end end) n = n + 1 end"
+]
+
+/*
+ * Once the budget is exhausted no protected call catches an error (lua_setbudget): pcall, xpcall, a coroutine's
+ * resume and close, a pcall inside a coroutine, in a comparator, or one whose __close spins. Each script spins inside
+ * the protected call until the budget is spent; the first catch then fails the script. Before the fix each pcall
+ * caught "budget exceeded" and the loop went on, unbounded but for the 200 here.
+ */
+exhausted_budget_is_uncatchable #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    L := testing.require_some(t, state_for_tests(), "a state")?
+    defer lua_close(L)
+    test_done(luaL_openlibs(L))
+    for code, i in CATCHING_SCRIPTS {
+        run := run_budgeted(L, code, "=catch", 20000, 1000, false)
+        co := testing.require_some(t, lua_tothread(L, -1), "the thread")?
+        message := thread_top_text(co)
+        if i == 1 {
+            testing.expect_eq(t, run.status, LUA_ERRERR, "xpcall's handler fails too")
+            testing.expect_eq(t, message, "error in error handling", "the handler's error")
+        }
+        else {
+            testing.expect_eq(t, run.status, LUA_ERRRUN, "the script fails")
+            testing.expect(t, text_ends_with(message, "budget exceeded"), "the budget's error")
+        }
+        testing.expect_eq(t, global_integer(L, "n"), 0, "nothing caught it")
+        test_done(lua_settop(L, 0))
+    }
+    return .Ok
+}
+
+/*
+ * A pcall interrupted by a hook's yield, as in lua_host's sliced runs, recovers from an error through precover; with
+ * the budget exhausted it doesn't, and the error ends the thread.
+ */
+exhausted_budget_is_uncatchable_across_yields #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    L := testing.require_some(t, state_for_tests(), "a state")?
+    defer lua_close(L)
+    test_done(luaL_openlibs(L))
+    run := run_budgeted(L, CATCHING_SCRIPTS[0], "=catch", 20000, 100, true)
+    co := testing.require_some(t, lua_tothread(L, -1), "the thread")?
+    testing.expect_eq(t, run.status, LUA_ERRRUN, "it fails")
+    testing.expect_eq(t, thread_top_text(co), "catch:1: budget exceeded", "the budget's")
+    testing.expect_gt(t, run.yields, 100, "yielding inside the pcall")
+    testing.expect_eq(t, global_integer(L, "n"), 0, "nothing caught it")
+    return .Ok
+}
+
+/* With no protected call on the thread to raise to, a host's own lua_pcall still gives the status, budget spent. */
+exhausted_budget_leaves_the_hosts_pcall_a_status #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    L := testing.require_some(t, state_for_tests(), "a state")?
+    defer lua_close(L)
+    test_done(luaL_openlibs(L))
+    lua_setbudget(L, 0)
+    testing.expect(t, lua_budgetspent(L), "spent")
+    testing.expect_eq(t, api_run(L, "error('x', 0)", "=base"), LUA_ERRRUN, "a status, not a raise")
+    testing.expect_eq(t, api_top_text(L), "x", "its error")
+    lua_setbudget(L, LUA_NOBUDGET)
+    testing.expect(t, !lua_budgetspent(L), "no budget")
+    return .Ok
+}
+
+/*
+ * Every instruction of a hooked thread is charged, a coroutine's too however short it runs: a new coroutine's count
+ * starts afresh (lua_newthread), and before the fix each one ran up to a count's worth (999 here) uncharged, nested
+ * ones multiplying it. Each increment of total is 4 instructions or more, so a budget of 20000 buys fewer than 5000.
+ */
+coroutines_charge_every_instruction #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    L := testing.require_some(t, state_for_tests(), "a state")?
+    defer lua_close(L)
+    test_done(luaL_openlibs(L))
+    scripts :: string.[
+        "total = 0 for i = 1, 1000 do coroutine.wrap(function() for j = 1, 200 do total = total + 1 end end)() end",
+        "total = 0 local wrap = coroutine.wrap for i = 1, 100 do wrap(function() for k = 1, 100 do wrap(function() for j = 1, 200 do total = total + 1 end end)() end end)() end"
+    ]
+    for code, i in scripts {
+        run := run_budgeted(L, code, "=co", 20000, 1000, false)
+        co := testing.require_some(t, lua_tothread(L, -1), "the thread")?
+        testing.expect_eq(t, run.status, LUA_ERRRUN, "it runs out")
+        testing.expect(t, text_ends_with(thread_top_text(co), "budget exceeded"), "the budget's")
+        total := global_integer(L, "total")
+        testing.expect_lt(t, total, 5000, "at most what the budget buys")
+        test_done(lua_settop(L, 0))
+    }
+    return .Ok
+}
+
+/*
+ * Allocating charges the budget a step per LUAI_BUDGETBYTES bytes: one string.rep of 4 MB is 262144 steps, past a
+ * budget of 100000, though it's a few instructions. Before the fix it ran, and the concatenations after it too.
+ */
+allocations_charge_the_budget #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    L := testing.require_some(t, state_for_tests(), "a state")?
+    defer lua_close(L)
+    test_done(luaL_openlibs(L))
+    code :: "made = 0 local s = string.rep('x', 1 << 22) made = 1 for i = 1, 100 do local u = s .. s made = made + 1 end"
+    run := run_budgeted(L, code, "=bytes", 100000, 1000, false)
+    co := testing.require_some(t, lua_tothread(L, -1), "the thread")?
+    testing.expect_eq(t, run.status, LUA_ERRRUN, "it runs out")
+    testing.expect_eq(t, thread_top_text(co), "bytes:1: budget exceeded", "at the instruction after string.rep")
+    testing.expect_eq(t, global_integer(L, "made"), 0, "string.rep's result isn't stored")
+    test_done(lua_settop(L, 0))
+    // with room, the bytes are charged: 4 MB, a step per LUAI_BUDGETBYTES
+    lua_setbudget(L, 10000000)
+    testing.require_eq(t, api_run(L, "local s = string.rep('x', 1 << 22) return #s", "=rep"), LUA_OK, "it runs")?
+    spent := 10000000 - lua_getbudget(L)
+    testing.note(t, "string.rep of 4 MB charged % steps", spent)
+    testing.expect_ge(t, spent, cast[i64]((1 << 22) / LUAI_BUDGETBYTES), "a step per LUAI_BUDGETBYTES bytes")
+    lua_setbudget(L, LUA_NOBUDGET)
+    return .Ok
+}
+
+/*
+ * table.move, insert, remove, concat and unpack charge a step per element, before the work: a huge range raises at
+ * once, with no hook (one instruction, a C loop). Before the fix table.move over 2^50 empty slots never ended.
+ */
+table_functions_charge_their_elements #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    L := testing.require_some(t, state_for_tests(), "a state")?
+    defer lua_close(L)
+    test_done(luaL_openlibs(L))
+    scripts :: string.[
+        "table.move({}, 1, 1 << 50, 2)",
+        "table.move({}, 1, 1 << 50, 1, {})",
+        "local t = setmetatable({}, {__len = function() return 1 << 40 end}) table.insert(t, 1, 0)",
+        "local t = setmetatable({}, {__len = function() return 1 << 40 end}) table.remove(t, 1)",
+        "local t = setmetatable({}, {__index = function() return 'x' end}) return table.concat(t, '', 1, 1 << 40)",
+        "return table.unpack({}, 1, 5000)"
+    ]
+    for code, i in scripts {
+        lua_setbudget(L, 1000)
+        testing.expect_eq(t, api_run(L, code, "=tab"), LUA_ERRRUN, "it runs out")
+        testing.expect_eq(t, api_top_text(L), "budget exceeded", "the budget's, raised in the library")
+        testing.expect_eq(t, lua_getbudget(L), 0, "spent")
+        test_done(lua_settop(L, 0))
+    }
+    lua_setbudget(L, 1000)
+    testing.require_eq(t, api_run(L, "local t = table.move({1, 2, 3}, 1, 3, 2) return #t", "=small"), LUA_OK, "fits")?
+    testing.expect_eq(t, lua_tointeger(L, -1), 4, "moved")
+    testing.expect_le(t, lua_getbudget(L), 1000 - 3, "a step per element")
+    lua_setbudget(L, LUA_NOBUDGET)
+    return .Ok
+}
+
+/* lua_sethostdata and lua_gethostdata: one pointer for the whole state, null at first, the same from every thread. */
+sets_and_reads_the_host_data #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    L := testing.require_some(t, state_for_tests(), "a state")?
+    defer lua_close(L)
+    testing.expect(t, lua_gethostdata(L) == null, "none at first")
+    co := test_ok(lua_newthread(L))
+    anchor := runtime.new(i32)
+    defer runtime.free(anchor)
+    lua_sethostdata(co, cast[rawptr](anchor))
+    testing.expect(t, lua_gethostdata(L) == cast[rawptr](anchor), "the same from the main thread")
+    lua_sethostdata(L, null)
+    testing.expect(t, lua_gethostdata(co) == null, "cleared")
     return .Ok
 }

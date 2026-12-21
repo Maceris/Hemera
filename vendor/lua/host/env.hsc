@@ -24,10 +24,15 @@ import lua from "vendor:lua"
  * - No finalizers. setmetatable (granted only with EnvGrants.metatables) refuses a metatable with __gc: a finalizer
  *   runs during a collection, with hooks off, so it would run outside every budget. A __gc added to a metatable after
  *   setmetatable never runs, as in C Lua.
- * - Coroutines stay in the budget. The budget is the state's, so a coroutine's instructions and library work charge
- *   it as the script's do; a coroutine inherits its creator's count hook (lua_newthread), and the sandbox's resume
- *   gives one that has none the resumer's. Where the script can't yield, the hook runs it on a reserve, then raises
- *   "budget exceeded" (script.hsc).
+ * - Coroutines stay in the budget. The budget is the state's, so a coroutine's instructions, library work and
+ *   allocations charge it as the script's do (budget.hsc); a coroutine inherits its creator's count hook
+ *   (lua_newthread), and the sandbox's resume gives one that has none the resumer's. Where the script can't yield,
+ *   it runs on the budget's reserve; once that's spent, "budget exceeded" is raised before every instruction, and
+ *   nothing catches it: pcall, xpcall and the sandbox's resume, wrap and close give it back raised.
+ * - What a trusted script (one not run in a sandbox) can do to its budget, which a sandbox can't: debug.sethook
+ *   replaces budget_hook on its thread (without a count hook its instructions aren't charged, and the budget can't
+ *   yield it), and lcorolib's own coroutine.resume doesn't give a coroutine made with no hook (in a run with no
+ *   budget) one, so that coroutine's instructions aren't charged either.
  * - Scripts are the host's to run. The sandbox's resume and close take only the threads a sandbox's coroutine.create
  *   made, so a script can't resume or close a script (another, or itself, which coroutine.running gives) behind the
  *   host's back.
@@ -396,7 +401,8 @@ sandbox_auxresume :: fn(
  * coroutine.create made (is_sandbox_coroutine).
  *
  * @return true and what co yielded or returned, or false and the error ("cannot resume a thread the sandbox didn't
- *     make" for a script's own and the host's). Raises an argument error when co isn't a thread.
+ *     make" for a script's own and the host's). Raises an argument error when co isn't a thread, and the error itself
+ *     while the budget is exhausted (lua_budgetspent).
  */
 sandbox_resume :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
     co := lua.lua_tothread(L, 1)
@@ -408,6 +414,9 @@ sandbox_resume :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
     }
     else {
         r = sandbox_auxresume(L, thread, lua.lua_gettop(L) - 1)?
+    }
+    if r < 0 && lua.lua_budgetspent(L) {
+        return lua.lua_error(L) // the budget is exhausted: uncatchable, as lcorolib's resume
     }
     if r < 0 {
         lua.lua_pushboolean(L, 0)
@@ -466,15 +475,14 @@ sandbox_create :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
 }
 
 /**
- * The sandbox's coroutine.wrap(f): a function resuming a new coroutine whose body is f (sandbox_wrapped over it).
+ * The sandbox's coroutine.wrap(f): a function resuming a new coroutine whose body is f (sandbox_wrapped over it), the
+ * coroutine recorded as the sandbox's (SANDBOX_COROUTINES_KEY), as sandbox_create's are: coroutine.running inside it
+ * gives a thread the sandbox's resume and close take.
  *
  * @return 1 result. Raises an argument error when f isn't a function, or a memory error.
  */
 sandbox_wrap :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
-    lua.luaL_checktype(L, 1, lua.LUA_TFUNCTION)?
-    NL := lua.lua_newthread(L)?
-    lua.lua_pushvalue(L, 1)
-    lua.lua_xmove(L, NL, 1)
+    sandbox_create(L)?
     lua.lua_pushcclosure(L, sandbox_wrapped, 1)?
     return .Ok(1)
 }
@@ -485,7 +493,8 @@ sandbox_wrap :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
  *
  * @return true, or false and the error closing raised (or the error that killed co). Raises an argument error when co
  *     isn't a thread, "cannot close a thread the sandbox didn't make", "cannot close a normal coroutine", or, for the
- *     running coroutine, what its own close gives.
+ *     running coroutine, what its own close gives; and the error closing raised, rather than returning it, while the
+ *     budget is exhausted (lua_budgetspent).
  */
 sandbox_close :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
     co := L
@@ -508,8 +517,12 @@ sandbox_close :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
             lua.lua_pushboolean(L, 1)
             return .Ok(1)
         }
-        lua.lua_pushboolean(L, 0)
         lua.lua_xmove(co, L, 1)
+        if lua.lua_budgetspent(L) {
+            return lua.lua_error(L) // the budget is exhausted: uncatchable, as lcorolib's close
+        }
+        lua.lua_pushboolean(L, 0)
+        lua.lua_insert(L, -2)
         return .Ok(2)
     }
     if status == .Normal {
@@ -583,7 +596,7 @@ HostFunction :: struct #scoped {
     name : string,
     function : lua.lua_CFunction,
     /** The closure's upvalues, in order (lua_upvalueindex(1) first), pushed as push_value does; at most 255. */
-    upvalues : Value[],
+    upvalues : Value[] = Value.[],
 }
 
 /** A read-only view of a host table in an env: env[name] = the view of table's value. */
@@ -600,7 +613,7 @@ EnvValue :: struct #scoped {
     value : ptr[Value],
 }
 
-/** base's functions a sandbox gets with EnvGrants.base. */
+/** The names of base's globals a sandbox gets with EnvGrants.base: its safe functions, and _VERSION (a string). */
 SAFE_BASE_FUNCTIONS :: string.[
     "assert", "error", "ipairs", "next", "pairs", "pcall", "rawequal", "rawget", "rawlen", "rawset", "select",
     "tonumber", "tostring", "type", "xpcall", "_VERSION"
@@ -630,9 +643,10 @@ push_loaded_library :: fn(L : ptr[mut lua.lua_State], name : string) -> Result[v
 }
 
 /**
- * Pushes a new table holding the table at index's string-keyed fields (raw), without the one named skip.
+ * Pushes a new table holding every field of the table at index (keys of any type, read and set raw, no metamethods),
+ * without the string key skip.
  *
- * @param skip A key to leave out; "" for none.
+ * @param skip A string key to leave out; "" for none.
  * @return Raises a memory error.
  */
 push_table_copy :: fn(L : ptr[mut lua.lua_State], index : i32, skip : string) -> Result[void, lua.Thrown] {
@@ -883,7 +897,10 @@ open_env_state :: fn(vm : ptr[mut Vm]) -> Result[void, HostError] {
     return protected(vm.L, prepare_env_support, null)
 }
 
-/** Releases what vm's HostState.env holds (nothing); close_vm calls it before the Lua state closes. */
+/**
+ * Releases what vm's HostState.env holds (nothing); close_vm calls it after the Lua state is closed, so it never
+ * touches vm.L.
+ */
 close_env_state :: fn(vm : ptr[mut Vm]) {
     vm.host.env = EnvState.{}
 }
@@ -945,8 +962,9 @@ make_env_step :: fn(L : ptr[mut lua.lua_State], data : rawptr) -> Result[void, l
  * for what each guarantee rests on): give it to load_text as env. Envs are apart: what a script does to its env, its
  * libraries' copies included, no other env sees.
  *
- * @param grants What goes in; null for the defaults (EnvGrants.{}: the safe libraries, print and await, no
- *     metatables, no host names).
+ * @param grants What goes in; null for the defaults (EnvGrants.{}: base's safe functions and _VERSION, print, copies
+ *     of string, table, utf8 and coroutine, a math of its own, await and token; no getmetatable or setmetatable, no
+ *     host names).
  * @param allocator Where an error's copies come from.
  * @return The env, a table pinned by a Ref, the caller's to release (scripts loaded with it keep it alive on their
  *     own); a Runtime error when something granted isn't in the Vm ("the Vm has no string library to grant": it must

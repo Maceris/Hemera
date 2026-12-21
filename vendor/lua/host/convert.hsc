@@ -24,10 +24,33 @@ import lua from "vendor:lua"
  *     T?                          nil, or T
  *     T[n], T[], T[..]            sequence from 1
  *     tagged union                {kind = "Variant", value = ...}, or the bare name for a variant with no values
- *     a handle type (handles.hsc) its userdata
+ *     a handle type (handles.hsc) its userdata, one per handle value
+ *     Token (script.hsc)          the token's userdata, which await takes
+ *     Value, Ref (value.hsc)      any Lua value, as read_value and new_ref take it and push_value and push_ref give it
  *
- * Reading is raw: metamethods aren't called, so a proxy reads as the empty table it is.
+ * Reading is raw: metamethods aren't called, so a proxy reads as the empty table it is. A sequence's keys must be its
+ * indexes from 1: a table with any other key is refused, not read as the part of it that's a sequence.
+ *
+ * Where a conversion loses something, or refuses:
+ * - u64 (and u128, usize, uint) values above i64's largest don't push (OUT_OF_RANGE); Lua has no such integers.
+ * - A float read into an f32 must fit one: a finite number past f32's largest is OUT_OF_RANGE (an infinity or NaN
+ *   reads as itself); within range it's rounded to the nearest f32.
+ * - An enum whose members share a value pushes as the first such member's name; each name reads as its value.
+ * - T? is nil for None. T?? is refused when its converter is built, as nil can't tell None from Some(None); a Value?
+ *   or Ref? reads nil as None, so Some of a nil Value or Ref pushes as nil and reads back as None.
+ * - A sequence of a type that can be nil (T?, Value, Ref) may hold nils: a view or dynamic array of one pushes with
+ *   an n field, its count (as table.pack's), and reads n as its count when there is one (else its largest index).
+ *   Its missing elements may be at most as many as those it has, plus MAX_SEQUENCE_HOLES.
+ *
+ * Which functions may be called where: reads (read_typed, read_as, free_typed) raise nothing, so the host calls them
+ * anywhere, a host function or not. Pushes (push_typed, push_handle, push_action) call into Lua, which can raise (out
+ * of memory): they're for a host function or a step run protected (protected, lua_cpcall), which passes the raise on;
+ * at the host's top level, outside either, a raise has nowhere to go and ends the program, as any layer 1 call that
+ * raises does there. From the top level, typed_value converts a value protected.
  */
+
+/** The most nils a sequence of a type that can be nil may hold beyond as many as the values it has. */
+MAX_SEQUENCE_HOLES :: 256
 
 /** How deep a value may nest, in fields, elements and payloads, before converting it stops with TOO_DEEP. */
 MAX_CONVERT_DEPTH :: 100
@@ -41,8 +64,8 @@ MAX_STRUCT_FIELDS :: 256
 /** Why a conversion failed. */
 ConvertErrorKind :: enum {
     /**
-     * Lua raised an error while converting (out of memory, or a stack that couldn't grow): the error object is on top
-     * of the thread's stack, and the error holds the raise (ConvertError.thrown).
+     * Only inside a push: Lua raised (out of memory), and the push passes the raise on as its Thrown. No public
+     * function gives a ConvertError of this kind.
      */
     RAISED,
     /** A Lua value of the wrong type: "Item.count: expected integer, got string". */
@@ -74,14 +97,14 @@ ConvertErrorKind :: enum {
  * Why a conversion failed, with a message for people, held in the error itself so nothing needs freeing.
  */
 ConvertError :: struct {
-    /** What went wrong. */
+    /** What went wrong; never RAISED. */
     kind : ConvertErrorKind,
     /** How many bytes of text are the message, at most MAX_MESSAGE_BYTES. */
     count : usize,
     /**
      * The message's bytes, its first count: the path to what went wrong and what it was, like "AddNode.kind: expected
      * string, got number": the type's name, then ".field" for each field and "[i]" for each element (from 1, as Lua
-     * counts). Empty for RAISED, whose message is the Lua error object on the thread's stack.
+     * counts).
      */
     text : u8[MAX_MESSAGE_BYTES],
 }
@@ -89,7 +112,7 @@ ConvertError :: struct {
 /**
  * How a conversion failed inside, while it's being passed up: only its kind, as its message is written in the Path of
  * the conversion (Path.text), kept small so deep values don't need deep stacks. The public functions give a
- * ConvertError with the message.
+ * ConvertError with the message, or for RAISED pass the raise on.
  */
 ConvertFault :: struct {
     /** What went wrong. */
@@ -99,8 +122,8 @@ ConvertFault :: struct {
 /**
  * Make the ConvertError a fault stands for, with the message its path holds.
  *
- * @param path The conversion's path, whose text has the fault's message (empty for RAISED).
- * @param fault The fault.
+ * @param path The conversion's path, whose text has the fault's message.
+ * @param fault The fault, not RAISED.
  * @return The error.
  */
 error_of :: fn(path : ptr[Path], fault : ConvertFault) -> ConvertError {
@@ -111,7 +134,7 @@ error_of :: fn(path : ptr[Path], fault : ConvertFault) -> ConvertError {
  * Give a ConvertError's message.
  *
  * @param error The error.
- * @return A view of its message, good while the error is; empty for RAISED.
+ * @return A view of its message, good while the error is; empty when it has none.
  */
 convert_error_message :: fn(error : ptr[ConvertError]) -> string {
     if error.count == 0 || error.count > error.text.count {
@@ -121,36 +144,85 @@ convert_error_message :: fn(error : ptr[ConvertError]) -> string {
 }
 
 /**
- * Turn a ConvertError into a Lua error raised in L, for a host function to return: RAISED passes the raise that was
- * caught on again (its error object is still on top of the stack); anything else raises its message as luaL_error
- * does, after the position of the Lua code calling.
+ * Raise a Lua error in L whose message is the position of the Lua code calling (luaL_where(L, 1)) and then the pieces
+ * given, kept whole: unlike luaL_error's "%s", a '\0' in them doesn't end the message. For a host function, or a step
+ * run protected.
  *
  * @param L The thread the host function runs on.
- * @param error The error.
- * @return The raise, to return from the host function.
+ * @param first The message's first piece.
+ * @param second Its next piece, or empty.
+ * @param third Its next piece, or empty.
+ * @param fourth Its last piece, or empty.
+ * @return Always the raise (an error), to return from the host function, as luaL_error's.
  */
-raise_convert_error :: fn(L : ptr[mut lua.lua_State], error : ConvertError) -> lua.Thrown {
-    held := error
-    if held.kind == .RAISED {
-        // The raise was ended when it was caught (raised_error); its status and error object are still in L
-        return lua.Thrown.{}
-    }
-    match lua.luaL_error(L, "%s", convert_error_message(&held)) {
-        case Ok => return lua.Thrown.{}
-        case Error(thrown) => return thrown
-    }
+raise_text :: fn(
+    L : ptr[mut lua.lua_State],
+    first : string,
+    second : string = "",
+    third : string = "",
+    fourth : string = ""
+) -> Result[i32, lua.Thrown] {
+    push_text(L, first, second, third, fourth)?
+    return lua.lua_error(L)
 }
 
 /**
- * Catch a raise from a layer 1 call made while converting, as a RAISED error: the raise ends here, with its status
- * and error object left in the thread for the caller (raise_convert_error passes it on again).
+ * Push what raise_text raises, as one string on top of L's stack, without raising it: for a raise that must free memory
+ * its pieces are in first.
+ *
+ * @param L The thread.
+ * @param first The message's first piece; the others as raise_text's.
+ * @return Ok once the string is pushed.
+ * @error Thrown No memory for it.
+ */
+push_text :: fn(
+    L : ptr[mut lua.lua_State],
+    first : string,
+    second : string = "",
+    third : string = "",
+    fourth : string = ""
+) -> Result[void, lua.Thrown] {
+    lua.luaL_checkstack(L, 5, null)?
+    lua.luaL_where(L, 1)?
+    _ = lua.lua_pushlstring(L, first, first.count)?
+    _ = lua.lua_pushlstring(L, second, second.count)?
+    _ = lua.lua_pushlstring(L, third, third.count)?
+    _ = lua.lua_pushlstring(L, fourth, fourth.count)?
+    lua.lua_concat(L, 5)?
+    return .Ok
+}
+
+/**
+ * Raise a ConvertError in L, as a host function's error: its message after the position of the Lua code calling.
+ *
+ * @param L The thread the host function runs on.
+ * @param error The error.
+ * @return Always the raise.
+ */
+raise_convert_error :: fn(L : ptr[mut lua.lua_State], error : ConvertError) -> Result[i32, lua.Thrown] {
+    held := error
+    return raise_text(L, convert_error_message(&held))
+}
+
+/**
+ * End a raise from a layer 1 call made while pushing, as a RAISED fault. Its status and error object stay recorded in
+ * the thread (Thrown carries nothing of its own), and the push gives a Thrown again for them (raised_again): nothing
+ * Lua runs between, so the raise is passed on, not lost.
  *
  * @param thrown The raise, ended.
- * @return The error.
+ * @return The fault.
  */
 raised_error :: fn(thrown : lua.Thrown) -> ConvertFault {
     lua.Thrown_release(thrown)
     return ConvertFault.{kind = .RAISED}
+}
+
+/**
+ * The raise a RAISED fault ended (raised_error), given again for the push to return: the thread still holds its
+ * status and error object, where luaD_rawrunprotected reads them.
+ */
+raised_again :: fn() -> lua.Thrown {
+    return lua.Thrown.{}
 }
 
 /**
@@ -223,6 +295,20 @@ lift_text :: fn(result #escaping : Result[string?, lua.Thrown]) -> Result[string
     }
 }
 
+/**
+ * Pass token_at's token or raise on as a ConvertFault.
+ *
+ * @param result Its result.
+ * @return The token, or null; or RAISED.
+ */
+lift_token :: fn(result : Result[Token?, lua.Thrown]) -> Result[Token?, ConvertFault] {
+    owned := result
+    match compiler.take(&owned) {
+        case Ok(token) => return .Ok(token)
+        case Error(thrown) => return .Error(raised_error(thrown))
+    }
+}
+
 /** One step from a converted value's root to a part of it, for messages. */
 PathSegment :: struct {
     /** A field's name, or a variant's; empty for an element. */
@@ -233,8 +319,10 @@ PathSegment :: struct {
 
 /** Where a converter is in the value it converts, as messages show it: the root type's name, then each step. */
 Path :: struct #scoped {
-    /** The name of the type converted, like "AddNode", for the message's start. */
+    /** The name of what's converted, like an action's, for the message's start when root_type is null. */
     root : string,
+    /** The type converted, whose name starts the message (message_add_type_name); null to use root. */
+    root_type : ptr[compiler.TypeInfo]? = null,
     /** The steps, outermost first; the first depth of them, up to the array's count, are set. */
     segments : PathSegment[24],
     /** How many steps deep, which may be more than segments holds; those past it show as "...". */
@@ -311,7 +399,10 @@ message_add_integer :: fn(text : ptr[mut MessageText], value : any) {
  * @param path The path, only read.
  */
 message_add_path :: fn(text : ptr[mut MessageText], path : ptr[Path]) {
-    message_add(text, path.root)
+    match path.root_type {
+        case Some(info) => message_add_type_name(text, info)
+        case None => message_add(text, path.root)
+    }
     for step in 0..<path.depth {
         if step >= path.segments.count {
             message_add(text, "...")
@@ -332,13 +423,42 @@ message_add_path :: fn(text : ptr[mut MessageText], path : ptr[Path]) {
 }
 
 /**
- * Make the fault a message was written for.
+ * Add a type's name to a message, as it's written: an alias's, struct's, enum's or union's own name, a number's or
+ * string's (int, u8, f32, string), or an array's element type's name and then each dimension, outermost first:
+ * "[3]" static, "[]" a view, "[..]" dynamic, like "TestNode[..]" or "int[2][]".
+ *
+ * @param text The message, count advanced.
+ * @param info Any type's description.
+ */
+message_add_type_name :: fn(text : ptr[mut MessageText], info : ptr[compiler.TypeInfo]) {
+    if info.variant != .ARRAY {
+        message_add(text, type_name(info))
+        return void
+    }
+    array_info :: cast[ptr[compiler.TypeInfoArray]](info)
+    message_add_type_name(text, array_info.base_type)
+    for &shape in array_info.dimensions {
+        if shape.type == .STATIC {
+            message_add(text, "[")
+            message_add_integer(text, shape.count)
+            message_add(text, "]")
+        }
+        else if shape.type == .VIEW {
+            message_add(text, "[]")
+        }
+        else {
+            message_add(text, "[..]")
+        }
+    }
+}
+
+/**
+ * Make the fault whose message was written in its path's text.
  *
  * @param kind What went wrong.
- * @param text The message, copied.
- * @return The error.
+ * @return The fault.
  */
-message_error :: fn(kind : ConvertErrorKind, text : ptr[MessageText]) -> ConvertFault {
+message_error :: fn(kind : ConvertErrorKind) -> ConvertFault {
     return ConvertFault.{kind = kind}
 }
 
@@ -379,7 +499,7 @@ path_error :: fn(
     message_add(text, second)
     message_add(text, third)
     message_add(text, fourth)
-    return message_error(kind, text)
+    return message_error(kind)
 }
 
 /** Make the error for a path that's nested deeper than MAX_CONVERT_DEPTH. */
@@ -407,8 +527,14 @@ ConverterKind :: enum {
     ARRAY,
     /** A tagged union: {kind = name, value = ...} or the bare name. */
     UNION,
-    /** A handle type registered with register_handle_type: its userdata. */
+    /** A handle type registered with register_handle_type: its userdata, one per handle value. */
     HANDLE,
+    /** script.hsc's Token: the token's userdata (push_token, token_at). */
+    TOKEN,
+    /** value.hsc's Value: any Lua value (push_value, read_value). */
+    VALUE,
+    /** value.hsc's Ref: any Lua value, pinned (push_ref, new_ref). */
+    REF,
 }
 
 /** A struct's field as a converter sees it, or one of a variant's values. */
@@ -438,6 +564,8 @@ Converter :: struct {
     kind : ConverterKind,
     /** The type's description, aliases followed. */
     info : ptr[compiler.TypeInfo],
+    /** The type as it was asked for, aliases kept, whose name starts a message (Path.root_type). */
+    named : ptr[compiler.TypeInfo],
     /** Its key in ConvertState.converters, the description of the type as it was asked for; 0 for inner dimensions. */
     key : uintptr,
     /** The type's name for messages, like "AddNode", "u8" or "Item[]", for the program's life. */
@@ -473,8 +601,19 @@ Converter :: struct {
     defaults : rawptr?,
     /** Whether prepare_type has recorded the defaults of every struct type it holds. */
     prepared : bool,
+    /**
+     * Whether a value holds what a read owns, to free: a view or dynamic array, a Value or a Ref (true too while it's
+     * unknown, for a type holding itself through an array).
+     */
+    owns : bool,
+    /** Whether a value may hold a string (true too while it's unknown, as owns). */
+    has_strings : bool,
+    /** Whether the converter is whole: its owns and has_strings are known. */
+    built : bool,
     /** HANDLE: the registry reference of its metatable. */
     metatable : i32,
+    /** HANDLE: the registry reference of its cache, a table of the live userdata by their bytes, its values weak. */
+    cache : i32,
 }
 
 /** Hash a type's description's address, for ConvertState's maps. */
@@ -497,8 +636,12 @@ ConvertState :: struct {
     defaults : maps.HashMap[uintptr, rawptr, hash_type_key],
     /** The sizes and alignments of defaults' images, by type, to free them with. */
     default_sizes : maps.HashMap[uintptr, usize, hash_type_key],
+    /** The blocks of the arrays default images' views point to: the images' own copies (keep_default_arrays). */
+    default_blocks : DefaultBlock[..],
     /** The actions bound (actions.hsc), each by its index. */
     actions : ptr[mut ActionBinding][..],
+    /** The memory of the action calls running (actions.hsc), from allocator. */
+    scratch : Scratch,
 }
 
 /**
@@ -513,7 +656,7 @@ convert_state_of :: fn(L : ptr[mut lua.lua_State]) -> ptr[mut ConvertState] {
 
 /** Set up vm's HostState.convert, empty, its memory from the Vm's allocator; open_vm calls it. */
 open_convert_state :: fn(vm : ptr[mut Vm]) -> Result[void, HostError] {
-    vm.host.convert = ConvertState.{allocator = vm.host.allocator}
+    vm.host.convert = ConvertState.{allocator = vm.host.allocator, scratch = Scratch.{backing = vm.host.allocator}}
     return .Ok
 }
 
@@ -545,11 +688,16 @@ release_convert_state :: fn(state : ptr[mut ConvertState]) {
         }
         maps.map_free(&state.defaults)
         maps.map_free(&state.default_sizes)
+        for block in state.default_blocks {
+            free_block(block.data, block.size, block.alignment)
+        }
+        runtime.array_free(&state.default_blocks)
         maps.map_free(&state.converters)
         for binding in state.actions {
             free_action_binding(binding)
         }
         runtime.array_free(&state.actions)
+        free_scratch(&state.scratch)
     }
 }
 
@@ -652,7 +800,8 @@ default_alignment :: fn(info : ptr[compiler.TypeInfo]) -> usize {
  *
  * @param info Any type's description.
  * @return An alias's, struct's, enum's or union's own name; a number's or string's as written (int, u8, f32, string);
- *     "T[]" for arrays, with T the element's; or the kind of type, like "function".
+ *     "array" for arrays (message_add_type_name writes them out, as T[3], T[] or T[..]); or the kind of type, like
+ *     "function".
  */
 type_name :: fn(info : ptr[compiler.TypeInfo]) -> string {
     if info.variant == .ALIAS {
@@ -753,7 +902,7 @@ converter_for :: fn(
         return .Ok(found or_else bit_cast[ptr[mut Converter]](info))
     }
     start :: state.made.count
-    path := Path.{root = type_name(info)}
+    path := Path.{root_type = info}
     built : Result[ptr[mut Converter], ConvertFault]
     push_context convert_context (allocator = state.allocator) {
         built = build_converter(state, info, &path)
@@ -814,6 +963,7 @@ new_converter :: fn(
         return .Error(path_error(.OUT_OF_MEMORY, path, "no memory for a converter"))
     }
     converter.info = info
+    converter.named = info
     converter.key = key
     converter.name = name
     converter.size = info.size
@@ -851,13 +1001,25 @@ build_converter :: fn(
     base :: reflection.unaliased(info)
     variant :: base.variant
     if variant == .ARRAY {
-        return build_array_converter(state, key, cast[ptr[compiler.TypeInfoArray]](base), 0, path)
+        array :: build_array_converter(state, key, cast[ptr[compiler.TypeInfoArray]](base), 0, path)?
+        array.named = info
+        return .Ok(array)
+    }
+    special :: special_kind(base)
+    if special is_some {
+        converter :: new_converter(state, key, base, type_name(info), path)?
+        converter.named = info
+        converter.kind = special or_else .VALUE
+        converter.owns = converter.kind != .TOKEN
+        converter.built = true
+        return .Ok(converter)
     }
     refusal :: refusal_reason(base)
     if refusal.count > 0 {
         return .Error(path_error(.UNCONVERTIBLE, path, refusal))
     }
     converter :: new_converter(state, key, base, type_name(info), path)?
+    converter.named = info
     if variant == .BOOLEAN {
         converter.kind = .BOOLEAN
     }
@@ -870,6 +1032,7 @@ build_converter :: fn(
     }
     else if variant == .STRING {
         converter.kind = .STRING
+        converter.has_strings = true
     }
     else if variant == .ENUM {
         converter.kind = .ENUM
@@ -898,6 +1061,10 @@ build_converter :: fn(
         }
         runtime.array_free(&fields)
         converter.fields = exact
+        for &field in exact {
+            converter.owns = converter.owns || owns_of(field.converter)
+            converter.has_strings = converter.has_strings || has_strings_of(field.converter)
+        }
         converter.needs_defaults = needs_defaults
         if needs_defaults {
             converter.defaults = maps.map_get(&state.defaults, key) or_else null
@@ -905,8 +1072,60 @@ build_converter :: fn(
     }
     else if variant == .UNION {
         build_union_converter(state, converter, cast[ptr[compiler.TypeInfoUnion]](base), path)?
+        payload :: converter.element or_else converter
+        if converter.kind == .OPTIONAL {
+            converter.owns = owns_of(payload)
+            converter.has_strings = has_strings_of(payload)
+        }
+        for &variant_converter in converter.variants {
+            for &value in variant_converter.values {
+                converter.owns = converter.owns || owns_of(value.converter)
+                converter.has_strings = converter.has_strings || has_strings_of(value.converter)
+            }
+        }
     }
+    converter.built = true
     return .Ok(converter)
+}
+
+/** A converter's owns, or true while it's still being built (a type holding itself through an array). */
+owns_of :: fn(converter : ptr[Converter]) -> bool {
+    return converter.owns || !converter.built
+}
+
+/** A converter's has_strings, or true while it's still being built. */
+has_strings_of :: fn(converter : ptr[Converter]) -> bool {
+    return converter.has_strings || !converter.built
+}
+
+/**
+ * Tell whether a type is one of lua_host's own that convert as themselves: Token, Value or Ref.
+ *
+ * @param base A type's description, aliases followed.
+ * @return TOKEN, VALUE or REF; null for any other type.
+ */
+special_kind :: fn(base : ptr[compiler.TypeInfo]) -> ConverterKind? {
+    if base == reflection.unaliased(type_info_of(Token)) {
+        return .TOKEN
+    }
+    if base == reflection.unaliased(type_info_of(Value)) {
+        return .VALUE
+    }
+    if base == reflection.unaliased(type_info_of(Ref)) {
+        return .REF
+    }
+    return null
+}
+
+/**
+ * Tell whether nil is one of a converter's values, so a sequence of it may hold nils and an optional of it can't tell
+ * its None from its Some.
+ *
+ * @param converter Any converter.
+ * @return True for T?, Value and Ref.
+ */
+can_be_nil :: fn(converter : ptr[Converter]) -> bool {
+    return converter.kind == .OPTIONAL || converter.kind == .VALUE || converter.kind == .REF
 }
 
 /**
@@ -1096,9 +1315,13 @@ build_array_converter :: fn(
         path_leave(path)
         return .Error(too_deep_error(path))
     }
-    element :: build_array_converter(state, 0, info, dimension + 1, path)
+    built :: build_array_converter(state, 0, info, dimension + 1, path)
     path_leave(path)
-    converter.element = element?
+    element :: built?
+    converter.element = element
+    converter.owns = shape.type != .STATIC || owns_of(element)
+    converter.has_strings = has_strings_of(element)
+    converter.built = true
     return .Ok(converter)
 }
 
@@ -1123,10 +1346,20 @@ build_union_converter :: fn(
     tag :: info.tag_type or_else type_info_of(u8)
     converter.tag_size = tag.size
     variants :: info.variants
-    if is_optional(info) && variants.count == 2 && variants[1].types.count == 1 && variants[1].offsets.count == 1 {
+    if is_optional(info) && variants.count == 2 {
+        some :: &variants[1]
+        offsets :: some.offsets
+        types :: some.types
+        if offsets.count < 1 || types.count < 1 {
+            return .Error(path_error(.UNCONVERTIBLE, path, "an optional without a value")) // Unreachable: is_optional
+        }
         converter.kind = .OPTIONAL
-        converter.payload_offset = variants[1].offsets[0]
-        converter.element = build_converter(state, variants[1].types[0], path)?
+        converter.payload_offset = offsets[0]
+        payload :: build_converter(state, types[0], path)?
+        converter.element = payload
+        if payload.kind == .OPTIONAL {
+            return .Error(path_error(.UNCONVERTIBLE, path, "T?? can't be converted: nil can't tell None from Some(None)"))
+        }
         return .Ok
     }
     converter.kind = .UNION
@@ -1167,19 +1400,20 @@ build_union_converter :: fn(
 }
 
 /**
- * Tell whether a union is an Optional[T], by its name.
+ * Tell whether a union is shaped as an Optional[T] is, by its variants rather than its name: None without values,
+ * then Some with one. Any union of that shape converts as nil or its value, as T? does.
  *
- * @param info A union's description.
- * @return True when its name starts "Optional[".
+ * @param info A union's description, with a tag.
+ * @return True when it has exactly those two variants, in that order.
  */
 is_optional :: fn(info : ptr[compiler.TypeInfoUnion]) -> bool {
-    prefix :: "Optional["
-    name :: info.name
-    if name.count < prefix.count {
+    variants :: info.variants
+    if variants.count != 2 {
         return false
     }
-    for index in 0..<prefix.count {
-        if index >= name.count || name[index] != prefix[index] {
+    for &variant, at in variants {
+        named :: if at == 0 { "None" } else { "Some" }
+        if variant.name != named || variant.types.count != at || variant.offsets.count != at {
             return false
         }
     }
@@ -1193,13 +1427,14 @@ is_optional :: fn(info : ptr[compiler.TypeInfoUnion]) -> bool {
  * @param state The Vm's state.
  * @param info The type's description.
  * @param size The image's size, the type's.
- * @param store Writes the type's start into a block of size bytes: an instance of intrinsics.store_defaults.
+ * @param store Writes the type's start into a block of size bytes, its arrays made the image's own in the blocks list:
+ *     an instance of store_defaults_of. False when there wasn't the memory; the type then isn't recorded.
  */
 record_defaults :: fn(
     state : ptr[mut ConvertState],
     info : ptr[compiler.TypeInfo],
     size : usize,
-    store : (fn(target : mut rawptr))
+    store : (fn(target : mut rawptr, blocks : ptr[mut DefaultBlock[..]]) -> bool)
 ) {
     key :: cast[uintptr](info)
     if maps.map_has(&state.defaults, key) {
@@ -1210,7 +1445,10 @@ record_defaults :: fn(
         if image == null {
             return void
         }
-        store(image)
+        if !store(image, &state.default_blocks) {
+            free_block(image, size, default_alignment(info))
+            return void
+        }
         if maps.map_try_put(&state.defaults, key, cast[rawptr](image)) != null {
             free_block(image, size, default_alignment(info))
             return void
@@ -1227,14 +1465,92 @@ record_defaults :: fn(
     }
 }
 
+/** A block a default image's view points to, for release_convert_state to free. */
+DefaultBlock :: struct {
+    data : mut rawptr,
+    size : usize,
+    alignment : usize,
+}
+
 /**
  * Write a type's defaults into a block: what record_defaults is given, one instance per type.
  *
+ * The arrays a view field's default points to are made where the defaults are stored, on this function's stack (an
+ * array literal, or a named constant's), so they're copied before it returns: the image is kept past it.
+ *
  * @tparam T The type.
  * @param target A block of size_of(T) bytes, aligned for T, overwritten.
+ * @param blocks Where the copies' blocks are listed, allocated from context.allocator.
+ * @return False when there wasn't the memory for a copy; the image's views are then empty, and it's to be dropped.
  */
-store_defaults_of :: fn[T](target : mut rawptr) {
+store_defaults_of :: fn[T](target : mut rawptr, blocks : ptr[mut DefaultBlock[..]]) -> bool {
     intrinsics.store_defaults(cast[ptr[mut T]](target))
+    return keep_default_arrays(type_info_of(T), target, blocks)
+}
+
+/**
+ * Copy the arrays a default image's views point to into blocks of its own, at any depth (store_defaults_of).
+ *
+ * @param info The value's type's description.
+ * @param data Where the value is, in the image.
+ * @param blocks Where each copy's block is listed, allocated from context.allocator.
+ * @return False when there wasn't the memory for one; that view is then empty.
+ */
+keep_default_arrays :: fn(info : ptr[compiler.TypeInfo], data : mut rawptr, blocks : ptr[mut DefaultBlock[..]]) -> bool {
+    base :: reflection.unaliased(info)
+    kept := true
+    if base.variant == .STRUCT {
+        struct_info :: cast[ptr[compiler.TypeInfoStruct]](base)
+        if struct_info.is_union {
+            return true
+        }
+        for &member in struct_info.members {
+            if !keep_default_arrays(member.member_type, data + member.offset, blocks) {
+                kept = false
+            }
+        }
+        return kept
+    }
+    if base.variant != .ARRAY {
+        return true
+    }
+    array_info :: cast[ptr[compiler.TypeInfoArray]](base)
+    if array_info.dimensions.count == 0 {
+        return true
+    }
+    element :: array_info.base_type
+    if array_info.dimensions[0].type == .STATIC {
+        // Only single-dimension arrays of views are walked deeper; a static array's elements are in place
+        step :: element.size
+        if array_info.dimensions.count == 1 && step > 0 {
+            for at in 0..<(base.size / step) {
+                if !keep_default_arrays(element, data + at * step, blocks) {
+                    kept = false
+                }
+            }
+        }
+        return kept
+    }
+    view :: cast[ptr[mut runtime.ArrayView]](data)
+    if view.count == 0 || view.data == null || array_info.dimensions.count != 1 {
+        return true
+    }
+    size :: view.count * element.size
+    alignment :: default_alignment(element)
+    block :: allocate_block(size, alignment)
+    if block == null || runtime.array_try_add(blocks, DefaultBlock.{data = block, size = size, alignment = alignment}) != null {
+        free_block(block, size, alignment)
+        intrinsics.mem_zero(data, base.size)
+        return false
+    }
+    intrinsics.mem_copy(block, view.data, size)
+    view.data = block
+    for at in 0..<view.count {
+        if !keep_default_arrays(element, block + at * element.size, blocks) {
+            kept = false
+        }
+    }
+    return kept
 }
 
 /**
@@ -1254,6 +1570,10 @@ defaults_code :: fn(info : ptr[compiler.TypeInfo], seen : ptr[mut uintptr[..]]) 
     }
     array_add(seen, cast[uintptr](info))
     base :: reflection.unaliased(info)
+    // lua_host's own types convert as themselves (special_kind): nothing in them is read field by field
+    if special_kind(base) is_some {
+        return compiler.list(made)
+    }
     if base.variant == .STRUCT {
         any_default := false
         for &member in cast[ptr[compiler.TypeInfoStruct]](base).members {
@@ -1295,6 +1615,7 @@ defaults_code :: fn(info : ptr[compiler.TypeInfo], seen : ptr[mut uintptr[..]]) 
 holds_defaults_statically :: fn(info : ptr[compiler.TypeInfo]) -> bool {
     for &member in cast[ptr[compiler.TypeInfoStruct]](info).members {
         inner := reflection.unaliased(member.member_type)
+        in_place := true
         loop {
             if inner.variant != .ARRAY {
                 break
@@ -1302,10 +1623,14 @@ holds_defaults_statically :: fn(info : ptr[compiler.TypeInfo]) -> bool {
             array_info :: cast[ptr[compiler.TypeInfoArray]](inner)
             for &shape in array_info.dimensions {
                 if shape.type != .STATIC {
-                    return false
+                    in_place = false
                 }
             }
             inner = reflection.unaliased(array_info.base_type)
+        }
+        // A view or dynamic array holds its elements elsewhere: this member holds nothing in place, the next may
+        if !in_place {
+            continue
         }
         if inner.variant == .STRUCT {
             for &field in cast[ptr[compiler.TypeInfoStruct]](inner).members {
@@ -1325,17 +1650,29 @@ holds_defaults_statically :: fn(info : ptr[compiler.TypeInfo]) -> bool {
  * Build a type's converter ahead of use, and record the defaults of every struct type it holds, so its values read
  * anywhere (an element of a dynamic array included) start with their fields' defaults.
  *
- * read_as[T] and actions do this themselves; read_typed, which sees only an any, needs it for a type holding a struct
- * with defaults anywhere but in place.
+ * read_as[T] and the generic action registrations do this themselves; read_typed and register_action, which see only
+ * an any or a type value, need it for a type holding a struct with defaults anywhere but in place. It also says ahead
+ * whether T converts at all, which a push otherwise finds out by raising.
  *
  * @tparam T The type.
- * @param L Any thread of the Vm.
- * @return Ok once T converts.
+ * @param vm The Vm.
+ * @return T's converter, good until the Vm closes.
  * @error UNCONVERTIBLE T is, or holds, a type that can't be converted.
  * @error OUT_OF_MEMORY No memory for the converter.
  */
-prepare_type :: fn[T](L : ptr[mut lua.lua_State]) -> Result[ptr[mut Converter], ConvertError] {
-    state :: convert_state_of(L)
+prepare_type :: fn[T](vm : ptr[mut Vm]) -> Result[ptr[mut Converter], ConvertError] {
+    return prepare_in[T](&vm.host.convert)
+}
+
+/**
+ * prepare_type's work, in a Vm's ConvertState.
+ *
+ * @tparam T The type.
+ * @param state The Vm's state.
+ * @return T's converter.
+ * @error UNCONVERTIBLE, OUT_OF_MEMORY As prepare_type.
+ */
+prepare_in :: fn[T](state : ptr[mut ConvertState]) -> Result[ptr[mut Converter], ConvertError] {
     converter :: converter_for(state, type_info_of(T))?
     if !converter.prepared {
         record_type_defaults[T](cast[rawptr](state))
@@ -1363,43 +1700,88 @@ prepared_defaults :: fn(info : ptr[compiler.TypeInfo]) -> compiler.Code {
 }
 
 /**
- * Push a Hemera value onto a thread's stack as Lua sees it, by its type (the table above).
+ * Push a Hemera value onto a thread's stack as Lua sees it, by its type (the table above). For a host function, or a
+ * step run protected: it raises (see the top of this file).
  *
- * @param L The thread; on success one value is pushed, and on an error nothing is.
- * @param value The value, of any convertible type; only read. Strings are copied into Lua.
+ * @param L The thread; on success one value is pushed, and on a raise the stack is the raise's.
+ * @param value The value, of any convertible type; only read. Strings are copied into Lua; a Value's or Ref's value is
+ *     pushed (it must be of L's Vm), not released.
  * @return Ok once it's pushed.
- * @error UNCONVERTIBLE Its type is, or holds, a type that can't be converted.
- * @error OUT_OF_RANGE An integer outside Lua's (above i64's largest), or an enum value that's no member.
- * @error TOO_DEEP It nests deeper than MAX_CONVERT_DEPTH.
- * @error RAISED Lua ran out of memory, or the stack couldn't grow: the error object is on top.
- * @error OUT_OF_MEMORY No memory for its converter.
+ * @error Thrown Lua ran out of memory; or the value doesn't convert, raised as a Lua error after the position of the
+ *     Lua code calling, its message a ConvertError's: UNCONVERTIBLE (its type is, or holds, one that can't be: check
+ *     ahead with prepare_type), OUT_OF_RANGE (an integer above i64's largest, an enum value that's no member, a union
+ *     tag that's no variant, an array of more than 2^31 - 1 elements), TOO_DEEP (nested deeper than
+ *     MAX_CONVERT_DEPTH, or a Lua stack that can't grow), OUT_OF_MEMORY (no host memory for its converter). A Token
+ *     push_token refuses raises as push_token does.
  */
-push_typed :: fn(L : ptr[mut lua.lua_State], value : any) -> Result[void, ConvertError] {
+push_typed :: fn(L : ptr[mut lua.lua_State], value : any) -> Result[void, lua.Thrown] {
     state :: convert_state_of(L)
-    converter :: converter_for(state, type_info_of(value.type))?
-    return push_with(L, converter, value.data)
+    match converter_for(state, type_info_of(value.type)) {
+        case Ok(converter) => return push_with(L, converter, value.data)
+        case Error(error) => {
+            _ = raise_convert_error(L, error)?
+            return .Ok
+        }
+    }
 }
 
 /**
  * Push a value as push_typed does, by a converter already found.
  *
- * @param L The thread; on success one value is pushed, and on an error nothing is (but RAISED's error object).
+ * @param L The thread; on success one value is pushed.
  * @param converter The value's converter.
  * @param data Where the value is.
  * @return Ok once it's pushed.
+ * @error Thrown As push_typed.
  */
-push_with :: fn(L : ptr[mut lua.lua_State], converter : ptr[Converter], data : rawptr) -> Result[void, ConvertError] {
+push_with :: fn(L : ptr[mut lua.lua_State], converter : ptr[Converter], data : rawptr) -> Result[void, lua.Thrown] {
     top :: lua.lua_gettop(L)
-    path := Path.{root = converter.name}
+    path := Path.{root_type = converter.named}
     match push_converted(L, converter, data, &path) {
         case Ok => return .Ok
         case Error(fault) => {
-            if fault.kind != .RAISED {
-                restore_top(L, top)
+            if fault.kind == .RAISED {
+                return .Error(raised_again())
             }
-            return .Error(error_of(&path, fault))
+            restore_top(L, top)
+            _ = raise_convert_error(L, error_of(&path, fault))?
+            return .Ok
         }
     }
+}
+
+/**
+ * Convert a value protected, from anywhere (the host's top level included), and give it as a Value: a table, a
+ * handle's userdata and the like as a Ref, a string as a copy, a number or boolean as itself. So a host can post a
+ * converted struct to a script (post), or keep one.
+ *
+ * @param vm The Vm.
+ * @param value The value, of any convertible type, as push_typed takes it.
+ * @param allocator Where the Value's string copy, a Ref's error and an error's copies come from.
+ * @return The value, the caller's to release (release_value).
+ * @error Memory Lua or the host had no memory for it (the cap, or the allocator); the Vm stays usable.
+ * @error Runtime It doesn't convert: the message is the ConvertError's ("TestEverything.kind: value isn't a member of
+ *     TestKind"), as push_typed raises it.
+ */
+typed_value :: fn(vm : ptr[mut Vm], value : any, allocator := context.allocator) -> Result[Value, HostError] {
+    request := TypedRequest.{value = value}
+    L :: vm.L
+    protected(L, typed_value_step, cast[rawptr](&request), allocator)?
+    read := read_value(L, -1, allocator)
+    restore_top(L, -2)
+    return read
+}
+
+/** typed_value's request, through its protected step. */
+TypedRequest :: struct #scoped {
+    /** The value to push. */
+    value : any,
+}
+
+/** typed_value's step: push the value, raising as push_typed does. */
+typed_value_step :: fn(L : ptr[mut lua.lua_State], data : rawptr) -> Result[void, lua.Thrown] {
+    request :: cast[ptr[TypedRequest]](data)
+    return push_typed(L, request.value)
 }
 
 /**
@@ -1409,7 +1791,7 @@ push_with :: fn(L : ptr[mut lua.lua_State], converter : ptr[Converter], data : r
  * @param converter The value's converter.
  * @param data Where the value is.
  * @param path Where it is in what's being pushed, for messages; as it was after.
- * @return Ok once it's pushed.
+ * @return Ok once it's pushed; RAISED once Lua raised, and nothing more may run in L before the raise is passed on.
  */
 push_converted :: fn(
     L : ptr[mut lua.lua_State],
@@ -1417,7 +1799,8 @@ push_converted :: fn(
     data : rawptr,
     path : ptr[mut Path]
 ) -> Result[void, ConvertFault] {
-    if lift_count(lua.lua_checkstack(L, 4))? == 0 {
+    // A level holds a table, a key and a value; a handle's push its cache, key and userdata besides
+    if lift_count(lua.lua_checkstack(L, 6))? == 0 {
         return .Error(path_error(.TOO_DEEP, path, "the Lua stack can't grow"))
     }
     kind :: converter.kind
@@ -1472,13 +1855,64 @@ push_converted :: fn(
         push_union(L, converter, data, path)?
     }
     else if kind == .HANDLE {
-        block :: lift_bytes(lua.lua_newuserdatauv(L, converter.size, 0))?
-        if block.count >= converter.size && converter.size > 0 {
-            intrinsics.mem_copy(cast[mut rawptr](cast[rawptr](&block[0])), data, converter.size)
+        push_handle_value(L, converter, data)?
+    }
+    else if kind == .TOKEN {
+        lift(push_token(L, cast[ptr[Token]](data)^))?
+    }
+    else if kind == .VALUE {
+        lift(push_value(L, cast[ptr[Value]](data)))?
+    }
+    else if kind == .REF {
+        ref :: cast[ptr[Ref]](data)
+        // A zero Ref (a field nothing set) pins nothing, and pushes as nil
+        if !ref_is_set(data) {
+            lua.lua_pushnil(L)
+        }
+        else {
+            push_ref(L, ref)
+        }
+    }
+    return .Ok
+}
+
+/**
+ * Push a handle's userdata: the one already made for its value while that's alive (the type's cache), else a new
+ * one, kept in the cache. Its bytes are the handle's with any padding zeroed (canonical_handle), so equal handles
+ * have equal bytes.
+ *
+ * @param L The thread, with room for 4 values; one value is pushed on success.
+ * @param converter The handle type's converter.
+ * @param data Where the handle is.
+ * @return Ok once it's pushed; RAISED once Lua raised.
+ */
+push_handle_value :: fn(
+    L : ptr[mut lua.lua_State],
+    converter : ptr[Converter],
+    data : rawptr
+) -> Result[void, ConvertFault] {
+    key : u8[MAX_HANDLE_BYTES]
+    size :: converter.size
+    canonical_handle(converter.info, data, cast[mut rawptr](&key[0]))
+    key_text :: string_of(&key[0], size)
+    _ = lua.lua_rawgeti(L, lua.LUA_REGISTRYINDEX, cast[i64](converter.cache))
+    cache :: lua.lua_gettop(L)
+    lift_push(lua.lua_pushlstring(L, key_text, size))?
+    if lua.lua_rawget(L, cache) != lua.LUA_TUSERDATA {
+        restore_top(L, -2)
+        block :: lift_bytes(lua.lua_newuserdatauv(L, size, 0))?
+        if block.count >= size && size > 0 {
+            intrinsics.mem_copy(cast[mut rawptr](cast[rawptr](&block[0])), cast[rawptr](&key[0]), size)
         }
         _ = lua.lua_rawgeti(L, lua.LUA_REGISTRYINDEX, cast[i64](converter.metatable))
         _ = lift_count(lua.lua_setmetatable(L, -2))?
+        lift_push(lua.lua_pushlstring(L, key_text, size))?
+        lua.lua_pushvalue(L, -2)
+        lift(lua.lua_rawset(L, cache))?
     }
+    // The userdata over the cache
+    lua.lua_rotate(L, cache, 1)
+    restore_top(L, -2)
     return .Ok
 }
 
@@ -1499,7 +1933,8 @@ array_elements :: fn(converter : ptr[Converter], data : rawptr) -> (elements : r
 }
 
 /**
- * Push an array as a sequence from 1.
+ * Push an array as a sequence from 1; a view or dynamic array of a type that can be nil also gets an n field, its
+ * count, since its nils leave the table's length unsure.
  *
  * @param L The thread; one table is pushed on success.
  * @param converter The array dimension's converter.
@@ -1517,8 +1952,9 @@ push_array :: fn(
     if count > 0x7FFF_FFFF {
         return .Error(path_error(.OUT_OF_RANGE, path, "arrays of more than 2^31 - 1 elements can't be converted"))
     }
-    lift(lua.lua_createtable(L, cast[i32](count), 0))?
     element :: converter.element or_else bit_cast[ptr[mut Converter]](converter)
+    counted :: converter.array_type != .STATIC && can_be_nil(element)
+    lift(lua.lua_createtable(L, cast[i32](count), if counted { 1 } else { 0 }))?
     for index in 0..<count {
         if !path_enter(path, "", cast[i64](index) + 1) {
             return .Error(too_deep_error(path))
@@ -1527,12 +1963,16 @@ push_array :: fn(
         path_leave(path)
         lift(lua.lua_rawseti(L, -2, cast[i64](index) + 1))?
     }
+    if counted {
+        lua.lua_pushinteger(L, cast[i64](count))
+        lift(lua.lua_setfield(L, -2, "n"))?
+    }
     return .Ok
 }
 
 /**
  * Push a tagged union: its variant's name alone when it has no values, otherwise {kind = name, value = v}, with value
- * a sequence of the values when there are several.
+ * a sequence of the values when there are several (a nil one leaving a hole: the variant says how many there are).
  *
  * @param L The thread; one value is pushed on success.
  * @param converter The union's converter.
@@ -1686,15 +2126,23 @@ read_float :: fn(data : rawptr, size : usize) -> f64 {
  *
  * @param data Where to store it.
  * @param size 4 or 8 bytes.
- * @param number The value; one too big for the field becomes an infinity.
+ * @param number The value.
+ * @return False, storing nothing, for a finite number too big for an f32 (which would become an infinity); an infinity
+ *     or NaN is stored as itself.
  */
-write_float :: fn(data : rawptr, size : usize, number : f64) {
+write_float :: fn(data : rawptr, size : usize, number : f64) -> bool {
     if size == 4 {
-        cast[ptr[mut f32]](data)^ = cast[f32](number)
+        rounded :: cast[f32](number)
+        // x - x is 0 for a finite x and NaN for an infinity or NaN: a finite number that rounded to an infinity
+        if number - number == 0 && rounded - rounded != 0 {
+            return false
+        }
+        cast[ptr[mut f32]](data)^ = rounded
     }
     else {
         cast[ptr[mut f64]](data)^ = number
     }
+    return true
 }
 
 /**
@@ -1730,11 +2178,19 @@ ReadOptions :: struct {
 
 /**
  * Read a Lua value into a Hemera value of the type out holds, strictly: a table for a struct may hold only its
- * fields, and a field that's missing keeps the value out had (its default, for a value made with T.{}).
+ * fields, a sequence only its indexes, and a field that's missing keeps the value out had (its default, for a value
+ * made with T.{}). Raises nothing, so the host may call it anywhere; a Value or Ref in the type pins through a
+ * protected call (new_ref), so L must be able to run one (the main thread, or a thread inside a host function).
  *
- * Arrays read as views and dynamic arrays, and strings copied, are in context.allocator's memory, owned by out from
- * then on: free_typed frees them. A dynamic array or view out held already is replaced, not freed. On an error,
- * what was read into out is freed and set back to zero; the rest of out is as it was.
+ * What out holds after is the read's, all of it, for free_typed to free: arrays read as views and dynamic arrays,
+ * strings copied (with copy_strings), Values and Refs; and a view, dynamic array, Value or Ref in a field the table
+ * lacked, which keeps the value it had (a default, or what out held), is copied for out (arrays' blocks shallowly but
+ * for what they hold that's owned the same way: arrays, Values, Refs), so freeing the read never frees what the read
+ * didn't make. What out held before is replaced, never freed: the caller still owns it. Arrays, copies and Values'
+ * strings come from context.allocator.
+ *
+ * On an error, what the read made is freed, and what was read into out set back to zero; the rest of out is as it
+ * was, but for OUT_OF_MEMORY while copying a missing field's arrays, after which those fields are empty.
  *
  * @param L The thread; its stack is as it was after.
  * @param index Where the Lua value is on the stack, a valid index.
@@ -1742,15 +2198,16 @@ ReadOptions :: struct {
  * @param options How strings are read; views by default.
  * @return Ok once out holds the value.
  * @error WRONG_TYPE A value of the wrong Lua type; the message has the path, what was expected and what came.
- * @error OUT_OF_RANGE A number that doesn't fit its field.
- * @error UNKNOWN_KEY A table key that isn't a field.
+ * @error OUT_OF_RANGE A number that doesn't fit its field (a float past f32's largest included), or a sequence of a
+ *     type that can be nil with more holes than MAX_SEQUENCE_HOLES allows.
+ * @error UNKNOWN_KEY A table key that isn't a field, or a sequence's key that isn't one of its indexes from 1.
  * @error UNKNOWN_NAME A string that's no enum member or union variant.
- * @error WRONG_LENGTH A sequence whose length isn't a static array's.
+ * @error WRONG_LENGTH A sequence whose length isn't a static array's, or a variant's values.
  * @error NEEDS_DEFAULTS A struct with fields' defaults to make where its defaults weren't recorded (prepare_type).
  * @error UNCONVERTIBLE out's type can't be converted.
- * @error TOO_DEEP The value nests deeper than MAX_CONVERT_DEPTH, as a table holding itself does.
- * @error RAISED The stack couldn't grow.
- * @error OUT_OF_MEMORY context.allocator had no memory for an array or string.
+ * @error TOO_DEEP The value nests deeper than MAX_CONVERT_DEPTH, as a table holding itself does; or the Lua stack
+ *     couldn't grow.
+ * @error OUT_OF_MEMORY context.allocator had no memory for an array or string, or Lua none to pin a Ref.
  */
 read_typed :: fn(
     L : ptr[mut lua.lua_State],
@@ -1762,7 +2219,7 @@ read_typed :: fn(
     info :: pointed_type(out.type)
     target :: if info is_some { pointed_target(out) } else { null }
     if target == null {
-        path := Path.{root = type_name(type_info_of(out.type))}
+        path := Path.{root_type = type_info_of(out.type)}
         return .Error(error_of(&path, path_error(.UNCONVERTIBLE, &path, "read into a pointer to the value: &value")))
     }
     converter :: converter_for(state, info or_else type_info_of(out.type))?
@@ -1787,21 +2244,27 @@ read_with :: fn(
     options : ReadOptions
 ) -> Result[void, ConvertError] {
     top :: lua.lua_gettop(L)
-    path := Path.{root = converter.name}
+    path := Path.{root_type = converter.named}
     reader := Reader.{L = L, options = options}
     result :: read_converted(&reader, converter, lua.lua_absindex(L, index), data, &path)
     match result {
         case Ok => {
             if options.copy_strings && !copy_strings_in(converter, data) {
-                free_converted(converter, data, true)
+                free_converted(converter, data, FreeWhat.ALL_COPIED)
                 path.depth = 0
                 return .Error(error_of(&path, path_error(.OUT_OF_MEMORY, &path, "no memory for the strings' copies")))
             }
             return .Ok
         }
         case Error(fault) => {
-            if fault.kind != .RAISED {
-                restore_top(L, top)
+            restore_top(L, top)
+            if fault.kind == .RAISED {
+                /*
+                 * Unreachable: a read's layer 1 calls raise nothing (lua_checkstack grows without raising, lua_next is
+                 * given only keys it gave, lua_tolstring only strings), and raised_error ended the raise
+                 */
+                path.depth = 0
+                return .Error(error_of(&path, path_error(.OUT_OF_MEMORY, &path, "Lua raised while reading")))
             }
             return .Error(error_of(&path, fault))
         }
@@ -1815,16 +2278,16 @@ read_with :: fn(
  * @param L The thread; its stack is as it was after.
  * @param index Where the Lua value is on the stack.
  * @param options How strings are read; views by default.
- * @return The value; what read_typed says of its memory holds.
- * @error WRONG_TYPE, OUT_OF_RANGE, UNKNOWN_KEY, UNKNOWN_NAME, WRONG_LENGTH, UNCONVERTIBLE, TOO_DEEP, RAISED,
- *     OUT_OF_MEMORY As read_typed.
+ * @return The value; what read_typed says of its memory holds: free_typed frees it.
+ * @error WRONG_TYPE, OUT_OF_RANGE, UNKNOWN_KEY, UNKNOWN_NAME, WRONG_LENGTH, UNCONVERTIBLE, TOO_DEEP, OUT_OF_MEMORY As
+ *     read_typed.
  */
 read_as :: fn[T](
     L : ptr[mut lua.lua_State],
     index : i32,
     options : ReadOptions = ReadOptions.{}
 ) -> Result[T, ConvertError] {
-    converter :: prepare_type[T](L)?
+    converter :: prepare_in[T](convert_state_of(L))?
     value : T
     read_with(L, converter, index, cast[mut rawptr](&value), options)?
     return .Ok(value)
@@ -1866,7 +2329,7 @@ range_error :: fn(path : ptr[mut Path], number : i64, name : string) -> ConvertF
     message_add_integer(text, number)
     message_add(text, " doesn't fit ")
     message_add(text, name)
-    return message_error(.OUT_OF_RANGE, text)
+    return message_error(.OUT_OF_RANGE)
 }
 
 /**
@@ -1891,7 +2354,7 @@ unknown_name_error :: fn(path : ptr[mut Path], name : string, what : string, val
         }
         message_add(text, option)
     }
-    return message_error(.UNKNOWN_NAME, text)
+    return message_error(.UNKNOWN_NAME)
 }
 
 /**
@@ -1979,7 +2442,14 @@ read_converted :: fn(
         if type != lua.LUA_TNUMBER {
             return .Error(wrong_type_error(reader, index, "number", path))
         }
-        write_float(data, converter.size, lua.lua_tonumberx(L, index, null))
+        number :: lua.lua_tonumberx(L, index, null)
+        if !write_float(data, converter.size, number) {
+            text :: begin_message(path)
+            message_add(text, "value ")
+            message_add_number(text, number)
+            message_add(text, " doesn't fit f32")
+            return .Error(message_error(.OUT_OF_RANGE))
+        }
     }
     else if kind == .STRING {
         if type != lua.LUA_TSTRING {
@@ -2008,7 +2478,7 @@ read_converted :: fn(
     }
     else if kind == .OPTIONAL {
         payload :: converter.element or_else bit_cast[ptr[mut Converter]](converter)
-        if type == lua.LUA_TNIL {
+        if type == lua.LUA_TNIL || type == lua.LUA_TNONE {
             write_unsigned(data, converter.tag_size, 0)
             return .Ok
         }
@@ -2028,7 +2498,79 @@ read_converted :: fn(
         }
         intrinsics.mem_copy(data, lua.lua_touserdata(L, index), converter.size)
     }
+    else if kind == .TOKEN {
+        // Unreachable, a raise: token_at reads a metatable raw
+        found :: lift_token(token_at(L, index))?
+        match found {
+            case Some(token) => cast[ptr[mut Token]](data)^ = token
+            case None => return .Error(wrong_type_error(reader, index, "Token", path))
+        }
+    }
+    else if kind == .VALUE {
+        read := read_value(L, index, context.allocator)
+        match compiler.take(&read) {
+            case Ok(value) => store_value(data, value)
+            case Error(error) => {
+                release_host_error(error)
+                return .Error(path_error(.OUT_OF_MEMORY, path, "no memory for a Value"))
+            }
+        }
+    }
+    else if kind == .REF {
+        pinned := new_ref(L, index, context.allocator)
+        match compiler.take(&pinned) {
+            case Ok(ref) => store_ref(data, ref)
+            case Error(error) => {
+                release_host_error(error)
+                return .Error(path_error(.OUT_OF_MEMORY, path, "no memory for a Ref"))
+            }
+        }
+    }
     return .Ok
+}
+
+/**
+ * Tell whether a Ref in a converted value is one: a zero Ref, which a field nothing set holds, pins nothing.
+ *
+ * @param data Where the Ref is.
+ * @return False for a zero Ref (its host null).
+ */
+ref_is_set :: fn(data : rawptr) -> bool {
+    return cast[ptr[rawptr]](data)^ != null
+}
+
+/**
+ * Move a Value into place, over whatever the bytes there held (not released: a read replaces what was there).
+ *
+ * @param data Where a Value goes.
+ * @param value The value, owned by the place from then on.
+ */
+store_value :: fn(data : mut rawptr, value : Value) {
+    cast[ptr[mut Value]](data)^ = value
+}
+
+/**
+ * Move a Ref into place, over whatever the bytes there held (not released: a read replaces what was there).
+ *
+ * @param data Where a Ref goes.
+ * @param ref The Ref, owned by the place from then on.
+ */
+store_ref :: fn(data : mut rawptr, ref : Ref) {
+    cast[ptr[mut Ref]](data)^ = ref
+}
+
+/**
+ * Add a float, as Hemera writes it, to a message.
+ *
+ * @param text The message, count advanced.
+ * @param value The float.
+ */
+message_add_number :: fn(text : ptr[mut MessageText], value : f64) {
+    storage : u8[40]
+    written, valid :: reflection.as_text(value, storage)
+    if valid {
+        message_add(text, written)
+    }
 }
 
 /**
@@ -2050,7 +2592,8 @@ is_handle_of :: fn(L : ptr[mut lua.lua_State], converter : ptr[Converter], index
 }
 
 /**
- * Read a table into a struct, strictly: each key must be a field's name; fields it lacks keep their values.
+ * Read a table into a struct, strictly: each key must be a field's name; fields it lacks keep their values, made the
+ * read's own (own_value).
  *
  * @param reader The read.
  * @param converter The struct's converter.
@@ -2076,7 +2619,7 @@ read_struct :: fn(
         more :: match lift_count(lua.lua_next(L, index)) {
             case Ok(more) => more
             case Error(error) => {
-                free_struct_fields(reader, converter, data, &read_fields)
+                free_struct_fields(converter, data, &read_fields)
                 return .Error(error)
             }
         }
@@ -2087,13 +2630,35 @@ read_struct :: fn(
         failure :: read_struct_field(reader, converter, key_index, data, &read_fields, path)
         match failure {
             case Some(error) => {
-                free_struct_fields(reader, converter, data, &read_fields)
+                free_struct_fields(converter, data, &read_fields)
                 return .Error(error)
             }
             case None => {}
         }
     }
+    if !converter.owns {
+        return .Ok
+    }
+    // The fields the table lacked keep what they held, which the read makes its own, so freeing it frees only copies
+    copied := true
+    for &field, at in converter.fields {
+        if !field_was_read(&read_fields, at) && !own_value(field.converter, data + field.offset) {
+            copied = false
+        }
+    }
+    if !copied {
+        for &field in converter.fields {
+            free_converted(field.converter, data + field.offset, FreeWhat.ALL)
+        }
+        return .Error(path_error(.OUT_OF_MEMORY, path, "no memory to copy a missing field's arrays"))
+    }
     return .Ok
+}
+
+/** Tell whether field at was read, by read_struct's bits. */
+field_was_read :: fn(read_fields : ptr[u64[4]], at : usize) -> bool {
+    word :: at / 64
+    return word < read_fields.count && (read_fields[word] & (cast[u64](1) << cast[u64](at % 64))) != 0
 }
 
 /**
@@ -2163,35 +2728,116 @@ read_struct_field :: fn(
         }
         message_add(text, field.name)
     }
-    return message_error(.UNKNOWN_KEY, text)
+    return message_error(.UNKNOWN_KEY)
 }
 
 /**
- * Free and zero the fields of a struct that a failed read read.
+ * Free and zero the fields of a struct that a failed read read (their strings are still views of Lua's).
  *
- * @param reader The read, for its options.
  * @param converter The struct's converter.
  * @param data The struct.
  * @param read_fields Which fields were read, by index.
  */
-free_struct_fields :: fn(
-    reader : ptr[Reader],
-    converter : ptr[Converter],
-    data : mut rawptr,
-    read_fields : ptr[u64[4]]
-) {
+free_struct_fields :: fn(converter : ptr[Converter], data : mut rawptr, read_fields : ptr[u64[4]]) {
     for &field, at in converter.fields {
-        word :: at / 64
-        if word < read_fields.count && (read_fields[word] & (cast[u64](1) << cast[u64](at % 64))) != 0 {
-            free_converted(field.converter, data + field.offset, false)
+        if field_was_read(read_fields, at) {
+            free_converted(field.converter, data + field.offset, FreeWhat.ALL)
             intrinsics.mem_zero(data + field.offset, field.converter.size)
         }
     }
 }
 
+/** What a table read as a sequence holds (scan_sequence). */
+SequenceShape :: struct {
+    /** Its length: its n field when it has one, else its largest index, 0 for none. */
+    count : u64,
+    /** How many indexes hold a value. */
+    entries : u64,
+}
+
 /**
- * Read a sequence into an array: a static array's elements in place (its length must be the array's), or a new
- * block of elements for a view or dynamic array, from context.allocator.
+ * Check that a table's keys are a sequence's, and measure it: each key an integer from 1, or (with allow_n) the field
+ * n, an integer count no smaller than the largest index.
+ *
+ * @param reader The read.
+ * @param index Where the table is, an absolute index.
+ * @param allow_n Whether an n field may give the count, for a sequence of a type that can be nil.
+ * @param path Where it is, for messages.
+ * @return Its shape; the stack is as it was.
+ * @error UNKNOWN_KEY A key that's neither.
+ * @error WRONG_LENGTH An n that's no integer from 0, or smaller than an index.
+ */
+scan_sequence :: fn(
+    reader : ptr[Reader],
+    index : i32,
+    allow_n : bool,
+    path : ptr[mut Path]
+) -> Result[SequenceShape, ConvertFault] {
+    L :: reader.L
+    entries : u64 = 0
+    largest : i64 = 0
+    counted : i64 = -1
+    lua.lua_pushnil(L)
+    loop {
+        more :: lift_count(lua.lua_next(L, index))?
+        if more == 0 {
+            break
+        }
+        key_type :: lua.lua_type(L, -2)
+        if key_type == lua.LUA_TNUMBER && lua.lua_isinteger(L, -2) != 0 && lua.lua_tointeger(L, -2) >= 1 {
+            entries += 1
+            at :: lua.lua_tointeger(L, -2)
+            if at > largest {
+                largest = at
+            }
+        }
+        else if allow_n && key_type == lua.LUA_TSTRING && lift_text(lua.lua_tolstring(L, -2, null))? == "n" {
+            if lua.lua_type(L, -1) != lua.LUA_TNUMBER || lua.lua_isinteger(L, -1) == 0 || lua.lua_tointeger(L, -1) < 0 {
+                restore_top(L, -3)
+                return .Error(path_error(.WRONG_LENGTH, path, "a sequence's n is its count: an integer from 0"))
+            }
+            counted = lua.lua_tointeger(L, -1)
+        }
+        else {
+            text :: begin_message(path)
+            message_add(text, "a sequence's keys are its indexes from 1; got ")
+            if key_type == lua.LUA_TSTRING {
+                message_add(text, "key \"")
+                message_add(text, lift_text(lua.lua_tolstring(L, -2, null))?)
+                message_add(text, "\"")
+            }
+            else if key_type == lua.LUA_TNUMBER && lua.lua_isinteger(L, -2) != 0 {
+                message_add(text, "key ")
+                message_add_integer(text, lua.lua_tointeger(L, -2))
+            }
+            else {
+                message_add(text, "a key of type ")
+                message_add(text, lua.luaL_typename(L, -2))
+            }
+            restore_top(L, -3)
+            return .Error(message_error(.UNKNOWN_KEY))
+        }
+        restore_top(L, -2)
+    }
+    if counted >= 0 {
+        if largest > counted {
+            text :: begin_message(path)
+            message_add(text, "index ")
+            message_add_integer(text, largest)
+            message_add(text, " is past the sequence's n, ")
+            message_add_integer(text, counted)
+            return .Error(message_error(.WRONG_LENGTH))
+        }
+        return .Ok(SequenceShape.{count = cast[u64](counted), entries = entries})
+    }
+    return .Ok(SequenceShape.{count = cast[u64](largest), entries = entries})
+}
+
+/**
+ * Read a sequence into an array: a static array's elements in place, or a block of elements for a view or dynamic
+ * array, from context.allocator, grown as elements read (so a long sequence of wrong elements costs little). Its
+ * keys must be its indexes (scan_sequence). Its length must be a static array's count, or for one of a type that can
+ * be nil at most that (the rest read as nil).
  *
  * @param reader The read.
  * @param converter The array dimension's converter.
@@ -2212,75 +2858,115 @@ read_array :: fn(
         return .Error(wrong_type_error(reader, index, "table", path))
     }
     element :: converter.element or_else bit_cast[ptr[mut Converter]](converter)
-    length :: lua.lua_rawlen(L, index)
+    nilable :: can_be_nil(element)
+    shape :: scan_sequence(reader, index, nilable && converter.array_type != .STATIC, path)?
     step :: converter.element_size
-    block : mut rawptr = null
     if converter.array_type == .STATIC {
-        if length != cast[u64](converter.count) {
+        fits :: if nilable { shape.count <= cast[u64](converter.count) } else { shape.count == cast[u64](converter.count) }
+        if !fits {
             text :: begin_message(path)
             message_add(text, "expected ")
             message_add_integer(text, converter.count)
             message_add(text, " elements, got ")
-            message_add_integer(text, length)
-            return .Error(message_error(.WRONG_LENGTH, text))
+            message_add_integer(text, shape.count)
+            return .Error(message_error(.WRONG_LENGTH))
         }
-    }
-    else if length > 0 {
-        if length > 0x7FFF_FFFF {
-            return .Error(path_error(.OUT_OF_RANGE, path, "sequences of more than 2^31 - 1 elements can't be read"))
-        }
-        block = allocate_block(cast[usize](length) * step, element.alignment)
-        if block == null {
-            return .Error(path_error(.OUT_OF_MEMORY, path, "no memory for the array's elements"))
-        }
-    }
-    count :: cast[usize](length)
-    elements :: if converter.array_type == .STATIC { data } else { block }
-    if converter.array_type != .STATIC {
-        for at in 0..<count {
-            match start_value(element, elements + at * step, path) {
-                case Ok => {}
-                case Error(error) => {
-                    free_block(elements, count * step, element.alignment)
+        for at in 0..<converter.count {
+            failure :: read_element(reader, element, index, at, data + at * step, path)
+            match failure {
+                case Some(error) => {
+                    for done in 0..<at {
+                        free_converted(element, data + done * step, FreeWhat.ALL)
+                    }
+                    intrinsics.mem_zero(data, at * step)
                     return .Error(error)
                 }
+                case None => {}
             }
         }
+        return .Ok
     }
+    if shape.count > 0x7FFF_FFFF {
+        return .Error(path_error(.OUT_OF_RANGE, path, "sequences of more than 2^31 - 1 elements can't be read"))
+    }
+    if nilable && shape.count - shape.entries > shape.entries + MAX_SEQUENCE_HOLES {
+        return .Error(path_error(.OUT_OF_RANGE, path, "a sequence with more nils than values (and 256) can't be read"))
+    }
+    count :: cast[usize](shape.count)
+    block : mut rawptr = null
+    capacity : usize = 0
     for at in 0..<count {
-        failure :: read_element(reader, element, index, at, elements + at * step, path)
+        if at == capacity {
+            wanted :: if capacity == 0 { min(count, 16) } else { min(count, capacity * 2) }
+            grown :: allocate_block(wanted * step, element.alignment)
+            if grown == null {
+                free_elements(element, block, at, step)
+                free_block(block, capacity * step, element.alignment)
+                return .Error(path_error(.OUT_OF_MEMORY, path, "no memory for the array's elements"))
+            }
+            if at > 0 {
+                intrinsics.mem_copy(grown, block, at * step)
+            }
+            free_block(block, capacity * step, element.alignment)
+            block = grown
+            capacity = wanted
+        }
+        failure : ConvertFault? = null
+        match start_value(element, block + at * step, path) {
+            case Ok => failure = read_element(reader, element, index, at, block + at * step, path)
+            case Error(error) => failure = error
+        }
         match failure {
             case Some(error) => {
-                for done in 0..<at {
-                    free_converted(element, elements + done * step, false)
-                }
-                if converter.array_type == .STATIC {
-                    intrinsics.mem_zero(elements, at * step)
-                }
-                else {
-                    free_block(elements, count * step, element.alignment)
-                }
+                free_elements(element, block, at, step)
+                free_block(block, capacity * step, element.alignment)
                 return .Error(error)
             }
             case None => {}
         }
     }
     if converter.array_type == .VIEW {
+        // A view is freed by its count: its block is cut to it
+        if capacity > count {
+            exact :: allocate_block(count * step, element.alignment)
+            if exact == null {
+                free_elements(element, block, count, step)
+                free_block(block, capacity * step, element.alignment)
+                return .Error(path_error(.OUT_OF_MEMORY, path, "no memory for the array's elements"))
+            }
+            intrinsics.mem_copy(exact, block, count * step)
+            free_block(block, capacity * step, element.alignment)
+            block = exact
+        }
         cast[ptr[mut runtime.ArrayView]](data)^ = runtime.ArrayView.{count = count, data = block}
     }
-    else if converter.array_type == .DYNAMIC {
+    else {
         cast[ptr[mut runtime.ResizableArray]](data)^ = runtime.ResizableArray.{
             count = count,
             data = block,
-            capacity = count,
-            allocator = if count > 0 { context.allocator } else { runtime.Allocator.{} },
+            capacity = capacity,
+            allocator = if capacity > 0 { context.allocator } else { runtime.Allocator.{} },
         }
     }
     return .Ok
 }
 
 /**
- * Read one element of a sequence: push t[at + 1], read it, pop it.
+ * Free what the first count elements of a block a failed read made hold.
+ *
+ * @param element The elements' converter.
+ * @param block The elements; null when count is 0.
+ * @param count How many were read.
+ * @param step The bytes from one to the next.
+ */
+free_elements :: fn(element : ptr[Converter], block : mut rawptr, count : usize, step : usize) {
+    for at in 0..<count {
+        free_converted(element, block + at * step, FreeWhat.ALL)
+    }
+}
+
+/**
+ * Read one element of a sequence: push t[at + 1] (nil past its end), read it, pop it.
  *
  * @param reader The read.
  * @param element The element's converter.
@@ -2418,7 +3104,9 @@ check_union_keys :: fn(
 }
 
 /**
- * Read a variant's values from a union's value.
+ * Read a variant's values from a union's value. A value that can be nil (T?, Value, Ref) may be missing: a variant
+ * whose one value can be nil reads a missing value, or a bare name, as nil; one with several reads a sequence's
+ * missing trailing values that can be nil as nil.
  *
  * @param reader The read.
  * @param converter The union's converter.
@@ -2445,7 +3133,8 @@ read_variant :: fn(
         }
         return .Ok
     }
-    if !has_value {
+    single_nilable :: values.count == 1 && can_be_nil(values[0].converter)
+    if !has_value && !single_nilable {
         return .Error(path_error(.WRONG_LENGTH, path, "variant ", variant.name, " needs a value"))
     }
     if !path_enter(path, variant.name, 0) {
@@ -2458,14 +3147,33 @@ read_variant :: fn(
     }
     if values.count == 1 {
         value :: values[0]
+        if !has_value {
+            // A missing value that can be nil reads as nil
+            lua.lua_pushnil(L)
+            read :: read_converted(reader, value.converter, lua.lua_gettop(L), data + value.offset, path)
+            restore_top(L, -2)
+            return read
+        }
         return read_converted(reader, value.converter, value_index, data + value.offset, path)
     }
-    if lua.lua_type(L, value_index) != lua.LUA_TTABLE || lua.lua_rawlen(L, value_index) != cast[u64](values.count) {
+    // Every value from the last that can't be nil on must be there
+    least : usize = 0
+    for &value, at in values {
+        if !can_be_nil(value.converter) {
+            least = at + 1
+        }
+    }
+    shape_fits := lua.lua_type(L, value_index) == lua.LUA_TTABLE
+    if shape_fits {
+        shape :: scan_sequence(reader, value_index, false, path)?
+        shape_fits = shape.count >= cast[u64](least) && shape.count <= cast[u64](values.count)
+    }
+    if !shape_fits {
         text :: begin_message(path)
         message_add(text, "expected a sequence of ")
         message_add_integer(text, values.count)
         message_add(text, " values")
-        return .Error(message_error(.WRONG_LENGTH, text))
+        return .Error(message_error(.WRONG_LENGTH))
     }
     for &value, at in values {
         failure :: read_element(reader, value.converter, value_index, at, data + value.offset, path)
@@ -2473,7 +3181,7 @@ read_variant :: fn(
             case Some(error) => {
                 for done in 0..<at {
                     if done < values.count {
-                        free_converted(values[done].converter, data + values[done].offset, false)
+                        free_converted(values[done].converter, data + values[done].offset, FreeWhat.ALL)
                     }
                 }
                 return .Error(error)
@@ -2548,8 +3256,126 @@ copy_strings_in :: fn(converter : ptr[Converter], data : mut rawptr) -> bool {
 }
 
 /**
- * Free what a read put in a value: the blocks of arrays read as views and dynamic arrays, and strings copied, all
- * from context.allocator (a dynamic array's own allocator for its block), leaving each zero.
+ * Make what a value holds that a read would own, but that the read didn't make, the value's own: each view's and
+ * dynamic array's block copied (with what its elements hold, the same way), each Value and Ref copied. Strings are
+ * left as they are (copy_strings_in copies them, when asked).
+ *
+ * Called with the read's allocator as context.allocator.
+ *
+ * @param converter The value's converter.
+ * @param data Where the value is.
+ * @return True when everything was copied; false when there wasn't the memory for something, which is then emptied
+ *     (an empty array, a nil Value, a zero Ref), so the value holds only copies or nothing, as free_converted expects.
+ */
+own_value :: fn(converter : ptr[Converter], data : mut rawptr) -> bool {
+    if !converter.owns {
+        return true
+    }
+    kind :: converter.kind
+    copied := true
+    if kind == .STRUCT {
+        for &field in converter.fields {
+            if !own_value(field.converter, data + field.offset) {
+                copied = false
+            }
+        }
+    }
+    else if kind == .OPTIONAL {
+        if reflection.read_unsigned(data, converter.tag_size) != 0 {
+            payload :: converter.element or_else bit_cast[ptr[mut Converter]](converter)
+            copied = own_value(payload, data + converter.payload_offset)
+        }
+    }
+    else if kind == .UNION {
+        tag :: cast[usize](reflection.read_unsigned(data, converter.tag_size))
+        if tag < converter.variants.count {
+            for &value in converter.variants[tag].values {
+                if !own_value(value.converter, data + value.offset) {
+                    copied = false
+                }
+            }
+        }
+    }
+    else if kind == .ARRAY {
+        element :: converter.element or_else bit_cast[ptr[mut Converter]](converter)
+        step :: converter.element_size
+        if converter.array_type == .STATIC {
+            for at in 0..<converter.count {
+                if !own_value(element, data + at * step) {
+                    copied = false
+                }
+            }
+            return copied
+        }
+        elements, count :: array_elements(converter, data)
+        block : mut rawptr = null
+        if count > 0 {
+            block = allocate_block(count * step, element.alignment)
+            if block == null {
+                intrinsics.mem_zero(data, converter.size)
+                return false
+            }
+            intrinsics.mem_copy(block, elements, count * step)
+            for at in 0..<count {
+                if !own_value(element, block + at * step) {
+                    copied = false
+                }
+            }
+        }
+        if converter.array_type == .VIEW {
+            cast[ptr[mut runtime.ArrayView]](data)^ = runtime.ArrayView.{count = count, data = block}
+        }
+        else {
+            cast[ptr[mut runtime.ResizableArray]](data)^ = runtime.ResizableArray.{
+                count = count,
+                data = block,
+                capacity = count,
+                allocator = if count > 0 { context.allocator } else { runtime.Allocator.{} },
+            }
+        }
+    }
+    else if kind == .VALUE {
+        copy := copy_value(cast[ptr[Value]](data), context.allocator)
+        match compiler.take(&copy) {
+            case Ok(value) => store_value(data, value)
+            case Error(error) => {
+                release_host_error(error)
+                intrinsics.mem_zero(data, converter.size)
+                copied = false
+            }
+        }
+    }
+    else if kind == .REF {
+        ref :: cast[ptr[Ref]](data)
+        if ref_is_set(data) {
+            copy := copy_ref(ref, context.allocator)
+            match compiler.take(&copy) {
+                case Ok(made) => store_ref(data, made)
+                case Error(error) => {
+                    release_host_error(error)
+                    intrinsics.mem_zero(data, converter.size)
+                    copied = false
+                }
+            }
+        }
+    }
+    return copied
+}
+
+/** What free_converted frees. */
+FreeWhat :: enum {
+    /** Arrays' blocks, Values and Refs; strings are left (views of Lua's, or of what outlives the value). */
+    ALL,
+    /** Those and strings too, as copy_strings copied them. */
+    ALL_COPIED,
+    /** Only Values and Refs: arrays and strings are in memory freed as a whole (an action call's scratch). */
+    OWNED,
+}
+
+/**
+ * Free what a read put in a value: the blocks of arrays read as views and dynamic arrays, strings copied, Values and
+ * Refs, all from context.allocator (a dynamic array's own allocator for its block), leaving each zero. What it frees
+ * is all the read's own (read_typed), so nothing the read didn't make is freed.
  *
  * @param L Any thread of the Vm.
  * @param value A pointer to the value read (&value), of a type read_typed read it as; one whose type can't be
@@ -2564,7 +3390,7 @@ free_typed :: fn(L : ptr[mut lua.lua_State], value : any, options : ReadOptions 
         return void
     }
     match converter_for(state, info or_else type_info_of(value.type)) {
-        case Ok(converter) => free_converted(converter, target, options.copy_strings)
+        case Ok(converter) => free_converted(converter, target, if options.copy_strings { .ALL_COPIED } else { .ALL })
         case Error => {}
     }
 }
@@ -2602,33 +3428,36 @@ pointed_target :: fn(pointer : any) -> mut rawptr {
  *
  * @param converter The value's converter.
  * @param data Where the value is; what's freed is zeroed.
- * @param copied_strings Whether strings were copied, so they're freed too.
+ * @param what What to free.
  */
-free_converted :: fn(converter : ptr[Converter], data : mut rawptr, copied_strings : bool) {
+free_converted :: fn(converter : ptr[Converter], data : mut rawptr, what : FreeWhat) {
+    if !converter.owns && (what != .ALL_COPIED || !converter.has_strings) {
+        return void
+    }
     kind :: converter.kind
     if kind == .STRING {
         text :: cast[ptr[mut string]](data)
-        if copied_strings && text.count > 0 {
+        if what == .ALL_COPIED && text.count > 0 {
             runtime.free_array(string_bytes(text^))
         }
         text^ = ""
     }
     else if kind == .STRUCT {
         for &field in converter.fields {
-            free_converted(field.converter, data + field.offset, copied_strings)
+            free_converted(field.converter, data + field.offset, what)
         }
     }
     else if kind == .OPTIONAL {
         if reflection.read_unsigned(data, converter.tag_size) != 0 {
             payload :: converter.element or_else bit_cast[ptr[mut Converter]](converter)
-            free_converted(payload, data + converter.payload_offset, copied_strings)
+            free_converted(payload, data + converter.payload_offset, what)
         }
     }
     else if kind == .UNION {
         tag :: cast[usize](reflection.read_unsigned(data, converter.tag_size))
         if tag < converter.variants.count {
             for &value in converter.variants[tag].values {
-                free_converted(value.converter, data + value.offset, copied_strings)
+                free_converted(value.converter, data + value.offset, what)
             }
         }
     }
@@ -2636,7 +3465,10 @@ free_converted :: fn(converter : ptr[Converter], data : mut rawptr, copied_strin
         element :: converter.element or_else bit_cast[ptr[mut Converter]](converter)
         elements, count :: array_elements(converter, data)
         for at in 0..<count {
-            free_converted(element, cast[mut rawptr](elements) + at * converter.element_size, copied_strings)
+            free_converted(element, cast[mut rawptr](elements) + at * converter.element_size, what)
+        }
+        if what == .OWNED {
+            return void
         }
         if converter.array_type == .VIEW {
             free_block(elements, count * converter.element_size, element.alignment)
@@ -2654,6 +3486,14 @@ free_converted :: fn(converter : ptr[Converter], data : mut rawptr, copied_strin
                 )
             }
             array^ = runtime.ResizableArray.{}
+        }
+    }
+    else if kind == .VALUE {
+        release_value(compiler.take(cast[ptr[mut Value]](data)))
+    }
+    else if kind == .REF {
+        if ref_is_set(data) {
+            release_ref(compiler.take(cast[ptr[mut Ref]](data)))
         }
     }
 }

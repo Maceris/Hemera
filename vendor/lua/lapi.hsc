@@ -1769,6 +1769,14 @@ lua_pcallk :: fn(
         // no continuation or no yieldable?
         c.nresults = nresults // do a 'conventional' protected call
         status = luaD_pcall(L, f_call, cast[rawptr](&c), cast[int](savestack(L, c.func)), func)?
+        if status != LUA_OK && G(L).budget == 0 && L.nerrorJmp > 0 {
+            /*
+             * Upstream: an addition for lua_host (lua_setbudget): with the budget exhausted, the error isn't caught
+             * here but raised again in the caller, its object on top where luaD_pcall put it. Only where something
+             * catches it (a protected call on L): a host's own lua_pcall at its base level still gets the status.
+             */
+            return .Error(luaD_throw(L, status))
+        }
     }
     else {
         // prepare continuation (call is already protected by 'resume')
@@ -1897,6 +1905,12 @@ lua_status :: fn(L : ptr[mut lua_State]) -> i32 {
  * Upstream: an addition for lua_host, which does every raising step of its own (pinning a reference, loading a chunk,
  * opening libraries) this way, so that an error comes back as a status rather than reaching a thread with no protected
  * call (luaD_throw's panic).
+ *
+ * f runs in L's current frame, not a new one: L's top level, or the C function L is running. So f must make room
+ * (lua_checkstack) for every value it pushes past what that frame has: a host function may have used all of its
+ * LUA_MINSTACK, and after a call that took every result (LUA_MULTRET), the frame ends at the top. And since no frame
+ * is f's own, luaL_where (and luaL_error) inside f name whatever called that C function, so f raises its own errors
+ * with lua_error and a plain message.
  *
  * @param L A thread that can run calls: LUA_OK, the main thread or one inside a host function.
  * @param errfunc 0, or the stack index of a message handler.
@@ -2075,17 +2089,83 @@ lua_gc :: fn(L : ptr[mut lua_State], what : i32, args : any...) -> Result[i32, T
 }
 
 /**
- * Sets the budget of L's state: the steps code running in it, on any of its threads, may still take before
- * luai_budgetcheck raises "budget exceeded" from a long library call (a pattern match's items, a plain find's bytes,
- * table.sort's comparisons). A host's count hook charges the same count for the instructions it sees (lua_host).
+ * Sets the budget of L's state: the steps code running in it, on any of its threads, may still take. Charged to it:
+ * - each instruction a thread with a count hook runs (luaG_traceexec), whatever the hook and its count;
+ * - a long library call's steps (luai_budgetcheck: a pattern match's items, a plain find's bytes, table.sort's
+ *   comparisons, the elements table.move, insert, remove, concat and unpack go through);
+ * - a step per LUAI_BUDGETBYTES bytes the state allocates (callfrealloc; freeing gives nothing back).
+ *
+ * Once it's spent (0), the budget is exhausted until the host sets another: "budget exceeded" is raised before each
+ * instruction of a thread with a count hook and at each library check, and no protected call of Lua code catches an
+ * error then: lua_pcallk raises it again in its caller, a pcall interrupted by a yield doesn't recover from it
+ * (precover), and coroutine.resume, wrap and close raise their coroutine's error rather than return it. A host's own
+ * calls (lua_cpcall, lua_resume, lua_closethread) still give their status.
  *
  * Upstream: an addition for lua_host.
  *
- * @param budget The steps left, 0 for spent (the next library check raises), or LUA_NOBUDGET (any negative value
- *     reads back as it) for no limit.
+ * @param budget The steps left, 0 for spent, or LUA_NOBUDGET (any negative value reads back as it) for no limit. The
+ *     bytes not yet charged (fewer than LUAI_BUDGETBYTES) are dropped.
  */
 lua_setbudget :: fn(L : ptr[mut lua_State], budget : i64) {
-    G(L).budget = if budget < 0 { LUA_NOBUDGET } else { budget }
+    g := G(L)
+    g.budget = if budget < 0 { LUA_NOBUDGET } else { budget }
+    g.budgetbytes = 0
+}
+
+/**
+ * Sets the budget's mark of L's state: while the budget (lua_setbudget) is above 0 and at or under the mark, each
+ * instruction a thread with a count hook runs is a count event, whatever its count (which isn't reset by it), so its
+ * hook runs at once on whichever thread the budget crossed the mark in, coroutines included. A host's hook that has
+ * done what the mark was for moves it (a negative mark, or one lower), or it runs at every instruction.
+ *
+ * Upstream: an addition for lua_host, whose budget hook yields a script once only its reserve is left.
+ *
+ * @param mark The budget at or under which hooks run each instruction; negative (LUA_NOBUDGET) for none, as every
+ *     state starts.
+ */
+lua_setbudgetmark :: fn(L : ptr[mut lua_State], mark : i64) {
+    G(L).budgetmark = if mark < 0 { LUA_NOBUDGET } else { mark }
+}
+
+/**
+ * The budget's mark of L's state (lua_setbudgetmark); LUA_NOBUDGET for none.
+ *
+ * Upstream: an addition for lua_host.
+ */
+lua_getbudgetmark :: fn(L : ptr[mut lua_State]) -> i64 {
+    return G(L).budgetmark
+}
+
+/**
+ * Whether L's state's budget is exhausted: set (not LUA_NOBUDGET) and spent (0). No protected call of Lua code catches
+ * an error then (lua_setbudget).
+ *
+ * Upstream: an addition for lua_host.
+ */
+lua_budgetspent :: fn(L : ptr[mut lua_State]) -> bool {
+    return G(L).budget == 0
+}
+
+/**
+ * Sets the host's pointer for L's state, shared by all its threads (lua_gethostdata): what a host keeps for the state,
+ * found from any lua_State. Lua never reads, frees or moves it; it's the host's to keep valid while it's set.
+ *
+ * Upstream: an addition for lua_host, in place of the extra space (lua_getextraspace), which stays free for others
+ * (ltests uses all of it for its lock checks).
+ *
+ * @param data The pointer, or null for none.
+ */
+lua_sethostdata :: fn(L : ptr[mut lua_State], data #escaping : rawptr) {
+    G(L).hostdata = data
+}
+
+/**
+ * The host's pointer for L's state (lua_sethostdata), the same from every thread; null until one is set.
+ *
+ * Upstream: an addition for lua_host.
+ */
+lua_gethostdata :: fn(L : ptr[mut lua_State]) -> rawptr {
+    return G(L).hostdata
 }
 
 /**

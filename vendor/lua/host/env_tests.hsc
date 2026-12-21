@@ -921,11 +921,11 @@ env_actions_and_handles_body :: fn(t : ptr[mut testing.T], vm : ptr[mut Vm]) -> 
     L := vm.L
     no_methods : lua.luaL_Reg[]
     testing.require_ok(t, register_handle_type(vm, EnvTestHandle, no_methods, null), "the handle type")?
-    add := testing.require_ok(t, new_action_with_result(L, "graph.add", test_add), "the action")?
+    add := testing.require_ok(t, new_action_with_result(vm, "graph.add", test_add), "the action")?
     actions := NamespaceAction.[.{name = "add", action = add}]
     namespaces := Namespace.[.{name = "graph", actions = actions}]
     testing.require(t, push_test_env(t, vm, EnvGrants.{metatables = true, namespaces = namespaces}), "an env")?
-    testing.require_ok(t, push_handle(L, EnvTestHandle.{index = 3, generation = 1}), "a handle")?
+    require_done(t, push_test(L, EnvTestHandle.{index = 3, generation = 1}), "a handle")?
     env_test_ok(t, lua.lua_setfield(L, -2, "h"), "the handle in the env")
     expect_lua(t, L, -1, "local r = graph.add{x = 1, label = 'hi'} return r.total, r.text", "3 hi")
     expect_lua(
@@ -933,7 +933,7 @@ env_actions_and_handles_body :: fn(t : ptr[mut testing.T], vm : ptr[mut Vm]) -> 
         L,
         -1,
         "return pcall(graph.add, {x = 1, label = 'a', why = 1})",
-        "false TestAddParams: unknown field \"why\"; TestAddParams's fields: x, y, label"
+        "false bad argument #1 to 'graph.add' (TestAddParams: unknown field \"why\"; TestAddParams's fields: x, y, label)"
     )
     expect_lua(t, L, -1, "return getmetatable(h), type(h)", "false userdata")
     expect_lua(
@@ -954,8 +954,11 @@ env_actions_and_handles_body :: fn(t : ptr[mut testing.T], vm : ptr[mut Vm]) -> 
     return .Ok
 }
 
-/** source loaded as a text chunk named name into env, a script of it; the test program stops if it can't be made. */
-env_script :: fn(vm : ptr[mut Vm], env : ptr[Ref], source : string, name : string) -> Script {
+/**
+ * source loaded as a text chunk named name into env (null: the Vm's globals, a trusted script), a script of it; the
+ * test program stops if it can't be made.
+ */
+env_script :: fn(vm : ptr[mut Vm], env : ptr[Ref]?, source : string, name : string) -> ScriptId {
     loaded := load_text(vm, source, name, env)
     match compiler.take(&loaded) {
         case Ok(function) => {
@@ -963,10 +966,7 @@ env_script :: fn(vm : ptr[mut Vm], env : ptr[Ref], source : string, name : strin
             made := new_script(vm, &held)
             release_ref(held)
             match compiler.take(&made) {
-                case Ok(script) => {
-                    kept := script
-                    return compiler.take(&kept)
-                }
+                case Ok(id) => return id
                 case Error(error) => stop_on(error)
             }
         }
@@ -987,40 +987,60 @@ append_value :: fn(text : ptr[mut text_buffer.TextBuffer], value : ptr[Value]) {
 }
 
 /**
- * Checks what a run came to, as text: "budget", "awaiting", "tag NAME", "yielded V...", "finished V..." (values
- * space-separated, as append_value writes them) or "failed MESSAGE"; releases the step.
+ * What a run came to, as text, into text: "budget", "awaiting", "tag NAME", "yielded V...", "finished V..." (values
+ * space-separated, as append_value writes them), "failed MESSAGE", or "error MESSAGE" for run's own error; releases
+ * it.
  */
-expect_step :: fn(t : ptr[mut testing.T], step #escaping : Step, expected : string, location := #caller_location) {
-    held := step
-    bytes : u8[512]
-    text := text_buffer.make(bytes[..])
-    match held {
-        case Awaiting(_) => text_buffer.append(&text, "awaiting")
-        case AwaitingTag(name) => text_buffer.append_format(&text, "tag %", name.text)
-        case OutOfBudget => text_buffer.append(&text, "budget")
-        case Yielded(values) => {
-            text_buffer.append(&text, "yielded")
-            for &value in values {
-                text_buffer.append(&text, " ")
-                append_value(&text, value)
+step_text :: fn(text : ptr[mut text_buffer.TextBuffer], result #escaping : Result[Step, HostError]) {
+    held := result
+    match compiler.take(&held) {
+        case Ok(step) => {
+            kept := step
+            match kept {
+                case Awaiting(_) => text_buffer.append(text, "awaiting")
+                case AwaitingTag(name) => text_buffer.append_format(text, "tag %", name.text)
+                case OutOfBudget => text_buffer.append(text, "budget")
+                case Yielded(values) => {
+                    text_buffer.append(text, "yielded")
+                    for &value in values {
+                        text_buffer.append(text, " ")
+                        append_value(text, value)
+                    }
+                }
+                case Finished(values) => {
+                    text_buffer.append(text, "finished")
+                    for &value in values {
+                        text_buffer.append(text, " ")
+                        append_value(text, value)
+                    }
+                }
+                case Failed(failure) => text_buffer.append_format(text, "failed %", failure.message)
             }
+            release_step(compiler.take(&kept))
         }
-        case Finished(values) => {
-            text_buffer.append(&text, "finished")
-            for &value in values {
-                text_buffer.append(&text, " ")
-                append_value(&text, value)
-            }
+        case Error(error) => {
+            text_buffer.append_format(text, "error %", error.message)
+            release_host_error(error)
         }
-        case Failed(failure) => text_buffer.append_format(&text, "failed %", failure.message)
     }
-    testing.expect_eq(t, text_buffer.as_string(&text), expected, "the step", location)
-    release_step(compiler.take(&held))
 }
 
-/** Closes script, recording a failure to close. */
-env_close_script :: fn(t : ptr[mut testing.T], script : Script, location := #caller_location) {
-    closed := close_script(script)
+/** Checks what a run came to, as step_text writes it; releases it. */
+expect_step :: fn(
+    t : ptr[mut testing.T],
+    result #escaping : Result[Step, HostError],
+    expected : string,
+    location := #caller_location
+) {
+    bytes : u8[512]
+    text := text_buffer.make(bytes[..])
+    step_text(&text, result)
+    testing.expect_eq(t, text_buffer.as_string(&text), expected, "the step", location)
+}
+
+/** Closes the script id names, recording a failure to close. */
+env_close_script :: fn(t : ptr[mut testing.T], vm : ptr[mut Vm], id : ScriptId, location := #caller_location) {
+    closed := close_script(vm, id)
     match compiler.take(&closed) {
         case Ok => {}
         case Error(error) => {
@@ -1030,10 +1050,19 @@ env_close_script :: fn(t : ptr[mut testing.T], script : Script, location := #cal
     }
 }
 
+/** Closes the script id names, dropping an error closing gives (a __close's). */
+close_failed_script :: fn(vm : ptr[mut Vm], id : ScriptId) {
+    closed := close_script(vm, id)
+    match compiler.take(&closed) {
+        case Ok => {}
+        case Error(error) => release_host_error(error)
+    }
+}
+
 /*
  * A coroutine doesn't get a script out of its budget: an endless loop or a long library call in one is stopped (it
- * can't yield to the host from there, so it raises "budget exceeded" on the reserve), and a loop resuming one is
- * stopped where the script itself can yield.
+ * can't yield to the host from there, so it runs on the reserve, and then "budget exceeded" is raised, which nothing
+ * catches, the sandbox's resume included), and a loop resuming one is stopped where the script itself can yield.
  */
 coroutines_keep_the_budget #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     return with_test_vm(t, coroutines_keep_the_budget_body)
@@ -1046,24 +1075,24 @@ coroutines_keep_the_budget_body :: fn(t : ptr[mut testing.T], vm : ptr[mut Vm]) 
     budget : i64? = 10000
     // wrap puts its caller's position before a string error, as lcorolib's auxwrap: hence two in the first
     wrapped := env_script(vm, &env, "local w = coroutine.wrap(function() while true do end end) w()", "wrapped")
-    expect_step(t, run(vm, &wrapped, budget), "failed wrapped:1: wrapped:1: budget exceeded")
-    close_failed_script(wrapped)
+    expect_step(t, run(vm, wrapped, budget), "failed wrapped:1: wrapped:1: budget exceeded")
+    close_failed_script(vm, wrapped)
     created := env_script(
         vm,
         &env,
         "local co = coroutine.create(function() while true do end end) return coroutine.resume(co)",
         "created"
     )
-    expect_step(t, run(vm, &created, budget), "finished false created:1: budget exceeded")
-    env_close_script(t, created)
+    expect_step(t, run(vm, created, budget), "failed created:1: budget exceeded")
+    close_failed_script(vm, created)
     library := env_script(
         vm,
         &env,
         "coroutine.wrap(function() return string.find(string.rep('a', 100000), '.-.-b') end)()",
         "library"
     )
-    expect_step(t, run(vm, &library, budget), "failed library:1: budget exceeded")
-    close_failed_script(library)
+    expect_step(t, run(vm, library, budget), "failed library:1: budget exceeded")
+    close_failed_script(vm, library)
     // the script itself resuming a coroutine forever: stopped where it can yield, and goes on
     looping := env_script(
         vm,
@@ -1071,9 +1100,9 @@ coroutines_keep_the_budget_body :: fn(t : ptr[mut testing.T], vm : ptr[mut Vm]) 
         "local co = coroutine.wrap(function() while true do coroutine.yield() end end) while true do co() end",
         "looping"
     )
-    expect_step(t, run(vm, &looping, budget), "budget")
-    expect_step(t, run(vm, &looping, budget), "budget")
-    env_close_script(t, looping)
+    expect_step(t, run(vm, looping, budget), "budget")
+    expect_step(t, run(vm, looping, budget), "budget")
+    env_close_script(t, vm, looping)
     return .Ok
 }
 
@@ -1088,7 +1117,7 @@ scripts_are_the_hosts_to_run_body :: fn(t : ptr[mut testing.T], vm : ptr[mut Vm]
     defer release_ref(env)
     budget : i64? = 100000
     waiting := env_script(vm, &env, "other = coroutine.running() return await('go')", "waiting")
-    expect_step(t, run(vm, &waiting, budget), "tag go")
+    expect_step(t, run(vm, waiting, budget), "tag go")
     meddling := env_script(
         vm,
         &env,
@@ -1097,7 +1126,7 @@ scripts_are_the_hosts_to_run_body :: fn(t : ptr[mut testing.T], vm : ptr[mut Vm]
     )
     expect_step(
         t,
-        run(vm, &meddling, budget),
+        run(vm, meddling, budget),
         "finished false cannot resume a thread the sandbox didn't make false cannot close a thread the sandbox didn't make false cannot close a thread the sandbox didn't make suspended"
     )
     go #release := Value.Int(5)
@@ -1108,9 +1137,32 @@ scripts_are_the_hosts_to_run_body :: fn(t : ptr[mut testing.T], vm : ptr[mut Vm]
             release_host_error(error)
         }
     }
-    expect_step(t, run(vm, &waiting, budget), "finished 5")
-    env_close_script(t, meddling)
-    env_close_script(t, waiting)
+    expect_step(t, run(vm, waiting, budget), "finished 5")
+    env_close_script(t, vm, meddling)
+    env_close_script(t, vm, waiting)
+    return .Ok
+}
+
+/*
+ * A coroutine coroutine.wrap makes is the sandbox's, as coroutine.create's are: the thread coroutine.running gives
+ * inside it can be resumed and closed by the sandbox (the review's sandbox finding: wrap didn't register its thread).
+ */
+sandbox_wrap_registers_its_coroutine #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    return with_test_vm(t, sandbox_wrap_registers_its_coroutine_body)
+}
+
+/** sandbox_wrap_registers_its_coroutine's body. */
+sandbox_wrap_registers_its_coroutine_body :: fn(t : ptr[mut testing.T], vm : ptr[mut Vm]) -> testing.Outcome {
+    env := test_env(t, vm, EnvGrants.{})
+    defer release_ref(env)
+    script := env_script(
+        vm,
+        &env,
+        "local w = coroutine.wrap(function() inner = coroutine.running() coroutine.yield(1) return 2 end) w() local ok, v = coroutine.resume(inner) return ok, v, coroutine.close(inner)",
+        "wrapped"
+    )
+    expect_step(t, run(vm, script, 100000), "finished true 2 true")
+    env_close_script(t, vm, script)
     return .Ok
 }
 
@@ -1124,31 +1176,301 @@ env_awaits_body :: fn(t : ptr[mut testing.T], vm : ptr[mut Vm]) -> testing.Outco
     env := test_env(t, vm, EnvGrants.{})
     defer release_ref(env)
     script := env_script(vm, &env, "local t = token() local v = await(t) return v + 1", "awaits")
-    step := run(vm, &script, 100000)
-    token := Token.{}
-    match step {
-        case Awaiting(awaited) => token = awaited
-        case _ => testing.fail(t, "the script should await its token")
+    result := run(vm, script, 100000)
+    token : Token? = null
+    match compiler.take(&result) {
+        case Ok(step) => {
+            kept := step
+            match kept {
+                case Awaiting(awaited) => token = awaited
+                case _ => testing.fail(t, "the script should await its token")
+            }
+            release_step(compiler.take(&kept))
+        }
+        case Error(error) => {
+            testing.fail(t, error.message)
+            release_host_error(error)
+        }
     }
-    release_step(step)
+    awaited := testing.require_some(t, token, "a token")?
     value #release := Value.Int(41)
-    match post(vm, token, &value) {
+    match post(vm, awaited, &value) {
         case Ok(posted) => testing.expect_eq(t, posted, Posted.Delivered, "delivered")
         case Error(error) => {
             testing.fail(t, error.message)
             release_host_error(error)
         }
     }
-    expect_step(t, run(vm, &script, 100000), "finished 42")
-    env_close_script(t, script)
+    expect_step(t, run(vm, script, 100000), "finished 42")
+    env_close_script(t, vm, script)
     return .Ok
 }
 
-/** Closes a script that failed: close_script gives its error again (lua_closethread's status), which is dropped. */
-close_failed_script :: fn(script : Script) {
-    closed := close_script(script)
-    match compiler.take(&closed) {
-        case Ok => {}
+/*
+ * The budget's regressions (L6 review: sandbox P1-P5, scripts P1-P3, P10, P12). Each script stops itself after a fixed
+ * amount of work, far more than its budget buys, so that it ends even if the budget doesn't hold; the test checks it
+ * didn't get that far.
+ */
+
+/** Milliseconds since start. */
+budget_test_ms :: fn(start : runtime.MonotonicTime) -> i64 {
+    elapsed := time.since(start)
+    return elapsed.seconds * 1000 + cast[i64](elapsed.nanos) / 1000000
+}
+
+/** The integer the trusted chunk source returns, run with no budget; -1 when it isn't one. */
+global_integer_of :: fn(vm : ptr[mut Vm], source : string) -> i64 {
+    id := env_script(vm, null, source, "read")
+    value : i64 = -1
+    result := run(vm, id, null)
+    match compiler.take(&result) {
+        case Ok(step) => {
+            kept := step
+            match kept {
+                case Finished(values) => {
+                    if values.count > 0 {
+                        match values[0] {
+                            case Int(i) => value = i
+                            case _ => {}
+                        }
+                    }
+                }
+                case _ => {}
+            }
+            release_step(compiler.take(&kept))
+        }
         case Error(error) => release_host_error(error)
     }
+    close_failed_script(vm, id)
+    return value
+}
+
+/*
+ * Sandbox P1, scripts P2: a pcall where the script can't yield (in its own coroutine, in a table.sort comparator)
+ * caught "budget exceeded" every time the hook raised it, and the loop around it went on for ever (here 20000 times,
+ * 20M instructions and more, under a budget of 10000). Now the budget is exhausted at budget plus reserve, and nothing
+ * catches the error.
+ */
+budget_stops_pcall_loops #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    return with_test_vm(t, budget_stops_pcall_loops_body)
+}
+
+/** budget_stops_pcall_loops's body. */
+budget_stops_pcall_loops_body :: fn(t : ptr[mut testing.T], vm : ptr[mut Vm]) -> testing.Outcome {
+    env := test_env(t, vm, EnvGrants.{})
+    defer release_ref(env)
+    spin := env_script(
+        vm,
+        &env,
+        "local n = 0 coroutine.wrap(function() for i = 1, 20000 do pcall(function() while true do end end) n = n + 1 end end)() return n",
+        "pcall_spin"
+    )
+    expect_step(t, run(vm, spin, 10000), "failed pcall_spin:1: pcall_spin:1: budget exceeded")
+    close_failed_script(vm, spin)
+    sorted := env_script(
+        vm,
+        &env,
+        "local n = 0 table.sort({1, 2}, function(a, b) for i = 1, 20000 do pcall(function() while true do end end) n = n + 1 end return a < b end) return n",
+        "sort_spin"
+    )
+    expect_step(t, run(vm, sorted, 10000), "failed sort_spin:1: budget exceeded")
+    close_failed_script(vm, sorted)
+    // trusted, in the Vm's globals: c counts the instructions' worth spun
+    trusted := env_script(
+        vm,
+        null,
+        "c = 0 local function spin() while true do c = c + 1 end end local co = coroutine.wrap(function() for k = 1, 20000 do pcall(spin) end return 'done' end) return co()",
+        "spin"
+    )
+    expect_step(t, run(vm, trusted, 1000), "failed spin:1: spin:1: budget exceeded")
+    close_failed_script(vm, trusted)
+    c := global_integer_of(vm, "return c")
+    testing.expect_lt(t, c, 101000 / 3, "budget 1000 and its reserve bound the spin")
+    return .Ok
+}
+
+/*
+ * Sandbox P2, scripts P1: a new coroutine's count started afresh and nothing charged what it ran under a count, so
+ * coroutines of fewer than BUDGET_SLICE instructions each, nested, ran 80M instructions under a budget of 20000. Now
+ * every instruction is charged, and the script is yielded once the budget is spent (its own count set to 1 by the
+ * coroutines' hook).
+ */
+budget_charges_fresh_coroutines #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    return with_test_vm(t, budget_charges_fresh_coroutines_body)
+}
+
+/** budget_charges_fresh_coroutines's body. */
+budget_charges_fresh_coroutines_body :: fn(t : ptr[mut testing.T], vm : ptr[mut Vm]) -> testing.Outcome {
+    env := test_env(t, vm, EnvGrants.{})
+    defer release_ref(env)
+    flat := env_script(
+        vm,
+        &env,
+        "local total = 0 for i = 1, 1000 do coroutine.wrap(function() for j = 1, 200 do total = total + 1 end end)() end return total",
+        "flat"
+    )
+    expect_step(t, run(vm, flat, 20000), "budget")
+    env_close_script(t, vm, flat)
+    nested := env_script(
+        vm,
+        &env,
+        "local total = 0 local wrap = coroutine.wrap for i = 1, 1000 do wrap(function() for k = 1, 100 do wrap(function() for j = 1, 200 do total = total + 1 end end)() end end)() end return total",
+        "nested"
+    )
+    expect_step(t, run(vm, nested, 20000), "budget")
+    env_close_script(t, vm, nested)
+    // trusted, lcorolib's own wrap: n counts increments, 4 instructions each or more
+    trusted := env_script(
+        vm,
+        null,
+        "n = 0 local wrap = coroutine.wrap local function leaf() for i = 1, 200 do n = n + 1 end end local function mid() for j = 1, 60 do wrap(leaf)() end end while true do wrap(mid)() if n > 20000000 then return n end end",
+        "dodge"
+    )
+    expect_step(t, run(vm, trusted, 10000), "budget")
+    env_close_script(t, vm, trusted)
+    n := global_integer_of(vm, "return n")
+    testing.expect_lt(t, n, 110000 / 4, "the budget and its reserve bound the increments")
+    return .Ok
+}
+
+/*
+ * Sandbox P3, scripts P12: table.move over a huge range of nils, and table.insert over a table whose __len lies, are
+ * one instruction each, a C loop: they ran 3e7 (and 5e7) steps under a budget of 1000. Now they're charged up front.
+ */
+budget_charges_table_loops #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    return with_test_vm(t, budget_charges_table_loops_body)
+}
+
+/** budget_charges_table_loops's body. */
+budget_charges_table_loops_body :: fn(t : ptr[mut testing.T], vm : ptr[mut Vm]) -> testing.Outcome {
+    env := test_env(t, vm, EnvGrants.{metatables = true})
+    defer release_ref(env)
+    sources :: string.[
+        "table.move({}, 1, 30000000, 1) return 'done'",
+        "table.move({}, 1, 50000000, 1, {}) return 'done'",
+        "local t = setmetatable({}, {__len = function() return 30000000 end}) table.insert(t, 1, 0) return 'done'"
+    ]
+    for source in sources {
+        start := time.monotonic()
+        id := env_script(vm, &env, source, "table")
+        expect_step(t, run(vm, id, 1000), "failed budget exceeded")
+        testing.expect_lt(t, budget_test_ms(start), 1000, "stopped before the work")
+        close_failed_script(vm, id)
+    }
+    return .Ok
+}
+
+/*
+ * Sandbox P4: the budget counted instructions, not work: 1000 concatenations of 4 MB strings (8 GB copied) ran under
+ * a budget of 10000. Now allocating charges a step per LUAI_BUDGETBYTES bytes: the first 4 MB string alone exhausts
+ * budget and reserve, and the script fails at the next instruction.
+ */
+budget_charges_allocations #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    return with_test_vm(t, budget_charges_allocations_body)
+}
+
+/** budget_charges_allocations's body. */
+budget_charges_allocations_body :: fn(t : ptr[mut testing.T], vm : ptr[mut Vm]) -> testing.Outcome {
+    env := test_env(t, vm, EnvGrants.{})
+    defer release_ref(env)
+    start := time.monotonic()
+    big := env_script(
+        vm,
+        &env,
+        "local s = string.rep('x', 1 << 22) for i = 1, 1000 do local u = s .. s end return 'done'",
+        "concat"
+    )
+    expect_step(t, run(vm, big, 10000), "failed concat:1: budget exceeded")
+    testing.expect_lt(t, budget_test_ms(start), 1000, "stopped after one string")
+    close_failed_script(vm, big)
+    // within the budget, smaller strings run out of it as their instructions do: yielded, not failed
+    small := env_script(
+        vm,
+        &env,
+        "local s = string.rep('x', 1000) for i = 1, 100000 do local u = s .. i end return 'done'",
+        "small"
+    )
+    expect_step(t, run(vm, small, 10000), "budget")
+    env_close_script(t, vm, small)
+    return .Ok
+}
+
+/*
+ * Sandbox P5, scripts P3: close_script ran a script's pending __close with no budget, so one that loops hung the host
+ * (here 3e7 iterations, then done set). Now it runs under CLOSE_BUDGET and its reserve, and fails with "budget
+ * exceeded": done stays nil. The same for a Failed script's __close.
+ */
+budget_bounds_close #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    return with_test_vm(t, budget_bounds_close_body)
+}
+
+/** budget_bounds_close's body. */
+budget_bounds_close_body :: fn(t : ptr[mut testing.T], vm : ptr[mut Vm]) -> testing.Outcome {
+    env := test_env(t, vm, EnvGrants.{metatables = true})
+    defer release_ref(env)
+    sources :: string.[
+        "local x <close> = setmetatable({}, {__close = function() for i = 1, 30000000 do end done = true end}) await('never')",
+        "local x <close> = setmetatable({}, {__close = function() for i = 1, 30000000 do end done = true end}) error('boom')"
+    ]
+    expected :: string.["tag never", "failed closing:1: boom"]
+    for source, i in sources {
+        id := env_script(vm, &env, source, "closing")
+        expect_step(t, run(vm, id, 10000), expected[i])
+        start := time.monotonic()
+        closed := close_script(vm, id)
+        match compiler.take(&closed) {
+            case Ok => testing.fail(t, "the __close should run out of budget")
+            case Error(error) => {
+                testing.expect_eq(t, error.message, "closing:1: budget exceeded", "the __close's error")
+                release_host_error(error)
+            }
+        }
+        testing.expect_lt(t, budget_test_ms(start), 1000, "closed within the budget")
+        L := vm.L
+        push_ref(L, &env)
+        expect_lua(t, L, -1, "return done", "nil")
+        env_test_ok(t, lua.lua_pop(L, 1), "popping the env")
+    }
+    // c counts the iterations the __close ran, 3 instructions each or more: within CLOSE_BUDGET and its reserve
+    counted := env_script(
+        vm,
+        &env,
+        "c = 0 local x <close> = setmetatable({}, {__close = function() for i = 1, 30000000 do c = c + 1 end end}) await('never')",
+        "tbc"
+    )
+    expect_step(t, run(vm, counted, 1000), "tag never")
+    close_failed_script(vm, counted)
+    L := vm.L
+    push_ref(L, &env)
+    expect_lua(t, L, -1, "return c > 1000, c < (100000 + 100000) / 3", "true true")
+    env_test_ok(t, lua.lua_pop(L, 1), "popping the env")
+    return .Ok
+}
+
+/*
+ * Scripts P10: a trusted script's debug.sethook() takes budget_hook off its thread, and with no count hook its
+ * instructions aren't charged: the run finishes past its budget. The documented escape (budget.hsc), for trusted code
+ * only: a sandbox has no debug.
+ */
+trusted_sethook_leaves_the_budget #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    opened := open_vm(VmOptions.{seed = 7, libraries = DEFAULT_LIBRARIES | lua.LUA_DBLIBK})
+    match compiler.take(&opened) {
+        case Ok(vm) => {
+            held := vm
+            script := env_script(
+                &held,
+                null,
+                "debug.sethook() local s = 0 for i = 1, 1000000 do s = s + 1 end return s",
+                "dbg"
+            )
+            expect_step(t, run(&held, script, 1000), "finished 1000000")
+            env_close_script(t, &held, script)
+            close_vm(held)
+        }
+        case Error(error) => {
+            testing.fail(t, error.message)
+            release_host_error(error)
+        }
+    }
+    return .Ok
 }

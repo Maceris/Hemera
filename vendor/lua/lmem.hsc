@@ -63,15 +63,22 @@ callfrealloc :: fn(g : ptr[mut global_State], block : rawptr, osize : usize, nsi
     if nsize > old_size && g.memlimit > 0 && capbytes(g) + cast[l_mem](nsize - old_size) > g.memlimit {
         return null // Upstream: an addition, the memory limit
     }
+    newblock : rawptr = null
     if isdebugalloc(g.allocator) {
         // the debug allocator (ltests.hsc), in any build, takes upstream's osize, a new block's type included
-        return debug_realloc(g.allocator.data, block, osize, nsize)
+        newblock = debug_realloc(g.allocator.data, block, osize, nsize)
     }
-    memory, error :: g.allocator.function(g.allocator.data, nsize, LUAI_ALIGN, block, old_size)
-    if error is_some || nsize == 0 {
-        return null
+    else {
+        memory, error :: g.allocator.function(g.allocator.data, nsize, LUAI_ALIGN, block, old_size)
+        if error is_some || nsize == 0 {
+            return null
+        }
+        newblock = cast[rawptr](memory.data)
     }
-    return cast[rawptr](memory.data)
+    if newblock != null && nsize > old_size && g.budget > 0 {
+        luai_budgetbytes(g, nsize - old_size) // Upstream: plan 9.5, an addition: allocating is work the budget pays
+    }
+    return newblock
 }
 
 /** Whether an emergency collection may run: the state is complete and isn't stopping emergencies (cantryagain). */

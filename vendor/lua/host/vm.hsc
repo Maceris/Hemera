@@ -64,7 +64,7 @@ VmOptions :: struct #unrestricted {
  *
  * Not thread-safe: one thread (or fiber) at a time, as a lua_State.
  */
-Vm :: struct #owned(close_vm) {
+Vm :: struct #owned(close_vm) #unrestricted {
     /** The state's main thread, where lua_host does its own work (loading, pinning, calling). */
     L : ptr[mut lua.lua_State],
     /** What the host keeps for the state, on the heap from the Vm's allocator. */
@@ -72,9 +72,9 @@ Vm :: struct #owned(close_vm) {
 }
 
 /**
- * What a Vm keeps for its state, one field per part of lua_host, each a struct its part defines in its own file. The
- * state's main thread (and so every thread, which copies it) has its address in lua_getextraspace, which is how
- * host_of finds it from any lua_State.
+ * What a Vm keeps for its state, one field per part of lua_host, each a struct its part defines in its own file. Its
+ * address is the state's host data (attach_host_state), shared by every thread of the state, which is how host_of
+ * finds it from any lua_State.
  *
  * Owned only because it holds the Vm's own copy (vm); it lives on the heap and is never a local, and close_vm frees it.
  */
@@ -88,6 +88,11 @@ HostState :: struct #owned(forget_host_state) {
     allocator : runtime.Allocator,
     /** VmOptions.app. */
     app : rawptr,
+    /**
+     * The ScriptContext pushed around what the host runs outside a script (call, collect_garbage, close_vm): the Vm and
+     * its app, with no thread or script. Here, set once by open_vm, because a context's data must outlive its push.
+     */
+    context : ScriptContext,
     /** How many Refs of this Vm are alive: made and not yet released. close_vm requires 0. */
     live_refs : int,
     /** The warning sink's state. */
@@ -98,6 +103,8 @@ HostState :: struct #owned(forget_host_state) {
     convert : ConvertState,
     /** The sandbox's part (env.hsc). */
     env : EnvState,
+    /** The budgets' part (budget.hsc). */
+    budget : BudgetState,
 }
 
 /** HostState's release function, never called: a HostState is freed by close_vm, field by field. */
@@ -338,8 +345,15 @@ restore_top :: fn(L : ptr[mut lua.lua_State], top : i32) {
  * Runs step(L, data) protected (lua_cpcall), and turns a failure into a HostError. On success the stack is as step
  * left it; on a failure it's back where it was, and the error is copied out and popped.
  *
+ * step runs in L's current frame, not one of its own: L's top level (where a host's own call starts), or the host
+ * function L is running. So it must make room for every value it pushes past what that frame was given, with
+ * lua_checkstack (or has_room before protected, as lua_host's own steps do): a host function may have used all of its
+ * frame, and after a call taking every result (LUA_MULTRET) the frame ends at the top. And since luaL_where would name
+ * whatever called that host function, a step raising its own errors uses lua_error with a plain message, not
+ * luaL_error.
+ *
  * @param L The main thread, or a thread inside a host function: one whose status is LUA_OK.
- * @param step What to do: any lua_ and luaL_ calls, raising as they like.
+ * @param step What to do: any lua_ and luaL_ calls, raising as they like, within the room the frame has.
  * @param data Passed to step; may point anywhere, the caller's stack included.
  * @param allocator Where a HostError's copies come from.
  * @param base Where L's stack top is set back to after a failure, for a caller that pushed something to give step;
@@ -361,7 +375,7 @@ protected :: fn(
         return .Ok
     }
     if status == LUA_RAISED {
-        return .Error(make_host_error(.Runtime, "a raise passed through to the thread's base level", "", allocator))
+        return .Error(make_host_error(.Runtime, RAISED_MESSAGE, "", allocator))
     }
     error := error_at(L, -1, status, allocator)
     restore_top(L, base or_else -2)
@@ -373,6 +387,43 @@ protected :: fn(
  * an outer protected call), which a host's own step never causes.
  */
 LUA_RAISED : i32 : -1
+
+/**
+ * The message of the Runtime HostError protected and call give for LUA_RAISED: the coroutine running the host code
+ * closed itself (coroutine.close()) from inside it, which ends that coroutine rather than coming back.
+ */
+RAISED_MESSAGE :: "cut short: the running coroutine closed itself (coroutine.close) during a host call"
+
+/**
+ * Whether L's current frame has room for n more values, growing the stack if it must (lua_checkstack). False when the
+ * stack would pass LUAI_MAXSTACK or there's no memory to grow it; nothing is raised either way.
+ *
+ * @param n At least 0.
+ */
+has_room :: fn(L : ptr[mut lua.lua_State], n : i32) -> bool {
+    match lua.lua_checkstack(L, n) {
+        case Ok(ok) => return ok != 0
+        case Error(thrown) => {
+            lua.Thrown_release(thrown)
+            return false
+        }
+    }
+}
+
+/** The HostError for a stack without room for n more values: a Memory error, "stack overflow (" what ")". */
+no_room_error :: fn(what : string, allocator : runtime.Allocator) -> HostError {
+    text : u8[96]
+    count : usize = 0
+    for piece in string.["stack overflow (", what, ")"] {
+        for character in piece {
+            if count < text.count {
+                text[count] = cast[u8](character)
+                count += 1
+            }
+        }
+    }
+    return make_host_error(.Memory, string_of(&text[0], count), "", allocator)
+}
 
 /** What open_libraries_step opens: VmOptions.libraries and preload. */
 LibraryRequest :: struct {
@@ -413,7 +464,8 @@ open_vm :: fn(options : VmOptions = VmOptions.{}) -> Result[Vm, HostError] {
         live_refs = 0,
         warnings = WarningState.{on = options.warnings},
     }
-    cast[ptr[mut ptr[mut HostState]]](lua.lua_getextraspace(L))^ = state
+    state.context = ScriptContext.{vm = &state.vm, thread = null, script = null, app = options.app}
+    attach_host_state(L, state)
     lua.lua_setwarnf(L, warning_sink, cast[rawptr](state))
     if options.memory_cap is_some {
         lua.lua_setmemlimit(L, options.memory_cap or_else 0)
@@ -430,7 +482,10 @@ open_vm :: fn(options : VmOptions = VmOptions.{}) -> Result[Vm, HostError] {
     return .Ok(compiler.take(&vm)) // Hemera: a Result literal doesn't move an owner (hemera_issues)
 }
 
-/** Opens the libraries, then each part's state, in the order close_vm closes them backwards. */
+/**
+ * Opens the libraries, then each part's state. Each part's open leaves its state safe to close whether or not it
+ * succeeded, so close_vm closes them all after a failed open.
+ */
 open_parts :: fn(vm : ptr[mut Vm], request : ptr[LibraryRequest]) -> Result[void, HostError] {
     protected(vm.L, open_libraries_step, cast[rawptr](request))?
     open_scripts_state(vm)?
@@ -440,32 +495,52 @@ open_parts :: fn(vm : ptr[mut Vm], request : ptr[LibraryRequest]) -> Result[void
 }
 
 /**
- * Closes vm: each part's state (scripts first, closing their threads and to-be-closed variables), then the Lua state
- * (lua_close: every __gc finalizer runs), then frees the HostState. Every Ref of vm must have been released before:
- * a Ref outliving its Vm is a bug, asserted here.
+ * Closes vm, in this order:
+ * 1. The scripts' part (close_scripts_state): every Script still open is closed, its to-be-closed variables run, with
+ *    the other parts still there for the Lua they run.
+ * 2. The Lua state (lua_close): every __gc finalizer runs, handles' release functions included, so every handle
+ *    still alive is released here. Actions called from a finalizer still work.
+ * 3. The converters' and the sandbox's parts, which hold only Hemera memory by then; then the HostState is freed.
+ * Steps 1 and 2 run inside the Vm's ScriptContext (thread and script null, app VmOptions.app), so release functions
+ * and actions reach the app as they do in a run.
+ *
+ * Every Ref of vm must have been released before: a Ref outliving its Vm is a bug, asserted here. A Script must not
+ * be used after (close_vm has closed it).
  */
 close_vm :: fn(vm : Vm) {
     host := vm.host
     L := vm.L
     compiler.forget(vm)
-    close_env_state(&host.vm)
+    node := runtime.extension_node(&host.context)
+    push_context closing (extensions = &node) {
+        close_scripts_state(&host.vm)
+        assert(host.live_refs == 0, "a Ref outlived its Vm: every Ref is released before close_vm")
+        lua.lua_close(L)
+    }
     close_convert_state(&host.vm)
-    close_scripts_state(&host.vm)
-    assert(host.live_refs == 0, "a Ref outlived its Vm: every Ref is released before close_vm")
-    lua.lua_close(L)
+    close_env_state(&host.vm)
     allocator := host.allocator
     runtime.free_aligned(host, align_of(HostState), allocator)
 }
 
 /**
- * The HostState of the Vm L belongs to: any thread of a state open_vm made (its main thread, scripts, coroutines).
- * L must be one; a state made otherwise gives garbage.
+ * Makes state the host data of L's state, what host_of gives on every thread of it. Set once, by open_vm.
  *
- * It's kept in lua_getextraspace, which vendor:lua's test build (lua_tests=on) uses for its lock checks, so lua_host
- * isn't for that build.
+ * Kept in the state's host-data pointer on global_State (lua_sethostdata), shared by every thread of the state and
+ * free in vendor:lua's test build (lua_tests=on) too, whose lock checks use all of lua_getextraspace.
+ */
+attach_host_state :: fn(L : ptr[mut lua.lua_State], state #escaping : ptr[mut HostState]) {
+    lua.lua_sethostdata(L, cast[rawptr](state))
+}
+
+/**
+ * The HostState of the Vm L belongs to: any thread of a state open_vm made (its main thread, scripts, coroutines),
+ * what attach_host_state set. L must be one: a state made otherwise has no host data, asserted.
  */
 host_of :: fn(L : ptr[mut lua.lua_State]) -> ptr[mut HostState] {
-    return cast[ptr[mut ptr[mut HostState]]](lua.lua_getextraspace(L))^
+    data := lua.lua_gethostdata(L)
+    assert(data != null, "a lua_State that no Vm opened")
+    return cast[ptr[mut HostState]](data)
 }
 
 /**
@@ -510,12 +585,17 @@ memory_usage :: fn(vm : ptr[mut Vm]) -> usize {
 
 /**
  * Runs a full collection on vm's state (lua_gc LUA_GCCOLLECT): finalizers of unreachable objects run, and their
- * memory is freed.
+ * memory is freed. Run inside the Vm's ScriptContext (HostState.context), so handles' release functions reach the app.
  *
  * @return An error only from a finalizer's raise the collector passes on (finalizer errors otherwise become warnings).
  */
 collect_garbage :: fn(vm : ptr[mut Vm]) -> Result[void, HostError] {
-    return protected(vm.L, collect_step, null)
+    result : Result[void, HostError]
+    node := runtime.extension_node(&vm.host.context)
+    push_context collecting (extensions = &node) {
+        result = protected(vm.L, collect_step, null)
+    }
+    return result
 }
 
 /** collect_garbage's step. */

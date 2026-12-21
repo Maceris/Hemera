@@ -1432,8 +1432,12 @@ luaG_tracecall :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
  *
  * @param pc_ The index in the function's code of the instruction about to run, as luaV_execute's pc before its fetch
  *     (Upstream: the pointer to it); savedpc becomes pc + 1.
- * @return 0 to turn the call's trap off (no line or count hook); 1 to keep it. Raises what a hook raises, and
- *     LUA_YIELD when a hook yielded.
+ * With a count hook and a budget (global_State.budget 0 or more; Upstream: an addition for lua_host), charges the
+ * instruction to the budget, and raises "budget exceeded" instead of running it once the budget is spent (0); while
+ * the budget is at or under its mark (lua_setbudgetmark), every instruction is a count event too.
+ *
+ * @return 0 to turn the call's trap off (no line or count hook); 1 to keep it. Raises what a hook raises, "budget
+ *     exceeded", and LUA_YIELD when a hook yielded.
  */
 // Upstream: pc is a const Instruction *; an index into the code here
 luaG_traceexec :: fn(L : ptr[mut lua_State], pc_ : u32) -> Result[i32, Thrown] {
@@ -1468,7 +1472,28 @@ luaG_traceexec :: fn(L : ptr[mut lua_State], pc_ : u32) -> Result[i32, Thrown] {
         ci.callstatus &= ~CIST_HOOKYIELD // erase mark
         return .Ok(1) // do not call hook again (VM yielded, so it did not move)
     }
-    if !counthook && (cast[i32](mask) & LUA_MASKLINE) == 0 {
+    /*
+     * Upstream: an addition for lua_host (plan 9.5), the budget. A thread with a count hook charges each instruction it
+     * runs to its state's budget (global_State.budget, when it's 0 or more), so every thread's work counts exactly,
+     * however its own count stands (a new coroutine's starts afresh). Once the budget is spent (0), the instruction
+     * isn't run: "budget exceeded" is raised before it, and so before every instruction after it, in every such
+     * thread, until the host sets a new budget. The instruction a hook yielded at was charged before the yield (the
+     * mark's return above).
+     */
+    spent := false
+    if (cast[i32](mask) & LUA_MASKCOUNT) != 0 {
+        g := G(L)
+        if g.budget > 0 {
+            g.budget -= 1
+            if g.budget <= g.budgetmark {
+                counthook = true // the budget's mark (lua_setbudgetmark): a count event now, not resetting the count
+            }
+        }
+        else if g.budget == 0 {
+            spent = true
+        }
+    }
+    if !counthook && !spent && (cast[i32](mask) & LUA_MASKLINE) == 0 {
         return .Ok(1) // no line hook and count != 0; nothing to be done now
     }
     previous := ci.u.l.savedpc - 1
@@ -1478,6 +1503,10 @@ luaG_traceexec :: fn(L : ptr[mut lua_State], pc_ : u32) -> Result[i32, Thrown] {
     if !luaP_isIT(p.code[cast[usize](previous)]) {
         // top not being used?
         L.top.p = ci.top.p // correct top
+    }
+    if spent {
+        // Upstream: an addition for lua_host, the budget (above)
+        return .Error(luaG_runerror(L, "budget exceeded"))
     }
     if counthook {
         luaD_hook(L, LUA_HOOKCOUNT, -1, 0, 0)? // call count hook

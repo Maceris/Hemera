@@ -10,42 +10,75 @@ import lua from "vendor:lua"
  * Scripts: Lua threads that run a slice at a time under a budget, wait on tokens and tags for as long as they like,
  * and are closed when the host is done with them (plan 3.2; the retained UI proposal's section 4).
  *
- * A script is a thread made with lua_newthread on the Vm's main thread, pinned by a Ref, its function and arguments
- * on its stack until the first run. Suspended, it's only heap data in the Lua state (its stack and CallInfos) and
- * a small record in the host, with no Hemera frame anywhere, so it can wait forever and costs about a kilobyte.
+ * The Vm owns its scripts; the host names one by a ScriptId, a plain value (an index and a generation) that goes
+ * stale once its script is closed: every function taking one checks it, and refuses a stale one. A script is a thread
+ * made with lua_newthread on the Vm's main thread, pinned in the registry, its function and arguments on its stack
+ * until the first run. Suspended, it's only heap data in the Lua state (its stack and CallInfos) and a small record in
+ * the host (ScriptRecord, in pages the Vm keeps), with no Hemera frame anywhere, so it can wait forever and costs about
+ * a kilobyte. close_vm closes the scripts still open.
  *
- * Budgets. run(vm, script, budget) gives the script `budget` steps: one per VM instruction, which a count hook
- * charges a slice at a time, and one per library step (a pattern's item, a byte compared, a sort's comparison),
- * which luai_budgetcheck charges in the library. Both charge the state's one count (lua_setbudget), so a coroutine of
- * the script charges it too. Once the budget is spent the hook yields the script, and run reports OutOfBudget; the
+ * The ready queue. The scripts that can run (Ready) are queued in the order they became ready: new_script, a post
+ * delivering a token's value, a post_tag waking its waiters, and a run ending in OutOfBudget or a plain yield put the
+ * script at the end. The host drains it with first_ready and run (runnable_count says how many), so it never scans
+ * the scripts that wait.
+ *
+ * Budgets (budget.hsc). run(vm, script, budget) runs the script under a budget of `budget` steps, its own thread the
+ * budget's yielder: once the budget is spent the script is yielded where it can be, and run reports OutOfBudget; the
  * next run goes on from the very instruction it stopped at, inside metamethods, pcall and to-be-closed variables
- * alike. Where the script can't yield (inside a coroutine of its own, or a Lua function a library function calls, such
- * as table.sort's comparator) it runs on a reserve, as big as the budget again (at least BUDGET_RESERVE_MIN), and
- * yields at the first count where it can; once the reserve is spent too, it raises "budget exceeded" there, as a long
- * library call does. A run so takes at most its budget plus the reserve.
+ * alike. close_script runs the script's pending __close handlers under a budget too (CLOSE_BUDGET by default), where
+ * nothing can yield.
  *
  * Awaits. `await(token)` and `await("tag")` (await, a host function the host puts where scripts see it) yield the
  * script until the host posts a value (post, post_tag), which await then returns. A token is made for one script
- * (new_token), and a value posted before the script awaits it waits in the script's mailbox, so it's never lost; a
- * tag is a name every script awaiting it gets the next post_tag's value under, and a post_tag reaches only the
- * scripts already waiting.
+ * (token(), or new_token_here in a host function) and is a userdata the script holds; a value posted before the
+ * script awaits it waits in the token, so it's never lost while the script can still await it. A token's state lives
+ * in Lua, under the memory cap: once the script drops the token (it's collected), the token and any value posted to it
+ * are gone, and a post to it is refused. A tag is a name every script awaiting it gets the next post_tag's value
+ * under; a post_tag reaches only the scripts waiting on the tag at the moment it's posted, and isn't kept for a script
+ * that awaits it later.
+ *
+ * What a run gives the host is bounded: a Step's values take at most STEP_STRING_BYTES of string copies (a longer
+ * string comes back as a Ref, its bytes staying in Lua), and its values array at most a Value per slot of the
+ * thread's stack, which the cap bounds; an error message is cut to STEP_STRING_BYTES; a tag's name is at most
+ * MAX_TAG_BYTES. The host's own memory per script is its ScriptRecord (size_of(ScriptRecord) bytes, in pages).
  */
 
-/** How many instructions the count hook lets run between two charges: the budget's grain, at most. */
-BUDGET_SLICE : i32 : 1000
+/** The budget close_script gives a script's __close handlers by default, in steps (plus the reserve, as a run's). */
+CLOSE_BUDGET : i64 : 100000
 
 /**
- * The smallest reserve a budget gets: the steps a script may take past its budget where it can't yield (in its own
- * coroutine, or a Lua function a library function calls) before "budget exceeded" is raised there.
+ * The most bytes of string copies one Step holds: its values' strings together, and a failure's message on its own. A
+ * value string that would go past it comes back as a Ref to the Lua string; a longer message is cut.
  */
-BUDGET_RESERVE_MIN : i64 : 100000
+STEP_STRING_BYTES : usize : 1048576
+
+/** The longest tag name await takes, in bytes. */
+MAX_TAG_BYTES : usize : 256
+
+/** How many script records one page holds: the Vm allocates records a page at a time. */
+SCRIPT_PAGE : u32 : 64
 
 /** The name of the tokens' metatable in the registry, and their __name in messages. */
 TOKEN_TYPE_NAME :: "lua_host.Token"
 
+/**
+ * A script of a Vm, as the host names it: a plain value, copied freely. It's good from new_script until close_script;
+ * after that it's stale, and every function refuses it (a slot's generation changes when its script closes, so a new
+ * script in the same slot has another id; a slot reused 2^32 times wraps). ScriptId.{} is never a script. Ids of two
+ * Vms can be equal: an id is only meaningful with its own Vm.
+ */
+ScriptId :: struct {
+    /** The script's slot in its Vm. */
+    index : u32,
+    /** The slot's generation when the script was made: from 1. */
+    generation : u32,
+}
+
 /** Where a script is. */
 ScriptStatus :: enum {
-    /** It can run: it hasn't started, ran out of budget, yielded, or has the value it awaited. */
+    /**
+     * It can run: it hasn't started, ran out of budget, yielded, or has the value it awaited. It's in the ready queue.
+     */
     Ready,
     /** It's running: run is resuming it (seen from host functions it calls). */
     Running,
@@ -60,75 +93,85 @@ ScriptStatus :: enum {
 }
 
 /**
- * A token: what a script awaits a single value on. Unique per new_token call, never reused within its Vm, and
- * belonging to the one script it was made for. A plain value: copying it is fine, since the token's state is the
- * script's.
+ * A token: what a script awaits a single value on. Unique per token made, never reused within its Vm, and belonging
+ * to the one script it was made for. A plain value naming the token, whose state is in Lua (the file's comment).
  */
-Token :: struct {
+Token :: struct #unrestricted {
+    /** The Vm's HostState: a token is refused by any other Vm. Null only in Token.{}, which is no token. */
+    vm : ptr[mut HostState]?,
     /** The token's id in its Vm, from 1. */
     id : u64,
-    /** The id of the script it belongs to (script_id). */
-    script : u64,
+    /** The script it belongs to. */
+    script : ScriptId,
 }
 
-/** Why a running script last yielded: set by whoever yields it, read by run. */
+/** Why a running script last yielded, other than for its budget: set by await, read by run. */
 YieldKind :: enum {
     /** coroutine.yield on the script's own thread, or nothing yet. */
     Plain,
-    /** The count hook: the budget is spent. */
-    Budget,
     /** await, on a token or a tag. */
     Await,
 }
 
 /**
- * What the host keeps for one script, on the heap from the Vm's allocator so its address is stable (a Script and
- * ScriptContext.script point at it). Owned only because it holds the pin; close_script takes it apart and frees it.
+ * What the host keeps for one script, in a page of the Vm's (ScriptsState.pages), so its address is stable while the
+ * script is open (ScriptContext.script points at it). A free slot has no thread.
  */
-ScriptRecord :: struct #owned(forget_script_record) #unrestricted {
-    host : ptr[mut HostState],
-    /** The script's id in its Vm, from 1, never reused. */
-    id : u64,
-    /** The script's thread. */
-    thread : ptr[mut lua.lua_State],
-    /** The Ref pinning thread in the registry. */
-    pin : Ref,
-    status : ScriptStatus,
-    /** The values on thread's top for the next resume: the arguments at first, then 1 for a delivered value. */
-    nargs : i32,
-    /** The token it awaits, while AwaitingToken; 0 otherwise. */
-    awaited : u64,
+ScriptRecord :: struct #unrestricted {
+    /** The script's thread; null while the slot is free. */
+    thread : ptr[mut lua.lua_State]?,
     /** The tag it awaits, while AwaitingTag: its TagWaiters' name, valid while it's waiting; "" otherwise. */
     tag : string,
-    /** The previous and next script awaiting the same tag, by id; 0 at either end. */
-    tag_previous : u64,
-    tag_next : u64,
+    /** The token it awaits, while AwaitingToken; 0 otherwise. */
+    awaited : u64,
+    /** The registry reference pinning thread. */
+    pin : i32,
+    /** The slot's generation: the ScriptId's; bumped when the script closes. */
+    generation : u32,
+    /** The values on thread's top for the next resume: the arguments at first, then 1 for a delivered value. */
+    nargs : i32,
+    /** The previous and next script awaiting the same tag, as slot index + 1; 0 at either end. */
+    tag_previous : u32,
+    tag_next : u32,
     /**
-     * The tokens made for it that it hasn't awaited yet, each with whether it holds a posted value (the value is in
-     * ScriptsState.mail, under the token's id): its mailbox.
+     * The previous and next script in the ready queue, as slot index + 1; 0 at either end. A free slot's ready_next is
+     * the next free slot.
      */
-    tokens : maps.HashMap[u64, bool, maps.hash_integer[u64]],
+    ready_previous : u32,
+    ready_next : u32,
+    status : ScriptStatus,
+    /** Whether it's in the ready queue (exactly while Ready). */
+    queued : bool,
 }
 
-/** ScriptRecord's release function, never called: close_script takes a record apart field by field. */
-forget_script_record :: fn(record : ScriptRecord) {
-    compiler.forget(record)
+/** A page of script records, allocated whole from the Vm's allocator and never moved. */
+ScriptPage :: struct #unrestricted {
+    records : ScriptRecord[SCRIPT_PAGE],
 }
 
-/** A tag's waiting list: the first script waiting, by id, and the last, where new waiters go; and the tag's name. */
+/** A tag's waiting list: the first script waiting and the last, where new waiters go, as slot index + 1; its name. */
 TagWaiters :: struct {
-    first : u64,
-    last : u64,
+    first : u32,
+    last : u32,
     /** The tag's name: the same copy as its key in ScriptsState.tags, from the Vm's allocator. */
     name : string,
 }
 
 /** What a Vm keeps for its scripts (HostState.scripts). */
 ScriptsState :: struct {
-    /** Every open script's record, by id: made by new_script, removed by close_script. */
-    records : maps.HashMap[u64, ptr[mut ScriptRecord], maps.hash_integer[u64]],
-    /** The last script id given; ids start at 1. */
-    last_script : u64,
+    /** The record pages: slot i is pages[i / SCRIPT_PAGE].records[i % SCRIPT_PAGE]. Each from the Vm's allocator. */
+    pages : ptr[mut ScriptPage][..],
+    /** The slots handed out so far (the rest of the last page is unused). */
+    count : u32,
+    /** The first free slot, as index + 1; 0 when none is free. */
+    free : u32,
+    /** How many scripts are open. */
+    open : usize,
+    /** The ready queue's first and last script, as slot index + 1; 0 when it's empty. */
+    ready_first : u32,
+    ready_last : u32,
+    /** How many scripts are in the ready queue. */
+    ready_count : usize,
     /** The last token id given; ids start at 1. */
     last_token : u64,
     /**
@@ -136,29 +179,16 @@ ScriptsState :: struct {
      */
     tags : maps.HashMap[string, TagWaiters, maps.hash_string],
     /**
-     * A registry reference to the mail table: the values posted to tokens before their scripts awaited them.
-     * LUA_NOREF until open_scripts_state makes it, so close_scripts_state is safe after an open_vm that failed earlier.
+     * A registry reference to the tokens table: token id to the token's userdata, its values weak, so a token the
+     * script dropped leaves it when collected. LUA_NOREF until open_scripts_state makes it.
      */
-    mail : i32 = lua.LUA_NOREF,
-    /** The record of the script run is resuming; null between runs. */
-    running : ptr[mut ScriptRecord]?,
-    /** Why the running script last yielded. */
+    tokens : i32 = lua.LUA_NOREF,
+    /** The script run (or close_script) is resuming or closing, as slot index + 1; 0 between them. */
+    running : u32,
+    /** Why the running script last yielded, when not for its budget. */
     yield_kind : YieldKind,
-    /**
-     * The running script's reserve (the file's comment): the state's budget at or under it means the budget is spent.
-     */
-    reserve : i64,
     /** The ScriptContext pushed around each run; here so that it outlives the run's frame, as a context's data must. */
     context : ScriptContext,
-}
-
-/**
- * The host's handle to a script: what run, close_script and new_token take. Owned: close_script ends it, closing
- * the thread; dropping it (drop_script) closes it too, reporting a failing __close to context.logger. A Script must
- * be closed before its Vm (close_vm asserts it).
- */
-Script :: struct #owned(drop_script) {
-    record : ptr[mut ScriptRecord],
 }
 
 /**
@@ -167,7 +197,10 @@ Script :: struct #owned(drop_script) {
  */
 ScriptFailure :: struct #owned(release_script_failure) #unrestricted {
     kind : HostErrorKind,
-    /** Lua's message, as HostError.message: "name:line: text" for an error raised in Lua code with a position. */
+    /**
+     * Lua's message, as HostError.message: "name:line: text" for an error raised in Lua code with a position. Cut to
+     * STEP_STRING_BYTES bytes (possibly inside a UTF-8 sequence).
+     */
     message : string,
     /** "stack traceback:" and the thread's frames when it failed, as luaL_traceback writes them; "" without memory. */
     traceback : string,
@@ -196,11 +229,17 @@ Step :: union {
     AwaitingTag(StringCopy),
     /** The budget is spent; the next run goes on where it stopped. */
     OutOfBudget,
-    /** The script called coroutine.yield on its own thread, with these values; the next run goes on, giving it none. */
+    /**
+     * The script called coroutine.yield on its own thread, with these values (bounded: the file's comment); the next
+     * run goes on, giving it none.
+     */
     Yielded(Value[..]),
-    /** The script returned these values. */
+    /** The script returned these values (bounded: the file's comment). */
     Finished(Value[..]),
-    /** The script raised an error nothing caught; its to-be-closed variables are still open until close_script. */
+    /**
+     * The script raised an error nothing caught; its to-be-closed variables are still open until close_script, which
+     * closes them with this error.
+     */
     Failed(ScriptFailure),
 }
 
@@ -228,45 +267,70 @@ finished_step :: fn(values #escaping : Value[..]) -> Step {
     return .Finished(compiler.take(&held)) // Hemera: a union literal doesn't move an owner (hemera_issues)
 }
 
-/** open_scripts_state's step: the token metatable and the mail table, the latter pinned in the registry. */
+/** A step as a successful Result. */
+ok_step :: fn(step #escaping : Step) -> Result[Step, HostError] {
+    held := step
+    return .Ok(compiler.take(&held)) // Hemera: a Result literal doesn't move an owner (hemera_issues)
+}
+
+/** open_scripts_state's step: the token metatable, and the tokens table, its reference into data (an i32). */
 open_scripts_step :: fn(L : ptr[mut lua.lua_State], data : rawptr) -> Result[void, lua.Thrown] {
+    lua.luaL_checkstack(L, 3, "no room")?
     _ = lua.luaL_newmetatable(L, TOKEN_TYPE_NAME)?
     lua.lua_pushboolean(L, 0)
     lua.lua_setfield(L, -2, "__metatable")? // scripts can't read or change it
-    lua.lua_pushcfunction(L, token_eq)
-    lua.lua_setfield(L, -2, "__eq")?
     lua.lua_pushcfunction(L, token_tostring)
     lua.lua_setfield(L, -2, "__tostring")?
     lua.lua_pop(L, 1)?
     lua.lua_createtable(L, 0, 0)?
+    lua.lua_createtable(L, 0, 1)?
+    _ = lua.lua_pushstring(L, "v")?
+    lua.lua_setfield(L, -2, "__mode")?
+    _ = lua.lua_setmetatable(L, -2)?
     cast[ptr[mut i32]](data)^ = lua.luaL_ref(L, lua.LUA_REGISTRYINDEX)?
     return .Ok
 }
 
-/** Sets up vm's HostState.scripts: no scripts, the token metatable, the mail table. An error fails open_vm. */
+/** Sets up vm's HostState.scripts: no scripts, the token metatable, the tokens table. An error fails open_vm. */
 open_scripts_state :: fn(vm : ptr[mut Vm]) -> Result[void, HostError] {
     host := vm.host
     host.scripts = ScriptsState.{
-        mail = lua.LUA_NOREF,
+        tokens = lua.LUA_NOREF,
         yield_kind = .Plain,
         context = ScriptContext.{vm = &host.vm, thread = null, script = null, app = host.app},
     }
-    mail : i32 = lua.LUA_NOREF
-    protected(vm.L, open_scripts_step, cast[rawptr](&mail), host.allocator)?
-    host.scripts.mail = mail
+    tokens : i32 = lua.LUA_NOREF
+    protected(vm.L, open_scripts_step, cast[rawptr](&tokens), host.allocator)?
+    host.scripts.tokens = tokens
     return .Ok
 }
 
 /**
- * Releases what vm's HostState.scripts holds; close_vm calls it before the Lua state closes. Every Script must have
- * been closed (asserted): a Script outliving its Vm is a bug, as a Ref is.
+ * Closes the scripts of vm still open, as drop_script does (each __close under CLOSE_BUDGET, a failure logged to
+ * context.logger as a warning), and releases what HostState.scripts holds. close_vm calls it first, before the other
+ * parts close and before the Lua state does; not from inside a run (asserted). Safe after an open_vm that failed
+ * before open_scripts_state.
  */
 close_scripts_state :: fn(vm : ptr[mut Vm]) {
     host := vm.host
     state := &host.scripts
-    assert(state.records.count == 0, "a Script outlived its Vm: every Script is closed before close_vm")
+    assert(state.running == 0, "close_vm from inside a script's run")
+    index : u32 = 0
+    loop {
+        if index >= state.count {
+            break
+        }
+        record := record_at(state, index)
+        if record.thread is_some {
+            drop_script(vm, ScriptId.{index = index, generation = record.generation})
+        }
+        index += 1
+    }
+    for page in state.pages {
+        runtime.free_aligned(page, align_of(ScriptPage), host.allocator)
+    }
     push_context closing (allocator = host.allocator) {
-        maps.map_free(&state.records)
+        runtime.array_free(&state.pages)
         at : usize = 0
         loop {
             entry := maps.map_next(&state.tags, &at) or_break
@@ -274,12 +338,140 @@ close_scripts_state :: fn(vm : ptr[mut Vm]) {
         }
         maps.map_free(&state.tags)
     }
-    if state.mail >= 0 {
-        match lua.luaL_unref(vm.L, lua.LUA_REGISTRYINDEX, state.mail) {
+    state.count = 0
+    state.free = 0
+    if state.tokens >= 0 {
+        match lua.luaL_unref(vm.L, lua.LUA_REGISTRYINDEX, state.tokens) {
             case Ok => {}
             case Error(thrown) => lua.Thrown_release(thrown) // Unreachable: unref allocates nothing
         }
-        state.mail = lua.LUA_NOREF
+        state.tokens = lua.LUA_NOREF
+    }
+}
+
+/** The record of slot index, which must be below state.count. */
+record_at :: fn(state : ptr[mut ScriptsState], index : u32) -> ptr[mut ScriptRecord] {
+    page_index := cast[usize](index / SCRIPT_PAGE)
+    slot := cast[usize](index % SCRIPT_PAGE)
+    // Bounds: index is below state.count, so its page was allocated
+    assert(page_index < state.pages.count && slot < cast[usize](SCRIPT_PAGE), "a script slot past the pages")
+    page := state.pages[page_index]
+    return &page.records[slot]
+}
+
+/** The record of the open script id names; null when id is stale (closed) or no script's. */
+find_record :: fn(state : ptr[mut ScriptsState], id : ScriptId) -> ptr[mut ScriptRecord]? {
+    if id.generation == 0 || id.index >= state.count {
+        return null
+    }
+    record := record_at(state, id.index)
+    if record.thread is_none || record.generation != id.generation {
+        return null
+    }
+    return record
+}
+
+/** record's thread: the record must be an open script's. */
+thread_of :: fn(record : ptr[ScriptRecord]) -> ptr[mut lua.lua_State] {
+    return bit_cast[ptr[mut lua.lua_State]](record.thread)
+}
+
+/** The error for a ScriptId that names no open script. */
+no_script_error :: fn(allocator : runtime.Allocator) -> HostError {
+    return make_host_error(.Runtime, "no such script: it's closed, or not this Vm's", "", allocator)
+}
+
+/**
+ * A free slot for a new script, its record's generation kept (1 for a new slot); null when a new page or the pages
+ * array has no memory. The record's other fields are the caller's to set.
+ */
+take_slot :: fn(state : ptr[mut ScriptsState], allocator : runtime.Allocator) -> u32? {
+    if state.free != 0 {
+        index := state.free - 1
+        state.free = record_at(state, index).ready_next
+        return index
+    }
+    if state.count % SCRIPT_PAGE == 0 {
+        page, failure :: runtime.new_aligned(ScriptPage, align_of(ScriptPage), allocator)
+        if failure != null {
+            return null
+        }
+        grown : runtime.AllocatorError? = null
+        push_context adding (allocator = allocator) {
+            grown = runtime.array_try_add(&state.pages, page)
+        }
+        if grown != null {
+            runtime.free_aligned(page, align_of(ScriptPage), allocator)
+            return null
+        }
+    }
+    index := state.count
+    state.count += 1
+    record_at(state, index).generation = 1
+    return index
+}
+
+/** Gives slot index back: its record is free (no thread), its generation bumped so its old ScriptId is stale. */
+free_slot :: fn(state : ptr[mut ScriptsState], index : u32) {
+    record := record_at(state, index)
+    record.thread = null
+    record.status = .Finished
+    record.tag = ""
+    record.generation += 1
+    if record.generation == 0 {
+        record.generation = 1
+    }
+    record.ready_next = state.free
+    state.free = index + 1
+}
+
+/** Puts slot index at the end of the ready queue (it must not be in it). */
+ready_push :: fn(state : ptr[mut ScriptsState], index : u32) {
+    record := record_at(state, index)
+    record.queued = true
+    record.ready_next = 0
+    record.ready_previous = state.ready_last
+    if state.ready_last == 0 {
+        state.ready_first = index + 1
+    }
+    else {
+        record_at(state, state.ready_last - 1).ready_next = index + 1
+    }
+    state.ready_last = index + 1
+    state.ready_count += 1
+}
+
+/** Takes slot index out of the ready queue, if it's in it. */
+ready_remove :: fn(state : ptr[mut ScriptsState], index : u32) {
+    record := record_at(state, index)
+    if !record.queued {
+        return void
+    }
+    if record.ready_previous == 0 {
+        state.ready_first = record.ready_next
+    }
+    else {
+        record_at(state, record.ready_previous - 1).ready_next = record.ready_next
+    }
+    if record.ready_next == 0 {
+        state.ready_last = record.ready_previous
+    }
+    else {
+        record_at(state, record.ready_next - 1).ready_previous = record.ready_previous
+    }
+    record.ready_previous = 0
+    record.ready_next = 0
+    record.queued = false
+    state.ready_count -= 1
+}
+
+/** Makes slot index Ready, with nargs values on its thread for the next resume, at the end of the ready queue. */
+make_ready :: fn(state : ptr[mut ScriptsState], index : u32, nargs : i32) {
+    record := record_at(state, index)
+    record.nargs = nargs
+    record.status = .Ready
+    if !record.queued {
+        ready_push(state, index)
     }
 }
 
@@ -287,172 +479,263 @@ close_scripts_state :: fn(vm : ptr[mut Vm]) {
 NewScriptRequest :: struct #scoped {
     function : ptr[Ref],
     arguments : Value[],
-    /** The thread made, left on the main thread's top. */
-    thread : ptr[mut lua.lua_State]?,
+    /** The registry reference pinning the thread made. */
+    pin : i32,
 }
 
-/** new_script's step on the main thread: a thread, left on top, with the function and arguments on its stack. */
+/**
+ * new_script's step on the main thread: a thread with the function and arguments on its stack, pinned in the
+ * registry.
+ */
 new_script_step :: fn(L : ptr[mut lua.lua_State], data : rawptr) -> Result[void, lua.Thrown] {
     request := cast[ptr[mut NewScriptRequest]](data)
     arguments := request.arguments
     count := cast[i32](arguments.count)
     lua.luaL_checkstack(L, count + 2, "too many arguments")?
     thread := lua.lua_newthread(L)?
-    request.thread = thread
     push_ref(L, request.function)
     for index in 0..<arguments.count {
         push_value(L, &arguments[index])?
     }
     lua.luaL_checkstack(thread, count + 1, "too many arguments")?
     lua.lua_xmove(L, thread, count + 1)
+    request.pin = lua.luaL_ref(L, lua.LUA_REGISTRYINDEX)? // pops the thread
     return .Ok
 }
 
 /**
- * Makes a script that will call function with arguments, starting at its first run. Nothing runs yet.
+ * Makes a script that will call function with arguments, starting at its first run; it's Ready, at the end of the
+ * ready queue. Nothing runs yet. Allowed from a host function, during another script's run.
  *
  * @param function The script's body: a function (a loaded chunk, or one from function_named), or a value with
  *     __call. Not kept: the script's thread holds the value.
  * @param arguments What the body is called with, in order; copied into Lua, so the caller keeps them.
  * @param allocator Where an error's copies come from.
- * @return The script, the caller's to close (close_script); a Memory error when the thread or its record don't fit.
+ * @return The script's id, good until close_script (or close_vm); a Memory error when the thread or its record don't
+ *     fit.
  */
 new_script :: fn(
     vm : ptr[mut Vm],
     function : ptr[Ref],
     arguments : Value[] = Value.[],
     allocator := context.allocator
-) -> Result[Script, HostError] {
+) -> Result[ScriptId, HostError] {
     host := vm.host
-    L := vm.L
-    base := lua.lua_gettop(L)
-    request := NewScriptRequest.{function = function, arguments = arguments, thread = null}
-    protected(L, new_script_step, cast[rawptr](&request), allocator, base)?
-    defer restore_top(L, base)
-    thread := lua.lua_tothread(L, -1) or_else {
-        return .Error(make_host_error(.Runtime, "no thread was made", "", allocator))
-    }
-    pin := new_ref(L, -1, allocator)?
-    record, failure :: runtime.new_aligned(ScriptRecord, align_of(ScriptRecord), host.allocator)
-    if failure != null {
-        release_ref(pin)
-        return .Error(make_host_error(.Memory, "not enough memory", "", allocator))
-    }
     state := &host.scripts
-    id := state.last_script + 1
-    record^ = ScriptRecord.{
-        host = host,
-        id = id,
-        thread = thread,
-        pin = pin,
-        status = .Ready,
-        nargs = cast[i32](arguments.count),
-        awaited = 0,
-        tag = "",
-        tag_previous = 0,
-        tag_next = 0,
-    }
-    grown : runtime.AllocatorError? = null
-    push_context adding (allocator = host.allocator) {
-        grown = maps.map_try_put(&state.records, id, record)
-    }
-    if grown != null {
-        release_ref(compiler.take(&record.pin))
-        runtime.free_aligned(record, align_of(ScriptRecord), host.allocator)
+    L := vm.L
+    index := take_slot(state, host.allocator) or_else {
         return .Error(make_host_error(.Memory, "not enough memory", "", allocator))
     }
-    state.last_script = id
-    script := Script.{record = record}
-    return .Ok(compiler.take(&script)) // Hemera: a Result literal doesn't move an owner (hemera_issues)
-}
-
-/** script's id in its Vm: from 1, never reused, the one its tokens name. */
-script_id :: fn(script : ptr[Script]) -> u64 {
-    return script.record.id
-}
-
-/** Where script is (ScriptStatus). */
-script_status :: fn(script : ptr[Script]) -> ScriptStatus {
-    return script.record.status
-}
-
-/** Whether script can run (Ready): run would resume it rather than give back what it's waiting on. */
-is_runnable :: fn(script : ptr[Script]) -> bool {
-    return script.record.status == .Ready
-}
-
-/** How many of vm's open scripts can run (Ready). */
-runnable_count :: fn(vm : ptr[mut Vm]) -> usize {
-    count : usize = 0
-    at : usize = 0
-    loop {
-        entry := maps.map_next(&vm.host.scripts.records, &at) or_break
-        if entry.value^.status == .Ready {
-            count += 1
+    base := lua.lua_gettop(L)
+    request := NewScriptRequest.{function = function, arguments = arguments, pin = lua.LUA_NOREF}
+    match protected(L, new_script_step, cast[rawptr](&request), allocator, base) {
+        case Ok => {}
+        case Error(error) => {
+            free_slot(state, index)
+            return failed[ScriptId](error)
         }
     }
-    return count
+    _ = lua.lua_rawgeti(L, lua.LUA_REGISTRYINDEX, cast[lua.lua_Integer](request.pin))
+    thread := lua.lua_tothread(L, -1)
+    restore_top(L, base)
+    record := record_at(state, index)
+    record.thread = thread
+    record.pin = request.pin
+    record.awaited = 0
+    record.tag = ""
+    record.tag_previous = 0
+    record.tag_next = 0
+    record.queued = false
+    state.open += 1
+    make_ready(state, index, cast[i32](arguments.count))
+    return .Ok(ScriptId.{index = index, generation = record.generation})
+}
+
+/** Where the script id names is (ScriptStatus); null when id is stale. */
+script_status :: fn(vm : ptr[mut Vm], id : ScriptId) -> ScriptStatus? {
+    record := find_record(&vm.host.scripts, id) or_return null
+    return record.status
+}
+
+/** Whether the script id names can run (Ready): run would resume it. False for a stale id. */
+is_runnable :: fn(vm : ptr[mut Vm], id : ScriptId) -> bool {
+    record := find_record(&vm.host.scripts, id) or_return false
+    return record.status == .Ready
+}
+
+/** How many of vm's scripts can run (Ready): the ready queue's length. */
+runnable_count :: fn(vm : ptr[mut Vm]) -> usize {
+    return vm.host.scripts.ready_count
 }
 
 /**
- * Runs script till it yields, waits, returns or fails, or its budget is spent.
+ * The first script of the ready queue: the one ready the longest. It stays in the queue until run resumes it; a run
+ * that ends Ready again (OutOfBudget, a plain yield) puts it at the end, so running first_ready again and again goes
+ * round the ready scripts in turn.
  *
- * A script awaiting a token or tag that has no value yet isn't resumed: run gives back what it awaits. Around the
- * resume, a ScriptContext (vm, the thread, the record, the app) is pushed for the host functions it calls.
- *
- * @param budget The steps it may take (the file's comment: instructions and library steps), 1 or more (less counts
- *     as 1); null for no limit, which only trusted scripts should get.
- * @param allocator Where the Step's values and copies come from.
- * @return What it came to (Step), the caller's to release (release_step). A script that's Finished or Failed gives
- *     Failed, "cannot resume dead script"; so does a run while another script runs (from a host function), "cannot
- *     run a script while another runs", which leaves both as they were.
+ * @return Its id; null when no script is ready.
  */
-run :: fn(vm : ptr[mut Vm], script : ptr[Script], budget : i64?, allocator := context.allocator) -> Step {
-    record := script.record
-    host := record.host
-    assert(host == vm.host, "a Script run in another Vm")
-    state := &host.scripts
-    thread := record.thread
-    if record.status == .AwaitingToken {
-        return .Awaiting(Token.{id = record.awaited, script = record.id})
+first_ready :: fn(vm : ptr[mut Vm]) -> ScriptId? {
+    state := &vm.host.scripts
+    if state.ready_first == 0 {
+        return null
     }
-    if record.status == .AwaitingTag {
-        match strings.clone(record.tag, allocator) {
-            case Ok(text) => return .AwaitingTag(StringCopy.{text = text, allocator = allocator})
-            case Error(_) => return failed_step(.Memory, "not enough memory", allocator)
+    index := state.ready_first - 1
+    return ScriptId.{index = index, generation = record_at(state, index).generation}
+}
+
+/** How many scripts of vm are open: made and not yet closed. */
+script_count :: fn(vm : ptr[mut Vm]) -> usize {
+    return vm.host.scripts.open
+}
+
+/** The script being run or closed now (seen from a host function it calls); null between runs. */
+running_script :: fn(vm : ptr[mut Vm]) -> ScriptId? {
+    state := &vm.host.scripts
+    if state.running == 0 {
+        return null
+    }
+    index := state.running - 1
+    return ScriptId.{index = index, generation = record_at(state, index).generation}
+}
+
+/** The token the script id names awaits (AwaitingToken); null when it awaits none, or id is stale. */
+script_awaited_token :: fn(vm : ptr[mut Vm], id : ScriptId) -> Token? {
+    record := find_record(&vm.host.scripts, id) or_return null
+    if record.status != .AwaitingToken {
+        return null
+    }
+    return Token.{vm = vm.host, id = record.awaited, script = id}
+}
+
+/**
+ * The tag the script id names awaits (AwaitingTag): a view of the Vm's copy of its name, good until the script stops
+ * waiting on it (a post_tag reaching it, or close_script); null when it awaits none, or id is stale.
+ */
+script_awaited_tag :: fn(vm : ptr[mut Vm], id : ScriptId) -> string? {
+    record := find_record(&vm.host.scripts, id) or_return null
+    if record.status != .AwaitingTag {
+        return null
+    }
+    return record.tag
+}
+
+/** A token a script holds and hasn't awaited yet (script_pending_tokens). */
+PendingToken :: struct #unrestricted {
+    token : Token,
+    /** Whether it has a value posted, waiting for the await. */
+    posted : bool,
+}
+
+/** script_pending_tokens' request, through the protected step. */
+PendingRequest :: struct #scoped {
+    host      : ptr[mut HostState],
+    script    : ScriptId,
+    out       : ptr[mut PendingToken[..]],
+    allocator : runtime.Allocator,
+}
+
+/** script_pending_tokens' step: walks the tokens table, adding the script's to the request's array. */
+pending_step :: fn(L : ptr[mut lua.lua_State], data : rawptr) -> Result[void, lua.Thrown] {
+    request := cast[ptr[PendingRequest]](data)
+    lua.luaL_checkstack(L, 3, "no room")?
+    _ = lua.lua_rawgeti(L, lua.LUA_REGISTRYINDEX, cast[lua.lua_Integer](request.host.scripts.tokens))
+    lua.lua_pushnil(L)
+    loop {
+        if lua.lua_next(L, -2)? == 0 {
+            break
         }
+        raw := lua.lua_touserdata(L, -1)
+        if raw != null {
+            token_data := cast[ptr[TokenData]](raw)
+            if token_data.script == request.script && token_data.state != .Taken {
+                pending := PendingToken.{
+                    token = Token.{vm = host_of(L), id = token_data.id, script = token_data.script},
+                    posted = token_data.state == .Posted,
+                }
+                failure : runtime.AllocatorError? = null
+                push_context adding (allocator = request.allocator) {
+                    failure = runtime.array_try_add(request.out, pending)
+                }
+                if failure != null {
+                    _ = lua.luaL_error(L, "not enough memory")?
+                }
+            }
+        }
+        lua.lua_pop(L, 1)?
     }
-    if state.running is_some {
-        return failed_step(.Runtime, "cannot run a script while another runs", allocator)
-    }
-    if record.status != .Ready {
-        return failed_step(.Runtime, "cannot resume dead script", allocator)
+    lua.lua_pop(L, 1)?
+    return .Ok
+}
+
+/**
+ * Adds to tokens the tokens the script id names holds and hasn't awaited, in no particular order: what an inspector
+ * shows. A token the script dropped may still be listed until the collector clears it.
+ *
+ * @param tokens Where they're added; grown from allocator when it has no allocator yet.
+ * @param allocator Where the array grows from, and an error's copies.
+ * @return A Runtime error for a stale id; a Memory error when the array can't grow (those added so far stay).
+ */
+script_pending_tokens :: fn(
+    vm : ptr[mut Vm],
+    id : ScriptId,
+    tokens : ptr[mut PendingToken[..]],
+    allocator := context.allocator
+) -> Result[void, HostError] {
+    if find_record(&vm.host.scripts, id) is_none {
+        return .Error(no_script_error(allocator))
     }
     L := vm.L
-    if budget is_some {
-        steps := budget or_else 1
-        if steps < 1 {
-            steps = 1
-        }
-        reserve := if steps > BUDGET_RESERVE_MIN { steps } else { BUDGET_RESERVE_MIN }
-        state.reserve = reserve
-        lua.lua_setbudget(L, steps + reserve)
-        slice := if steps < cast[i64](BUDGET_SLICE) { cast[i32](steps) } else { BUDGET_SLICE }
-        lua.lua_sethook(thread, budget_hook, lua.LUA_MASKCOUNT, slice)
+    request := PendingRequest.{host = vm.host, script = id, out = tokens, allocator = allocator}
+    protected(L, pending_step, cast[rawptr](&request), allocator, lua.lua_gettop(L))?
+    return .Ok
+}
+
+/**
+ * Runs the script id names till it yields, waits, returns or fails, or its budget is spent.
+ *
+ * A script awaiting a token or tag that has no value yet isn't resumed: run gives back what it awaits. Around the
+ * resume, a ScriptContext (vm, the thread, the record, the app) is pushed for the host functions it calls. The script
+ * leaves the ready queue, and goes back to its end when the run ends Ready (OutOfBudget, Yielded).
+ *
+ * @param budget The steps it may take (budget.hsc: instructions, library steps and allocation), 1 or more (less
+ *     counts as 1, more than BUDGET_STEPS_MAX as that); null for no limit, which only trusted scripts should get.
+ * @param allocator Where the Step's values and copies, and an error's, come from.
+ * @return What it came to (Step), the caller's to release (release_step). An error, with nothing changed, for a stale
+ *     id (Runtime), a run while a script runs (from a host function: Runtime, "cannot run a script while another
+ *     runs"), and a Finished or Failed script (Runtime, "cannot resume dead script"). A Memory error when the
+ *     results don't fit in the host: the script is then as the run left it (Finished, or Ready after a yield), its
+ *     values dropped.
+ */
+run :: fn(vm : ptr[mut Vm], id : ScriptId, budget : i64?, allocator := context.allocator) -> Result[Step, HostError] {
+    host := vm.host
+    state := &host.scripts
+    record := find_record(state, id) or_else {
+        return .Error(no_script_error(allocator))
     }
-    else {
-        state.reserve = 0
-        lua.lua_setbudget(L, lua.LUA_NOBUDGET)
-        lua.lua_sethook(thread, null, 0, 0)
+    if record.status == .AwaitingToken {
+        return .Ok(.Awaiting(Token.{vm = host, id = record.awaited, script = id}))
     }
+    if record.status == .AwaitingTag {
+        return awaiting_tag_step(record.tag, allocator)
+    }
+    if state.running != 0 {
+        return .Error(make_host_error(.Runtime, "cannot run a script while another runs", "", allocator))
+    }
+    if record.status != .Ready {
+        return .Error(make_host_error(.Runtime, "cannot resume dead script", "", allocator))
+    }
+    thread := thread_of(record)
+    ready_remove(state, id.index)
     nargs := record.nargs
     record.nargs = 0
     record.status = .Running
-    state.running = record
+    state.running = id.index + 1
     state.yield_kind = .Plain
     state.context = ScriptContext.{vm = &host.vm, thread = thread, script = cast[rawptr](record), app = host.app}
     nresults : i32 = 0
     status : i32 = lua.LUA_ERRRUN
+    start_budget(vm, thread, budget, true)
     node := runtime.extension_node(&state.context)
     push_context running (extensions = &node) {
         match lua.lua_resume(thread, null, nargs, &nresults) {
@@ -463,42 +746,50 @@ run :: fn(vm : ptr[mut Vm], script : ptr[Script], budget : i64?, allocator := co
             }
         }
     }
-    state.running = null
+    end_budget(vm, thread)
+    out_of_budget := take_budget_yield(vm)
+    state.running = 0
     state.context.thread = null
     state.context.script = null
-    lua.lua_setbudget(L, lua.LUA_NOBUDGET)
     if status == lua.LUA_YIELD {
-        kind := state.yield_kind
-        if kind == .Budget {
-            record.status = .Ready
-            return .OutOfBudget
+        if out_of_budget {
+            make_ready(state, id.index, 0)
+            return .Ok(.OutOfBudget)
         }
-        if kind == .Await {
+        if state.yield_kind == .Await {
             // await set the status to AwaitingToken or AwaitingTag, and yielded nothing
-            return run(vm, script, budget, allocator)
+            if record.status == .AwaitingToken {
+                return .Ok(.Awaiting(Token.{vm = host, id = record.awaited, script = id}))
+            }
+            return awaiting_tag_step(record.tag, allocator)
         }
-        record.status = .Ready
-        match read_results(thread, nresults, allocator) {
-            case Ok(values) => return yielded_step(values)
-            case Error(error) => return failed_from(error, allocator)
-        }
+        make_ready(state, id.index, 0)
+        values := read_results(thread, nresults, allocator)?
+        return ok_step(yielded_step(values))
     }
     if status == lua.LUA_OK {
         record.status = .Finished
-        match read_results(thread, nresults, allocator) {
-            case Ok(values) => return finished_step(values)
-            case Error(error) => return failed_from(error, allocator)
-        }
+        values := read_results(thread, nresults, allocator)?
+        return ok_step(finished_step(values))
     }
     record.status = .Failed
     if status == LUA_RAISED {
-        return failed_step(.Runtime, "a raise passed through to the thread's base level", allocator)
+        return ok_step(failed_step(.Runtime, "a raise passed through to the thread's base level", allocator))
     }
-    return failure_of(vm, thread, status, allocator)
+    return ok_step(failure_of(vm, thread, status, allocator))
+}
+
+/** An AwaitingTag step with a copy of name. */
+awaiting_tag_step :: fn(name : string, allocator : runtime.Allocator) -> Result[Step, HostError] {
+    match strings.clone(name, allocator) {
+        case Ok(text) => return .Ok(.AwaitingTag(StringCopy.{text = text, allocator = allocator}))
+        case Error(_) => return .Error(make_host_error(.Memory, "not enough memory", "", allocator))
+    }
 }
 
 /**
- * The count results on top of thread, as Values, popped.
+ * The count results on top of thread (finished, or suspended in a yield), as Values, popped: strings copied up to
+ * STEP_STRING_BYTES in all, the rest of them and every other non-plain value as Refs.
  *
  * @return The values, the caller's; a Memory error when one has no memory (they're popped either way).
  */
@@ -508,9 +799,77 @@ read_results :: fn(
     allocator : runtime.Allocator
 ) -> Result[Value[..], HostError] {
     top := lua.lua_gettop(thread)
-    values := read_values(thread, top - count + 1, allocator)
-    restore_top(thread, top - count)
-    return values
+    defer restore_top(thread, top - count)
+    /*
+     * The values may lie past the frame's top (a finished thread's base frame has LUA_MINSTACK slots): room above
+     * them makes every index valid, and gives new_ref its slot.
+     */
+    if !has_room(thread, lua.LUA_MINSTACK) {
+        return .Error(make_host_error(.Memory, "not enough memory", "", allocator))
+    }
+    values : Value[..]
+    match read_bounded(thread, top - count + 1, top, &values, allocator) {
+        case Ok => {}
+        case Error(error) => {
+            release_values(values)
+            return failed[Value[..]](error)
+        }
+    }
+    return .Ok(compiler.take(&values)) // Hemera: a Result literal doesn't move an owner (hemera_issues)
+}
+
+/** read_results' work: the values from first to top of L added to values, strings copied up to STEP_STRING_BYTES. */
+read_bounded :: fn(
+    L : ptr[mut lua.lua_State],
+    first : i32,
+    top : i32,
+    values : ptr[mut Value[..]],
+    allocator : runtime.Allocator
+) -> Result[void, HostError] {
+    if top < first {
+        return .Ok
+    }
+    reserved : runtime.AllocatorError? = null
+    push_context reading (allocator = allocator) {
+        reserved = runtime.array_try_reserve(values, cast[usize](top - first + 1))
+    }
+    if reserved != null {
+        return .Error(make_host_error(.Memory, "not enough memory", "", allocator))
+    }
+    copied : usize = 0
+    index := first
+    loop {
+        if index > top {
+            break
+        }
+        as_ref := false
+        if lua.lua_type(L, index) == lua.LUA_TSTRING {
+            length := cast[usize](lua.lua_rawlen(L, index))
+            if length > STEP_STRING_BYTES - copied {
+                as_ref = true
+            }
+            else {
+                copied += length
+            }
+        }
+        if as_ref {
+            ref := new_ref(L, index, allocator)?
+            value := value_of_ref(compiler.take(&ref))
+            runtime.array_add(values, compiler.take(&value)) // within the capacity reserved: no allocation
+        }
+        else {
+            value := read_value(L, index, allocator)?
+            runtime.array_add(values, compiler.take(&value)) // within the capacity reserved: no allocation
+        }
+        index += 1
+    }
+    return .Ok
+}
+
+/** A Ref Value holding ref. */
+value_of_ref :: fn(ref #escaping : Ref) -> Value {
+    held := ref
+    return .Ref(compiler.take(&held)) // Hemera: a union literal doesn't move an owner (hemera_issues)
 }
 
 /** A string copy from allocator: text's; "" when there's no memory for it. */
@@ -534,17 +893,6 @@ failed_step :: fn(kind : HostErrorKind, message : string, allocator : runtime.Al
     )
 }
 
-/** A Failed step from a HostError of the host's own (reading results): its kind, message and traceback. */
-failed_from :: fn(error : HostError, allocator : runtime.Allocator) -> Step {
-    kind := error.kind
-    message := copy_or_empty(error.message, allocator)
-    traceback := copy_or_empty(error.traceback, allocator)
-    release_host_error(error)
-    return .Failed(
-        ScriptFailure.{kind = kind, message = message, traceback = traceback, where = "", allocator = allocator}
-    )
-}
-
 /** luaL_traceback's request, through the protected step. */
 TracebackRequest :: struct #scoped {
     thread : ptr[mut lua.lua_State],
@@ -558,9 +906,10 @@ traceback_step :: fn(L : ptr[mut lua.lua_State], data : rawptr) -> Result[void, 
 }
 
 /**
- * The Failed step for thread, dead with status and its error object on top: Lua's message (error_at), the thread's
- * traceback at the error (a dead thread's CallInfos stay as they were when it died), and where (innermost_place).
- * The error object is popped.
+ * The Failed step for thread, dead with status and its error object on top: Lua's message (cut to
+ * STEP_STRING_BYTES), the thread's traceback at the error (a dead thread's CallInfos stay as they were when it died),
+ * and where (innermost_place). The error object stays on the thread, for close_script to close its to-be-closed
+ * variables with, as coroutine.close does.
  */
 failure_of :: fn(
     vm : ptr[mut Vm],
@@ -568,11 +917,20 @@ failure_of :: fn(
     status : i32,
     allocator : runtime.Allocator
 ) -> Step {
-    error := error_at(thread, -1, status, allocator)
-    restore_top(thread, -2)
-    kind := error.kind
-    message := copy_or_empty(error.message, allocator)
-    release_host_error(error)
+    kind := error_kind(status)
+    message := ""
+    if lua.lua_type(thread, -1) == lua.LUA_TSTRING {
+        text := string_bytes(lua_string_at(thread, -1))
+        if text.count > STEP_STRING_BYTES {
+            text = text[..<STEP_STRING_BYTES]
+        }
+        message = copy_or_empty(bytes_string(text), allocator)
+    }
+    else {
+        error := error_at(thread, -1, status, allocator)
+        message = copy_or_empty(error.message, allocator)
+        release_host_error(error)
+    }
     place : u8[80]
     count := innermost_place(thread, &place)
     where := if count == 0 { "" } else { copy_or_empty(string_of(&place[0], count), allocator) }
@@ -647,62 +1005,80 @@ innermost_place :: fn(thread : ptr[mut lua.lua_State], place : ptr[mut u8[80]]) 
     return count
 }
 
-/**
- * The budget's count hook (LUA_MASKCOUNT, every slice instructions) on a script's thread and the coroutines it makes
- * (lua_newthread copies the hook): charges the slice to the state's budget. Once only the reserve is left, it yields
- * the script's own thread where it can (OutOfBudget); elsewhere it lets the code go on on the reserve, and raises
- * "budget exceeded" once that's spent. With no budget (LUA_NOBUDGET: a coroutine resumed outside a budgeted run) it
- * does nothing.
- */
-budget_hook :: fn(L : ptr[mut lua.lua_State], ar : ptr[mut lua.lua_Debug]) -> Result[void, lua.Thrown] {
-    budget := lua.lua_getbudget(L)
-    if budget < 0 {
-        return .Ok
-    }
-    left := budget - cast[i64](lua.lua_gethookcount(L))
-    if left < 0 {
-        left = 0
-    }
-    lua.lua_setbudget(L, left)
-    state := &host_of(L).scripts
-    if left > state.reserve {
-        return .Ok
-    }
-    running := state.running or_return .Ok
-    if running.thread == L && lua.lua_isyieldable(L) != 0 {
-        state.yield_kind = .Budget
-        _ = lua.lua_yield(L, 0)?
-        return .Ok
-    }
-    if left > 0 {
-        return .Ok
-    }
-    lua.luaL_where(L, 0)?
-    _ = lua.lua_pushstring(L, "budget exceeded")?
-    lua.lua_concat(L, 2)?
-    _ = lua.lua_error(L)?
-    return .Ok
+/** Where a token is: waiting for its value or its await, holding a posted value, or done (awaited, or given). */
+TokenState :: enum {
+    Pending,
+    Posted,
+    Taken,
 }
 
-/** A token's userdata: what a script holds (lua_host.Token). */
+/**
+ * A token's userdata: what a script holds (lua_host.Token), one per token, kept in the tokens table (weakly) while
+ * pending or posted. Its user value 1 is the posted value, while Posted.
+ */
 TokenData :: struct {
     id : u64,
-    script : u64,
+    script : ScriptId,
+    state : TokenState,
 }
 
 /**
- * Pushes token onto L's stack as a new userdata of the token metatable (TOKEN_TYPE_NAME). For a host function (an
- * action giving a script a token): raises a memory error as any push.
+ * For a host function running in a script's run (an action giving the script something to await, as ui.ask): makes
+ * a token for the running script and pushes its userdata onto L's stack, which the host function gives the script
+ * (it must reach the script: a token nothing in Lua holds is dropped). The host posts to it (post) once it has the
+ * value. Also what `token()` does.
+ *
+ * Raises "no script is running" outside a run (in close_script's __close handlers it makes a token of the closing
+ * script, which no post reaches); raises a memory error.
+ *
+ * @return The token, also on top of L.
  */
-push_token :: fn(L : ptr[mut lua.lua_State], token : Token) -> Result[void, lua.Thrown] {
-    room := lua.lua_newuserdatauv(L, size_of(TokenData), 0)?
+new_token_here :: fn(L : ptr[mut lua.lua_State]) -> Result[Token, lua.Thrown] {
+    host := host_of(L)
+    state := &host.scripts
+    if state.running == 0 {
+        _ = lua.luaL_error(L, "no script is running")?
+        return .Ok(Token.{}) // Unreachable: luaL_error raises
+    }
+    index := state.running - 1
+    script := ScriptId.{index = index, generation = record_at(state, index).generation}
+    id := state.last_token + 1
+    state.last_token = id // spent even when what follows raises: no two userdata share an id
+    lua.luaL_checkstack(L, 3, "no room")?
+    room := lua.lua_newuserdatauv(L, size_of(TokenData), 1)?
     if room.count == 0 || room.count < size_of(TokenData) {
         _ = lua.luaL_error(L, "not enough memory")? // Unreachable: the userdata has the size asked
-        return .Ok
+        return .Ok(Token.{})
     }
     data := cast[ptr[mut TokenData]](cast[rawptr](&room[0]))
-    data^ = TokenData.{id = token.id, script = token.script}
+    data^ = TokenData.{id = id, script = script, state = .Pending}
     lua.luaL_setmetatable(L, TOKEN_TYPE_NAME)?
+    _ = lua.lua_rawgeti(L, lua.LUA_REGISTRYINDEX, cast[lua.lua_Integer](state.tokens))
+    lua.lua_pushvalue(L, -2)
+    lua.lua_rawseti(L, -2, cast[lua.lua_Integer](id))?
+    lua.lua_pop(L, 1)?
+    return .Ok(Token.{vm = host, id = id, script = script})
+}
+
+/**
+ * Pushes token's userdata onto L's stack (for a host function, or a converter giving a token back to a script).
+ * Raises for a token of another Vm, and for one that's no longer pending or posted (awaited, or dropped by its
+ * script and collected).
+ */
+push_token :: fn(L : ptr[mut lua.lua_State], token : Token) -> Result[void, lua.Thrown] {
+    host := host_of(L)
+    if token.vm != host {
+        _ = lua.luaL_error(L, "a token of another Vm")?
+        return .Ok
+    }
+    lua.luaL_checkstack(L, 2, "no room")?
+    _ = lua.lua_rawgeti(L, lua.LUA_REGISTRYINDEX, cast[lua.lua_Integer](host.scripts.tokens))
+    kind := lua.lua_rawgeti(L, -1, cast[lua.lua_Integer](token.id))
+    lua.lua_remove(L, -2)?
+    if kind != lua.LUA_TUSERDATA {
+        lua.lua_pop(L, 1)?
+        _ = lua.luaL_error(L, "the token was awaited already, or dropped")?
+    }
     return .Ok
 }
 
@@ -713,16 +1089,7 @@ token_at :: fn(L : ptr[mut lua.lua_State], index : i32) -> Result[Token?, lua.Th
         return .Ok(null)
     }
     data := cast[ptr[TokenData]](p)
-    return .Ok(Token.{id = data.id, script = data.script})
-}
-
-/** The tokens' __eq: two userdata of the same token are equal. */
-token_eq :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
-    a := token_at(L, 1)?
-    b := token_at(L, 2)?
-    same := a is_some && b is_some && (a or_else Token.{}).id == (b or_else Token.{}).id
-    lua.lua_pushboolean(L, if same { 1 } else { 0 })
-    return .Ok(1)
+    return .Ok(Token.{vm = host_of(L), id = data.id, script = data.script})
 }
 
 /** The tokens' __tostring: "token <id>". */
@@ -734,89 +1101,78 @@ token_tostring :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
 }
 
 /**
- * Makes a token for script: a value it can await once, which post gives a value. Its mailbox keeps the token till
- * the script awaits it (or closes).
- *
- * @return The token; a Memory error when the mailbox can't grow.
- */
-new_token :: fn(vm : ptr[mut Vm], script : ptr[Script], allocator := context.allocator) -> Result[Token, HostError] {
-    return new_token_for(vm, script.record, allocator)
-}
-
-/** new_token's work, for the record of a script. */
-new_token_for :: fn(
-    vm : ptr[mut Vm],
-    record : ptr[mut ScriptRecord],
-    allocator : runtime.Allocator
-) -> Result[Token, HostError] {
-    host := record.host
-    assert(host == vm.host, "a Script of another Vm")
-    state := &host.scripts
-    id := state.last_token + 1
-    grown : runtime.AllocatorError? = null
-    push_context adding (allocator = host.allocator) {
-        grown = maps.map_try_put(&record.tokens, id, false)
-    }
-    if grown != null {
-        return .Error(make_host_error(.Memory, "not enough memory", "", allocator))
-    }
-    state.last_token = id
-    return .Ok(Token.{id = id, script = record.id})
-}
-
-/**
- * A host function giving the running script a fresh token (new_token): `local t = token()`, which the script can
- * pass to the host (an action) and later await. Raises "no script is running" outside a run, and a memory error.
+ * A host function giving the running script a fresh token (new_token_here): `local t = token()`, which the script can
+ * pass to the host (an action, or a yield) and later await. Raises "no script is running" outside a run, and a memory
+ * error.
  */
 token_function :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
-    host := host_of(L)
-    record := host.scripts.running or_else {
-        return lua.luaL_error(L, "no script is running")
-    }
-    match new_token_for(&host.vm, record, host.allocator) {
-        case Ok(token) => push_token(L, token)?
-        case Error(error) => {
-            release_host_error(error)
-            return lua.luaL_error(L, "not enough memory")
-        }
-    }
+    _ = new_token_here(L)?
     return .Ok(1)
 }
 
 /** What post did with its value. */
 Posted :: enum {
-    /** The script was waiting on the token: it has the value, and is runnable. */
+    /** The script was waiting on the token: it has the value, and is runnable (at the end of the ready queue). */
     Delivered,
-    /** The script wasn't waiting on it yet: the value waits in its mailbox, and await will return it at once. */
+    /** The script wasn't waiting on it yet: the value waits in the token, and await will return it at once. */
     Held,
 }
 
-/** post's mail request, through the protected step: mail[token] = the value. */
-MailRequest :: struct #scoped {
-    mail : i32,
-    token : u64,
-    value : ptr[Value],
+/** post's lookup, through the protected step. */
+TokenLookup :: struct #scoped {
+    tokens : i32,
+    id : u64,
+    /** The token's data, while its userdata is on the stack; null when the token isn't in the table. */
+    data : ptr[mut TokenData]?,
 }
 
-/** Stores the request's value in the mail table, under the token's id. */
-mail_step :: fn(L : ptr[mut lua.lua_State], data : rawptr) -> Result[void, lua.Thrown] {
-    request := cast[ptr[MailRequest]](data)
-    lua.luaL_checkstack(L, 2, "no room")?
-    _ = lua.lua_rawgeti(L, lua.LUA_REGISTRYINDEX, cast[lua.lua_Integer](request.mail))
-    push_value(L, request.value)?
-    lua.lua_rawseti(L, -2, cast[lua.lua_Integer](request.token))?
-    lua.lua_pop(L, 1)?
+/** Pushes the token's userdata from the tokens table (nil when it isn't there), and finds its data. */
+find_token_step :: fn(L : ptr[mut lua.lua_State], data : rawptr) -> Result[void, lua.Thrown] {
+    request := cast[ptr[mut TokenLookup]](data)
+    lua.luaL_checkstack(L, 3, "no room")?
+    _ = lua.lua_rawgeti(L, lua.LUA_REGISTRYINDEX, cast[lua.lua_Integer](request.tokens))
+    kind := lua.lua_rawgeti(L, -1, cast[lua.lua_Integer](request.id))
+    lua.lua_remove(L, -2)?
+    if kind == lua.LUA_TUSERDATA {
+        request.data = cast[ptr[mut TokenData]](lua.lua_touserdata(L, -1))
+    }
     return .Ok
 }
 
+/** post's hold request, through the protected step: the value, set as the user value of the token on top. */
+HoldRequest :: struct #scoped {
+    value : ptr[Value],
+}
+
+/** Sets the request's value as user value 1 of the userdata on top. */
+hold_step :: fn(L : ptr[mut lua.lua_State], data : rawptr) -> Result[void, lua.Thrown] {
+    request := cast[ptr[HoldRequest]](data)
+    lua.luaL_checkstack(L, 1, "no room")?
+    push_value(L, request.value)?
+    _ = lua.lua_setiuservalue(L, -2, 1)
+    return .Ok
+}
+
+/** Takes token id out of the tokens table of L's state (nothing allocated). L needs 2 free slots. */
+forget_token :: fn(L : ptr[mut lua.lua_State], tokens : i32, id : u64) {
+    _ = lua.lua_rawgeti(L, lua.LUA_REGISTRYINDEX, cast[lua.lua_Integer](tokens))
+    lua.lua_pushnil(L)
+    match lua.lua_rawseti(L, -2, cast[lua.lua_Integer](id)) {
+        case Ok => {}
+        case Error(thrown) => lua.Thrown_release(thrown) // Unreachable: clearing a key allocates nothing
+    }
+    restore_top(L, -2)
+}
+
 /**
- * Gives token its value: the script awaiting it gets it, or, before it awaits, its mailbox keeps it. A token takes
- * one value.
+ * Gives token its value: the script awaiting it gets it, or, before it awaits, the token keeps it till the await. A
+ * token takes one value.
  *
  * @param value Copied into Lua; the caller keeps it.
  * @param allocator Where an error's copies come from.
- * @return What was done with it; a Runtime error when token's script is closed, the token was already awaited, or it
- *     already has a value; a Memory error when the value doesn't fit (nothing changes then).
+ * @return What was done with it; a Runtime error, with nothing changed, for a token of another Vm, a token whose
+ *     script is closed or has ended (Finished or Failed), one already awaited or dropped by its script, or one with a
+ *     value already; a Memory error when the value doesn't fit (nothing changes then).
  */
 post :: fn(
     vm : ptr[mut Vm],
@@ -826,45 +1182,58 @@ post :: fn(
 ) -> Result[Posted, HostError] {
     host := vm.host
     state := &host.scripts
-    record := maps.map_get(&state.records, token.script) or_else {
+    if token.vm != host {
+        return .Error(make_host_error(.Runtime, "a token of another Vm", "", allocator))
+    }
+    record := find_record(state, token.script) or_else {
         return .Error(make_host_error(.Runtime, "the token's script is closed", "", allocator))
     }
-    posted := maps.map_get(&record.tokens, token.id) or_else {
-        return .Error(make_host_error(.Runtime, "the token was awaited already, or isn't its script's", "", allocator))
+    if record.status == .Finished || record.status == .Failed {
+        return .Error(make_host_error(.Runtime, "the token's script has ended", "", allocator))
     }
-    if posted {
+    L := vm.L
+    base := lua.lua_gettop(L)
+    lookup := TokenLookup.{tokens = state.tokens, id = token.id, data = null}
+    protected(L, find_token_step, cast[rawptr](&lookup), allocator, base)?
+    defer restore_top(L, base)
+    data := lookup.data or_else {
+        return .Error(make_host_error(.Runtime, "the token was awaited already, or dropped", "", allocator))
+    }
+    if data.state != .Pending {
         return .Error(make_host_error(.Runtime, "the token has a value already", "", allocator))
     }
     if record.status == .AwaitingToken && record.awaited == token.id {
-        push_values(vm, record.thread, view_of(value, 1), allocator)?
-        _ = maps.map_remove(&record.tokens, token.id)
+        push_values(vm, thread_of(record), view_of(value, 1), allocator)?
+        data.state = .Taken
+        forget_token(L, state.tokens, token.id)
         record.awaited = 0
-        record.nargs = 1
-        record.status = .Ready
+        make_ready(state, token.script.index, 1)
         return .Ok(.Delivered)
     }
-    L := vm.L
-    request := MailRequest.{mail = state.mail, token = token.id, value = value}
-    protected(L, mail_step, cast[rawptr](&request), allocator, lua.lua_gettop(L))?
-    push_context marking (allocator = host.allocator) {
-        maps.map_put(&record.tokens, token.id, true) // the key is there: nothing grows
-    }
+    request := HoldRequest.{value = value}
+    protected(L, hold_step, cast[rawptr](&request), allocator, base + 1)?
+    data.state = .Posted
     return .Ok(.Held)
 }
 
 /**
- * Gives every script awaiting the tag named name the value, each its own copy in Lua, and makes them runnable. A
- * script that isn't waiting on it yet doesn't get it: tags aren't kept.
+ * Gives every script awaiting the tag named name the value, each its own copy in Lua, and makes them runnable (at
+ * the end of the ready queue, in the order they began waiting). A tag reaches only the scripts waiting on it at the
+ * moment it's posted: unlike a token's post, which waits in the token for the await, a tag isn't kept for a script
+ * that awaits it later.
  *
  * @param value Copied into Lua for each script; the caller keeps it.
+ * @param woken Where the ids of the scripts woken are added, in order; null for none. Grown (from its own allocator,
+ *     or the context's when it has none) before any script is woken.
  * @param allocator Where an error's copies come from.
- * @return How many scripts got it; a Memory error when a copy doesn't fit, after those already reached got theirs (the
- *     rest still wait).
+ * @return How many scripts got it; a Memory error when woken can't grow (none got it), or when a copy doesn't fit,
+ *     after those already reached got theirs (they're in woken; the rest still wait).
  */
 post_tag :: fn(
     vm : ptr[mut Vm],
     name : string,
     value : ptr[Value],
+    woken : ptr[mut ScriptId[..]]? = null,
     allocator := context.allocator
 ) -> Result[usize, HostError] {
     host := vm.host
@@ -872,30 +1241,50 @@ post_tag :: fn(
     waiters := maps.map_get(&state.tags, name) or_else {
         return .Ok(0)
     }
+    if woken is_some {
+        list := bit_cast[ptr[mut ScriptId[..]]](woken)
+        waiting : usize = 0
+        at := waiters.first
+        loop {
+            if at == 0 {
+                break
+            }
+            waiting += 1
+            at = record_at(state, at - 1).tag_next
+        }
+        if runtime.array_try_reserve(list, list.count + waiting) != null {
+            return .Error(make_host_error(.Memory, "not enough memory", "", allocator))
+        }
+    }
     count : usize = 0
-    id := waiters.first
+    link := waiters.first
     loop {
-        if id == 0 {
+        if link == 0 {
             break
         }
-        record := maps.map_get(&state.records, id) or_break
+        index := link - 1
+        record := record_at(state, index)
         next := record.tag_next
-        push_values(vm, record.thread, view_of(value, 1), allocator)?
-        unlink_tag(state, record)
-        record.nargs = 1
-        record.status = .Ready
+        push_values(vm, thread_of(record), view_of(value, 1), allocator)?
+        unlink_tag(host, index)
+        make_ready(state, index, 1)
+        if woken is_some {
+            list := bit_cast[ptr[mut ScriptId[..]]](woken)
+            runtime.array_add(list, ScriptId.{index = index, generation = record.generation}) // reserved: no allocation
+        }
         count += 1
-        id = next
+        link = next
     }
     return .Ok(count)
 }
 
 /**
- * Takes record off its tag's waiting list, freeing the tag's name when no one waits on it any more; record's tag is
+ * Takes slot index off its tag's waiting list, freeing the tag's name when no one waits on it any more; its tag is
  * then "".
  */
-unlink_tag :: fn(state : ptr[mut ScriptsState], record : ptr[mut ScriptRecord]) {
-    host := record.host
+unlink_tag :: fn(host : ptr[mut HostState], index : u32) {
+    state := &host.scripts
+    record := record_at(state, index)
     waiters := maps.map_get_pointer(&state.tags, record.tag) or_else {
         record.tag = ""
         return void
@@ -904,19 +1293,13 @@ unlink_tag :: fn(state : ptr[mut ScriptsState], record : ptr[mut ScriptRecord]) 
         waiters.first = record.tag_next
     }
     else {
-        match maps.map_get(&state.records, record.tag_previous) {
-            case Some(previous) => previous.tag_next = record.tag_next
-            case None => {}
-        }
+        record_at(state, record.tag_previous - 1).tag_next = record.tag_next
     }
     if record.tag_next == 0 {
         waiters.last = record.tag_previous
     }
     else {
-        match maps.map_get(&state.records, record.tag_next) {
-            case Some(next) => next.tag_previous = record.tag_previous
-            case None => {}
-        }
+        record_at(state, record.tag_next - 1).tag_previous = record.tag_previous
     }
     if waiters.first == 0 {
         name := waiters.name
@@ -931,25 +1314,25 @@ unlink_tag :: fn(state : ptr[mut ScriptsState], record : ptr[mut ScriptRecord]) 
 }
 
 /**
- * Puts record at the end of the waiting list of the tag named name, copying the name for the tags map when it's the
- * first waiter. Raises a memory error.
+ * Puts slot index at the end of the waiting list of the tag named name, copying the name for the tags map when it's
+ * the first waiter. Raises a memory error.
  */
 link_tag :: fn(
     L : ptr[mut lua.lua_State],
-    state : ptr[mut ScriptsState],
-    record : ptr[mut ScriptRecord],
+    host : ptr[mut HostState],
+    index : u32,
     name : string
 ) -> Result[void, lua.Thrown] {
-    host := record.host
+    state := &host.scripts
+    record := record_at(state, index)
     match maps.map_get_pointer(&state.tags, name) {
         case Some(waiters) => {
-            match maps.map_get(&state.records, waiters.last) {
-                case Some(last) => last.tag_next = record.id
-                case None => {}
+            if waiters.last != 0 {
+                record_at(state, waiters.last - 1).tag_next = index + 1
             }
             record.tag_previous = waiters.last
             record.tag_next = 0
-            waiters.last = record.id
+            waiters.last = index + 1
             record.tag = waiters.name
             return .Ok
         }
@@ -962,7 +1345,7 @@ link_tag :: fn(
     }
     grown : runtime.AllocatorError? = null
     push_context adding (allocator = host.allocator) {
-        grown = maps.map_try_put(&state.tags, key, TagWaiters.{first = record.id, last = record.id, name = key})
+        grown = maps.map_try_put(&state.tags, key, TagWaiters.{first = index + 1, last = index + 1, name = key})
     }
     if grown != null {
         strings.free_string(key, host.allocator)
@@ -975,148 +1358,194 @@ link_tag :: fn(
     return .Ok
 }
 
-/** await's step for a token posted early: pushes mail[token] and clears it. */
-take_mail :: fn(L : ptr[mut lua.lua_State], mail : i32, token : u64) -> Result[void, lua.Thrown] {
-    lua.luaL_checkstack(L, 3, "no room")?
-    _ = lua.lua_rawgeti(L, lua.LUA_REGISTRYINDEX, cast[lua.lua_Integer](mail))
-    _ = lua.lua_rawgeti(L, -1, cast[lua.lua_Integer](token))
-    lua.lua_pushnil(L)
-    lua.lua_rawseti(L, -3, cast[lua.lua_Integer](token))?
-    lua.lua_remove(L, -2)?
-    return .Ok
-}
-
 /**
  * The host function scripts wait with: `local v = await(token)` or `local v = await("tag.name")`. On the script's own
- * thread it yields the script to the host till the token (post) or the tag (post_tag) has a value, and returns it; a
- * token posted before the await returns its value at once, without yielding. A token can be awaited once, by the
- * script it was made for.
+ * thread it yields the script to the host till the token (post) or the tag (post_tag) has a value, and returns it. A
+ * token posted before the await returns its value at once, without yielding; a tag gets only a post_tag made while
+ * the script waits on it, never one made before. A token can be awaited once, by the script it was made for.
  *
  * Anywhere else (in a coroutine the script made) it yields that coroutine to its resumer with its arguments, as
  * coroutine.yield does: the host never sees it. Outside any script it raises "attempt to yield from outside a
  * coroutine", and where the script can't yield (a Lua function a library function calls, such as a table.sort
- * comparator) "attempt to yield across a C-call boundary".
+ * comparator, or a __close that close_script runs) "attempt to yield across a C-call boundary".
  *
- * Raises "bad argument #1 to 'await' (token or tag name expected, got ...)" for anything else, and an error for a
- * token of another script ("await: the token belongs to another script") or one already awaited ("await: the token
- * was awaited already").
+ * Raises "bad argument #1 to 'await' (token or tag name expected, got ...)" for anything else, "bad argument #1 to
+ * 'await' (tag name longer than 256 bytes)" past MAX_TAG_BYTES, and an error for a token of another script ("await:
+ * the token belongs to another script") or one already awaited ("await: the token was awaited already").
  */
 await :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
     host := host_of(L)
     state := &host.scripts
-    running := state.running or_else {
+    if state.running == 0 {
         return lua.lua_yield(L, lua.lua_gettop(L))
     }
+    index := state.running - 1
+    running := record_at(state, index)
     if running.thread != L {
         return lua.lua_yield(L, lua.lua_gettop(L))
     }
-    found := token_at(L, 1)?
-    if found is_some {
-        token := found or_else Token.{}
-        if token.script != running.id {
+    raw := lua.luaL_testudata(L, 1, TOKEN_TYPE_NAME)?
+    if raw != null {
+        data := cast[ptr[mut TokenData]](raw)
+        if data.script != ScriptId.{index = index, generation = running.generation} {
             return lua.luaL_error(L, "await: the token belongs to another script")
         }
-        posted := maps.map_get(&running.tokens, token.id) or_else {
+        if data.state == .Taken {
             return lua.luaL_error(L, "await: the token was awaited already")
         }
-        if posted {
-            take_mail(L, state.mail, token.id)?
-            _ = maps.map_remove(&running.tokens, token.id)
+        if data.state == .Posted {
+            lua.luaL_checkstack(L, 3, "no room")?
+            forget_token(L, state.tokens, data.id)
+            _ = lua.lua_getiuservalue(L, 1, 1)
+            lua.lua_pushnil(L)
+            _ = lua.lua_setiuservalue(L, 1, 1)
+            data.state = .Taken
             return .Ok(1)
         }
         if lua.lua_isyieldable(L) == 0 {
             return lua.lua_yield(L, 0) // raises why it can't
         }
         running.status = .AwaitingToken
-        running.awaited = token.id
+        running.awaited = data.id
         state.yield_kind = .Await
         return lua.lua_yield(L, 0)
     }
     if lua.lua_type(L, 1) != lua.LUA_TSTRING {
         return lua.luaL_typeerror(L, 1, "token or tag name")
     }
+    name := lua_string_at(L, 1)
+    if name.count > MAX_TAG_BYTES {
+        return lua.luaL_argerror(L, 1, "tag name longer than 256 bytes")
+    }
     if lua.lua_isyieldable(L) == 0 {
         return lua.lua_yield(L, 0) // raises why it can't
     }
-    link_tag(L, state, running, lua_string_at(L, 1))?
+    link_tag(L, host, index, name)?
     running.status = .AwaitingTag
     state.yield_kind = .Await
     return lua.lua_yield(L, 0)
 }
 
-/** The status lua_closethread gave thread as a result: an error with the message closing raised. */
-close_result :: fn(
-    thread : ptr[mut lua.lua_State],
-    status : i32,
+/** Whether status is a failure's: neither LUA_OK nor LUA_YIELD. */
+is_error_status :: fn(status : i32) -> bool {
+    return status != lua.LUA_OK && status != lua.LUA_YIELD
+}
+
+/**
+ * Closes the script id names: its thread's pending to-be-closed variables are closed (lua_closethread, as
+ * coroutine.close; a Failed script's with its error), under budget and with a ScriptContext pushed, and its thread is
+ * unpinned; the tokens it held are refused from then on, and their values are dropped as the collector frees them. id
+ * is stale afterwards.
+ *
+ * Not while a script runs (from a host function): close it once run has returned.
+ *
+ * @param budget The steps the __close handlers may take together (budget.hsc's close_thread_budgeted: nothing can
+ *     yield there, so past the budget and its reserve they fail with "budget exceeded"); null for no limit.
+ * @param allocator Where an error's copies come from.
+ * @return An error raised anew by a __close (the rest are still closed, as lua_closethread does), not a Failed
+ *     script's own failure, which run reported; the script is closed either way. A Runtime error, with nothing
+ *     changed, for a stale id, or while a script runs.
+ */
+close_script :: fn(
+    vm : ptr[mut Vm],
+    id : ScriptId,
+    budget : i64? = CLOSE_BUDGET,
+    allocator := context.allocator
+) -> Result[void, HostError] {
+    host := vm.host
+    state := &host.scripts
+    record := find_record(state, id) or_else {
+        return .Error(no_script_error(allocator))
+    }
+    if state.running != 0 {
+        return .Error(make_host_error(.Runtime, "cannot close a script while a script runs", "", allocator))
+    }
+    result := close_thread(vm, id.index, record, budget, allocator)
+    if record.status == .AwaitingTag {
+        unlink_tag(host, id.index)
+    }
+    ready_remove(state, id.index)
+    match lua.luaL_unref(vm.L, lua.LUA_REGISTRYINDEX, record.pin) {
+        case Ok => {}
+        case Error(thrown) => lua.Thrown_release(thrown) // Unreachable: unref allocates nothing
+    }
+    state.open -= 1
+    free_slot(state, id.index)
+    return result
+}
+
+/** close_script's work on the thread: its __close handlers run under budget, and what came of it. */
+close_thread :: fn(
+    vm : ptr[mut Vm],
+    index : u32,
+    record : ptr[mut ScriptRecord],
+    budget : i64?,
     allocator : runtime.Allocator
 ) -> Result[void, HostError] {
+    host := vm.host
+    state := &host.scripts
+    thread := thread_of(record_at(state, index))
+    L := vm.L
+    base := lua.lua_gettop(L)
+    defer restore_top(L, base)
+    /*
+     * A Failed script's error object, which failure_of left on its thread: a copy on the main thread, to tell a
+     * __close's new error from it.
+     */
+    saved := false
+    if record.status == .Failed && is_error_status(lua.lua_status(thread)) && lua.lua_gettop(thread) > 0 {
+        if has_room(L, 2) && has_room(thread, 1) {
+            lua.lua_pushvalue(thread, -1)
+            lua.lua_xmove(thread, L, 1)
+            saved = true
+        }
+    }
+    state.running = index + 1 // its own thread can't yield in a close: await raises there
+    state.yield_kind = .Plain
+    state.context = ScriptContext.{
+        vm = &host.vm,
+        thread = thread,
+        script = cast[rawptr](record_at(state, index)),
+        app = host.app,
+    }
+    status := LUA_RAISED
+    node := runtime.extension_node(&state.context)
+    push_context closing (extensions = &node) {
+        match close_thread_budgeted(vm, thread, budget) {
+            case Ok(result) => status = result
+            case Error(thrown) => lua.Thrown_release(thrown)
+        }
+    }
+    state.running = 0
+    state.context.thread = null
+    state.context.script = null
     if status == lua.LUA_OK {
         return .Ok
     }
     if status == LUA_RAISED {
         return .Error(make_host_error(.Runtime, "a raise passed through to the thread's base level", "", allocator))
     }
+    if saved {
+        lua.lua_xmove(thread, L, 1) // the room was checked above
+        if lua.lua_rawequal(L, -1, -2) != 0 {
+            return .Ok // the script's own failure, which run reported
+        }
+        error := error_at(L, -1, status, allocator)
+        return .Error(compiler.take(&error)) // Hemera: a Result literal doesn't move an owner (hemera_issues)
+    }
     error := error_at(thread, -1, status, allocator)
     return .Error(compiler.take(&error)) // Hemera: a Result literal doesn't move an owner (hemera_issues)
 }
 
 /**
- * Closes script: its thread's pending to-be-closed variables are closed (lua_closethread, as coroutine.close), its
- * mailbox's values dropped, and its tokens and the thread freed. A post to its tokens afterwards is an error.
- *
- * Not from inside the script's own run (asserted): a host function the script calls can't close it; close it once run
- * has returned.
- *
- * @param allocator Where an error's copies come from.
- * @return An error raised by a __close (the rest are still closed, as lua_closethread does); the script is closed
- *     either way.
+ * Closes the script id names, as close_script with CLOSE_BUDGET does, an error a __close raises logged to
+ * context.logger as a warning (a stale id is ignored): for a host done with a script that doesn't care how it ends.
  */
-close_script :: fn(script : Script, allocator := context.allocator) -> Result[void, HostError] {
-    record := script.record
-    compiler.forget(script)
-    host := record.host
-    state := &host.scripts
-    vm := &host.vm
-    assert(record.status != .Running, "a script closed from inside its own run: close it once run returns")
-    status : i32 = lua.LUA_OK
-    match lua.lua_closethread(record.thread, vm.L) {
-        case Ok(result) => status = result
-        case Error(thrown) => {
-            lua.Thrown_release(thrown)
-            status = LUA_RAISED
-        }
+drop_script :: fn(vm : ptr[mut Vm], id : ScriptId) {
+    if find_record(&vm.host.scripts, id) is_none {
+        return void
     }
-    result := close_result(record.thread, status, allocator)
-    if record.status == .AwaitingTag {
-        unlink_tag(state, record)
-    }
-    // the mailbox: drop the values posted early
-    L := vm.L
-    at : usize = 0
-    loop {
-        entry := maps.map_next(&record.tokens, &at) or_break
-        if entry.value^ {
-            _ = lua.lua_rawgeti(L, lua.LUA_REGISTRYINDEX, cast[lua.lua_Integer](state.mail))
-            lua.lua_pushnil(L)
-            match lua.lua_rawseti(L, -2, cast[lua.lua_Integer](entry.key)) {
-                case Ok => {}
-                case Error(thrown) => lua.Thrown_release(thrown) // Unreachable: clearing a key allocates nothing
-            }
-            restore_top(L, -2)
-        }
-    }
-    push_context closing (allocator = host.allocator) {
-        maps.map_free(&record.tokens)
-        _ = maps.map_remove(&state.records, record.id)
-    }
-    release_ref(compiler.take(&record.pin))
-    runtime.free_aligned(record, align_of(ScriptRecord), host.allocator)
-    return result
-}
-
-/** Script's release when dropped: close_script, a failing __close logged to context.logger as a warning. */
-drop_script :: fn(script : Script) {
-    match close_script(script) {
+    match close_script(vm, id) {
         case Ok => {}
         case Error(error) => {
             runtime.log_warn("closing a Lua script: %", error.message)
