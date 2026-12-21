@@ -4,6 +4,7 @@ import compiler from "base:compiler"
 import runtime from "base:runtime"
 import reflection from "std:reflection"
 import slices from "std:slices"
+import strings from "std:strings"
 import text_buffer from "std:text_buffer"
 
 /**
@@ -27,12 +28,19 @@ import text_buffer from "std:text_buffer"
  */
 tests_of :: fn(package : compiler.PackageInfo?, file : string = "") -> compiler.Code {
     found :: package or_return #code(testing.Test.[])
+    /*
+     * Where #test(CASES) finds its cases, by name with find_constant, never through found.constants: naming that field
+     * makes load_package work out every constant's value, which costs seconds in a big package. find_constant reads
+     * only the path, here a copy on the heap, since a pointer to found, a parameter's value, would be a deep one
+     */
+    path :: strings.clone(found.path) or_return #code(testing.Test.[])
+    cases_in := compiler.PackageInfo.{path = path}
     // The tests, put in the order they're declared, as reflection gives another
     tests : DeclaredTest[..]
     for &function, i in found.functions {
         if !function.is_test
             || !in_file(function.location.file_path, file)
-            || !is_test_signature(function, found.constants) {
+            || !is_test_signature(function, &cases_in) {
             continue
         }
         runtime.array_add(&tests, DeclaredTest.{location = function.location, index = i})
@@ -86,7 +94,7 @@ tests_of :: fn(package : compiler.PackageInfo?, file : string = "") -> compiler.
             runtime.array_add(&made, entry(function.name, reached, tag_list, tag_count))
             continue
         }
-        cases :: cases_of(found.constants, function.test_cases) or_else Cases.{}
+        cases :: cases_of(&cases_in, function.test_cases) or_else Cases.{}
         test :: compiler.name(function.name)
         list :: compiler.name(function.test_cases)
         for case_index in 0..<cases.count {
@@ -99,7 +107,7 @@ tests_of :: fn(package : compiler.PackageInfo?, file : string = "") -> compiler.
                     return testing.run_case_at(t, #insert test, #insert list, #insert case_index)
                 }
             })
-            label :: case_label(function.name, &cases, case_index)
+            label :: case_label(function.name, cases, case_index)
             runtime.array_add(&made, entry(label, wrapper, tag_list, tag_count))
         }
     }
@@ -152,45 +160,40 @@ Cases :: struct {
 /**
  * Find a #test(CASES) function's cases: a constant of the package's, a fixed array.
  *
- * @param constants The package's constants, looked in.
+ * @param package The test's package, looked in by its path; only this constant's value is worked out.
  * @param name The constant's name, as #test gives it.
  * @return The cases; null if the package has no such constant, or it isn't a fixed array.
  */
-cases_of :: fn(constants : compiler.ConstantInfo[], name : string) -> Cases? {
-    for &constant in constants {
-        if constant.name != name {
-            continue
-        }
-        info :: reflection.unaliased(type_info_of(constant.type))
-        if info.variant != .ARRAY {
-            return null
-        }
-        array :: cast[ptr[compiler.TypeInfoArray]](info)
-        if array.dimensions.count != 1 {
-            return null
-        }
-        dimension :: array.dimensions[0]
-        if dimension.type != .STATIC {
-            return null
-        }
-        element :: reflection.unaliased(array.base_type)
-        made := Cases.{
-            count = dimension.count,
-            data = constant.value.data,
-            size = array.base_type.size,
-            type = compiler.described_type(array.base_type),
-        }
-        if element.variant == .STRUCT {
-            for member in cast[ptr[compiler.TypeInfoStruct]](element).members {
-                if member.name == "name" && reflection.unaliased(member.member_type).variant == .STRING {
-                    made.named = true
-                    made.name_offset = member.offset
-                }
+cases_of :: fn(package : ptr[compiler.PackageInfo], name : string) -> Cases? {
+    constant :: compiler.find_constant(package, name) or_return null
+    info :: reflection.unaliased(type_info_of(constant.type))
+    if info.variant != .ARRAY {
+        return null
+    }
+    array :: cast[ptr[compiler.TypeInfoArray]](info)
+    if array.dimensions.count != 1 {
+        return null
+    }
+    dimension :: array.dimensions[0]
+    if dimension.type != .STATIC {
+        return null
+    }
+    element :: reflection.unaliased(array.base_type)
+    made := Cases.{
+        count = dimension.count,
+        data = constant.value.data,
+        size = array.base_type.size,
+        type = compiler.described_type(array.base_type),
+    }
+    if element.variant == .STRUCT {
+        for member in cast[ptr[compiler.TypeInfoStruct]](element).members {
+            if member.name == "name" && reflection.unaliased(member.member_type).variant == .STRING {
+                made.named = true
+                made.name_offset = member.offset
             }
         }
-        return made
     }
-    return null
+    return made
 }
 
 /**
@@ -201,7 +204,7 @@ cases_of :: fn(constants : compiler.ConstantInfo[], name : string) -> Cases? {
  * @param index Which case, from 0.
  * @return The name, from the context's allocator, lasting through the compilation.
  */
-case_label :: fn(test : string, cases : ptr[Cases], index : usize) -> string {
+case_label :: fn(test : string, cases : Cases, index : usize) -> string {
     storage : u8[256]
     label := text_buffer.make(storage)
     text_buffer.append(&label, test)
@@ -316,11 +319,11 @@ is_property :: fn(function : ptr[compiler.FunctionInfo]) -> bool {
  * Check a #test function's signature, reporting it at the function if it isn't a test's.
  *
  * @param function The function, marked #test.
- * @param constants Its package's constants, where #test(CASES) finds its cases.
+ * @param package Its package, where #test(CASES) finds its cases.
  * @return Whether it's fn(t: ptr[mut T]) -> Outcome, or with #test(CASES), fn(t: ptr[mut T], item: C) -> Outcome for
  *     CASES a constant fixed array of C; and not generic.
  */
-is_test_signature :: fn(function : ptr[compiler.FunctionInfo], constants : compiler.ConstantInfo[]) -> bool {
+is_test_signature :: fn(function : ptr[compiler.FunctionInfo], package : ptr[compiler.PackageInfo]) -> bool {
     takes :: if function.test_cases.count == 0 && !is_property(function) { cast[usize](1) } else { cast[usize](2) }
     right := function.generic_bindings.count == 0
         && function.parameters.count == takes
@@ -341,7 +344,7 @@ is_test_signature :: fn(function : ptr[compiler.FunctionInfo], constants : compi
         }
         return right
     }
-    found :: cases_of(constants, function.test_cases)
+    found :: cases_of(package, function.test_cases)
     match found {
         case Some(cases) => {
             if right && function.parameters.count == 2 {
