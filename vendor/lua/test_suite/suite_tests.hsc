@@ -1,10 +1,13 @@
 package lua_test_suite
 
 import compiler from "base:compiler"
+import runtime from "base:runtime"
 import io from "std:io"
 import os from "std:os"
+import random from "std:random"
 import strings from "std:strings"
 import testing from "std:testing"
+import time from "std:time"
 import lua from "vendor:lua"
 
 /*
@@ -117,7 +120,7 @@ EXPECTED_FAILURES :: ExpectedFailure.[
     .{
         file = "gc",
         cause = "gc.lua:139: pattern matching is not ported yet",
-        reason = "string.gsub's patterns at line 139 (lstrlib's matcher, L5); the modes, parameters, steps and collections before it pass, and gc reports the rest passes with its two gsub calls stubbed",
+        reason = "string.gsub's patterns at line 139 (lstrlib's matcher, L5); the modes, parameters, steps and collections before it pass; with its two gsub calls stubbed it runs on to line 381's string.match (the matcher again), where C Lua with the same stubs stops too",
     },
     .{
         file = "gengc",
@@ -708,5 +711,199 @@ stops_a_run_at_its_deadline #test #tags(LUA_SUITE) :: fn(t : ptr[mut testing.T])
     testing.expect_eq(t, strings.trim(ended.result.output), "2", "with its output")
     strings.free_string(ended.result.output)
     strings.free_string(ended.result.error_output)
+    return .Ok
+}
+
+/*
+ * -------------------------------------------------------------------------------------------------
+ * run_with_deadline on its own: commands of the system's, no interpreter
+ */
+
+/** How long these tests give a run past the deadline, or a quick one, in milliseconds: far above what either takes. */
+DEADLINE_SLACK_MS : i64 : 5000
+
+/** Milliseconds since start, by the monotonic clock. */
+elapsed_ms :: fn(start : runtime.MonotonicTime) -> i64 {
+    return time.total_milliseconds(time.since(start))
+}
+
+/**
+ * Whether a process is running: on Windows one whose image name is name (like "x.exe"), from tasklist; elsewhere one
+ * whose whole command line is name (like "sleep 3141"), from ps.
+ */
+is_running :: fn(t : ptr[mut testing.T], name : string) -> Result[bool, testing.Stopped] {
+    #if OS == .Windows {
+        filter := strings.format("IMAGENAME eq %", name) or_else ""
+        defer strings.free_string(filter)
+        arguments := string.["/FI", filter, "/NH"]
+        listed := run_tool(t, "tasklist", arguments[..], null)?
+        found :: strings.contains(listed.output, name)
+        strings.free_string(listed.output)
+        strings.free_string(listed.error_output)
+        return .Ok(found)
+    }
+    #else {
+        arguments := string.["-A", "-o", "args="]
+        listed := run_tool(t, "ps", arguments[..], null)?
+        found := false
+        lines := strings.lines(listed.output)
+        loop {
+            line := strings.next_line(&lines) or_break
+            if strings.equal(strings.trim(line), name) {
+                found = true
+                break
+            }
+        }
+        strings.free_string(listed.output)
+        strings.free_string(listed.error_output)
+        return .Ok(found)
+    }
+}
+
+/**
+ * Waits for no process named name to be running (is_running's names), checking again at once until it's gone or
+ * DEADLINE_SLACK_MS have passed.
+ *
+ * @return Whether it's gone.
+ */
+wait_until_gone :: fn(t : ptr[mut testing.T], name : string) -> Result[bool, testing.Stopped] {
+    start :: time.monotonic()
+    loop {
+        if !is_running(t, name)? {
+            return .Ok(true)
+        }
+        if elapsed_ms(start) > DEADLINE_SLACK_MS {
+            return .Ok(false)
+        }
+    }
+}
+
+/*
+ * A child that leaves a grandchild holding its output pipe: the run is stopped near the deadline, not when the
+ * grandchild ends, and the grandchild is gone afterwards. On Windows cmd starts a copy of ping under a name of its
+ * own, to find it by; elsewhere sh starts a sleep of a length of its own.
+ */
+ends_a_grandchild_holding_the_pipe #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    deadline_ms : u64 : 500
+    #if OS == .Windows {
+        system_root := testing.require_ok(t, os.get_environment("SystemRoot"), "SystemRoot is set")?
+        defer strings.free_string(system_root)
+        ping_path := strings.format("%\\System32\\PING.EXE", system_root) or_else ""
+        defer strings.free_string(ping_path)
+        ping := testing.require_ok(t, os.read_entire_file(ping_path), "ping is read")?
+        defer strings.free_string(ping)
+        folder := testing.require_ok(t, os.make_temporary_directory("deadline"), "a temporary folder is made")?
+        defer strings.free_string(folder)
+        defer _ = os.remove_directory(folder)
+        name := strings.format("deadline_ping_%.exe", random.below(1_000_000_000)) or_else ""
+        defer strings.free_string(name)
+        path := strings.format("%\\%", folder, name) or_else ""
+        defer strings.free_string(path)
+        testing.expect_eq(t, os.write_entire_file(path, ping), null, "ping is copied")
+        defer _ = os.delete_file(path)
+        program :: "cmd"
+        arguments := string.["/c", path, "-n", "30", "127.0.0.1"]
+    }
+    #else {
+        name := strings.format("sleep %", random.between(3000, 9999)) or_else ""
+        defer strings.free_string(name)
+        script := strings.format("%; echo late", name) or_else ""
+        defer strings.free_string(script)
+        program :: "sh"
+        arguments := string.["-c", script]
+    }
+    start :: time.monotonic()
+    ran := testing.require_ok(t, run_with_deadline(program, arguments[..], null, deadline_ms), "it runs")?
+    took :: elapsed_ms(start)
+    testing.expect(t, ran.timed_out, "it's stopped at its deadline")
+    testing.expect_ge(t, took, cast[i64](deadline_ms) - 100, "not before it")
+    testing.expect_lt(t, took, DEADLINE_SLACK_MS, "but soon after, not when the grandchild would end")
+    testing.expect(t, !strings.contains(ran.result.output, "late"), "the grandchild didn't get to its end")
+    strings.free_string(ran.result.output)
+    strings.free_string(ran.result.error_output)
+    testing.expect(t, wait_until_gone(t, name)?, "and the grandchild is gone")
+    return .Ok
+}
+
+/*
+ * A command that ends at once isn't held to its deadline, which is far off: it returns at once, not timed out, with
+ * its output. Elsewhere than Windows the deadline's length is one of its own, and the watchdog's sleep of that length
+ * isn't left behind.
+ */
+returns_a_quick_command_at_once #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    #if OS == .Windows {
+        program :: "cmd"
+        arguments := string.["/c", "echo quick"]
+        deadline_ms : u64 = 600_000
+    }
+    #else {
+        program :: "sh"
+        arguments := string.["-c", "echo quick"]
+        seconds :: random.between(3000, 9999)
+        deadline_ms : u64 = cast[u64](seconds) * 1000
+        sleep := strings.format("sleep %", seconds) or_else ""
+        defer strings.free_string(sleep)
+    }
+    start :: time.monotonic()
+    ran := testing.require_ok(t, run_with_deadline(program, arguments[..], null, deadline_ms), "it runs")?
+    took :: elapsed_ms(start)
+    testing.expect(t, !ran.timed_out, "it isn't timed out")
+    testing.expect_lt(t, took, DEADLINE_SLACK_MS, "it returns at once")
+    testing.expect_eq(t, ran.result.exit_code, 0, "it exits as it would")
+    testing.expect_eq(t, strings.trim(ran.result.output), "quick", "with its output")
+    testing.expect_eq(t, ran.result.error_output, "", "and nothing on standard error")
+    strings.free_string(ran.result.output)
+    strings.free_string(ran.result.error_output)
+    #if OS != .Windows {
+        testing.expect(t, wait_until_gone(t, sleep)?, "the watchdog's sleep is gone")
+    }
+    return .Ok
+}
+
+/* A command that writes without end is stopped near its deadline, with what it wrote till then and no more. */
+cuts_off_output_past_the_deadline #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    #if OS == .Windows {
+        program :: "cmd"
+        arguments := string.["/c", "for /L %i in (1,0,2) do @echo xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"]
+    }
+    #else {
+        program :: "sh"
+        arguments := string.["-c", "while :; do echo xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx; done"]
+    }
+    start :: time.monotonic()
+    ran := testing.require_ok(t, run_with_deadline(program, arguments[..], null, 500), "it runs")?
+    took :: elapsed_ms(start)
+    testing.expect(t, ran.timed_out, "it's stopped at its deadline")
+    testing.expect_lt(t, took, DEADLINE_SLACK_MS, "soon after it")
+    testing.expect_ne(t, ran.result.exit_code, 0, "it doesn't exit with 0")
+    testing.expect_gt(t, ran.result.output.count, cast[usize](0), "what it wrote till then is kept")
+    testing.expect(t, strings.starts_with(ran.result.output, "xxxx"), "as it wrote it")
+    strings.free_string(ran.result.output)
+    strings.free_string(ran.result.error_output)
+    return .Ok
+}
+
+/*
+ * A run that ends with the exit code a deadline's stop gives, by itself, isn't timed out: TIMED_OUT_EXIT_CODE on
+ * Windows; elsewhere a SIGKILL (137 through sh) that isn't the watchdog's, as from the OOM killer.
+ */
+tells_a_deadline_from_a_look_alike_exit #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    #if OS == .Windows {
+        program :: "cmd"
+        exit := strings.format("exit %", TIMED_OUT_EXIT_CODE) or_else ""
+        defer strings.free_string(exit)
+        arguments := string.["/c", exit]
+        expected :: cast[int](TIMED_OUT_EXIT_CODE)
+    }
+    #else {
+        program :: "sh"
+        arguments := string.["-c", "kill -KILL $$"]
+        expected :: 128 + 9
+    }
+    ran := testing.require_ok(t, run_with_deadline(program, arguments[..], null, 60_000), "it runs")?
+    testing.expect_eq(t, ran.result.exit_code, expected, "it exits with the look-alike code")
+    testing.expect(t, !ran.timed_out, "but isn't timed out")
+    strings.free_string(ran.result.output)
+    strings.free_string(ran.result.error_output)
     return .Ok
 }
