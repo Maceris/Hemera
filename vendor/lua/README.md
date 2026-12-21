@@ -224,11 +224,13 @@ the suite's internal tests need:
   `MINSTRTABSIZE` 2, `MAXIWTHABS` 3, `STRCACHE_N` and `STRCACHE_M` 23 and 5, `MAXINDEXRK` 1, `LUAI_MAXSTACK` 68000,
   `LUAI_MAXCCALLS` 180, and `LUA_COMPAT_GLOBAL` off.
 
-Of the rest of `ltests.h`, four things don't apply to the port: `l_sprintf`'s prefill of its buffer (the port writes
-numbers through its own buffers, never `sprintf`), `LUA_USE_JUMPTABLE` 0 (`luaV_execute` is always a `switch`),
-`LUAI_STRICT_ADDRESS` 0 (stack slots are indexes, which a reallocation leaves valid), and the undefs of
-`lua_strx2number` and `lua_number2strx` (the port always uses upstream's own). Two more follow the setting, constants
-in `lmathlib.hsc`: `LUA_COMPAT_MATHLIB` adds `math.atan2`, `cosh`, `sinh`, `tanh`, `pow` and `log10`, and `LUA_RAND32`
+Of the rest of `ltests.h`, three things don't apply to the port: `l_sprintf`'s prefill of its buffer (the port writes
+numbers through its own buffers, never `sprintf`), `LUA_USE_JUMPTABLE` 0 (`luaV_execute` is always a `switch`), and
+`LUAI_STRICT_ADDRESS` 0 (stack slots are indexes, which a reallocation leaves valid). The undefs of `lua_strx2number`
+and `lua_number2strx` follow the setting: the default build writes `%a` with `lua_hexfloat_format` (glibc's printf's
+output, every flag and precision), and the test build with upstream's own writer, which raises for modifiers, as
+ltests.h's build does; both read hex numbers with upstream's own `lua_strx2number`. Two more follow the setting,
+constants in `lmathlib.hsc`: `LUA_COMPAT_MATHLIB` adds `math.atan2`, `cosh`, `sinh`, `tanh`, `pow` and `log10`, and `LUA_RAND32`
 runs the random generator on 32-bit halves (upstream's code for machines without a 64-bit integer, selected by an
 `#if`), which gives the same numbers as the 64-bit one.
 
