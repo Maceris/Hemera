@@ -174,8 +174,9 @@ panicking`.
   no I/O of its own: output through the write function (`lua_setwritef`), `debug.debug`'s input through
   `lua_setreadf`, and `require`'s file searches, file loads and `LUA_PATH` through `lua_setpackagef`. With none set,
   nothing is written, nothing is read, and `require` finds no file. `os_lib` installs the process's own
-  (`lua_setprocesswrite`, `lua_setprocessread`, `lua_setprocesspackage`). Package paths use POSIX defaults on every
-  platform (`"/"`, no `"!"`).
+  (`lua_setprocesswrite`, `lua_setprocessread`, `lua_setprocesspackage`); its `ProcessInput` is the one reader of
+  standard input, shared by `io.stdin`, `debug.debug`, `luaL_loadfilex(NULL)` and the REPL, as C's `stdin` is.
+  Package paths use POSIX defaults on every platform (`"/"`, no `"!"`).
 * **A parameter whose pointer is stored on the heap is `#escaping`** (docs/memory.md, Escaping Parameters):
   `setsvalue(L, obj, x #escaping : ptr[mut TString])`, and so a function passing its own parameter on to one. Objects
   loaded through pointers or made by `luaC_newobj` are unrestricted already, so this is needed only along such chains.
