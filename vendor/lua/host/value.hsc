@@ -92,8 +92,13 @@ push_ref :: fn(L : ptr[mut lua.lua_State], ref : ptr[Ref]) {
  * @return The Ref; a Memory error when the registry can't grow.
  */
 copy_ref :: fn(ref : ptr[Ref], allocator := context.allocator) -> Result[Ref, HostError] {
-    main := ref.host.vm.L
-    push_ref(main, ref)
+    return copy_pinned(ref.host, ref.id, allocator)
+}
+
+/** copy_ref's work, for reference id of host's Vm. */
+copy_pinned :: fn(host : ptr[mut HostState], id : i32, allocator : runtime.Allocator) -> Result[Ref, HostError] {
+    main := host.vm.L
+    _ = lua.lua_rawgeti(main, lua.LUA_REGISTRYINDEX, cast[lua.lua_Integer](id))
     result := new_ref(main, -1, allocator)
     restore_top(main, -2)
     return result
@@ -101,9 +106,13 @@ copy_ref :: fn(ref : ptr[Ref], allocator := context.allocator) -> Result[Ref, Ho
 
 /** The Lua type of ref's value: lua.LUA_TNIL, LUA_TTABLE, LUA_TFUNCTION and the rest. */
 ref_type :: fn(ref : ptr[Ref]) -> i32 {
-    main := ref.host.vm.L
-    push_ref(main, ref)
-    kind := lua.lua_type(main, -1)
+    return pinned_type(ref.host, ref.id)
+}
+
+/** ref_type's work, for reference id of host's Vm. */
+pinned_type :: fn(host : ptr[mut HostState], id : i32) -> i32 {
+    main := host.vm.L
+    kind := lua.lua_rawgeti(main, lua.LUA_REGISTRYINDEX, cast[lua.lua_Integer](id))
     restore_top(main, -2)
     return kind
 }
@@ -144,6 +153,50 @@ release_value :: fn(value : Value) {
         case _ => {}
     }
     compiler.forget(value)
+}
+
+/** The Lua type of value: lua.LUA_TNIL, LUA_TBOOLEAN, LUA_TNUMBER, LUA_TSTRING, or a Ref's value's type. */
+value_type :: fn(value : ptr[Value]) -> i32 {
+    match value^ {
+        case Nil => return lua.LUA_TNIL
+        case Bool(_) => return lua.LUA_TBOOLEAN
+        case Int(_) => return lua.LUA_TNUMBER
+        case Float(_) => return lua.LUA_TNUMBER
+        case String(_) => return lua.LUA_TSTRING
+        case Ref(ref) => return pinned_type(ref.host, ref.id)
+    }
+}
+
+/**
+ * A copy of value, released on its own: a string's bytes copied again, a Ref copied (copy_ref).
+ *
+ * @param allocator Where a string's copy, a Ref's error and an error's copies come from.
+ * @return The copy; a Memory error when there's no memory for it.
+ */
+copy_value :: fn(value : ptr[Value], allocator := context.allocator) -> Result[Value, HostError] {
+    match value^ {
+        case Nil => return .Ok(.Nil)
+        case Bool(b) => return .Ok(.Bool(b))
+        case Int(i) => return .Ok(.Int(i))
+        case Float(f) => return .Ok(.Float(f))
+        case String(copy) => return string_value(copy.text, allocator)
+        case Ref(ref) => {
+            copied := copy_pinned(ref.host, ref.id, allocator)?
+            return .Ok(.Ref(compiler.take(&copied))) // Hemera: a Result literal doesn't move an owner (hemera_issues)
+        }
+    }
+}
+
+/**
+ * A new Ref to the value a Ref Value holds, released on its own.
+ *
+ * @return The Ref; a Runtime error "not a Ref" when value isn't one, a Memory error when the registry can't grow.
+ */
+ref_of_value :: fn(value : ptr[Value], allocator := context.allocator) -> Result[Ref, HostError] {
+    match value^ {
+        case Ref(ref) => return copy_pinned(ref.host, ref.id, allocator)
+        case _ => return .Error(make_host_error(.Runtime, "not a Ref", "", allocator))
+    }
 }
 
 /** Releases each of values, and frees the array. */

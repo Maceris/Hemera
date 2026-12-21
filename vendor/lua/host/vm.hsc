@@ -460,6 +460,9 @@ close_vm :: fn(vm : Vm) {
 /**
  * The HostState of the Vm L belongs to: any thread of a state open_vm made (its main thread, scripts, coroutines).
  * L must be one; a state made otherwise gives garbage.
+ *
+ * It's kept in lua_getextraspace, which vendor:lua's test build (lua_tests=on) uses for its lock checks, so lua_host
+ * isn't for that build.
  */
 host_of :: fn(L : ptr[mut lua.lua_State]) -> ptr[mut HostState] {
     return cast[ptr[mut ptr[mut HostState]]](lua.lua_getextraspace(L))^
@@ -476,8 +479,11 @@ vm_of :: fn(L : ptr[mut lua.lua_State]) -> ptr[mut Vm] {
 /**
  * Sets vm's memory cap: the most bytes its state may hold, every block it has from its allocator counted
  * (memory_usage). An allocation past it first runs an emergency collection, then fails: the script sees "not enough
- * memory", which pcall catches, and the host a Memory error; the Vm stays usable, and what's freed is used again. A
- * cap below the current usage lets nothing grow until enough is freed.
+ * memory", which pcall catches, and the host a Memory error; the Vm stays usable, and what's freed is used again: a
+ * failed script's own data is garbage, which the next allocation's emergency collection frees. Live data filling the
+ * cap (globals, Refs) is another matter: nothing loads or runs until it's dropped, so a host whose scripts may do that
+ * raises the cap for as long as it takes to drop it. A cap below the current usage lets nothing grow until enough is
+ * freed.
  *
  * @param cap The cap in bytes; null for none.
  */

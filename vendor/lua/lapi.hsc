@@ -1912,9 +1912,29 @@ lua_cpcall :: fn(L : ptr[mut lua_State], f : Pfunc, ud : rawptr, errfunc : i32) 
         api_check(L, ttisfunction(s2v(L, o)), "error handler must be a function")
         func = cast[int](savestack(L, o))
     }
-    status := luaD_pcall(L, f, ud, cast[int](savestack(L, L.top.p)), func)?
+    c := CpCallS.{f = f, ud = ud}
+    status := luaD_pcall(L, f_cpcall, cast[rawptr](&c), cast[int](savestack(L, L.top.p)), func)?
     lua_unlock(L)
     return .Ok(APIstatus(status))
+}
+
+/** lua_cpcall's function and its data, through luaD_pcall. Upstream: an addition for lua_host. */
+CpCallS :: struct #scoped {
+    f : Pfunc,
+    ud : rawptr,
+}
+
+/**
+ * lua_cpcall's protected function: runs c.f(L, c.ud), c a CpCallS, outside the core, as luaD_precall runs a C
+ * function (lua_unlock before, lua_lock after; a raise comes back locked, through the API call that raised).
+ * Upstream: an addition for lua_host.
+ */
+f_cpcall :: fn(L : ptr[mut lua_State], ud : rawptr) -> Result[void, Thrown] {
+    c := cast[ptr[CpCallS]](ud)
+    lua_unlock(L)
+    c.f(L, c.ud)?
+    lua_lock(L)
+    return .Ok
 }
 
 /**
