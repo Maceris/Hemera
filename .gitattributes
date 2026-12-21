@@ -13,3 +13,9 @@ vendor/lua/testdata/** text eol=lf
 
 # The Lua suite, kept byte for byte as upstream ships it
 vendor/lua/test_suite/testes/** -text
+
+# Binary chunks made by luac: byte for byte, never line-end converted
+*.luac binary
+
+# Lua sources compared byte for byte with luac output made from them
+vendor/lua/testdata/**/*.lua text eol=lf
