@@ -255,19 +255,32 @@ positions_count_from_either_end #test :: fn(t : ptr[mut testing.T]) -> testing.O
     return .Ok
 }
 
+/** lmemfind's result on L, which has no budget so never raises; -2 if it raised all the same. */
+memfind :: fn(L : ptr[mut lua_State], s1 : string, l1 : usize, s2 : string, l2 : usize) -> int {
+    match lmemfind(L, s1, l1, s2, l2) {
+        case Ok(at) => return at
+        case Error(e) => {
+            Thrown_release(e)
+            return -2
+        }
+    }
+}
+
 finds_plain_substrings #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    testing.expect_eq(t, lmemfind("hello", 5, "", 0), 0, "the empty string is at the start")
-    testing.expect_eq(t, lmemfind("hello", 5, "llo", 3), 2, "found at its end")
-    testing.expect_eq(t, lmemfind("hello", 5, "lo!", 3), -1, "a partial match at the end isn't one")
-    testing.expect_eq(t, lmemfind("hi", 2, "hello", 5), -1, "longer than what's searched")
-    testing.expect_eq(t, lmemfind("aab", 3, "ab", 2), 1, "a retry after a first byte that matched")
-    testing.expect_eq(t, lmemfind("a\u{0}b", 3, "\u{0}b", 2), 1, "'\\0' is a byte like any other")
-    testing.expect_eq(t, lmemfind("hello", 5, "hello", 5), 0, "the whole string")
-    testing.expect_eq(t, lmemfind("hello", 5, "o", 1), 4, "one byte, the last")
-    testing.expect_eq(t, lmemfind("hello", 5, "z", 1), -1, "one byte that isn't there")
-    testing.expect_eq(t, lmemfind("aaaab", 5, "aab", 3), 2, "first bytes found again and again before the match")
-    testing.expect_eq(t, lmemfind("abcab", 5, "abd", 3), -1, "the first byte twice, neither a match")
-    testing.expect_eq(t, lmemfind("xxab", 3, "ab", 2), -1, "only l1's bytes are searched")
+    L := strlib_state()
+    defer lua_close(L)
+    testing.expect_eq(t, memfind(L, "hello", 5, "", 0), 0, "the empty string is at the start")
+    testing.expect_eq(t, memfind(L, "hello", 5, "llo", 3), 2, "found at its end")
+    testing.expect_eq(t, memfind(L, "hello", 5, "lo!", 3), -1, "a partial match at the end isn't one")
+    testing.expect_eq(t, memfind(L, "hi", 2, "hello", 5), -1, "longer than what's searched")
+    testing.expect_eq(t, memfind(L, "aab", 3, "ab", 2), 1, "a retry after a first byte that matched")
+    testing.expect_eq(t, memfind(L, "a\u{0}b", 3, "\u{0}b", 2), 1, "'\\0' is a byte like any other")
+    testing.expect_eq(t, memfind(L, "hello", 5, "hello", 5), 0, "the whole string")
+    testing.expect_eq(t, memfind(L, "hello", 5, "o", 1), 4, "one byte, the last")
+    testing.expect_eq(t, memfind(L, "hello", 5, "z", 1), -1, "one byte that isn't there")
+    testing.expect_eq(t, memfind(L, "aaaab", 5, "aab", 3), 2, "first bytes found again and again before the match")
+    testing.expect_eq(t, memfind(L, "abcab", 5, "abd", 3), -1, "the first byte twice, neither a match")
+    testing.expect_eq(t, memfind(L, "xxab", 3, "ab", 2), -1, "only l1's bytes are searched")
     testing.expect_eq(t, nospecials("abc", 3), 1, "no magic characters")
     testing.expect_eq(t, nospecials("a.c", 3), 0, "a '.'")
     testing.expect_eq(t, nospecials("a\u{0}%", 3), 0, "a '%' after a '\\0' counts too")
@@ -949,6 +962,150 @@ raises_when_the_budget_runs_out_mid_match #test :: fn(t : ptr[mut testing.T]) ->
         "true,100000"
     )
     testing.expect_eq(t, L.budget, LUA_NOBUDGET, "with no budget nothing is charged")
+    return .Ok
+}
+
+/*
+ * The budget (plan 9.5) outside match_'s own steps: a plain find (by request, or a pattern with no special characters)
+ * is charged the bytes lmemfind scans and compares, and a back reference the bytes it compares, so each raises "budget
+ * exceeded" where uncharged it would run about 1e8 and 5e7 compares on a budget of 1e5 and 1e7 steps
+ */
+charges_plain_finds_and_back_references #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    if !LVM_PORTED {
+        return testing.skip(t, "needs lvm (luaV_execute)")
+    }
+    L := strlib_state()
+    defer lua_close(L)
+    // about 10000 * 10001 byte compares: the needle's 10000 a's match at each of the 10001 starts, then 'b' doesn't
+    L.budget = 100000
+    expect_lua(
+        t,
+        L,
+        "return string.find(string.rep(\"a\", 20000), string.rep(\"a\", 10000) .. \"b\", 1, true)",
+        "false,budget exceeded"
+    )
+    L.budget = 100000
+    expect_lua(
+        t,
+        L,
+        "return string.find(string.rep(\"a\", 20000), string.rep(\"a\", 10000) .. \"b\")",
+        "false,budget exceeded"
+    )
+    // the scan for the first byte is charged too: 1e7 bytes with no 'b'
+    L.budget = 100000
+    expect_lua(t, L, "return string.find(string.rep(\"a\", 10000000), \"b\", 1, true)", "false,budget exceeded")
+    // "^(a*)%1b": for each a* of i <= 10000 a's, match_capture compares i bytes, about 5e7 in all
+    L.budget = 10000000
+    expect_lua(t, L, "return string.find(string.rep(\"a\", 20000), \"^(a*)%1b\")", "false,budget exceeded")
+    // enough budget: the finds run and are charged
+    L.budget = 1000000
+    expect_lua(t, L, "return string.find(string.rep(\"a\", 20000) .. \"b\", \"b\", 1, true)", "true,20001,20001")
+    testing.expect(t, L.budget > 0 && L.budget < 1000000, "a plain find is charged its bytes")
+    L.budget = LUA_NOBUDGET
+    expect_lua(
+        t,
+        L,
+        "return string.find(string.rep(\"a\", 20000), string.rep(\"a\", 10000) .. \"b\", 1, true)",
+        "true,nil"
+    )
+    testing.expect_eq(t, L.budget, LUA_NOBUDGET, "with no budget nothing is charged")
+    return .Ok
+}
+
+/*
+ * A budget raise from inside a gsub, whose buffer has grown into a box, or between calls of its replacement function,
+ * leaves the state sound: a collection after it, and a gsub after that, run as before
+ */
+keeps_the_state_sound_after_a_budget_raise_mid_gsub #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    if !LVM_PORTED {
+        return testing.skip(t, "needs lvm (luaV_execute)")
+    }
+    L := strlib_state()
+    defer lua_close(L)
+    L.budget = 200000
+    expect_lua(
+        t,
+        L,
+        "local s = string.rep(\"ab\", 300000) local ok, e = pcall(string.gsub, s, \"(a)(b)\", \"%2%1%0\") collectgarbage() return ok, e, 0",
+        "true,false,budget exceeded,0"
+    )
+    L.budget = LUA_NOBUDGET
+    expect_lua(
+        t,
+        L,
+        "collectgarbage() local r, n = string.gsub(string.rep(\"ab\", 1000), \"(a)(b)\", \"%2%1\") return #r, n, r:sub(1, 4)",
+        "true,2000,1000,baba"
+    )
+    L.budget = 200000
+    expect_lua(
+        t,
+        L,
+        "local n = 0 local ok, e = pcall(string.gsub, string.rep(\"x\", 400000), \"x\", function(c) n = n + 1 return c .. c end) collectgarbage() return ok, e, n > 0",
+        "true,false,budget exceeded,true"
+    )
+    L.budget = LUA_NOBUDGET
+    return .Ok
+}
+
+/*
+ * The review's edges (L5): string.byte's slice past the stack's room, MAXCCALLS's last depth that fits and the first
+ * that doesn't, a string with a '\0' in arithmetic, gmatch's init at the middle, from the end and past both ends, and
+ * pack's size that overflows an int; the expected strings are the reference build's
+ */
+runs_the_l5_reviews_edges_as_upstream #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    if !LVM_PORTED {
+        return testing.skip(t, "needs lvm (luaV_execute)")
+    }
+    L := strlib_state()
+    defer lua_close(L)
+    expect_lua(
+        t,
+        L,
+        "return string.byte(string.rep(\"a\", 2000000), 1, -1)",
+        "false,strlib:1: stack overflow (string slice too long)"
+    )
+    expect_lua(
+        t,
+        L,
+        "return pcall(string.byte, string.rep(\"a\", 2000000), 1, -1)",
+        "true,false,stack overflow (string slice too long)"
+    )
+    expect_lua(t, L, "return string.find(string.rep(\"a\", 199), string.rep(\"a?\", 199))", "true,1,199")
+    expect_lua(
+        t,
+        L,
+        "return string.find(string.rep(\"a\", 200), string.rep(\"a?\", 200))",
+        "false,strlib:1: pattern too complex"
+    )
+    expect_lua(t, L, "return \"10\\0\" + 1", "false,strlib:1: attempt to add a 'string' with a 'number'")
+    expect_lua(t, L, "return \"10\" + 1, \"0x10\" + 0, \" 10 \" * 2", "true,11,16,20")
+    expect_lua(
+        t,
+        L,
+        "local s = \"\" for a in string.gmatch(\"abcdef\", \".\", 4) do s = s .. a end return s",
+        "true,def"
+    )
+    expect_lua(
+        t,
+        L,
+        "local s = \"\" for a in string.gmatch(\"abcdef\", \".\", -2) do s = s .. a end return s",
+        "true,ef"
+    )
+    expect_lua(
+        t,
+        L,
+        "local s = \"\" for a in string.gmatch(\"abcdef\", \"()\", 9223372036854775807) do s = s .. a end return s",
+        "true,"
+    )
+    expect_lua(
+        t,
+        L,
+        "local s = \"\" for a in string.gmatch(\"abcdef\", \".\", -9223372036854775807 - 1) do s = s .. a end return s",
+        "true,abcdef"
+    )
+    expect_lua(t, L, "return string.pack(\"i4294967297\", 1)", "false,strlib:1: integral size (1) out of limits [1,16]")
+    expect_lua(t, L, "return string.pack(\"i4294967296\", 1)", "false,strlib:1: integral size (0) out of limits [1,16]")
+    expect_lua(t, L, "return string.pack(\"!4294967300\", 1)", "false,strlib:1: integral size (4) out of limits [1,16]")
     return .Ok
 }
 

@@ -621,13 +621,26 @@ msL :: fn(ms : ptr[mut MatchState]) -> ptr[mut lua_State] {
  */
 // Upstream: plan 9.5
 matchcharge :: fn(ms : ptr[mut MatchState], n : int) -> Result[void, Thrown] {
-    ms.budgetsteps -= n
+    return budgetcharge(msL(ms), &ms.budgetsteps, n)
+}
+
+/**
+ * Charges n steps of a library loop's work to a count of steps left (steps^, at most LUAI_BUDGETSTEP), calling
+ * luai_budgetcheck on L once for each LUAI_BUDGETSTEP steps spent, which raises "budget exceeded" once L's budget is
+ * spent; with no budget (LUA_NOBUDGET) nothing raises.
+ *
+ * @param n The steps, 0 or more: bytes a loop scanned or compared.
+ * @param steps Left above 0 and at most LUAI_BUDGETSTEP when it returns .Ok.
+ */
+// Upstream: an addition (plan 9.5)
+budgetcharge :: fn(L : ptr[mut lua_State], steps : ptr[mut int], n : int) -> Result[void, Thrown] {
+    steps^ -= n
     loop {
-        if ms.budgetsteps > 0 {
+        if steps^ > 0 {
             break
         }
-        ms.budgetsteps += cast[int](LUAI_BUDGETSTEP)
-        luai_budgetcheck(msL(ms))?
+        steps^ += cast[int](LUAI_BUDGETSTEP)
+        luai_budgetcheck(L)?
     }
     return .Ok
 }
@@ -663,8 +676,7 @@ capture_to_close :: fn(ms : ptr[mut MatchState]) -> Result[i32, Thrown] {
         }
         level -= 1
     }
-    luaL_error(msL(ms), "invalid pattern capture")?
-    return .Ok(0)
+    return luaL_error(msL(ms), "invalid pattern capture")
 }
 
 /**
@@ -955,7 +967,8 @@ end_capture :: fn(ms : ptr[mut MatchState], s : int, p : int) -> Result[int, Thr
 /**
  * Matches a back reference "%1"-"%9" (l the digit's byte) at index s: the same bytes as that capture.
  *
- * @return The index past them, or -1; raises "invalid capture index %<n>" as check_capture does.
+ * @return The index past them, or -1; raises "invalid capture index %<n>" as check_capture does, and "budget
+ *     exceeded" when the capture's length, charged as that many steps, spends the thread's budget.
  */
 match_capture :: fn(ms : ptr[mut MatchState], s : int, l_in : i32) -> Result[int, Thrown] {
     l :: check_capture(ms, l_in)?
@@ -965,6 +978,7 @@ match_capture :: fn(ms : ptr[mut MatchState], s : int, l_in : i32) -> Result[int
         return .Ok(-1)
     }
     init :: capture_at(ms, l).init
+    matchcharge(ms, len)? // Upstream: an addition (plan 9.5): a step for each byte memcmp may compare
     // Upstream: memcmp
     for k in 0..<len {
         if src_at(ms, init + k) != src_at(ms, s + k) {
@@ -1115,18 +1129,23 @@ match_ :: fn(ms : ptr[mut MatchState], s_in : int, p_in : int) -> Result[int, Th
 }
 
 /**
- * Where s2's first l2 bytes first appear in s1's first l1 bytes.
+ * Where s2's first l2 bytes first appear in s1's first l1 bytes. Each byte scanned for s2's first byte and each byte
+ * compared after it is a step charged to L's budget, as the matcher charges its steps.
  *
  * @param l1 At most s1's count; l2 at most s2's.
- * @return The index in s1 where they start: 0 for l2 0 (empty strings are everywhere), -1 when they don't appear.
+ * @return The index in s1 where they start: 0 for l2 0 (empty strings are everywhere), -1 when they don't appear;
+ *     raises "budget exceeded" (luai_budgetcheck) once L's budget is spent.
  */
-// Upstream: gives a pointer into s1, or NULL; an index or -1 here
-lmemfind :: fn(s1 : string, l1 : usize, s2 : string, l2 : usize) -> int {
+/*
+ * Upstream: gives a pointer into s1, or NULL; an index or -1 here. Takes L and raises: an addition (plan 9.5), so a
+ * long plain find is charged to the budget
+ */
+lmemfind :: fn(L : ptr[mut lua_State], s1 : string, l1 : usize, s2 : string, l2 : usize) -> Result[int, Thrown] {
     if l2 == 0 {
-        return 0 // empty strings are everywhere
+        return .Ok(0) // empty strings are everywhere
     }
     else if l2 > l1 {
-        return -1 // avoids a negative 'l1'
+        return .Ok(-1) // avoids a negative 'l1'
     }
     else {
         hay :: string_bytes(s1)
@@ -1138,6 +1157,7 @@ lmemfind :: fn(s1 : string, l1 : usize, s2 : string, l2 : usize) -> int {
         rest := l2 - 1 // 1st char will be checked by 'memchr'
         start : usize = 0 // where the search goes on in 's1'
         left := l1 - rest // 's2' cannot be found after that
+        steps : int = cast[int](LUAI_BUDGETSTEP) // Upstream: an addition (plan 9.5): steps left before a budget check
         loop {
             if left == 0 {
                 break
@@ -1153,25 +1173,29 @@ lmemfind :: fn(s1 : string, l1 : usize, s2 : string, l2 : usize) -> int {
                 init += 1
             }
             if init >= end {
+                budgetcharge(L, &steps, cast[int](end - start))? // Upstream: an addition (plan 9.5)
                 break // no first byte left
             }
             // memcmp: the rest, after the first byte
             same := true
+            compared : usize = rest // Upstream: an addition (plan 9.5): the bytes memcmp compared
             for j in 1..<l2 {
                 // Bounds: init + rest < l1 <= hay.count, as init < start + left = l1 - rest
                 if init + j >= hay.count || hay[init + j] != needle[j] {
                     same = false
+                    compared = j
                     break
                 }
             }
+            budgetcharge(L, &steps, cast[int](init + 1 - start + compared))? // Upstream: an addition (plan 9.5)
             if same {
-                return cast[int](init)
+                return .Ok(cast[int](init))
             }
             // correct 'l1' and 's1' to try again
             left -= init + 1 - start
             start = init + 1
         }
-        return -1 // not found
+        return .Ok(-1) // not found
     }
 }
 
@@ -1320,7 +1344,7 @@ str_find_aux :: fn(L : ptr[mut lua_State], find : i32) -> Result[i32, Thrown] {
     // explicit request or no special characters?
     if find != 0 && (lua_toboolean(L, 4) != 0 || nospecials(p, lp) != 0) {
         // do a plain search
-        s2 :: lmemfind(bytes_string(bytes_from(string_bytes(s), init)), ls - init, p, lp)
+        s2 :: lmemfind(L, bytes_string(bytes_from(string_bytes(s), init)), ls - init, p, lp)?
         if s2 != -1 {
             // Upstream: s2 - s, s2 being a pointer into s past init
             at :: init + cast[usize](s2)
@@ -2134,7 +2158,8 @@ lua_hexfloat_format :: fn(buff : mut u8[], form : string, x : lua_Number) -> i32
  * Writes s as printf does for form's s conversion (or c, with s its one byte): at most precision bytes of it, padded to
  * the width with spaces, on the right for '-'.
  *
- * @param s The text, all of it written: callers give one with no '\0' in it.
+ * @param s The text, all of it written (up to the precision), '\0's included: a %c of 0 gives one byte 0, which C's
+ *     snprintf writes too; a %s text never has one (str_format raises "string contains zeros" first).
  * @return How many bytes were written.
  */
 // Upstream: C's snprintf
@@ -2343,7 +2368,7 @@ getformat :: fn(
     // still needs space for '%', '\0', plus a length modifier
     if len >= MAX_FORMAT - 10 {
         luaL_error(L, "invalid format (too long)")?
-        return .Ok(0)
+        return .Ok(0) // never reached (luaL_error always raises), but it shows the prover len's bound below
     }
     form[0] = cast[u8]('%')
     for i in 0..<len {
