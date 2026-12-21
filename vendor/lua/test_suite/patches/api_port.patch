@@ -1,0 +1,17 @@
+api.lua: setting a C closure's upvalue through T.upvalue sets nothing.
+
+Why: the port's lua_setupvalue never writes a C closure's upvalues (README, What Differs): a C function trusts what it
+keeps there (gmatch's state, coroutine.wrap's thread), and debug.setupvalue could put a value of another type in
+their place. T.upvalue(f, 2, "xuxu") gives nil and leaves the upvalue 20. The rest of api.lua is unchanged.
+
+--- a/api.lua
++++ b/api.lua
+@@ -752,7 +752,7 @@
+        T.upvalue(f, 2) == 20 and
+        T.upvalue(f, 3) == nil)
+ T.upvalue(f, 2, "xuxu")
+-assert(T.upvalue(f, 2) == "xuxu")
++assert(T.upvalue(f, 2) == 20)   -- Hemera port: a C closure's upvalues aren't set
+ 
+ 
+ -- large closures

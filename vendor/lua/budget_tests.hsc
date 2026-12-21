@@ -2,6 +2,7 @@ package lua
 
 import runtime from "base:runtime"
 import testing from "std:testing"
+import time from "std:time"
 
 /*
  * What lua_host's budgets stand on (plan 3.2, "An instruction budget per frame"): the state's budget (lua_setbudget,
@@ -608,5 +609,163 @@ sets_and_reads_the_host_data #test :: fn(t : ptr[mut testing.T]) -> testing.Outc
     testing.expect(t, lua_gethostdata(L) == cast[rawptr](anchor), "the same from the main thread")
     lua_sethostdata(L, null)
     testing.expect(t, lua_gethostdata(co) == null, "cleared")
+    return .Ok
+}
+
+/*
+ * L7's charges for work that grows with its input (plan 9.5): each script below takes far more than a budget of 100000
+ * steps on the setup's 10 MB strings, its __index chain or its small inputs called many times, and is charged for it,
+ * before the work where the work is one loop (a full collection is charged as allocations are, after it: the next
+ * instruction raises). Before the fixes each ran to its end on that budget, its instructions charged too (utf8.len of
+ * 10 MB was charged nothing, a float's conversion 16 steps whatever its digits, a call's first LUAI_BUDGETSTEP pattern
+ * steps were free...).
+ */
+GROWING_SETUP : string :
+    \\S = ('a'):rep(10000000) T = ('a'):rep(9999999) .. 'a' U = ('a'):rep(9999999) .. 'b'
+    \\C = ('\x80'):rep(10000000) D = ('0'):rep(10000000) .. '1'
+    \\t1 = {[S] = 1}
+    \\local c = {} for i = 1, 1999 do c = setmetatable({}, {__index = c, __newindex = c}) end c0 = c
+    \\F = ('a'):rep(1000) T20 = {} for i = 1, 20 do T20[i] = 21 - i end
+
+/** Scripts of GROWING_SETUP's that each take more than 100000 steps, and what's charged in each. */
+GROWING_SCRIPTS :: string.[
+    "utf8.len(S)",
+    "utf8.offset(S, 9999999)",
+    "utf8.offset(S, -9999999)",
+    "utf8.offset(C, 0, #C)",
+    "utf8.codepoint(S, 1, 900000)",
+    "local f = utf8.codes('a') f(C, 0)",
+    "local f = utf8.codes('a') f('a', D)",
+    "local b = (S == T)",
+    "local b = (S < U)",
+    "local b = (S <= U)",
+    "rawequal(S, T)",
+    "local x = t1[T]",
+    "rawget(t1, T)",
+    "t1[T] = 2",
+    "rawset(t1, T, 2)",
+    "next(t1, T)",
+    "tonumber(D)",
+    "tonumber(D, 10)",
+    "math.floor(D)",
+    "math.tointeger(D)",
+    "local x = D + 1",
+    "for i = 1, D do break end",
+    "string.unpack('z', S)",
+    "for i = 1, 10 do string.format('%.99f', 1e308) end",
+    "for i = 1, 100 do string.format('%.17g', 1e-300) end",
+    "for i = 1, 100 do tostring(1e300) end",
+    "for i = 1, 100 do local s = 1e-300 .. '' end",
+    "for i = 1, 100 do local x = c0.zz end",
+    "for i = 1, 100 do c0.zz = i end",
+    "for i = 1, 1000 do string.find(F, 'b') end",
+    "for i = 1, 1000 do string.find(F, 'b', 1, true) end",
+    "for i = 1, 1000 do for x in string.gmatch(F, 'b') do end end",
+    "for i = 1, 1000 do string.gsub(F, 'b', '') end",
+    "for i = 1, 1000 do table.sort(T20) end",
+    "collectgarbage()"
+]
+
+growing_work_charges_the_budget #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    L := testing.require_some(t, state_for_tests(), "a state")?
+    defer lua_close(L)
+    test_done(luaL_openlibs(L))
+    testing.require_eq(t, api_run(L, GROWING_SETUP, "=setup"), LUA_OK, "the setup")?
+    test_done(lua_settop(L, 0))
+    for code in GROWING_SCRIPTS {
+        run := run_budgeted(L, code, "=grow", 100000, 1000000, false)
+        co := testing.require_some(t, lua_tothread(L, -1), "the thread")?
+        testing.expect_eq(t, run.status, LUA_ERRRUN, code)
+        testing.expect(t, text_ends_with(thread_top_text(co), "budget exceeded"), code)
+        test_done(lua_settop(L, 0))
+    }
+    return .Ok
+}
+
+/*
+ * A failed allocation under the memory cap runs a full collection, charged for the bytes it goes over: before the fix
+ * a loop of failing concatenations under a cap ran one each time for a few steps (53 ms each over 76 MB of small
+ * tables), and all 100 ran on a budget of 100000. Now the first spends it, and the memory error that follows isn't
+ * caught.
+ */
+failed_allocations_charge_their_collections #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    L := testing.require_some(t, state_for_tests(), "a state")?
+    defer lua_close(L)
+    test_done(luaL_openlibs(L))
+    // 200000 small tables for each collection to go over, about 15 MB
+    setup :: "B = {} for i = 1, 200000 do B[i] = {i} end S = ('a'):rep(10000000)"
+    testing.require_eq(t, api_run(L, setup, "=setup"), LUA_OK, "the setup")?
+    test_done(lua_settop(L, 0))
+    lua_setmemlimit(L, lua_memusage(L) + 5000000)
+    code :: "n = 0 for i = 1, 100 do n = n + 1 pcall(function() return S .. S end) end"
+    run := run_budgeted(L, code, "=cap", 100000, 1000000, false)
+    testing.expect_ne(t, run.status, LUA_OK, "out of budget")
+    testing.expect_lt(t, global_integer(L, "n"), 3, "stopped at the first failure, or the second")
+    lua_setmemlimit(L, 0)
+    return .Ok
+}
+
+/**
+ * The time code took for each budget step it spent, in ns: the least of 3 runs, each on a new thread with a count hook
+ * (so its instructions are charged too) and a budget too big to run out.
+ */
+ns_per_step :: fn(L : ptr[mut lua_State], code #escaping : string) -> f64 {
+    best : f64 = 1.0e300
+    for run in 0..<3 {
+        co := test_ok(lua_newthread(L))
+        testing_assert(api_load(co, code, "=ratio") == LUA_OK, "the code loads")
+        lua_sethook(co, noop_count_hook, LUA_MASKCOUNT, 1000000000)
+        budget : i64 = 1 << 50
+        lua_setbudget(L, budget)
+        start := time.monotonic()
+        nres : i32 = 0
+        status := test_ok(lua_resume(co, L, 0, &nres))
+        d := time.since(start)
+        spent := budget - lua_getbudget(L)
+        lua_setbudget(L, LUA_NOBUDGET)
+        testing_assert(status == LUA_OK, "the code runs")
+        ns := cast[f64](d.seconds) * 1.0e9 + cast[f64](d.nanos)
+        best = min(best, ns / cast[f64](max(spent, 1)))
+        test_done(lua_settop(L, 0))
+    }
+    return best
+}
+
+/** Code of GROWING_SETUP's each taking tens of milliseconds, for steps_take_about_an_instructions_time. */
+TIMED_SCRIPTS :: string.[
+    "for i = 1, 3 do utf8.len(S) end",
+    "for i = 1, 3 do utf8.offset(S, 9999999) end",
+    "for i = 1, 3 do local b = (S == T) end",
+    "for i = 1, 3 do local b = (S < U) end",
+    "for i = 1, 3 do local b = t1[T] end",
+    "for i = 1, 3 do tonumber(D) end",
+    "for i = 1, 100 do string.format('%.99f', 1e308) end",
+    "for i = 1, 1000 do string.format('%.17g', 0.1) end",
+    "for i = 1, 1000 do tostring(1e300) end",
+    "for i = 1, 1000 do local s = 1e-300 .. '' end",
+    "for i = 1, 100 do local x = c0.zz end",
+    "for i = 1, 10000 do string.find(F, 'b') end",
+    "for i = 1, 1000 do table.sort(T20) end"
+]
+
+/*
+ * Each step of the budget stands for about an instruction's time (plan 9.5): the time each of TIMED_SCRIPTS takes for
+ * each step it's charged is compared with a plain loop's in the same run, so a busy machine slows both. The bound is
+ * loose (25 times; measured within 2): it's there to catch a charge that's gone, or fallen far below its work's cost,
+ * as each of these was before L7 (100 to 600,000 times).
+ */
+steps_take_about_an_instructions_time #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    L := testing.require_some(t, state_for_tests(), "a state")?
+    defer lua_close(L)
+    test_done(luaL_openlibs(L))
+    testing.require_eq(t, api_run(L, GROWING_SETUP, "=setup"), LUA_OK, "the setup")?
+    test_done(lua_settop(L, 0))
+    plain :: ns_per_step(L, "local x = 0 for i = 1, 3000000 do x = x + 1 end")
+    testing.note(t, "a plain loop: % ns a step", plain)
+    for code in TIMED_SCRIPTS {
+        ns :: ns_per_step(L, code)
+        testing.note(t, "%: % ns a step, % times the loop's", code, ns, ns / plain)
+        testing.expect_lt(t, ns, 25.0 * plain, code)
+    }
     return .Ok
 }

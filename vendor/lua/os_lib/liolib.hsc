@@ -865,7 +865,12 @@ io_readline :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
             // generator created file?
             lua.lua_settop(L, 0)? // clear stack
             lua.lua_pushvalue(L, lua.lua_upvalueindex(1)) // push file at index 1
-            _ = f_close(L)? // close it (Upstream: 5.5.1 bug 12, commit 564aab7622; was aux_close)
+            n = f_close(L)? // close it (Upstream: 5.5.1 bug 12, commit 564aab7622; was aux_close)
+            // Upstream: from upstream bd1578bdc5 (after 5.5.1): close's error was dropped
+            if n > 1 {
+                // error?
+                return lua.luaL_error(L, "%s", lua.lua_tostring(L, -n + 1)? or_else "")
+            }
         }
         return .Ok(0)
     }

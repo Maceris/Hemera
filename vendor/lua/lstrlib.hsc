@@ -256,10 +256,7 @@ str_reverse :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
     // Bounds: the free area has at least l bytes, and l is s's length
     runtime.assert(p.count >= l && s.count == l, "a bound upstream's callers keep")
     for i in 0..<l {
-        from :: l - i - 1
-        if from < s.count {
-            p[i] = s[from] // Bounds: always, since l is s's count
-        }
+        p[i] = s[l - 1 - i] // Hemera: upstream's l - i - 1 isn't proven in bounds, l - 1 - i is (hemera_issues)
     }
     luaL_pushresultsize(&b, l)?
     return .Ok(1)
@@ -467,6 +464,7 @@ tonum :: fn(L : ptr[mut lua_State], arg : i32) -> Result[i32, Thrown] {
         if s is_none {
             return .Ok(0)
         }
+        luai_strtoncharge(L, arg)? // Upstream: plan 9.5, an addition
         return .Ok(if lua_stringtonumber(L, s or_else "") == len + 1 { 1 } else { 0 })
     }
 }
@@ -652,9 +650,8 @@ QUOTE_STEPS : u64 : 2
 
 /**
  * Steps for each conversion string.format makes, on top of its format's bytes: %d took 36 ns, about 15 steps; a width
- * adds its bytes, charged as they're allocated. A float's conversion takes far longer (%g 3.9 us, %.99f 22 us: base's
- * float formatting, runtime/format.hsc), and is charged the same: that cost is base's to fix, not the budget's to
- * reflect.
+ * adds its bytes, charged as they're allocated. A float's %f, %e or %g takes far longer, and is charged on top by its
+ * digits and exponent (floatcharge, lobject.hsc's luaO_floatsteps).
  */
 FORMAT_ITEM_STEPS : int : 16
 
@@ -689,6 +686,49 @@ budgetcharge :: fn(L : ptr[mut lua_State], steps : ptr[mut int], n : int) -> Res
         luai_budgetcheck(L)?
     }
     return .Ok
+}
+
+/**
+ * Charges what's left uncharged of a count budgetcharge keeps (the steps spent since its last luai_budgetcheck:
+ * LUAI_BUDGETSTEP less steps^) and sets it back to LUAI_BUDGETSTEP: called when a library call's loop is done, so that
+ * every step is charged, a call's first LUAI_BUDGETSTEP included (otherwise each call would have them free). With no
+ * budget it charges nothing.
+ *
+ * @param steps A count budgetcharge keeps, above 0 and at most LUAI_BUDGETSTEP.
+ * @return Raises "budget exceeded" (luai_budgetcharge) when the budget hasn't the steps left.
+ */
+// Upstream: an addition (plan 9.5)
+budgetsettle :: fn(L : ptr[mut lua_State], steps : ptr[mut int]) -> Result[void, Thrown] {
+    spent :: cast[int](LUAI_BUDGETSTEP) - steps^
+    steps^ = cast[int](LUAI_BUDGETSTEP)
+    if spent > 0 {
+        luai_budgetcharge(L, cast[u64](spent))?
+    }
+    return .Ok
+}
+
+/**
+ * Charges the budget of L's state for string.format's float conversion form of n (plan 9.5): luaO_floatsteps for the
+ * digits its precision asks for (6 when it has none): that many after the point for %f, that many significant ones
+ * for %g (at least 1), one more for %e.
+ *
+ * @param form The conversion, '%' to its specifier ('f', 'e', 'E', 'g' or 'G', conversion), as checkformat passed it.
+ * @return Raises "budget exceeded" (luai_budgetcharge) when the budget hasn't the steps left, before the conversion.
+ */
+// Upstream: an addition (plan 9.5)
+floatcharge :: fn(L : ptr[mut lua_State], form : string, conversion : char, n : lua_Number) -> Result[void, Thrown] {
+    if G(L).budget < 0 {
+        return .Ok
+    }
+    cf :: parse_cformat(form)
+    precision :: cast[i64](if cf.precision < 0 { 6 } else { cf.precision })
+    if conversion == 'f' {
+        return luai_budgetcharge(L, luaO_floatsteps(n, precision, true))
+    }
+    if conversion == 'e' || conversion == 'E' {
+        return luai_budgetcharge(L, luaO_floatsteps(n, precision + 1, false))
+    }
+    return luai_budgetcharge(L, luaO_floatsteps(n, max(precision, 1), false))
 }
 
 /**
@@ -1235,12 +1275,14 @@ lmemfind :: fn(L : ptr[mut lua_State], s1 : string, l1 : usize, s2 : string, l2 
             }
             budgetcharge(L, &steps, cast[int](init + 1 - start + compared))? // Upstream: an addition (plan 9.5)
             if same {
+                budgetsettle(L, &steps)? // Upstream: an addition (plan 9.5)
                 return .Ok(cast[int](init))
             }
             // correct 'l1' and 's1' to try again
             left -= init + 1 - start
             start = init + 1
         }
+        budgetsettle(L, &steps)? // Upstream: an addition (plan 9.5)
         return .Ok(-1) // not found
     }
 }
@@ -1412,6 +1454,7 @@ str_find_aux :: fn(L : ptr[mut lua_State], find : i32) -> Result[i32, Thrown] {
             reprepstate(&ms)
             res :: match_(&ms, s1, 0)?
             if res != -1 {
+                budgetsettle(L, &ms.budgetsteps)? // Upstream: an addition (plan 9.5)
                 if find != 0 {
                     lua_pushinteger(L, cast[lua_Integer](s1) + 1) // start
                     lua_pushinteger(L, cast[lua_Integer](res)) // end
@@ -1426,6 +1469,7 @@ str_find_aux :: fn(L : ptr[mut lua_State], find : i32) -> Result[i32, Thrown] {
             s1 += 1
         }
         while more
+        budgetsettle(L, &ms.budgetsteps)? // Upstream: an addition (plan 9.5)
     }
     luaL_pushfail(L) // not found
     return .Ok(1)
@@ -1469,11 +1513,13 @@ gmatch_aux :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
         if e != -1 && e != gm.lastmatch {
             gm.src = e
             gm.lastmatch = e
+            budgetsettle(L, &ms.budgetsteps)? // Upstream: an addition (plan 9.5)
             gm.budgetsteps = ms.budgetsteps
             return push_captures(&ms, src, e)
         }
         src += 1
     }
+    budgetsettle(L, &ms.budgetsteps)? // Upstream: an addition (plan 9.5)
     gm.budgetsteps = ms.budgetsteps
     return .Ok(0) // not found
 }
@@ -1672,6 +1718,7 @@ str_gsub :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
             break
         }
     }
+    budgetsettle(L, &ms.budgetsteps)? // Upstream: an addition (plan 9.5)
     if changed == 0 {
         // no changes?
         lua_pushvalue(L, 1) // return original string
@@ -2534,6 +2581,7 @@ str_format :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
                     n :: luaL_checknumber(L, arg)?
                     checkformat(L, cstr_string(form), L_FMTFLAGSF, 1)?
                     addlenmod(&form, "") // LUA_NUMBER_FRMLEN
+                    floatcharge(L, cstr_string(form), conversion, n)? // Upstream: plan 9.5, an addition
                     nb = l_sprintf_float(buff, cstr_string(form), n)
                 case 'p':
                     p :: lua_topointer(L, arg)
@@ -2583,6 +2631,7 @@ str_format :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
         }
     }
     while at < sfl
+    budgetsettle(L, &steps)? // Upstream: an addition (plan 9.5)
     luaL_pushresult(&b)?
     return .Ok(1)
 }
@@ -3032,6 +3081,7 @@ str_pack :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
                 // zero-terminated string
                 len : usize = 0
                 s :: luaL_checklstring(L, arg, &len)?
+                budgetcharge(L, &steps, cast[int](cast[u64](len) / LUAI_SCANBYTES))? // Upstream: an addition (plan 9.5)
                 luaL_argcheck(L, cstr_len(s) == len, arg, "string contains zeros")?
                 luaL_addlstring(&b, s, len)?
                 luaL_addchar(&b, 0)? // add zero at the end
@@ -3042,6 +3092,7 @@ str_pack :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
             case .Kpaddalign, .Knop: arg -= 1 // undo increment
         }
     }
+    budgetsettle(L, &steps)? // Upstream: an addition (plan 9.5)
     luaL_pushresult(&b)?
     return .Ok(1)
 }
@@ -3132,11 +3183,42 @@ unpackint :: fn(
     return .Ok(cast[lua_Integer](res))
 }
 
+/** How many bytes zscan scans between two charges. */
+ZSCAN_PIECE : usize : 4096
+
+/**
+ * The length of the '\0'-terminated string at pos in data (cstr_len), scanned ZSCAN_PIECE bytes at a time, each piece
+ * charged to the budget count steps (budgetcharge) before it's scanned, a step per LUAI_SCANBYTES.
+ *
+ * @param pos At most data's count.
+ * @return The bytes before the first '\0' from pos, or up to data's end when there's none; raises "budget exceeded".
+ */
+// Upstream: an addition (plan 9.5)
+zscan :: fn(L : ptr[mut lua_State], steps : ptr[mut int], data : u8[], pos : usize) -> Result[usize, Thrown] {
+    len : usize = 0
+    loop {
+        // Bounds: pos + len never passes data's count
+        at :: pos + len
+        if at >= data.count {
+            break
+        }
+        rest :: data[at..]
+        piece :: rest[..<min(rest.count, ZSCAN_PIECE)]
+        budgetcharge(L, steps, cast[int](cast[u64](piece.count) / LUAI_SCANBYTES))?
+        found :: cstr_len(bytes_string(piece))
+        len += found
+        if found < piece.count {
+            break
+        }
+    }
+    return .Ok(len)
+}
+
 /**
  * string.unpack(fmt, s [, pos]): the values packed in s from position pos (1 by default) as fmt's options say, then
  * the position after them. Raises "initial position out of string", "data string too short", "unfinished string for
  * format 'z'", "too many results", the options' errors, and "budget exceeded" once the state's budget is spent,
- * charged PACK_ITEM_STEPS for each option (plan 9.5).
+ * charged PACK_ITEM_STEPS for each option and a step for each LUAI_SCANBYTES bytes "z" scans (plan 9.5).
  *
  * @return How many values were pushed: the values and the next position.
  */
@@ -3199,7 +3281,7 @@ str_unpack :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
                 lua_pushlstring(L, bytes_string(bytes[sfrom..<sto]), cast[usize](len))?
                 pos += cast[usize](len) // skip string
             case .Kzstr:
-                len :: cstr_len(bytes_string(bytes_from(bytes, pos)))
+                len :: zscan(L, &steps, bytes, pos)? // Upstream: cstr_len, charged as it goes (plan 9.5)
                 luaL_argcheck(L, pos + len < ld, 2, "unfinished string for format 'z'")?
                 lua_pushlstring(L, bytes_string(bytes_from(bytes, pos)), len)?
                 pos += len + 1 // skip string plus final '\0'
@@ -3207,6 +3289,7 @@ str_unpack :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
         }
         pos += size
     }
+    budgetsettle(L, &steps)? // Upstream: an addition (plan 9.5)
     lua_pushinteger(L, cast[lua_Integer](pos) + 1) // next position
     return .Ok(n + 1)
 }

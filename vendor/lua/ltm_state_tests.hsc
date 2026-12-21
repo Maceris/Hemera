@@ -33,7 +33,7 @@ init_interns_fixed_event_names #test :: fn(t : ptr[mut testing.T]) -> testing.Ou
 }
 
 /**
- * luaT_gettm finds a fast event's tag method; when there's none it gives null and sets the event's bit in the flags,
+ * luaT_gettm_ finds a fast event's tag method; when there's none it gives null and sets the event's bit in the flags,
  * which checknoTM and fasttm then read without a lookup.
  */
 gettm_caches_absence #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
@@ -44,10 +44,10 @@ gettm_caches_absence #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     setivalue(&value, 42)
     set_field_for_tests(L, mt, "__eq", &value)
     mt.flags = 0 // a table that changed has its cache cleared, as luaH_set's callers do (invalidateTMcache)
-    testing.expect(t, luaT_gettm(mt, .TM_INDEX, gtmname(G(L), .TM_INDEX)) is_none, "no __index")
+    testing.expect(t, luaT_gettm_(mt, .TM_INDEX, gtmname(G(L), .TM_INDEX)) is_none, "no __index")
     testing.expect(t, (mt.flags & (1 << cast[u32](TMS.TM_INDEX))) != 0, "its absence cached")
     testing.expect(t, checknoTM(mt, .TM_INDEX), "checknoTM sees the cache")
-    tm := luaT_gettm(mt, .TM_EQ, gtmname(G(L), .TM_EQ)) or_else abort_state("no __eq found")
+    tm := luaT_gettm_(mt, .TM_EQ, gtmname(G(L), .TM_EQ)) or_else abort_state("no __eq found")
     testing.expect_eq(t, ivalue(tm), cast[lua_Integer](42), "__eq found")
     testing.expect(t, (mt.flags & (1 << cast[u32](TMS.TM_EQ))) == 0, "a present one isn't cached")
     testing.expect(t, fasttm(L, mt, .TM_INDEX) is_none, "fasttm: none, from the cache")

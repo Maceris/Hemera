@@ -349,8 +349,27 @@ luai_budgetcharge :: fn(L : ptr[mut lua_State], n : u64) -> Result[void, Thrown]
         return .Ok
     }
     if cast[u64](g.budget) < n {
-        g.budget = 0
         lua_lock(L) // raised from a library function, outside the core: a raise leaves it locked, as lua_error does
+        return luaE_budgetcharge(L, n)
+    }
+    g.budget -= cast[i64](n)
+    return .Ok
+}
+
+/**
+ * luai_budgetcharge for the core, where the state's lock is held (the VM, and the API between lua_lock and
+ * lua_unlock): the same charge, raising without taking the lock.
+ *
+ * @param n The steps, any count.
+ */
+// Upstream: plan 9.5, an addition
+luaE_budgetcharge :: fn(L : ptr[mut lua_State], n : u64) -> Result[void, Thrown] {
+    g := G(L)
+    if g.budget < 0 {
+        return .Ok
+    }
+    if cast[u64](g.budget) < n {
+        g.budget = 0
         return .Error(luaG_runerror(L, "budget exceeded"))
     }
     g.budget -= cast[i64](n)
@@ -384,6 +403,15 @@ luai_budgetbytes :: fn(g : ptr[mut global_State], n : usize) {
         g.budget -= cast[i64](steps)
     }
 }
+
+/**
+ * How many bytes compared or scanned cost one step of the budget, where a loop runs over a string at memcmp's or
+ * memchr's speed: two long strings compared for equality (luaS_eqstr), a table's long string key found (lvm.hsc's
+ * luaV_lngkeycharge), the bytes string.unpack's "z" scans. Measured on the port (-O2, lua_assert off, x86-64): 0.2 to
+ * 0.26 ns a byte, so 16 bytes are about an instruction's time (2 to 4 ns).
+ */
+// Upstream: plan 9.5, an addition
+LUAI_SCANBYTES : u64 : 16
 
 /** The bytes thread L holds: its LX, its CallInfos past the base one, and its stack once it has one. */
 luaE_threadsize :: fn(L : ptr[mut lua_State]) -> lu_mem {

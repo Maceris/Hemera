@@ -19,11 +19,18 @@ t_state :: fn() -> ptr[mut lua_State]? {
     return L
 }
 
-/** Runs chunk on L, expecting no error; a failure names the error message. */
+/**
+ * Runs chunk on L, expecting no error; a failure names the error message, or says the error object isn't a string (an
+ * assert's number message, say).
+ */
 expect_chunk_ok :: fn(t : ptr[mut testing.T], L : ptr[mut lua_State], chunk #escaping : string, why : string) {
     status := run_chunk(L, chunk, 0)
     if status != LUA_OK {
-        testing.expect_eq(t, top_string(L), "", why)
+        message := top_string(L)
+        if message == "" {
+            message = "(an error object that isn't a nonempty string)"
+        }
+        testing.expect_eq(t, message, "", why)
         test_done(lua_pop(L, 1))
     }
 }

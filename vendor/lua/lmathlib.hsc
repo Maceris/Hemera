@@ -107,6 +107,7 @@ math_atan :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
 // Upstream: a lua_CFunction; its type is that function type's
 math_toint :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
     valid : i32 = 0
+    luai_strtoncharge(L, 1)? // Upstream: plan 9.5, an addition
     n := lua_tointegerx(L, 1, &valid)
     if intrinsics.likely(valid != 0) {
         lua_pushinteger(L, n)

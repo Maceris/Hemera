@@ -861,8 +861,12 @@ luaL_optlstring :: fn(
     }
 }
 
-/** Argument arg as a number, a string converted (luaL_checknumber); raises a type error otherwise. */
+/**
+ * Argument arg as a number, a string converted (luaL_checknumber); raises a type error otherwise, or for a string
+ * "budget exceeded" before converting it (luai_strtoncharge).
+ */
 luaL_checknumber :: fn(L : ptr[mut lua_State], arg : i32) -> Result[lua_Number, Thrown] {
+    luai_strtoncharge(L, arg)? // Upstream: plan 9.5, an addition
     isnum : i32 = 0
     d := lua_tonumberx(L, arg, &isnum)
     if isnum == 0 {
@@ -891,8 +895,12 @@ interror :: fn(L : ptr[mut lua_State], arg : i32) -> Result[void, Thrown] {
     return .Ok
 }
 
-/** Argument arg as an integer, a float or string converted exactly (luaL_checkinteger); raises otherwise. */
+/**
+ * Argument arg as an integer, a float or string converted exactly (luaL_checkinteger); raises otherwise, or for a
+ * string "budget exceeded" before converting it (luai_strtoncharge).
+ */
 luaL_checkinteger :: fn(L : ptr[mut lua_State], arg : i32) -> Result[lua_Integer, Thrown] {
+    luai_strtoncharge(L, arg)? // Upstream: plan 9.5, an addition
     isnum : i32 = 0
     d := lua_tointegerx(L, arg, &isnum)
     if isnum == 0 {
@@ -1442,6 +1450,7 @@ luaL_callmeta :: fn(L : ptr[mut lua_State], obj : i32, event : string) -> Result
 luaL_len :: fn(L : ptr[mut lua_State], idx : i32) -> Result[lua_Integer, Thrown] {
     isnum : i32 = 0
     lua_len(L, idx)?
+    luai_strtoncharge(L, -1)? // Upstream: plan 9.5, an addition
     l := lua_tointegerx(L, -1, &isnum)
     if isnum == 0 {
         luaL_error(L, "object length is not an integer")?
@@ -1455,7 +1464,8 @@ luaL_len :: fn(L : ptr[mut lua_State], idx : i32) -> Result[lua_Integer, Thrown]
  * number, string, boolean or nil as Lua writes it; else "name: address", name __name's if a string, or the type's.
  *
  * @param len Set to the text's length; null when not wanted.
- * @return The text, a view of the pushed string's bytes.
+ * @return The text, a view of the pushed string's bytes. Raises what __tostring raises, a memory error, or for a float
+ *     "budget exceeded" (luai_budgetcharge of luaO_floatsteps for 17 digits) before writing it.
  */
 luaL_tolstring :: fn(L : ptr[mut lua_State], idx : i32, len : ptr[mut usize]?) -> Result[string, Thrown] {
     i := lua_absindex(L, idx)
@@ -1469,6 +1479,10 @@ luaL_tolstring :: fn(L : ptr[mut lua_State], idx : i32, len : ptr[mut usize]?) -
         // Upstream: a switch on the LUA_T* constants
         t := lua_type(L, i)
         if t == LUA_TNUMBER {
+            if lua_isinteger(L, i) == 0 && G(L).budget >= 0 {
+                // Upstream: plan 9.5, an addition: writing a float charged first, as luaO_tostring charges it
+                luai_budgetcharge(L, luaO_floatsteps(lua_tonumberx(L, i, null), 17, false))?
+            }
             buff : u8[LUA_N2SBUFFSZ]
             lua_numbertocstring(L, i, buff)
             lua_pushstring(L, cstr_string(buff))?

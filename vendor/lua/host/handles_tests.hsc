@@ -141,6 +141,42 @@ handles_are_released #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     return .Ok
 }
 
+/*
+ * A handle type's __gc, reached by a trusted script (debug.getmetatable; a binary chunk can reach it too), releases
+ * only a userdata of its own type, and only once: another type's handle of the same size, a table and a number are
+ * refused, a second call releases nothing, and the released userdata no longer reads as a handle nor is released
+ * again when it's collected.
+ */
+handle_gc_releases_its_own_type_once #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    counter := runtime.new(ReleaseCount)
+    defer runtime.free(counter)
+    vm := require_ok(
+        t,
+        open_vm(VmOptions.{app = cast[rawptr](counter), libraries = DEFAULT_LIBRARIES | lua.LUA_DBLIBK}),
+        "a Vm opens"
+    )?
+    L :: vm.L
+    methods : lua.luaL_Reg[] = lua.luaL_Reg.[lua.luaL_Reg.{name = "index", func = test_handle_index}]
+    no_methods : lua.luaL_Reg[]
+    testing.require_ok(t, register_handle_type(&vm, TestHandle, methods, test_release), "it registers")?
+    testing.require_ok(t, register_handle_type(&vm, TestPadded, no_methods, null), "another type registers")?
+    require_done(t, push_test(L, TestHandle.{index = 5}), "a handle pushes")?
+    set_global(t, L, "h")?
+    require_done(t, push_test(L, TestPadded.{index = 9}), "the other type's pushes")?
+    set_global(t, L, "p")?
+    run_lua(t, L, "local gc = debug.getmetatable(h).__gc gc(p) gc({}) gc(5) gc() assert(p ~= nil)")?
+    testing.expect_eq(t, counter.count, 0, "nothing but its own type is released")
+    run_lua(t, L, "local gc = debug.getmetatable(h).__gc gc(h) gc(h) assert(debug.getmetatable(h) == nil)")?
+    testing.expect_eq(t, counter.count, 1, "its own handle is released once")
+    testing.expect_eq(t, counter.indexes, 5, "with its value")
+    run_lua(t, L, "local ok, e = pcall(function () return h:index() end) assert(not ok)")?
+    run_lua(t, L, "h = nil collectgarbage() collectgarbage()")?
+    testing.expect_eq(t, counter.count, 1, "nor released again when collected")
+    close_vm(vm)
+    testing.expect_eq(t, counter.count, 1, "nor as the Vm closes")
+    return .Ok
+}
+
 /** A handle with padding after its fields. */
 TestPadded :: struct {
     index : u32,
@@ -191,7 +227,11 @@ TestAddResult :: struct {
 }
 
 /** An action: adds, and fails on a negative x, with a message formatted in the call's scratch. */
-test_add :: fn(call : ptr[mut ActionCall], params : ptr[TestAddParams], result : ptr[mut TestAddResult]) -> ActionError? {
+test_add :: fn(
+    call : ptr[mut ActionCall],
+    params : ptr[TestAddParams],
+    result : ptr[mut TestAddResult]
+) -> ActionError? {
     if params.x < 0 {
         return action_error(call, "x is negative: %", params.x)
     }
@@ -262,7 +302,11 @@ actions_round_trip #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
         "local function f() local r = add{x = -1} return r end local ok, e = pcall(f) assert(not ok and e:find('^%[string \".*\"%]:1: x is negative: %-1$'), e)"
     )?
     // In a coroutine too
-    run_lua(t, L, "local co = coroutine.wrap(function() return add{x = 1, y = 2, label = 'c'} end) assert(co().total == 3)")?
+    run_lua(
+        t,
+        L,
+        "local co = coroutine.wrap(function() return add{x = 1, y = 2, label = 'c'} end) assert(co().total == 3)"
+    )?
     return .Ok
 }
 
@@ -359,7 +403,9 @@ test_reenter :: fn(call : ptr[mut ActionCall], params : ptr[TestAddParams]) -> A
     return null
 }
 
-/* Regression (bug 3): an action's string parameter is its own copy: Lua called back from the action can't collect it. */
+/*
+ * Regression (bug 3): an action's string parameter is its own copy: Lua called back from the action can't collect it.
+ */
 action_strings_outlive_reentry #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     counter := runtime.new(ProbingAllocator)
     defer runtime.free(counter)
@@ -441,7 +487,10 @@ register_ui_step :: fn(L : ptr[mut lua.lua_State], data : rawptr) -> Result[void
     return lua.lua_setglobal(L, "ui")
 }
 
-/* Regression (bug 8): a Token converts as the token userdata, so a script awaits what an action gives: await(ui.ask{...}). */
+/*
+ * Regression (bug 8): a Token converts as the token userdata, so a script awaits what an action gives:
+ * await(ui.ask{...}).
+ */
 actions_give_tokens #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     app := runtime.new(TestApp)
     defer runtime.free(app)

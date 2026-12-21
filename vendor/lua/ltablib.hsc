@@ -407,11 +407,18 @@ set2 :: fn(L : ptr[mut lua_State], i : IdxT, j : IdxT) -> Result[void, Thrown] {
  ** index 'b' (according to the order of the sort).
  */
 /**
+ * Steps of the budget (plan 9.5) table.sort charges for each comparison, a step being about an instruction's time:
+ * a comparison with '<' and the moves around it took 15 to 18 ns (-O2, lua_assert off, x86-64; a million integers,
+ * floats or short strings), about 4 steps. An order function's own instructions are charged as they run.
+ */
+SORT_COMP_STEPS : u32 : 4
+
+/**
  * Whether the value at a (a negative index) sorts before the one at b: '<' with metamethods with no order function
  * (argument 2 nil), or the order function's result as a boolean.
  *
- * Each comparison is a step of the state's budget: every LUAI_BUDGETSTEP of them, counted in steps (the sort's own
- * count, from 0), charge it with luai_budgetcheck.
+ * Each comparison is SORT_COMP_STEPS of the state's budget: every LUAI_BUDGETSTEP of them, counted in steps (the
+ * sort's own count, from 0), charge it with luai_budgetcheck; sort charges what's left at its end.
  *
  * Upstream: plan 9.5; upstream's sort_comp has no steps and no budget.
  *
@@ -419,7 +426,7 @@ set2 :: fn(L : ptr[mut lua_State], i : IdxT, j : IdxT) -> Result[void, Thrown] {
  */
 sort_comp :: fn(L : ptr[mut lua_State], a : i32, b : i32, steps : ptr[mut u32]) -> Result[i32, Thrown] {
     // Upstream: plan 9.5
-    steps^ += 1
+    steps^ += SORT_COMP_STEPS
     if intrinsics.unlikely(steps^ >= cast[u32](LUAI_BUDGETSTEP)) {
         steps^ = 0
         luai_budgetcheck(L)?
@@ -616,7 +623,8 @@ auxsort :: fn(
  *
  * @return No results. Raises "bad argument #1 to 'sort' (array too big)" for #t INT_MAX or more, a type error when
  *     comp isn't a function, "invalid order function for sorting", "budget exceeded" once the state's budget is spent
- *     (a check every LUAI_BUDGETSTEP comparisons, plan 9.5), or what comp or '<' raises.
+ *     (a check every LUAI_BUDGETSTEP comparisons and one at the end for the rest, plan 9.5), or what comp or '<'
+ *     raises.
  */
 // Upstream: a lua_CFunction; its type is that function type's
 sort :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
@@ -629,8 +637,9 @@ sort :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
             luaL_checktype(L, 2, LUA_TFUNCTION)? // must be a function
         }
         lua_settop(L, 2)? // make sure there are two arguments
-        steps : u32 = 0 // Upstream: plan 9.5, the comparisons since the budget was last charged
+        steps : u32 = 0 // Upstream: plan 9.5, the comparisons' steps since the budget was last charged
         auxsort(L, 1, cast[IdxT](n), 0, &steps)?
+        luai_budgetcharge(L, cast[u64](steps))? // Upstream: an addition (plan 9.5), the comparisons not yet charged
     }
     return .Ok(0)
 }

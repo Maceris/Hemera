@@ -21,8 +21,13 @@ Update these together whenever a release is brought over, so the next one knows 
 On top of 5.5.1 the port has upstream's fixes for the 12 bugs lua.org lists against it, from upstream's repository up
 to commit 564aab7622 (16 Dec 2026), each marked `// Upstream: 5.5.1 bug N (commit SHA)`; their tests are in
 `upstream_bugs_tests.hsc` (bug 12's in `os_lib/liolib_tests.hsc`), and where they change what 5.5.1's suite expects,
-`test_suite/patches` holds upstream's own changes to it. A later release has these fixes already: where its hunks meet
-a marked line, take the release's form.
+`test_suite/patches` holds upstream's own changes to it. It also has four later fixes of upstream's that lua.org
+doesn't list, each marked `// Upstream: from upstream SHA (after 5.5.1)`: 8ce98dd536 (closing a value whose metatable
+lost its `__close`), 8bbc486334 (no collection while the debug library inspects another thread), 3fb640072f
+(`debug.sethook`'s hook table made whole before it's stored) and bd1578bdc5 (a lines iterator's close error, and
+`T.closeerror`); their tests are at the end of `upstream_bugs_tests.hsc` (bd1578bdc5's with a file in
+`os_lib/liolib_tests.hsc`). A later release has these fixes already: where its hunks meet a marked line, take the
+release's form.
 
 ## Layout
 
@@ -104,10 +109,11 @@ the `Thrown`; `luaD_rawrunprotected` is the one place a raise is caught. A yield
 
 **A coroutine closing itself.** `lua_closethread(L, L)` (`coroutine.close` of the running coroutine) closes its
 variables, then raises its status (`LUA_OK` when closing went well) with `luaD_throw`, ending the resume that ran
-it. It may do so only where the coroutine can yield, so the raise reaches that resume (unless a C function's
-`lua_pcall` with no continuation stands between, which catches it as a success, as upstream's does); elsewhere it
-raises "cannot close self when non-yieldable". This is upstream's fix for 5.5.1 bugs 4 and 6, which removed
-`luaD_throwbaselevel` (and with it the port's `throwbase` flag that let a raise skip inner protected calls).
+it. It may do so only where the coroutine can yield, so the raise reaches that resume; elsewhere it raises "cannot
+close self when non-yieldable", inside a C function's `lua_pcall` with no continuation too (its function runs
+non-yieldable, in upstream as here) and inside `lua_cpcall`, whose function runs non-yieldable likewise. This is
+upstream's fix for 5.5.1 bugs 4 and 6, which removed `luaD_throwbaselevel` (and with it the port's `throwbase` flag
+that let a raise skip inner protected calls).
 
 The public C API keeps this shape: a `lua_*`/`luaL_*` function that can raise returns `Result[..., Thrown]`, where
 upstream would call the panic function outside a protected call. `// Upstream: errors return to the host instead of
@@ -134,7 +140,9 @@ embedder. Each change is marked `// Upstream` where it's made.
   read or write out of bounds. Stack slots are indexes, so a reallocated stack leaves none dangling.
 * **Binary chunks are verified as they load** (Binary Chunks, below), and the VM checks the type of each register
   whose type only run time knows, so a hand-made chunk can't reach memory C Lua would let it.
-* **`lua_setlocal` never writes a C function's slots** (Writing the Code, below).
+* **`lua_setlocal` never writes a C function's slots, `lua_getlocal` reads them only as a call or return hook's
+  transferred values, and `lua_setupvalue` never writes a C closure's upvalues** (Writing the Code, below): additions
+  for memory safety, as the debug library reaches them.
 * **Budgets and memory caps** (Memory and Budgets, below): `lua_setbudget` and `lua_setmemlimit` are additions, and
   the library's long loops charge the budget.
 * **`LUA_EXTRASPACE`** is a pointer's size in every build: the test build keeps its lock beside it (The Test Build).
@@ -143,7 +151,7 @@ embedder. Each change is marked `// Upstream` where it's made.
 Speed: on the benchmarks, the port takes 1.1 to 1.6 times C Lua's time (the switch C Lua is built with, both without
 assertions), and less on coroutine-heavy code. Writing floats is the slow spot: Hemera's float formatting takes
 microseconds a number (`tostring` of a float, `string.format('%g')`), so float-heavy output runs several times slower
-than C's.
+than C's, and a budget charges each float conversion hundreds of steps or more (Memory and Budgets).
 
 ## Memory and Budgets
 
@@ -158,7 +166,13 @@ Two limits a host sets on a state, which every thread of it shares; neither is u
   they go: a pattern's items and a plain find's bytes, `table.sort`'s comparisons, the elements `table.move`,
   `insert`, `remove`, `concat` and `unpack` go through, and the pieces the string library writes one at a time
   (`string.rep`'s copies, `byte` and `char`'s values, `format`'s bytes and conversions, `pack` and `unpack`'s options,
-  `gsub`'s positions and replacements, `utf8.char`'s arguments), each priced by its measured time. Once it's spent,
+  `gsub`'s positions and replacements, `utf8.char`'s arguments), each priced by its measured time. Work that grows
+  with a value's length is charged before it's done: the `utf8` library's byte loops, comparing two long strings and
+  finding a long-string key, reading a string as a numeral, an `__index` or `__newindex` chain's hops, `unpack`'s
+  "z" scan, and a print's line. A float's conversion to text (`tostring`, concatenation, `format`'s `%f`, `%e`, `%g`)
+  is charged by the digits and exponent it works through, a stopgap priced on base's present formatting
+  (`luaO_floatsteps`); a full collection, `collectgarbage()`'s or an emergency one, by the bytes it goes over, after
+  it. Each call is charged its whole work: none has its first steps free. Once it's spent,
   "budget exceeded" is raised before each instruction and at each library check, and no `pcall` catches it; a host's
   own `lua_pcall`, `lua_resume` and `lua_closethread` still give their status.
 
@@ -253,7 +267,17 @@ for host objects. It's built only on the C API's public functions. `host/package
   Package paths use POSIX defaults on every platform (`"/"`, no `"!"`).
 * **`lua_setlocal` (and `debug.setlocal`) never writes a C function's slots** ("(C temporary)"): it returns NULL (nil)
   as for a missing local, popping nothing, since a C function keeps pointers into its arguments (a gsub replacement
-  function could otherwise unanchor the subject, which C Lua then reads freed). `lua_getlocal` still reads them.
+  function could otherwise unanchor the subject, which C Lua then reads freed).
+* **`lua_getlocal` (and `debug.getlocal`) reads a C function's slots only in its own call or return hook**, and only
+  the values that hook transfers (`lua_getinfo`'s `ftransfer`, `ntransfer`: its arguments before it runs, its results
+  after); for any other it gives NULL (nil), pushing nothing, as for a missing local, since a C function keeps private
+  state there (a buffer's box, whose `__gc` a script could call while the function writes into the block).
+  `// Upstream: an addition (memory safety)`; `test_suite/patches/db_port.patch` and `coroutine_port.patch`.
+* **`lua_setupvalue` (and `debug.setupvalue`) never writes a C closure's upvalues**: NULL (nothing), popping nothing,
+  as for an upvalue that doesn't exist, since a C function trusts what it keeps there (gmatch's state, coroutine.wrap's
+  thread, io.lines' file, math.random's state) and would read a value of another type as it. `lua_getupvalue` still
+  reads them: what the libraries keep there is a value Lua code may use anyway or a userdata with no metatable, which
+  no Lua function writes into. `// Upstream: an addition (memory safety)`; `test_suite/patches/api_port.patch`.
 * **A parameter whose pointer is stored on the heap is `#escaping`** (docs/memory.md, Escaping Parameters):
   `setsvalue(L, obj, x #escaping : ptr[mut TString])`, and so a function passing its own parameter on to one. Objects
   loaded through pointers or made by `luaC_newobj` are unrestricted already, so this is needed only along such chains.

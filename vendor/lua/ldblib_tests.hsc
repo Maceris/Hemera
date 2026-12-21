@@ -242,12 +242,13 @@ getlocal_and_setlocal_as_upstream #test :: fn(t : ptr[mut testing.T]) -> testing
 }
 
 /**
- * debug.setlocal on a C function's slots ("(C temporary)"): nil, the slot left (an addition to upstream: C lua.exe
- * sets them, printing "(C temporary)" where these lines have nil, "y" for "a", "ZZ" for "ABC"), from a gsub
- * replacement function, a call hook and a suspended coroutine's yield; getlocal still reads them. A Lua function's
- * temporaries, named locals and varargs are set as C lua.exe sets them.
+ * debug.getlocal and debug.setlocal on a C function's slots ("(C temporary)"): nil, the slot neither read nor written
+ * (an addition to upstream: C lua.exe reads and sets them, printing "(C temporary)" and the slot's value where these
+ * lines have nil, "y" for "a", "ZZ" for "ABC"), from a gsub replacement function, a call hook and a suspended
+ * coroutine's yield; but the call hook reads its argument, as C lua.exe does. A Lua function's temporaries, named
+ * locals and varargs are read and set as C lua.exe does.
  */
-setlocal_refuses_c_temporaries #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+getlocal_and_setlocal_refuse_c_temporaries #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     code : string :
         \\local s = string.gsub("ab", "a", function ()
         \\  print(debug.getlocal(2, 1), select(2, debug.getlocal(2, 2)))
@@ -284,9 +285,9 @@ setlocal_refuses_c_temporaries #test :: fn(t : ptr[mut testing.T]) -> testing.Ou
         \\print(debug.getlocal(co, 0, 1), debug.getlocal(co, 0, 2), debug.setlocal(co, 0, 1, 1), debug.getlocal(co, 0, 1))
         \\print(coroutine.resume(co))
     expected :: string.[
-        "(C temporary)\ta",
+        "nil",
         "nil\tnil\tnil",
-        "(C temporary)\ta",
+        "nil",
         "Ab",
         "a\t(temporary)\t10",
         "(temporary)\ta",
@@ -296,6 +297,60 @@ setlocal_refuses_c_temporaries #test :: fn(t : ptr[mut testing.T]) -> testing.Ou
         "ABC",
         "nil\tnil\tnil\tnil",
         "true"
+    ]
+    return expect_snippet(t, code, expected)
+}
+
+/**
+ * The L7 review's box1.lua: a gsub replacement function finds the buffer's box among gsub's slots with debug.getlocal
+ * and calls its __gc, which frees the block gsub goes on writing (heap corruption in C lua.exe, and in the port before
+ * lua_getlocal refused C frames). Here getlocal finds no userdata, and gsub finishes.
+ */
+getlocal_cannot_reach_a_buffer_box #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    code : string :
+        \\local hits, seen = 0, 0
+        \\local s = string.gsub(string.rep("a", 3000), "a", function(c)
+        \\  for i = 1, 30 do
+        \\    local n, v = debug.getlocal(2, i)
+        \\    if n == nil then break end
+        \\    seen = seen + 1
+        \\    if type(v) == "userdata" then
+        \\      local m = debug.getmetatable(v)
+        \\      if m and m.__gc then m.__gc(v) hits = hits + 1 end
+        \\    end
+        \\  end
+        \\  return string.rep("b", 50)
+        \\end)
+        \\print(hits, seen, #s, s == string.rep("b", 150000))
+    expected :: string.["0\t0\t150000\ttrue"]
+    return expect_snippet(t, code, expected)
+}
+
+/**
+ * A call or return hook still reads the values its C function transfers (db.lua's "inspection of parameters/returned
+ * values"): the arguments in the call hook, the results in the return hook, and nothing past them (upstream reads any
+ * slot there: "(C temporary)").
+ */
+getlocal_reads_a_c_functions_transfers_in_its_hooks #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    code : string :
+        \\local got = {}
+        \\local function hook (event)
+        \\  local ar = debug.getinfo(2, "rS")
+        \\  if ar.what ~= "C" then return end
+        \\  local t = {}
+        \\  for i = ar.ftransfer, ar.ftransfer + ar.ntransfer - 1 do t[#t + 1] = select(2, debug.getlocal(2, i)) end
+        \\  local past = debug.getlocal(2, ar.ftransfer + ar.ntransfer)
+        \\  got[#got + 1] = event .. ":" .. table.concat(t, ",") .. ":" .. tostring(past) .. ":" .. tostring(debug.getlocal(2, 1))
+        \\end
+        \\debug.sethook(hook, "cr"); local x = select(2, 10, 20, 30); local y = math.max(4, 9); debug.sethook()
+        \\for _, l in ipairs(got) do print(l) end
+    expected :: string.[
+        "return::nil:nil",
+        "call:2,10,20,30:nil:(C temporary)",
+        "return:20,30:nil:nil",
+        "call:4,9:nil:(C temporary)",
+        "return:9:nil:nil",
+        "call::nil:nil"
     ]
     return expect_snippet(t, code, expected)
 }
@@ -352,6 +407,27 @@ upvalues_as_upstream #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
         "userdata\tnil",
         "false\tbad argument #2 to 'debug.upvalueid' (number has no integer representation)"
     ]
+    return expect_snippet(t, code, expected)
+}
+
+/**
+ * The L7 review's up1-up3.lua: debug.setupvalue on a C closure (gmatch's iterator, math.random, coroutine.wrap's
+ * function) sets nothing and gives nothing, as for an upvalue that doesn't exist (an addition to upstream: C lua.exe
+ * sets them, and then reads the table as gmatch's state, the random state or a thread: access violations). Each
+ * function still works after, getupvalue still reads a C closure's upvalues, and a Lua closure's are set.
+ */
+setupvalue_refuses_c_closures #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    code : string :
+        \\local it = string.gmatch("abc", "a")
+        \\print(select("#", debug.setupvalue(it, 3, {})), select("#", debug.setupvalue(it, 1, 5)), it())
+        \\print(debug.getupvalue(it, 1))
+        \\print(select("#", debug.setupvalue(math.random, 1, {})), math.type(math.random(1, 10)))
+        \\local w = coroutine.wrap(function () return 7 end)
+        \\print(select("#", debug.setupvalue(w, 1, {})), w())
+        \\local x = 1
+        \\local function f () return x end
+        \\print(debug.setupvalue(f, 1, 2), f())
+    expected :: string.["0\t0\ta", "\tabc", "0\tinteger", "0\t7", "x\t2"]
     return expect_snippet(t, code, expected)
 }
 

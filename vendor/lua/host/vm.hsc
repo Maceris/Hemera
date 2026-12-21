@@ -366,33 +366,25 @@ protected :: fn(
     allocator := context.allocator,
     base : i32? = null
 ) -> Result[void, HostError] {
-    status := LUA_RAISED
+    status : i32 = lua.LUA_OK
     match lua.lua_cpcall(L, step, data, 0) {
         case Ok(result) => status = result
-        case Error(thrown) => lua.Thrown_release(thrown)
+        case Error(thrown) => {
+            /*
+             * Unreachable: lua_cpcall raises nothing (step runs non-yieldable, so not even a coroutine closing itself
+             * gets a raise past it)
+             */
+            lua.Thrown_release(thrown)
+            return .Error(make_host_error(.Runtime, "lua_cpcall raised", "", allocator))
+        }
     }
     if status == lua.LUA_OK {
         return .Ok
-    }
-    if status == LUA_RAISED {
-        return .Error(make_host_error(.Runtime, RAISED_MESSAGE, "", allocator))
     }
     error := error_at(L, -1, status, allocator)
     restore_top(L, base or_else -2)
     return .Error(compiler.take(&error)) // Hemera: a Result literal doesn't move an owner (hemera_issues)
 }
-
-/**
- * Not a Lua status: what protected reports when lua_cpcall itself passes a raise on (a coroutine closing itself through
- * an outer protected call), which a host's own step never causes.
- */
-LUA_RAISED : i32 : -1
-
-/**
- * The message of the Runtime HostError protected and call give for LUA_RAISED: the coroutine running the host code
- * closed itself (coroutine.close()) from inside it, which ends that coroutine rather than coming back.
- */
-RAISED_MESSAGE :: "cut short: the running coroutine closed itself (coroutine.close) during a host call"
 
 /**
  * Whether L's current frame has room for n more values, growing the stack if it must (lua_checkstack). False when the
@@ -526,8 +518,9 @@ close_vm :: fn(vm : Vm) {
 /**
  * Makes state the host data of L's state, what host_of gives on every thread of it. Set once, by open_vm.
  *
- * Kept in the state's host-data pointer on global_State (lua_sethostdata), shared by every thread of the state and
- * free in vendor:lua's test build (lua_tests=on) too, whose lock checks use all of lua_getextraspace.
+ * Kept in the state's host-data pointer on global_State (lua_sethostdata), shared by every thread of the state, which
+ * leaves lua_getextraspace's LUA_EXTRASPACE bytes free for others in every build (the test build keeps its lock beside
+ * them, LUAI_LOCKSPACE).
  */
 attach_host_state :: fn(L : ptr[mut lua.lua_State], state #escaping : ptr[mut HostState]) {
     lua.lua_sethostdata(L, cast[rawptr](state))

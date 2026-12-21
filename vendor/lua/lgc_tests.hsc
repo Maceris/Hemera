@@ -674,8 +674,10 @@ one_upvalue_function :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
 }
 
 /*
- * Upstream: lua_setupvalue's forward barrier: a black closed upvalue (a Lua closure's) or a black C closure given a
- * white value marks the value while marking (keepinvariant), and in the sweep phase whitens the owner instead.
+ * Upstream: lua_setupvalue's forward barrier: a black closed upvalue (a Lua closure's) given a white value marks the
+ * value while marking (keepinvariant), and in the sweep phase whitens the owner instead. (Upstream sets a black C
+ * closure's upvalue too, with the same barrier; the port refuses a C closure's upvalues, an addition for memory
+ * safety.)
  */
 lua_setupvalue_marks_or_whitens #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     counted := open_counted(0)
@@ -698,12 +700,11 @@ lua_setupvalue_marks_or_whitens #test :: fn(t : ptr[mut testing.T]) -> testing.O
     testing.expect(t, !iswhite(v), "the barrier marks the value")
     testing.expect(t, isblack(up), "the upvalue stays black")
     _ = test_ok(lua_getglobal(L, "C"))
-    w := push_white_table(L)
-    testing.expect_eq(t, lua_setupvalue(L, -2, 1) or_else "(none)", "", "the C closure's upvalue set")
-    testing.expect(t, !iswhite(w), "the barrier marks the value")
+    _ = push_white_table(L)
+    testing.expect(t, lua_setupvalue(L, -2, 1) is_none, "the C closure's upvalue isn't set")
     test_done(lua_settop(L, 0))
     gc_runtil(L, GCSpause)
-    testing.expect(t, !isdead(g, v) && !isdead(g, w), "both values live through the cycle")
+    testing.expect(t, !isdead(g, v), "the value lives through the cycle")
     // the sweep phase: the owner is whitened
     gc_runtil(L, GCSenteratomic)
     gc_runtil(L, GCSswpallgc)

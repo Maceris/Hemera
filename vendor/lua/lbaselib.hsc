@@ -166,6 +166,7 @@ luaB_tonumber :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
         else {
             l : usize = 0
             s := lua_tolstring(L, 1, &l)?
+            luai_strtoncharge(L, 1)? // Upstream: plan 9.5, an addition
             if s is_some && lua_stringtonumber(L, s or_else "") == l + 1 {
                 return .Ok(1) // successful conversion to number
             }
@@ -180,6 +181,7 @@ luaB_tonumber :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
         luaL_checktype(L, 1, LUA_TSTRING)? // no numbers as strings
         s := lua_tolstring(L, 1, &l)? or_else ""
         luaL_argcheck(L, 2 <= base && base <= 36, 2, "base out of range")?
+        luai_strtoncharge(L, 1)? // Upstream: plan 9.5, an addition
         if b_str2int(s, cast[u32](base), &n) == cast[i64](l) {
             lua_pushinteger(L, n)
             return .Ok(1)
@@ -251,6 +253,7 @@ luaB_setmetatable :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
 luaB_rawequal :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
     luaL_checkany(L, 1)?
     luaL_checkany(L, 2)?
+    luai_lngkeycharge(L, 1, 2)? // Upstream: plan 9.5, an addition
     lua_pushboolean(L, lua_rawequal(L, 1, 2))
     return .Ok(1)
 }
@@ -278,6 +281,7 @@ luaB_rawget :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
     luaL_checktype(L, 1, LUA_TTABLE)?
     luaL_checkany(L, 2)?
     lua_settop(L, 2)?
+    luai_lngkeycharge(L, 2, 0)? // Upstream: plan 9.5, an addition
     lua_rawget(L, 1)
     return .Ok(1)
 }

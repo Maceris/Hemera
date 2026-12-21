@@ -206,7 +206,14 @@ callclosemethod :: fn(
     top := L.top.p
     func := top
     tm := luaT_gettmbyobj(L, obj, .TM_CLOSE)
-    setobj2s(L, top, tm) // will call metamethod...
+    if notm(tm) {
+        /*
+         * Upstream: from upstream 8ce98dd536 (after 5.5.1): a metatable that lost its __close gives the absent key,
+         * LUA_VEMPTY, which setobj mustn't copy onto the stack
+         */
+        tm = &G(L).nilvalue // (will raise a call error later)
+    }
+    setobj2s(L, top, tm) // prepare to call metamethod...
     top += 1
     setobj2s(L, top, obj) // with 'self' as the 1st argument
     top += 1
@@ -237,7 +244,8 @@ callclosemethod :: fn(
  */
 checkclosemth :: fn(L : ptr[mut lua_State], level : StkId) -> Result[void, Thrown] {
     tm := luaT_gettmbyobj(L, s2v(L, level), .TM_CLOSE)
-    if ttisnil(tm) {
+    // Upstream: from upstream 8ce98dd536 (after 5.5.1): notm rather than ttisnil (the same test)
+    if notm(tm) {
         // no metamethod?
         ci := bit_cast[ptr[mut CallInfo]](L.ci)
         idx := cast[i32](level - ci.func.p) // variable index

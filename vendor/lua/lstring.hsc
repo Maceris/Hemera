@@ -125,6 +125,9 @@ set_inline_contents :: fn(ts #escaping : ptr[mut TString], l : usize) {
 
 /** Whether strings a and b, short or long, have the same bytes: 1 if so, 0 if not. */
 luaS_eqstr :: fn(a : ptr[mut TString], b : ptr[mut TString]) -> i32 {
+    if a == b {
+        return 1 // Upstream: luaS_eqlngstr's (a == b), kept so a string isn't compared with itself byte by byte
+    }
     // Upstream: getlstr and memcmp; Hemera strings compare by length and bytes
     s1 := getstring(a)
     s2 := getstring(b)

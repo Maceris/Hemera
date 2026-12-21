@@ -95,7 +95,7 @@ gfasttm :: fn(g : ptr[global_State], mt : ptr[mut Table]?, e : TMS) -> ptr[TValu
     if checknoTM(mt, e) {
         return null
     }
-    return luaT_gettm(bit_cast[ptr[mut Table]](mt), e, gtmname(g, e))
+    return luaT_gettm_(bit_cast[ptr[mut Table]](mt), e, gtmname(g, e))
 }
 
 /** gfasttm with L's global state. */
@@ -188,12 +188,13 @@ luaT_init :: fn(L : ptr[mut lua_State]) -> Result[void, Thrown] {
  ** function to be used with macro "fasttm": optimized for absence of
  ** tag methods
  */
+// Upstream: from upstream 8ce98dd536 (after 5.5.1): renamed from luaT_gettm
 
 /**
  * Metatable events's tag method for event, at most TM_EQ, named ename: null when there's none, and then events.flags
  * caches that, so gfasttm needn't look again until the table changes (luaH_ clears the flags).
  */
-luaT_gettm :: fn(events : ptr[mut Table], event : TMS, ename : ptr[mut TString]) -> ptr[TValue]? {
+luaT_gettm_ :: fn(events : ptr[mut Table], event : TMS, ename : ptr[mut TString]) -> ptr[TValue]? {
     tm := luaH_Hgetshortstr(events, ename)
     lua_assert(cast[u32](event) <= cast[u32](TMS.TM_EQ))
     if notm(tm) {

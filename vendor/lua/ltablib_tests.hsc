@@ -292,8 +292,8 @@ runs_the_table_library_as_upstream #test :: fn(t : ptr[mut testing.T]) -> testin
 }
 
 /*
- * table.sort charges the state's budget (plan 9.5): one luai_budgetcheck every LUAI_BUDGETSTEP comparisons, counted per
- * sort. Upstream has no budget; these are the port's own.
+ * table.sort charges the state's budget (plan 9.5): SORT_COMP_STEPS a comparison, one luai_budgetcheck every
+ * LUAI_BUDGETSTEP of those steps, and the rest at the sort's end. Upstream has no budget; these are the port's own.
  */
 
 /** A table of n integers in a scrambled order, set as global t. */
@@ -309,25 +309,32 @@ charges_the_budget_while_sorting #test :: fn(t : ptr[mut testing.T]) -> testing.
     expect_lua(t, L, SORT_SETUP, "true")
     expect_lua(t, L, "table.sort(t) return t[1], t[3000]", "true,1,3000")
     testing.expect_eq(t, lua_getbudget(L), LUA_NOBUDGET, "with no budget, a big sort charges nothing")
-    // a few comparisons (fewer than LUAI_BUDGETSTEP) never reach a check, even with the budget spent
+    /*
+     * a few comparisons (fewer than LUAI_BUDGETSTEP's worth) are charged at the sort's end: with the budget spent they
+     * raise there; before L7's fix every sort had them free, so a loop of small sorts ran uncharged
+     */
     lua_setbudget(L, 0)
+    expect_budget_exceeded(t, L, "local s = {3, 1, 2} table.sort(s) return s[1], s[2], s[3]")
+    lua_setbudget(L, 10000)
     expect_lua(t, L, "local s = {3, 1, 2} table.sort(s) return s[1], s[2], s[3]", "true,1,2,3")
+    testing.expect(t, lua_getbudget(L) < 10000, "charged")
+    lua_setbudget(L, 0)
     // a big sort with the budget spent raises from inside the sort, as a runtime error with no position
     expect_lua(t, L, SORT_SETUP, "true")
     expect_budget_exceeded(t, L, "table.sort(t)")
     testing.expect_eq(t, lua_getbudget(L), 0, "the budget stays spent")
     // and from inside a sort with an order function, between its calls
     expect_budget_exceeded(t, L, "table.sort(t, function(a, b) return a > b end)")
-    // enough budget for the whole sort: 3000 elements take fewer than 64 checks' worth of comparisons
+    // enough budget for the whole sort: 3000 elements take fewer than 256 checks' worth of comparisons' steps
     step :: cast[i64](LUAI_BUDGETSTEP)
-    lua_setbudget(L, 64 * step)
+    lua_setbudget(L, 256 * step)
     expect_lua(
         t,
         L,
         "t = {} for i = 1, 3000 do t[i] = (i * 7919) % 3001 end table.sort(t) return t[1], t[2], t[3000]",
         "true,1,2,3000"
     )
-    testing.expect(t, lua_getbudget(L) < 64 * step && lua_getbudget(L) > 0, "the sort charged some of it, not all")
+    testing.expect(t, lua_getbudget(L) < 256 * step && lua_getbudget(L) > 0, "the sort charged some of it, not all")
     lua_setbudget(L, LUA_NOBUDGET)
     return .Ok
 }

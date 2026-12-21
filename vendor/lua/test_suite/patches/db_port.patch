@@ -1,0 +1,21 @@
+db.lua: debug.getlocal of a C function's slots gives nil.
+
+Why: the port's lua_getlocal never reads a C function's slots ("(C temporary)"), as its lua_setlocal never writes
+them (README, What Differs): a C function keeps private state there, such as a buffer's box, whose __gc a script could
+otherwise call while the function writes into the block. Upstream's test reads two of getlocal's own slots; here
+they're absent, as for a local that doesn't exist. The rest of db.lua is unchanged.
+
+--- a/db.lua
++++ b/db.lua
+@@ -406,9 +406,9 @@
+ -- tests for manipulating non-registered locals (C and Lua temporaries)
+ 
+ local n, v = debug.getlocal(0, 1)
+-assert(v == 0 and n == "(C temporary)")
++assert(v == nil and n == nil)   -- Hemera port: a C function's slots aren't read
+ local n, v = debug.getlocal(0, 2)
+-assert(v == 2 and n == "(C temporary)")
++assert(v == nil and n == nil)   -- Hemera port: a C function's slots aren't read
+ assert(not debug.getlocal(0, 3))
+ assert(not debug.getlocal(0, 0))
+ 

@@ -352,12 +352,29 @@ arthread :: fn(L : ptr[mut lua_State], ar : ptr[lua_Debug]) -> ptr[mut lua_State
 }
 
 /**
+ * Whether slot n of C call ci, in L1, is one of the values its running call or return hook transfers (lua_getinfo's
+ * 'r': ftransfer up to ftransfer + ntransfer - 1, counted from 1 at its first argument as lua_getlocal counts), which
+ * lua_getlocal may read. False for a ci with no hook running, so outside a hook a C function's slots are never read.
+ */
+ctransfers :: fn(L1 : ptr[mut lua_State], ci : ptr[mut CallInfo], n : i32) -> bool {
+    if (ci.callstatus & CIST_HOOKED) == 0 {
+        return false
+    }
+    first := L1.transferinfo.ftransfer
+    return n >= first && n < first + L1.transferinfo.ntransfer
+}
+
+/**
  * Pushes local n of the call ar describes (lua_getstack, perhaps of another thread), and gives its name; or, with no
- * ar, gives the name of parameter n of the Lua function on the top of the stack, pushing nothing.
+ * ar, gives the name of parameter n of the Lua function on the top of the stack, pushing nothing. A Lua function's
+ * slots are read: its named locals, its "(temporary)" slots and its "(vararg)" extra arguments. A C function's slots
+ * ("(C temporary)") are read only in its own call or return hook, and only those it transfers (lua_getinfo's 'r':
+ * its arguments, its results); otherwise this acts for them as for a local that doesn't exist.
  *
  * @param ar The call; null for the function on the top.
  * @param n The local's number, as luaG_findlocal's.
- * @return The name; null (nothing pushed) when there's no such local, or the top isn't a Lua function.
+ * @return The name; null (nothing pushed) when there's no such local, it's a C function's slot outside what its hook
+ *     transfers, or (with no ar) the top isn't a Lua function.
  */
 lua_getlocal :: fn(L : ptr[mut lua_State], ar : ptr[lua_Debug]?, n : i32) -> string? {
     lua_lock(L)
@@ -378,7 +395,17 @@ lua_getlocal :: fn(L : ptr[mut lua_State], ar : ptr[lua_Debug]?, n : i32) -> str
         pos : StkId = 0 // to avoid warnings
         ard := bit_cast[ptr[lua_Debug]](ar)
         L1 := arthread(L, ard) // Upstream: L; ci's slots are in its own thread (arthread)
-        name = luaG_findlocal(L1, bit_cast[ptr[mut CallInfo]](ard.i_ci), n, &pos)
+        ci := bit_cast[ptr[mut CallInfo]](ard.i_ci)
+        /*
+         * Upstream: an addition (memory safety), as lua_setlocal's. A C function's slots hold what it keeps private:
+         * a buffer's box, whose __gc frees the block the function is still writing (a gsub replacement function
+         * calling debug.getlocal(2, i) and the box's __gc), the tables and userdata a library keeps its state in.
+         * Upstream reads any slot; here a C frame's are read only in its own call or return hook, and only the values
+         * it transfers (getinfo's ftransfer and ntransfer): its arguments before it runs, its results after.
+         */
+        if isLua(ci) || ctransfers(L1, ci, n) {
+            name = luaG_findlocal(L1, ci, n, &pos)
+        }
         if name is_some {
             setobj2s(L, L.top.p, s2v(L1, pos)) // Upstream: setobjs2s; two stacks
             api_incr_top(L)
@@ -391,8 +418,8 @@ lua_getlocal :: fn(L : ptr[mut lua_State], ar : ptr[lua_Debug]?, n : i32) -> str
 /**
  * Pops the value on the top of the stack into local n of the call ar describes (lua_getstack, perhaps of another
  * thread, or a hook's ar). Only a Lua function's slots are written: its named locals, its "(temporary)" slots and its
- * "(vararg)" extra arguments. A C function's slots ("(C temporary)", which lua_getlocal still reads) are never
- * written: for them this acts as for a local that doesn't exist.
+ * "(vararg)" extra arguments. A C function's slots ("(C temporary)", which lua_getlocal reads only in the C function's
+ * call or return hook) are never written: for them this acts as for a local that doesn't exist.
  *
  * @param ar The call, as lua_getstack or a hook filled it; not null.
  * @param n The local's number, as luaG_findlocal's.
@@ -406,10 +433,11 @@ lua_setlocal :: fn(L : ptr[mut lua_State], ar : ptr[lua_Debug], n : i32) -> stri
     ci := bit_cast[ptr[mut CallInfo]](ar.i_ci)
     name : string? = null
     /*
-     * Upstream: an addition. A C function holds pointers into the values in its slots (lua_tolstring's string a
-     * view of which str_gsub keeps reading) and trusts each slot's type after checking it once; a write there from
-     * outside (a gsub replacement function calling debug.setlocal(2, 1, "x"), then collecting) leaves it reading
-     * freed memory or a value of another type. Upstream writes the slot; here a C frame has no settable locals.
+     * Upstream: an addition (memory safety). A C function holds pointers into the values in its slots
+     * (lua_tolstring's string a view of which str_gsub keeps reading) and trusts each slot's type after checking it
+     * once; a write there from outside (a gsub replacement function calling debug.setlocal(2, 1, "x"), then
+     * collecting) leaves it reading freed memory or a value of another type. Upstream writes the slot; here a C frame
+     * has no settable locals.
      */
     if isLua(ci) {
         name = luaG_findlocal(L1, ci, n, &pos)

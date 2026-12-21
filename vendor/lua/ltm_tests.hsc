@@ -6,7 +6,7 @@ import testing from "std:testing"
 /*
  * Tests of ltm.hsc that need no lstate: type names, the flags cache's test, tag methods of values with no
  * metatable, and the hidden varargs of a vararg call, on lfunc_tests.hsc's fake_state. What needs strings interned
- * or tables (luaT_init, luaT_gettm, __name, vararg tables) is in ltm_state_tests.hsc.
+ * or tables (luaT_init, luaT_gettm_, __name, vararg tables) is in ltm_state_tests.hsc.
  */
 
 /** The type names are upstream's, by LUA_T constant plus 1; both userdata types are "userdata". */

@@ -1,5 +1,7 @@
 package lua
 
+import intrinsics from "base:intrinsics"
+
 /*
  * lutf8lib.c from Lua 5.5.1, translated to Hemera (README.md). Under LICENSE.txt, as upstream is.
  * Standard library for UTF-8 manipulation
@@ -124,11 +126,37 @@ utf8_decode :: fn(s : u8[], i : lua_Integer, val : ptr[mut l_uint32]?, strict : 
  ** start in the range [i,j], or nil + current position if 's' is not
  ** well formed in that interval
  */
+/*
+ * Upstream: plan 9.5, an addition. What the utf8 library's loops over a string's bytes charge the budget: a step for
+ * each byte (UTF8_BYTE_STEPS), a step being about an instruction's time (lstrlib.hsc's LIBCOPY_STEPS). Measured on the
+ * port (-O2, lua_assert off, x86-64): utf8.len of one-byte characters 3.2 ns a byte, utf8.codepoint 3.5 ns a
+ * character, utf8.offset 1.2 ns a byte, utf8.codes's step over continuation bytes about 1 ns a byte.
+ */
+
+/** Steps for each byte utf8.len, codepoint, offset and codes's step go over. */
+UTF8_BYTE_STEPS : u64 : 1
+
+/**
+ * Counts a byte a utf8 loop moves over in steps, a count for budgetcharge, which charges the budget every
+ * LUAI_BUDGETSTEP of them.
+ *
+ * @return Raises "budget exceeded" once the state's budget is spent.
+ */
+// Upstream: an addition (plan 9.5)
+utf8step :: fn(L : ptr[mut lua_State], steps : ptr[mut int]) -> Result[void, Thrown] {
+    steps^ -= cast[int](UTF8_BYTE_STEPS)
+    if intrinsics.unlikely(steps^ <= 0) {
+        budgetcharge(L, steps, 0)?
+    }
+    return .Ok
+}
+
 /**
  * utf8.len(s [, i [, j [, lax]]]): how many characters start in s[i..j] (1 and -1 by default).
  *
  * @return 1 result, the count; or fail (nil) and the position of the first invalid byte. Raises "bad argument #2 to
- *     'len' (initial position out of bounds)" or "bad argument #3 to 'len' (final position out of bounds)".
+ *     'len' (initial position out of bounds)", "bad argument #3 to 'len' (final position out of bounds)", or "budget
+ *     exceeded" when the state's budget hasn't UTF8_BYTE_STEPS for each byte of s[i..j], before counting.
  */
 // Upstream: a lua_CFunction; its type is that function type's
 utflen :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
@@ -147,6 +175,9 @@ utflen :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
     luaL_argcheck(L, ok, 2, "initial position out of bounds")?
     posj -= 1
     luaL_argcheck(L, posj < cast[lua_Integer](len), 3, "final position out of bounds")?
+    if posj >= posi {
+        luai_budgetcharge(L, cast[u64](posj - posi + 1) * UTF8_BYTE_STEPS)? // Upstream: an addition (plan 9.5)
+    }
     loop {
         s1 := utf8_decode(s, posi, null, if lax != 0 { 0 } else { 1 })
         if s1 == -1 {
@@ -171,7 +202,8 @@ utflen :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
  * utf8.codepoint(s [, i [, j [, lax]]]): the code points of the characters starting in s[i..j] (i 1, j i).
  *
  * @return One result per character, none for an empty range. Raises "bad argument #2 to 'codepoint' (out of
- *     bounds)", "bad argument #3 ...", "string slice too long", or "invalid UTF-8 code".
+ *     bounds)", "bad argument #3 ...", "string slice too long", "invalid UTF-8 code", or "budget exceeded" when the
+ *     state's budget hasn't UTF8_BYTE_STEPS for each byte of s[i..j], before decoding.
  */
 // Upstream: a lua_CFunction; its type is that function type's
 codepoint :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
@@ -190,6 +222,7 @@ codepoint :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
         return luaL_error(L, "string slice too long")
     }
     n := cast[i32](pose - posi) + 1 // upper bound for number of returns
+    luai_budgetcharge(L, cast[u64](n) * UTF8_BYTE_STEPS)? // Upstream: an addition (plan 9.5), steps for each byte
     luaL_checkstack(L, n, "string slice too long")?
     n = 0 // count the number of returns
     se := pose // string end
@@ -262,7 +295,8 @@ utfchar :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
  * n 0 is the character containing byte i.
  *
  * @return 2 results, its first and last byte; or fail (nil) when there's no such character. Raises "bad argument #3
- *     to 'offset' (position out of bounds)" or "initial position is a continuation byte".
+ *     to 'offset' (position out of bounds)", "initial position is a continuation byte", or "budget exceeded" once the
+ *     state's budget is spent, UTF8_BYTE_STEPS charged for each byte moved over (a check every LUAI_BUDGETSTEP).
  */
 // Upstream: a lua_CFunction; its type is that function type's
 byteoffset :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
@@ -278,10 +312,12 @@ byteoffset :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
         ok = posi <= cast[lua_Integer](len)
     }
     luaL_argcheck(L, ok, 3, "position out of bounds")?
+    steps : int = cast[int](LUAI_BUDGETSTEP) // Upstream: an addition (plan 9.5): steps left before a budget check
     if n == 0 {
         // find beginning of current byte sequence
         loop {
             posi -= 1
+            utf8step(L, &steps)? // Upstream: an addition (plan 9.5)
         }
         while posi > 0 && iscontp(s, posi)
     }
@@ -295,6 +331,7 @@ byteoffset :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
                 loop #at_least_once {
                     // find beginning of previous character
                     posi -= 1
+                    utf8step(L, &steps)? // Upstream: an addition (plan 9.5)
                 }
                 while posi > 0 && iscontp(s, posi)
                 n += 1
@@ -307,6 +344,7 @@ byteoffset :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
                 loop #at_least_once {
                     // find beginning of next character
                     posi += 1
+                    utf8step(L, &steps)? // Upstream: an addition (plan 9.5)
                 }
                 while iscontp(s, posi) // (cannot pass final '\0')
                 n -= 1
@@ -316,6 +354,7 @@ byteoffset :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
     }
     if n != 0 {
         // did not find given character?
+        budgetsettle(L, &steps)? // Upstream: an addition (plan 9.5)
         luaL_pushfail(L)
         return .Ok(1)
     }
@@ -327,9 +366,11 @@ byteoffset :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
         }
         loop {
             posi += 1 // skip to last continuation byte
+            utf8step(L, &steps)? // Upstream: an addition (plan 9.5)
         }
         while iscontp(s, posi + 1)
     }
+    budgetsettle(L, &steps)? // Upstream: an addition (plan 9.5)
     // else one-byte character: final position is the initial one
     lua_pushinteger(L, posi + 1) // 'posi' now is the final position
     return .Ok(2)
@@ -340,17 +381,22 @@ byteoffset :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
  * start), skipping its continuation bytes.
  *
  * @param strict Nonzero to reject code points past MAXUNICODE and surrogates.
- * @return 2 results, the character's position and code point; none at the end. Raises "invalid UTF-8 code".
+ * @return 2 results, the character's position and code point; none at the end. Raises "invalid UTF-8 code", or
+ *     "budget exceeded" once the state's budget is spent, UTF8_BYTE_STEPS charged for each continuation byte skipped.
  */
 iter_aux :: fn(L : ptr[mut lua_State], strict : i32) -> Result[i32, Thrown] {
     len : usize = 0
     s :: string_bytes(luaL_checklstring(L, 1, &len)?)
+    luai_strtoncharge(L, 2)? // Upstream: plan 9.5, an addition
     n := cast[lua_Unsigned](lua_tointeger(L, 2))
     if n < cast[lua_Unsigned](len) {
+        steps : int = cast[int](LUAI_BUDGETSTEP) // Upstream: an addition (plan 9.5): steps left before a budget check
         loop {
             n += 1 // go to next character
+            utf8step(L, &steps)? // Upstream: an addition (plan 9.5)
         }
         while iscontp(s, l_castU2S(n))
+        budgetsettle(L, &steps)? // Upstream: an addition (plan 9.5)
     }
     if n >= cast[lua_Unsigned](len) {
         // (also handles original 'n' being negative)

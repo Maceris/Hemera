@@ -274,33 +274,36 @@ bug5_resize_keeps_every_entry #test :: fn(t : ptr[mut testing.T]) -> testing.Out
 /*
  * Bug 8 (commit 7e5df65b1e, memerr.lua): luaG_runerror ran a collection step before it built its message, so a
  * finalizer could erase a __name from a metatable, and then an emergency collection while the message grew could free
- * that name before it was copied in. C Lua 5.5.1's test library has no T.allocfailhist to run this. In this port the
- * test passes without the fix too: no allocation history tried (a step, then up to dozens of allocations, then one or
- * two failures) frees the name at the moment upstream's "gf." does in C, as the port allocates in another order. It
- * stays as a guard for the order of luaG_runerror's step and message.
+ * that name before it was copied in. C Lua 5.5.1's test library has no T.allocfailhist to run this. Upstream's single
+ * history "gf." (a step, the next allocation failing) doesn't reach the name's moment in the port, which allocates in
+ * another order, so this tries "g", then k allocations that succeed (k 0 to 8), then a failure: in the test build,
+ * without the fix, one of them frees the name before it's copied (the message comes out without it). The history
+ * string is kept in a local until the call is done, so the collection can't free it while T reads it.
  */
 bug8_type_name_kept_while_formatting_an_error #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     L := testing.require_some(t, t_state(), "a state")?
     defer lua_close(L)
     code : string :
         \\local function deep (n) if n > 0 then deep(n - 1) end end
-        \\local a = {__name = string.rep("a", 300)}
-        \\local t1 = setmetatable({}, a)
-        \\-- when collected, it will erase __name from t1's metatable
-        \\local t = setmetatable({}, {__gc = function () a.__name = nil end})
         \\local function foo(a, b) return a < b end
         \\-- stop-the-world collection
         \\local oldstm = collectgarbage("param", "stepmul", 0)
         \\local oldmode = collectgarbage("incremental")
-        \\-- collect all garbage and finalize it
-        \\collectgarbage(); collectgarbage()
-        \\-- preallocate some stack frames
-        \\deep(10)
-        \\t = nil     -- allow it to be finalized
-        \\-- force a GC cycle on the next check, then an emergency collection while the message is built
-        \\T.allocfailhist("gf.")
-        \\local st, msg = pcall(foo, t1, 0)
-        \\assert(not st and string.find(msg, string.rep('a', 200)))
+        \\for k = 0, 8 do
+        \\  local a = {__name = string.rep("a", 300)}
+        \\  local t1 = setmetatable({}, a)
+        \\  -- when collected, it will erase __name from t1's metatable
+        \\  local t = setmetatable({}, {__gc = function () a.__name = nil end})
+        \\  -- collect all garbage and finalize it, and preallocate some stack frames
+        \\  collectgarbage(); collectgarbage(); deep(10)
+        \\  t = nil     -- allow it to be finalized
+        \\  -- force a GC cycle on the next check, then k allocations, then a failure while the message is built
+        \\  local h = "g" .. string.rep(".", k) .. "f."
+        \\  T.allocfailhist(h)
+        \\  local st, msg = pcall(foo, t1, 0)
+        \\  T.allocfailhist(""); h = nil
+        \\  assert(not st and (msg == "not enough memory" or string.find(msg, string.rep('a', 200))), "k = " .. k .. ": " .. tostring(msg))
+        \\end
         \\collectgarbage("param", "stepmul", oldstm)
         \\collectgarbage(oldmode)
     expect_chunk_ok(t, L, code, "the name in the message")
@@ -405,5 +408,162 @@ bug11_hex_float_exponent_overflow #test :: fn(t : ptr[mut testing.T]) -> testing
         \\assert(tonumber("1" .. string.rep("0", 1100)) == nil)
         \\assert(tonumber("1" .. string.rep("0", 300)) == 1e300)
     expect_chunk_ok(t, L, code, "exponents past an int")
+    return .Ok
+}
+
+/*
+ * Fixes upstream made after 5.5.1 to bugs lua.org doesn't list (yet), each marked `// Upstream: from upstream SHA
+ * (after 5.5.1)` where it's ported, with the test its commit added to the suite.
+ */
+
+/*
+ * Upstream 8ce98dd536 (locals.lua): a to-be-closed value whose metatable lost its __close before the close was called
+ * with the absent key's LUA_VEMPTY copied onto the stack: an assertion's abort in the port's default build (setobj's
+ * check), a call of a non-value without asserts. Now the call is of nil: "attempt to call a nil value". Also closed
+ * by coroutine.close of a suspended coroutine and of one an error ended (the L7 review's vempty.lua).
+ */
+upstream_8ce98dd536_closing_a_value_that_lost_its_close_method #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    L := testing.require_some(t, t_state(), "a state")?
+    defer lua_close(L)
+    code : string :
+        \\local function foo ()
+        \\  local x<close> = setmetatable({}, {__close = 0})
+        \\  setmetatable(x, {})
+        \\  -- when closing, 'callclosemethod' was using the special nil value
+        \\  -- LUA_VEMPTY straight from the empty table
+        \\end
+        \\local stat, msg = pcall(foo)
+        \\assert(not stat and string.find(msg, "attempt to call a nil value"))
+        \\local co = coroutine.create(function ()
+        \\  local x<close> = setmetatable({}, {__close = 0})
+        \\  setmetatable(x, {})
+        \\  coroutine.yield()
+        \\end)
+        \\assert(coroutine.resume(co))
+        \\stat, msg = coroutine.close(co)
+        \\assert(not stat and string.find(msg, "attempt to call a nil value"))
+        \\co = coroutine.create(function ()
+        \\  local x<close> = setmetatable({}, {__close = 0})
+        \\  setmetatable(x, {})
+        \\  error("boom")
+        \\end)
+        \\stat, msg = coroutine.resume(co)
+        \\assert(not stat and string.find(msg, "boom"))
+        \\stat, msg = coroutine.close(co)
+        \\assert(not stat and string.find(msg, "attempt to call a nil value"))
+    expect_chunk_ok(t, L, code, "a call error, no abort")
+    return .Ok
+}
+
+/*
+ * Upstream 8bbc486334 (db.lua, memerr.lua): the debug library inspecting another thread (getinfo, getlocal, sethook,
+ * traceback...) could run a collection whose finalizer changed that thread, closing it under getinfo (lua_xmove's
+ * assertion: the L7 review's dbthread2.lua). getthread now stops the collector while another thread is inspected,
+ * restarting it when the function returns (a to-be-closed table in the thread's argument slot), and leaves it stopped
+ * when it was. Upstream's db.lua tests, and dbthread2.lua (which aborts without the fix): the finalizer runs before
+ * getinfo looks (in getthread's own table's allocation) or after it, never inside. (Upstream's memerr.lua test, a
+ * collection forced at T.allocfailhist("..g"), counts on getinfo's allocations, which differ on this test's state;
+ * it passes in the suite's interpreter.)
+ */
+upstream_8bbc486334_no_collection_while_inspecting_another_thread #test :: fn(
+    t : ptr[mut testing.T]
+) -> testing.Outcome {
+    L := testing.require_some(t, t_state(), "a state")?
+    defer lua_close(L)
+    code : string :
+        \\do  -- testing debug library when the collector is already stopped
+        \\  local co = coroutine.create(function (a,b) coroutine.yield(a) end)
+        \\  assert(coroutine.resume(co))
+        \\  assert(collectgarbage("isrunning"))
+        \\  collectgarbage("stop")
+        \\  debug.sethook(co, print, "l")
+        \\  assert(debug.gethook(co) == print and debug.gethook() == nil
+        \\         and debug.gethook(coroutine.running()) == nil)
+        \\  assert(not collectgarbage("isrunning"))
+        \\  collectgarbage("restart")
+        \\  debug.sethook(co)
+        \\end
+        \\do  -- operations on main coroutine
+        \\  local info = debug.getinfo(coroutine.running(), 1)
+        \\  assert(info.what == "main")
+        \\end
+        \\do  -- the collector runs again once the function returns, and after an error
+        \\  local co = coroutine.create(function (a) coroutine.yield(a) end)
+        \\  coroutine.resume(co)
+        \\  assert(debug.getinfo(co, 1).what == "Lua" and collectgarbage("isrunning"))
+        \\  assert(debug.traceback(co) and collectgarbage("isrunning"))
+        \\  assert(not pcall(debug.getlocal, co, 1, {}) and collectgarbage("isrunning"))
+        \\end
+        \\do  -- a finalizer closing the thread (dbthread2.lua)
+        \\  for _, opts in ipairs{"f", "L", "flnSrtu"} do
+        \\    local co = coroutine.create(function ()
+        \\      local f = load("local a, b, c = 1, 2, 3; coroutine.yield(); return a", "=" .. string.rep("S", 400))
+        \\      f()
+        \\    end)
+        \\    assert(coroutine.resume(co))
+        \\    collectgarbage("incremental")
+        \\    local oldstm = collectgarbage("param", "stepmul", 0)
+        \\    local oldpause = collectgarbage("param", "pause", 0)
+        \\    collectgarbage()
+        \\    setmetatable({}, {__gc = function () coroutine.close(co) end})
+        \\    local ok, r = pcall(debug.getinfo, co, 1, opts)
+        \\    collectgarbage("param", "pause", oldpause)
+        \\    collectgarbage("param", "stepmul", oldstm)
+        \\    assert(ok and collectgarbage("isrunning"))
+        \\    assert(r == nil and coroutine.status(co) == "dead" or type(r) == "table", opts)
+        \\    collectgarbage()
+        \\  end
+        \\end
+    expect_chunk_ok(t, L, code, "the collector stopped while another thread is inspected")
+    return .Ok
+}
+
+/*
+ * Upstream 3fb640072f (no test of its own): debug.sethook made the hook table with luaL_getsubtable, which stores it in
+ * the registry before setting its __mode and metatable, so a memory error there left a table that isn't weak, which
+ * every later sethook then used (keeping each hooked thread alive). The first sethook runs out of memory at each
+ * limit in turn here (T.totalmem), with the collector stopped so that the stack's growth takes none of them;
+ * afterwards the hook table is weak-keyed. Without the fix, 24 of the 201 limits leave one that isn't.
+ */
+upstream_3fb640072f_hook_table_made_whole #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    L := testing.require_some(t, t_state(), "a state")?
+    defer lua_close(L)
+    code : string :
+        \\local reg = debug.getregistry()
+        \\local hook = function () end
+        \\local failed, bad = 0, 0
+        \\local function deep (k) if k > 0 then return deep(k - 1) + 1 end return string.format("%d", k) + 0 end
+        \\collectgarbage()
+        \\collectgarbage("stop")  -- keeps the stack and CallInfo list deep's call grew, so no limit falls on their growth
+        \\deep(30)
+        \\for n = 0, 200 do  -- the first sethook with n more bytes allowed
+        \\  reg._HOOKKEY = nil
+        \\  T.totalmem(T.totalmem() + n)
+        \\  local ok = pcall(debug.sethook, hook, "", 1000000)
+        \\  T.totalmem(0)
+        \\  if not ok then failed = failed + 1 end
+        \\  debug.sethook()
+        \\  local ht = reg._HOOKKEY
+        \\  if not (getmetatable(ht) == ht and ht.__mode == "k") then bad = bad + 1 end
+        \\end
+        \\collectgarbage("restart")
+        \\assert(failed > 0 and bad == 0, "failed " .. failed .. ", not weak " .. bad)
+    expect_chunk_ok(t, L, code, "the hook table is weak")
+    return .Ok
+}
+
+/*
+ * Upstream bd1578bdc5's T.closeerror (ltests.c): with no argument, the message a handle it changed fails to close with;
+ * with one that isn't a file handle, an argument error. (Its use with a file is os_lib's
+ * lines_iterator_raises_its_close_error, with io.)
+ */
+upstream_bd1578bdc5_t_closeerror #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    L := testing.require_some(t, t_state(), "a state")?
+    defer lua_close(L)
+    code : string :
+        \\assert(T.closeerror() == "Numerical argument out of domain")
+        \\local ok, msg = pcall(T.closeerror, {})
+        \\assert(not ok and string.find(msg, "FILE%* expected"), msg)
+    expect_chunk_ok(t, L, code, "the message, and the argument check")
     return .Ok
 }

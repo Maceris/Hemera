@@ -255,9 +255,11 @@ push_view :: fn(L : ptr[mut lua.lua_State], index : i32) -> Result[void, lua.Thr
 
 /**
  * The sandbox's print(...): each argument through luaL_tolstring (so __tostring and __name apply), tab-separated, as
- * one info message to context.logger (the context of whoever runs the script: run pushes it).
+ * one info message to context.logger (the context of whoever runs the script: run pushes it). The line is charged to
+ * the budget before it's logged, a step per lua.LUAI_BUDGETBYTES bytes, as much again as making it was: the logger's
+ * own time is the host's (a console can take far longer).
  *
- * @return 0 results. Raises what a __tostring raises, or "'__tostring' must return a string".
+ * @return 0 results. Raises what a __tostring raises, "'__tostring' must return a string", or "budget exceeded".
  */
 sandbox_print :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
     n := lua.lua_gettop(L)
@@ -272,6 +274,7 @@ sandbox_print :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
     }
     lua.luaL_pushresult(&b)?
     line := lua.lua_tolstring(L, -1, null)? or_else ""
+    lua.luai_budgetcharge(L, cast[u64](line.count / lua.LUAI_BUDGETBYTES))?
     runtime.log_info("%", line)
     return .Ok(0)
 }

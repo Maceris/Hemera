@@ -2132,6 +2132,42 @@ externstr :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
  * Upstream: on POSIX, sets a file's descriptor non-blocking; the package has no files.
  */
 
+/** The error number closeerror's handles fail with: EDOM, 33 on every platform the port runs on. */
+CLOSEERROR_ERRNO :: 33
+
+/** strerror(EDOM), as glibc words it (as os_lib words every error). */
+CLOSEERROR_MESSAGE :: "Numerical argument out of domain"
+
+/** The close function closeerror gives a handle: fails as fclose would, with "fake file: " and EDOM's message. */
+// Upstream: from upstream bd1578bdc5 (after 5.5.1); a lua_CFunction, its type that function type's
+aux_closeerror :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
+    // Upstream: errno = EDOM, an arbitrary error defined in ISO C; the error number is passed here
+    return luaL_fileresult(L, 0, "fake file", CLOSEERROR_ERRNO, CLOSEERROR_MESSAGE)
+}
+
+/*
+ ** Change a file handle so that it raises an error when closed. When called
+ ** with no arguments, return the error message that will be given.
+ */
+/**
+ * T.closeerror([file]): makes file's close fail (its close function aux_closeerror), giving file back; with no
+ * argument, the message that failure gives.
+ *
+ * @return file, or the message. Raises an argument error when the argument isn't a file handle.
+ */
+// Upstream: from upstream bd1578bdc5 (after 5.5.1)
+closeerror :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
+    if lua_isnone(L, 1) {
+        lua_pushstring(L, CLOSEERROR_MESSAGE)?
+    }
+    else {
+        stream := cast[ptr[mut luaL_Stream]](luaL_checkudata(L, 1, LUA_FILEHANDLE)?)
+        stream.closef = aux_closeerror
+        lua_settop(L, 1)?
+    }
+    return .Ok(1)
+}
+
 /* }====================================================== */
 
 /** The T library's functions but testC's (ltests_testc.hsc's testc_funcs), in upstream's order (tests_funcs). */
@@ -2179,7 +2215,8 @@ tests_funcs :: luaL_Reg.[
     .{name = "upvalue", func = upvalue_},
     .{name = "externKstr", func = externKstr},
     .{name = "externstr", func = externstr},
-    .{name = "nonblock", func = null}
+    .{name = "nonblock", func = null},
+    .{name = "closeerror", func = closeerror} // Upstream: from upstream bd1578bdc5 (after 5.5.1)
 ]
 
 /**

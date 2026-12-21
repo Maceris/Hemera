@@ -539,3 +539,82 @@ bug12_finalizer_closing_a_file_being_read #test :: fn(t : ptr[mut testing.T]) ->
         + "3\tlines\tattempt to use a closed file\tclosed file\n"
     return expect_base_snippet(t, folder.path, code, expected, oslibs = true)
 }
+
+/**
+ * The close function closefails gives a handle: closes the file as io_fclose does (so no handle is left open, which
+ * T.closeerror's fake close would, and Windows couldn't delete the file), then fails as ltests' aux_closeerror does.
+ */
+closefails_close :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
+    _ = io_fclose(L)?
+    return lua.luaL_fileresult(L, 0, "fake file", lua.CLOSEERROR_ERRNO, lua.CLOSEERROR_MESSAGE)
+}
+
+/** closefails(file): makes file's close fail after closing it (T.closeerror's part with a file); file back. */
+closefails :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
+    p := tolstream(L)?
+    p.closef = closefails_close
+    lua.lua_settop(L, 1)?
+    return .Ok(1)
+}
+
+/*
+ * Upstream bd1578bdc5 (after 5.5.1, files.lua): a lines iterator closing the file it opened gave no error when the
+ * close failed; it raises the close's message now, as file:close's result does. Upstream's test, with closefails for
+ * T.closeerror. Fails without the fix: the loop ends quietly.
+ */
+lines_iterator_raises_its_close_error #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    folder := make_base_folder(t)?
+    defer remove_base_folder(folder)
+    L := testing.require_some(t, lua.luaL_newstate(), "a state is made")?
+    defer lua.lua_close(L)
+    code : string :
+        \\local msg = "fake file: Numerical argument out of domain"
+        \\local tempname = dir .. "/closefails.txt"
+        \\local function wf (s)
+        \\  return io.open(tempname, "w"):write(s)
+        \\end
+        \\local f = closefails(wf("1\n2\n3\n"))
+        \\local ok, e = pcall(function () assert(f:close()) end)
+        \\assert(not ok and string.find(e, msg, 1, true), e)
+        \\assert(wf("1\n2\n3\n"):close())
+        \\local lines = 0
+        \\ok, e = pcall(function ()
+        \\  local first = true
+        \\  local count = 0
+        \\  for l in io.lines(tempname, "L") do
+        \\    if first then
+        \\      local _, func = debug.getlocal(1, 3)   -- iteration function
+        \\      local _, file = debug.getupvalue(func, 1)  -- file being iterated
+        \\      closefails(file)   -- make it fail when closed
+        \\      first = false
+        \\    end
+        \\    count = count + 1
+        \\    assert(tonumber(l) == count)
+        \\    lines = count
+        \\  end
+        \\end)
+        \\assert(not ok and string.find(e, msg, 1, true) and lines == 3, e)
+        \\assert(os.remove(tempname))
+    match run_closefails_snippet(L, folder.path, code) {
+        case Ok(message) => testing.expect_eq(t, message, "", "the snippet's error")
+        case Error(thrown) => {
+            lua.Thrown_release(thrown)
+            testing.fail(t, "the snippet raised outside its protected call")
+        }
+    }
+    return .Ok
+}
+
+/** Sets the global closefails in L, then runs code as run_base_snippet does: "" when it runs, else its error. */
+run_closefails_snippet :: fn(
+    L : ptr[mut lua.lua_State],
+    folder #escaping : string,
+    code #escaping : string
+) -> Result[string, lua.Thrown] {
+    lua.lua_pushcfunction(L, closefails)
+    lua.lua_setglobal(L, "closefails")?
+    if run_base_snippet(L, folder, code, true)? == lua.LUA_OK {
+        return .Ok("")
+    }
+    return .Ok(lua.lua_tostring(L, -1)? or_else "(not a string)")
+}

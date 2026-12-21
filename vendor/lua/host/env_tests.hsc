@@ -301,6 +301,44 @@ set_view :: fn(
     return lua.lua_pop(L, 1)
 }
 
+/*
+ * Upstream 8ce98dd536 (after 5.5.1), through the sandbox with the metatables grant: a to-be-closed value whose
+ * metatable loses its __close before the close is an error ("attempt to call a nil value"), where 5.5.1 copied the
+ * absent key's LUA_VEMPTY onto the stack (an assertion's abort, or a corrupt value without asserts): in a function, and
+ * in a coroutine closed by coroutine.close, suspended or ended by an error.
+ */
+closing_a_value_that_lost_its_close_method #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    return with_test_vm(t, closing_a_value_that_lost_its_close_method_body)
+}
+
+/** closing_a_value_that_lost_its_close_method's body. */
+closing_a_value_that_lost_its_close_method_body :: fn(t : ptr[mut testing.T], vm : ptr[mut Vm]) -> testing.Outcome {
+    L := vm.L
+    testing.require(t, push_test_env(t, vm, EnvGrants.{metatables = true}), "an env")?
+    expect_lua(
+        t,
+        L,
+        -1,
+        "local function foo () local x <close> = setmetatable({}, {__close = 0}) setmetatable(x, {}) end return pcall(foo)",
+        "false test:1: attempt to call a nil value (metamethod 'close')"
+    )
+    expect_lua(
+        t,
+        L,
+        -1,
+        "local co = coroutine.create(function () local x <close> = setmetatable({}, {__close = 0}) setmetatable(x, {}) coroutine.yield() end) coroutine.resume(co) return coroutine.close(co)",
+        "false attempt to call a nil value"
+    )
+    expect_lua(
+        t,
+        L,
+        -1,
+        "local co = coroutine.create(function () local x <close> = setmetatable({}, {__close = 0}) setmetatable(x, {}) error('boom') end) local a, b = coroutine.resume(co) return a, b, coroutine.close(co)",
+        "false test:1: boom false attempt to call a nil value"
+    )
+    return .Ok
+}
+
 /* A view reads through to its table, deeply, and nothing changes it: not assignment, rawset or a library. */
 views_are_read_only #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     return with_test_vm(t, views_are_read_only_body)

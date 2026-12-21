@@ -885,6 +885,58 @@ lua_numbertocstring :: fn(L : ptr[mut lua_State], idx : i32, buff : mut u8[]) ->
 }
 
 /**
+ * Charges the budget of L's state for reading the value at idx as a numeral when it's a string (luaV_strtoncharge), for
+ * a library function about to convert it (luaL_checknumber, luaL_checkinteger, tonumber...): the conversions
+ * themselves (lua_tonumberx, lua_tointegerx, lua_stringtonumber) can't raise. Nothing for any other value or with no
+ * budget.
+ *
+ * Upstream: an addition (plan 9.5).
+ *
+ * @return Raises "budget exceeded" when the budget hasn't the steps left, before the conversion.
+ */
+luai_strtoncharge :: fn(L : ptr[mut lua_State], idx : i32) -> Result[void, Thrown] {
+    if G(L).budget < 0 {
+        return .Ok // no budget: not even the value looked at
+    }
+    lua_lock(L)
+    luaV_strtoncharge(L, index2value(L, idx))? // a raise leaves it locked, as lua_error does
+    lua_unlock(L)
+    return .Ok
+}
+
+/**
+ * Charges the budget of L's state for comparing the values at index1 and index2 byte by byte, when they're two long
+ * strings of one length and not one string (luaV_equalobj's charge), or for finding the key at index1 in a table, when
+ * index2 is 0 and the key is a long string (luaV_lngkeycharge): for a library function about to call lua_rawequal or
+ * lua_rawget, which can't raise. Nothing otherwise, or with no budget.
+ *
+ * Upstream: an addition (plan 9.5).
+ *
+ * @return Raises "budget exceeded" when the budget hasn't the steps left, before the comparison.
+ */
+luai_lngkeycharge :: fn(L : ptr[mut lua_State], index1 : i32, index2 : i32) -> Result[void, Thrown] {
+    if G(L).budget < 0 {
+        return .Ok // no budget: not even the values looked at
+    }
+    lua_lock(L)
+    o1 := index2value(L, index1)
+    if index2 == 0 {
+        luaV_lngkeycharge(L, o1)? // a raise leaves it locked, as lua_error does
+    }
+    else {
+        o2 := index2value(L, index2)
+        if ttislngstring(o1)
+            && ttislngstring(o2)
+            && tsvalue(o1) != tsvalue(o2)
+            && tsslen(tsvalue(o1)) == tsslen(tsvalue(o2)) {
+            luaV_lngkeycharge(L, o1)? // a raise leaves it locked, as lua_error does
+        }
+    }
+    lua_unlock(L)
+    return .Ok
+}
+
+/**
  * Pushes the number numeral s denotes, converted as Lua's lexer converts it (an integer, or a float).
  *
  * @return The numeral's size plus one (upstream's '\0' counted); 0, and nothing pushed, when s isn't a numeral.
@@ -1318,6 +1370,7 @@ lua_gettable :: fn(L : ptr[mut lua_State], idx : i32) -> Result[i32, Thrown] {
     tag : lu_byte
     api_checkpop(L, 1)
     t := index2value(L, idx)
+    luaV_lngkeycharge(L, s2v(L, L.top.p - 1))? // Upstream: plan 9.5, an addition
     tag = luaV_fastget(t, s2v(L, L.top.p - 1), s2v(L, L.top.p - 1), luaH_get)
     if tagisempty(tag) {
         tag = luaV_finishget(L, t, s2v(L, L.top.p - 1), L.top.p - 1, tag)?
@@ -1511,6 +1564,7 @@ lua_settable :: fn(L : ptr[mut lua_State], idx : i32) -> Result[void, Thrown] {
     hres : i32
     api_checkpop(L, 2)
     t := index2value(L, idx)
+    luaV_lngkeycharge(L, s2v(L, L.top.p - 2))? // Upstream: plan 9.5, an addition
     hres = luaV_fastset(t, s2v(L, L.top.p - 2), s2v(L, L.top.p - 1), luaH_pset)
     if hres == HOK {
         luaV_finishfastset(L, t, s2v(L, L.top.p - 1))
@@ -1557,6 +1611,7 @@ aux_rawset :: fn(L : ptr[mut lua_State], idx : i32, key : ptr[mut TValue], n : i
     lua_lock(L)
     api_checkpop(L, n)
     t := gettable(L, idx)
+    luaV_lngkeycharge(L, key)? // Upstream: plan 9.5, an addition
     luaH_set(L, t, key, s2v(L, L.top.p - 1))?
     invalidateTMcache(t)
     luaC_barrierback(L, obj2gco(t), s2v(L, L.top.p - 1))
@@ -1912,10 +1967,15 @@ lua_status :: fn(L : ptr[mut lua_State]) -> i32 {
  * is f's own, luaL_where (and luaL_error) inside f name whatever called that C function, so f raises its own errors
  * with lua_error and a plain message.
  *
+ * f runs non-yieldable, as the function of a C function's lua_pcall does (luaD_callnoyield): a yield inside it, from
+ * lua_yield or a count hook, raises "attempt to yield across a C-call boundary" (or "from outside a coroutine"), and a
+ * coroutine closing itself (lua_closethread(L, L), coroutine.close()) raises "cannot close self when non-yieldable",
+ * each an error f's status gives. So no raise gets past the protected call.
+ *
  * @param L A thread that can run calls: LUA_OK, the main thread or one inside a host function.
  * @param errfunc 0, or the stack index of a message handler.
- * @return LUA_OK or the error's status (LUA_ERRRUN, LUA_ERRMEM, LUA_ERRERR, LUA_ERRSYNTAX when f raises one). f must
- *     not yield. Raises nothing.
+ * @return LUA_OK or the error's status (LUA_ERRRUN, LUA_ERRMEM, LUA_ERRERR, LUA_ERRSYNTAX when f raises one). Raises
+ *     nothing: the Result is luaD_pcall's, which raises nothing either.
  */
 lua_cpcall :: fn(L : ptr[mut lua_State], f : Pfunc, ud : rawptr, errfunc : i32) -> Result[i32, Thrown] {
     lua_lock(L)
@@ -1945,9 +2005,16 @@ CpCallS :: struct #scoped {
  */
 f_cpcall :: fn(L : ptr[mut lua_State], ud : rawptr) -> Result[void, Thrown] {
     c := cast[ptr[CpCallS]](ud)
+    /*
+     * f can't yield, as a C function's lua_pcall runs its function (luaD_callnoyield): otherwise a coroutine closing
+     * itself in f would raise LUA_OK to here, which luaD_pcall takes for f's success, with L's frames left as they
+     * were at the close. A raise restores nCcalls (luaD_rawrunprotected).
+     */
+    incnny(L)
     lua_unlock(L)
     c.f(L, c.ud)?
     lua_lock(L)
+    decnny(L)
     return .Ok
 }
 
@@ -2213,6 +2280,7 @@ lua_next :: fn(L : ptr[mut lua_State], idx : i32) -> Result[i32, Thrown] {
     lua_lock(L)
     api_checkpop(L, 1)
     t := gettable(L, idx)
+    luaV_lngkeycharge(L, s2v(L, L.top.p - 1))? // Upstream: plan 9.5, an addition
     more := luaH_next(L, t, L.top.p - 1)?
     if more != 0 {
         api_incr_top(L)
@@ -2449,7 +2517,10 @@ aux_upvalue :: fn(
 }
 
 /**
- * Pushes upvalue n, from 1, of the function at funcindex.
+ * Pushes upvalue n, from 1, of the function at funcindex. A C closure's are read as upstream reads them: what a
+ * library keeps there (gmatch's state, math.random's, the file io.lines reads, the coroutine coroutine.wrap resumes)
+ * is either an object Lua code may use anyway or a userdata with no metatable, which no Lua function writes into, so
+ * reading one corrupts nothing; writing is what lua_setupvalue refuses.
  *
  * @return Its name ("" for a C function's); null, pushing nothing, when the function hasn't upvalue n.
  */
@@ -2466,9 +2537,10 @@ lua_getupvalue :: fn(L : ptr[mut lua_State], funcindex : i32, n : i32) -> string
 }
 
 /**
- * Pops a value into upvalue n, from 1, of the function at funcindex.
+ * Pops a value into upvalue n, from 1, of the Lua function at funcindex. A C closure's upvalues are never written: for
+ * them this acts as for an upvalue that doesn't exist.
  *
- * @return Its name ("" for a C function's); null, popping nothing, when the function hasn't upvalue n.
+ * @return Its name; null, popping nothing, when the function hasn't upvalue n or is a C function.
  */
 lua_setupvalue :: fn(L : ptr[mut lua_State], funcindex : i32, n : i32) -> string? {
     lua_lock(L)
@@ -2476,7 +2548,16 @@ lua_setupvalue :: fn(L : ptr[mut lua_State], funcindex : i32, n : i32) -> string
     owner : ptr[mut GCObject] = obj2gco(mainthread(G(L))) // to avoid warnings
     fi := index2value(L, funcindex)
     api_checkpop(L, 1)
-    name := aux_upvalue(fi, n, &val, &owner)
+    name : string? = null
+    /*
+     * Upstream: an addition (memory safety), as lua_setlocal's. A C function trusts what it keeps in its upvalues
+     * (gmatch's state and subject, coroutine.wrap's thread, io.lines' file, math.random's state) and reads it without
+     * checking its type; a value of another type there (debug.setupvalue(it, 3, {})) is read as that state. Upstream
+     * writes the upvalue; here a C closure has no settable upvalues.
+     */
+    if !ttisCclosure(fi) {
+        name = aux_upvalue(fi, n, &val, &owner)
+    }
     if name is_some {
         L.top.p -= 1
         setobj(L, val, s2v(L, L.top.p))

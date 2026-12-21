@@ -21,8 +21,8 @@ import lua from "vendor:lua"
 MAX_HANDLE_BYTES :: 64
 
 /**
- * What a handle type's __gc needs: kept in a full userdata of its own, the __gc closure's upvalue, so Lua frees it
- * with the closure, after the last handle's __gc has run (lua_close included).
+ * What a handle type's __gc needs: kept in a full userdata of its own, the __gc closure's upvalue 1 (its upvalue 2 is
+ * the type's metatable), so Lua frees it with the closure, after the last handle's __gc has run (lua_close included).
  *
  * @tparam T The handle type.
  */
@@ -228,7 +228,7 @@ canonical_handle :: fn(info : ptr[compiler.TypeInfo], source : rawptr, target : 
  */
 make_handle_metatable_step :: fn(L : ptr[mut lua.lua_State], data : rawptr) -> Result[void, lua.Thrown] {
     request :: cast[ptr[mut HandleRequest]](data)
-    lua.luaL_checkstack(L, 4, null)?
+    lua.luaL_checkstack(L, 5, null)?
     lua.lua_createtable(L, 0, 5)?
     _ = lua.lua_pushlstring(L, request.name, request.name.count)?
     lua.lua_setfield(L, -2, "__name")?
@@ -247,7 +247,8 @@ make_handle_metatable_step :: fn(L : ptr[mut lua.lua_State], data : rawptr) -> R
                     block[at] = byte
                 }
             }
-            lua.lua_pushcclosure(L, function, 1)?
+            lua.lua_pushvalue(L, -2) // the metatable, which handle_gc checks its argument's against
+            lua.lua_pushcclosure(L, function, 2)?
             lua.lua_setfield(L, -2, "__gc")?
         }
         case None => {}
@@ -292,19 +293,29 @@ handle_eq :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
 }
 
 /**
- * A handle type's __gc: release the handle a collected userdata held, with the Vm's app.
+ * A handle type's __gc: release the handle a collected userdata held, with the Vm's app, once. Only a userdata whose
+ * metatable is the type's (upvalue 2) is released, and its metatable is then taken away, so a second call (a script
+ * that reached the __gc, as a binary chunk can) releases nothing, and the userdata no longer reads as a handle.
  *
  * @tparam T The handle type.
- * @param L The thread, with the userdata at 1 and the type's HandleRecord as upvalue 1.
- * @return No results.
+ * @param L The thread, with the userdata at 1, the type's HandleRecord as upvalue 1 and its metatable as upvalue 2.
+ * @return No results. Raises nothing.
  */
 handle_gc :: fn[T](L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
     record :: lua.lua_touserdata(L, lua.lua_upvalueindex(1))
-    block :: lua.lua_touserdata(L, 1)
-    if record != null && block != null && lua.lua_rawlen(L, 1) >= cast[u64](size_of(T)) {
-        handle :: cast[ptr[T]](block)^
-        cast[ptr[HandleRecord[T]]](record).release(host_of(L).app, handle)
+    if record == null || lua.lua_type(L, 1) != lua.LUA_TUSERDATA || lua.lua_getmetatable(L, 1) == 0 {
+        return .Ok(0)
     }
+    same :: lua.lua_rawequal(L, -1, lua.lua_upvalueindex(2)) != 0
+    block :: lua.lua_touserdata(L, 1)
+    if !same || block == null || lua.lua_rawlen(L, 1) < cast[u64](size_of(T)) {
+        return .Ok(0)
+    }
+    handle :: cast[ptr[T]](block)^
+    // Mark it released first: a release may not raise, nor call into Lua, so nothing runs between the two
+    lua.lua_pushnil(L)
+    _ = lua.lua_setmetatable(L, 1)? // Raises nothing: a nil metatable sets no __gc to check
+    cast[ptr[HandleRecord[T]]](record).release(host_of(L).app, handle)
     return .Ok(0)
 }
 

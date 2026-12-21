@@ -741,8 +741,8 @@ run :: fn(vm : ptr[mut Vm], id : ScriptId, budget : i64?, allocator := context.a
         match lua.lua_resume(thread, null, nargs, &nresults) {
             case Ok(result) => status = result
             case Error(thrown) => {
+                // Unreachable: lua_resume catches every raise (luaD_rawrunprotected)
                 lua.Thrown_release(thrown)
-                status = LUA_RAISED
             }
         }
     }
@@ -773,9 +773,6 @@ run :: fn(vm : ptr[mut Vm], id : ScriptId, budget : i64?, allocator := context.a
         return ok_step(finished_step(values))
     }
     record.status = .Failed
-    if status == LUA_RAISED {
-        return ok_step(failed_step(.Runtime, "a raise passed through to the thread's base level", allocator))
-    }
     return ok_step(failure_of(vm, thread, status, allocator))
 }
 
@@ -1508,12 +1505,18 @@ close_thread :: fn(
         script = cast[rawptr](record_at(state, index)),
         app = host.app,
     }
-    status := LUA_RAISED
+    status : i32 = lua.LUA_OK
     node := runtime.extension_node(&state.context)
     push_context closing (extensions = &node) {
         match close_thread_budgeted(vm, thread, budget) {
             case Ok(result) => status = result
-            case Error(thrown) => lua.Thrown_release(thrown)
+            case Error(thrown) => {
+                /*
+                 * Unreachable: closing another thread raises nothing (luaE_resetthread closes protected, and a stack
+                 * that shrinks raises nothing)
+                 */
+                lua.Thrown_release(thrown)
+            }
         }
     }
     state.running = 0
@@ -1521,9 +1524,6 @@ close_thread :: fn(
     state.context.script = null
     if status == lua.LUA_OK {
         return .Ok
-    }
-    if status == LUA_RAISED {
-        return .Error(make_host_error(.Runtime, "a raise passed through to the thread's base level", "", allocator))
     }
     if saved {
         lua.lua_xmove(thread, L, 1) // the room was checked above

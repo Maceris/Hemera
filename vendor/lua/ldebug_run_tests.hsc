@@ -354,6 +354,35 @@ refuses_c_frame_slots #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     return .Ok
 }
 
+/**
+ * getown(v): lua_getlocal of its own slot 1 (a C function's, level 0), then "name top", with name the result or "nil"
+ * and top the stack's height after it. Upstream gives "(C temporary) 2" (the slot pushed); the port refuses C frames'
+ * slots, so "nil 1": nothing pushed.
+ */
+debug_getown :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
+    ar : lua_Debug
+    if lua_getstack(L, 0, &ar) == 0 {
+        return luaL_error(L, "no frame")
+    }
+    lua_settop(L, 1)?
+    name := lua_getlocal(L, &ar, 1)
+    top := lua_gettop(L)
+    _ = lua_pushfstring(L, "%s %d", name or_else "nil", top)?
+    return .Ok(1)
+}
+
+/**
+ * lua_getlocal on a C function's own slots: refused (an addition to upstream, as lua_setlocal's), nothing pushed; a
+ * Lua function's locals are still read (locals, above).
+ */
+getlocal_refuses_c_frame_slots #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    L := testing.require_some(t, debug_run_state(), "a state")?
+    defer lua_close(L)
+    test_done(lua_register(L, "getown", debug_getown))
+    expect_result(t, L, "return getown('old')", "nil 1")
+    return .Ok
+}
+
 /** The hook's event names, by LUA_HOOK* number, as ldblib's hookf gives them. */
 debug_hook_events :: string.["call", "return", "line", "count", "tail call"]
 

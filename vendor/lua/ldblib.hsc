@@ -29,6 +29,27 @@ checkstack :: fn(L : ptr[mut lua_State], L1 : ptr[mut lua_State], n : i32) -> Re
     return .Ok
 }
 
+/*
+ ** Push thread L1 on L's stack. L1 must be the result of 'getthread'.
+ */
+/**
+ * Pushes L1, the thread getthread gave, onto L's stack: from argument 1, or from the table getthread put there in its
+ * place (which keeps it under L1's address as a light userdata key).
+ */
+// Upstream: from upstream 8bbc486334 (after 5.5.1)
+pushthread :: fn(L : ptr[mut lua_State], L1 : ptr[mut lua_State]) {
+    if L1 == L {
+        lua_pushthread(L)
+    }
+    else if lua_isthread(L, 1) {
+        lua_pushvalue(L, 1)
+    }
+    else {
+        // thread was replaced by a table; get it there
+        _ = lua_rawgetp(L, 1, cast[rawptr](onheap(L1)))
+    }
+}
+
 /** debug.getregistry(): the registry. */
 // Upstream: a lua_CFunction; its type is that function type's
 db_getregistry :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
@@ -96,21 +117,55 @@ db_setuservalue :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
     return .Ok(1)
 }
 
+/** The lua_CFunction a getthread table's __close is: restarts the collector. */
+// Upstream: from upstream 8bbc486334 (after 5.5.1); a lua_CFunction, its type that function type's
+restartGC :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
+    lua_gc(L, LUA_GCRESTART)?
+    return .Ok(0)
+}
+
 /*
- ** Auxiliary function used by several library functions: check for
- ** an optional thread as function's first argument and set 'arg' with
- ** 1 if this argument is present (so that functions can skip it to
- ** access their other arguments)
+ ** Get an optional thread as function's first argument. When operating
+ ** on a different thread, a finalizer can change that thread while it is
+ ** being inspected and, with that, invalidate some data.  (For instance,
+ ** the finalizer can close the thread and remove from its stack a
+ ** function being inspected.) To avoid this, this function stops the
+ ** collector when getting a different thread, and creates an object
+ ** that, when closed, restarts the collector.
  */
-/** The thread at argument 1, setting arg^ to 1; or L, setting arg^ to 0, when argument 1 isn't a thread. */
-getthread :: fn(L : ptr[mut lua_State], arg : ptr[mut i32]) -> ptr[mut lua_State] {
-    if lua_isthread(L, 1) {
-        arg^ = 1
-        return bit_cast[ptr[mut lua_State]](lua_tothread(L, 1))
+/**
+ * The thread at argument 1, setting arg^ to 1; or L, setting arg^ to 0, when argument 1 isn't a thread. For a thread
+ * other than L, with the collector running, the collector is stopped until the calling C function returns or raises:
+ * argument 1 becomes a to-be-closed table, its own metatable, whose __close restarts the collector and which keeps
+ * the thread (read it back with pushthread).
+ *
+ * @return The thread. Raises a memory error (the collector then still runs).
+ */
+// Upstream: from upstream 8bbc486334 (after 5.5.1): no GC while another thread is inspected
+getthread :: fn(L : ptr[mut lua_State], arg : ptr[mut i32]) -> Result[ptr[mut lua_State], Thrown] {
+    L1 := lua_tothread(L, 1) or_else {
+        arg^ = 0 // no thread argument
+        return .Ok(L) // function will operate over current thread
+    }
+    if L1 == L {
+        // thread argument is running thread?
+        arg^ = 1 // to skip thread argument
+        return .Ok(L) // function will operate over current thread
     }
     else {
-        arg^ = 0
-        return L // function will operate over current thread
+        if lua_gc(L, LUA_GCISRUNNING)? != 0 {
+            lua_createtable(L, 0, 2)? // when closed, will restart the collector
+            lua_pushcfunction(L, restartGC)
+            lua_setfield(L, -2, "__close")?
+            lua_pushvalue(L, 1) // thread L1
+            lua_rawsetp(L, -2, cast[rawptr](onheap(L1)))? // anchor thread in the table (arbitrary key)
+            lua_copy(L, -1, 1) // table goes into thread's slot
+            lua_setmetatable(L, 1)? // make table its own metatable
+            lua_toclose(L, 1)? // mark it to be closed
+            lua_gc(L, LUA_GCSTOP)? // stops the collector
+        }
+        arg^ = 1 // skip this one when checking other parameters
+        return .Ok(L1)
     }
 }
 
@@ -179,7 +234,7 @@ treatstackoption :: fn(L : ptr[mut lua_State], L1 : ptr[mut lua_State], fname : 
 db_getinfo :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
     ar : lua_Debug
     arg : i32 = 0
-    L1 := getthread(L, &arg)
+    L1 := getthread(L, &arg)?
     options := luaL_optstring(L, arg + 2, "flnSrtu")? or_else ""
     checkstack(L, L1, 3)?
     luaL_argcheck(L, cstr_at(options, 0) != cast[i32]('>'), arg + 2, "invalid option '>'")?
@@ -239,15 +294,17 @@ db_getinfo :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
 
 /**
  * debug.getlocal([thread,] f, n): the name and value of local n of the function at stack level f; for a function f,
- * the name of its n-th parameter alone. Negative n reaches a vararg function's extra arguments.
+ * the name of its n-th parameter alone. Negative n reaches a vararg function's extra arguments. A C function's slots
+ * ("(C temporary)") are read only from its own call or return hook, the values it transfers (lua_getlocal, an addition
+ * to upstream: a C function keeps private state there).
  *
- * @return The name and value; the name alone for a function; fail when there's no such local. Raises "bad argument
- *     #1 to 'getlocal' (level out of range)".
+ * @return The name and value; the name alone for a function; fail when there's no such local or level is a C
+ *     function's. Raises "bad argument #1 to 'getlocal' (level out of range)".
  */
 // Upstream: a lua_CFunction; its type is that function type's
 db_getlocal :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
     arg : i32 = 0
-    L1 := getthread(L, &arg)
+    L1 := getthread(L, &arg)?
     nvar := cast[i32](luaL_checkinteger(L, arg + 2)?) // local-variable index
     if lua_isfunction(L, arg + 1) {
         // function argument?
@@ -280,9 +337,8 @@ db_getlocal :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
 
 /**
  * debug.setlocal([thread,] level, n, value): sets local n of the function at stack level level to value. A Lua
- * function's named locals, "(temporary)" slots and varargs (negative n) are set; a C function's slots ("(C temporary)",
- * which debug.getlocal reads) are never set (lua_setlocal, an addition to upstream: a C function holds pointers into
- * them).
+ * function's named locals, "(temporary)" slots and varargs (negative n) are set; a C function's slots ("(C temporary)")
+ * are never set (lua_setlocal, an addition to upstream: a C function holds pointers into them).
  *
  * @return The local's name; nil when there's no such local or level is a C function's, and then nothing is set. Raises
  *     "bad argument #1 to 'setlocal' (level out of range)", or an argument error for a missing value.
@@ -290,7 +346,7 @@ db_getlocal :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
 // Upstream: a lua_CFunction; its type is that function type's
 db_setlocal :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
     arg : i32 = 0
-    L1 := getthread(L, &arg)
+    L1 := getthread(L, &arg)?
     ar : lua_Debug
     level := cast[i32](luaL_checkinteger(L, arg + 1)?)
     nvar := cast[i32](luaL_checkinteger(L, arg + 2)?)
@@ -337,7 +393,10 @@ db_getupvalue :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
     return auxupvalue(L, 1)
 }
 
-/** debug.setupvalue(f, n, value): sets f's upvalue n to value, giving its name; nothing for none. */
+/**
+ * debug.setupvalue(f, n, value): sets f's upvalue n to value, giving its name; nothing for none, and for a C function's
+ * upvalues, which are never set (lua_setupvalue, an addition to upstream: a C function trusts what it keeps there).
+ */
 // Upstream: a lua_CFunction; its type is that function type's
 db_setupvalue :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
     luaL_checkany(L, 3)?
@@ -483,6 +542,31 @@ unmakemask :: fn(mask : i32, smask : mut u8[]) -> string {
     return bytes_string(smask[..<i])
 }
 
+/*
+ ** Get/create table in the registry that keeps function hooks for
+ ** different threads.
+ */
+/**
+ * Pushes the registry's hook table, made first when there's none: weak-keyed, its own metatable. Made complete before
+ * it's stored, so a memory error leaves no table half made.
+ *
+ * @return Raises a memory error.
+ */
+// Upstream: from upstream 3fb640072f (after 5.5.1): luaL_getsubtable stored the table before its __mode was set
+gethooktable :: fn(L : ptr[mut lua_State]) -> Result[void, Thrown] {
+    if lua_getfield(L, LUA_REGISTRYINDEX, HOOKKEY)? == LUA_TNIL {
+        lua_createtable(L, 0, 2)? // 1 field for '__mode' and 1 for the thread
+        lua_pushliteral(L, "k")?
+        lua_setfield(L, -2, "__mode")? // * hooktable.__mode = "k"
+        lua_pushvalue(L, -1)
+        lua_setmetatable(L, -2)? // metatable(hooktable) = hooktable
+        lua_pushvalue(L, -1) // to store it and leave a copy on the stack
+        lua_setfield(L, LUA_REGISTRYINDEX, HOOKKEY)? // store it in the registry
+    }
+    // else table already on the stack
+    return .Ok
+}
+
 /**
  * debug.sethook([thread,] hook, mask [, count]): sets the thread's hook to Lua function hook on mask's events ('c'
  * calls, 'r' returns, 'l' lines) and every count instructions; with no hook, turns hooks off. The hook is kept in
@@ -496,7 +580,7 @@ db_sethook :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
     mask : i32 = 0
     count : i32 = 0
     func : lua_Hook? = null
-    L1 := getthread(L, &arg)
+    L1 := getthread(L, &arg)?
     if lua_isnoneornil(L, arg + 1) {
         // no hook?
         lua_settop(L, arg + 1)?
@@ -511,16 +595,8 @@ db_sethook :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
         func = hookf
         mask = makemask(smask, count)
     }
-    if luaL_getsubtable(L, LUA_REGISTRYINDEX, HOOKKEY)? == 0 {
-        // table just created; initialize it
-        lua_pushliteral(L, "k")?
-        lua_setfield(L, -2, "__mode")? // * hooktable.__mode = "k"
-        lua_pushvalue(L, -1)
-        lua_setmetatable(L, -2)? // metatable(hooktable) = hooktable
-    }
-    checkstack(L, L1, 1)?
-    lua_pushthread(L1) // key (thread)
-    lua_xmove(L1, L, 1)
+    gethooktable(L)? // Upstream: from upstream 3fb640072f (after 5.5.1)
+    pushthread(L, L1) // key (thread); Upstream: from upstream 8bbc486334 (after 5.5.1)
     lua_pushvalue(L, arg + 1) // value (hook function)
     lua_rawset(L, -3)? // hooktable[L1] = new Lua hook
     lua_sethook(L1, func, mask, count)
@@ -535,7 +611,7 @@ db_sethook :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
 // Upstream: a lua_CFunction; its type is that function type's
 db_gethook :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
     arg : i32 = 0
-    L1 := getthread(L, &arg)
+    L1 := getthread(L, &arg)?
     buff : u8[5]
     mask := lua_gethookmask(L1)
     hook := lua_gethook(L1)
@@ -551,9 +627,7 @@ db_gethook :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
     else {
         // hook table must exist
         lua_getfield(L, LUA_REGISTRYINDEX, HOOKKEY)?
-        checkstack(L, L1, 1)?
-        lua_pushthread(L1)
-        lua_xmove(L1, L, 1)
+        pushthread(L, L1) // Upstream: from upstream 8bbc486334 (after 5.5.1)
         lua_rawget(L, -2) // 1st result = hooktable[L1]
         lua_remove(L, -2)? // remove hook table
     }
@@ -611,7 +685,7 @@ db_debug :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
 // Upstream: a lua_CFunction; its type is that function type's
 db_traceback :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
     arg : i32 = 0
-    L1 := getthread(L, &arg)
+    L1 := getthread(L, &arg)?
     msg := lua_tostring(L, arg + 1)?
     if msg is_none && !lua_isnoneornil(L, arg + 1) {
         // non-string 'msg'?

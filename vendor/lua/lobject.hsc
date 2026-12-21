@@ -765,12 +765,12 @@ l_str2d :: fn(s : string, result : ptr[mut lua_Number]) -> int {
             return -1 // no dot; fail
         }
         src :: string_bytes(s)
-        for k in 0..<len {
+        for c, k in src {
             // copy string to buffer
-            if k >= src.count {
-                break // Bounds: cstr_len is at most the string's length
+            if k >= len {
+                break // Upstream: copies len bytes, which cstr_len keeps within the string's
             }
-            buff[k] = src[k]
+            buff[k] = c
         }
         at := cast[usize](pdot)
         if at < buff.count {
@@ -1016,15 +1016,87 @@ luaO_tostringbuff :: fn(obj : ptr[TValue], buff : mut u8[]) -> u32 {
 }
 
 /*
+ * Upstream: plan 9.5, an addition. What writing a float in decimal costs the budget: a stopgap tied to the speed of
+ * base's float formatting (runtime/format.hsc's format_float_digits), which works the digits out exactly in 1280-bit
+ * integers, at microseconds a float where C's printf takes a fraction of one. Its time grows with the float's binary
+ * exponent (scaling the value into range: a doubling and a tenfold of the wide integers for each) and with the digits
+ * it works out (a tenfold and up to nine subtractions each), which stop at the digits asked for or once the value is
+ * exact. Measured on the port (-O2, lua_assert off, x86-64, Windows): 38 ns for each unit of the exponent and 500 ns
+ * for each digit, so %.6g of 1e-300 took 45 us, %.0f of 1e300 141 us, %.15g of 1.234567 9.8 us, %.0f of 1.5 1.9 us.
+ * Once base writes floats at C's speed, these steps should drop to a flat charge like FORMAT_ITEM_STEPS (lstrlib.hsc).
+ */
+
+/** Budget steps for each unit of a float's binary exponent that luaO_floatsteps counts: 38 ns, about 16 steps. */
+FLOAT_EXPONENT_STEPS : u64 : 16
+
+/** Budget steps for each decimal digit luaO_floatsteps counts: 500 ns, about 200 steps. */
+FLOAT_DIGIT_STEPS : u64 : 200
+
+/** The most digits base works out for a float (runtime/format.hsc's FORMAT_FLOAT_DIGITS); past them it writes zeros. */
+FLOAT_DIGITS_MAX : i64 : 1100
+
+/**
+ * The budget steps writing float n in decimal takes, as base formats it: steps for the magnitude of its binary
+ * exponent (FLOAT_EXPONENT_STEPS each) and for the digits worked out (FLOAT_DIGIT_STEPS each): those asked for, but no
+ * more than n's exact value has, nor FLOAT_DIGITS_MAX. Infinities, NaN and zero cost FLOAT_DIGIT_STEPS.
+ *
+ * @param wanted The digits asked for, 0 or more: significant ones ("%.<wanted>g", or the precision plus one for %e),
+ *     or with fixed, digits after the point ("%.<wanted>f").
+ * @param fixed Whether wanted counts digits after the point (%f) rather than significant ones.
+ * @return The steps, at least FLOAT_DIGIT_STEPS and at most about 70,000 (%.99f of the largest float).
+ */
+// Upstream: plan 9.5, an addition
+luaO_floatsteps :: fn(n : lua_Number, wanted : i64, fixed : bool) -> u64 {
+    bits :: bit_cast[u64](n)
+    biased :: cast[i64]((bits >> 52) & 0x7FF)
+    fraction :: bits & 0xF_FFFF_FFFF_FFFF
+    if biased == 0x7FF || (biased == 0 && fraction == 0) {
+        return FLOAT_DIGIT_STEPS // infinity, NaN or zero: no digits to work out
+    }
+    // n's magnitude is mantissa * 2^exponent, as base takes it
+    mantissa :: if biased == 0 { fraction } else { fraction | 0x10_0000_0000_0000 }
+    exponent :: (if biased == 0 { 1 } else { biased }) - 1075
+    // The decimal exponent k, 10^(k - 1) <= |n| < 10^k, give or take one: floor(log10(2) * floor(log2 |n|)) + 1
+    top :: exponent + 63 - cast[i64](intrinsics.leading_zeros(mantissa))
+    k :: ((top * 78913) >> 18) + 1
+    // The significant digits n's exact value has: those before the point and the binary places after it
+    places :: -(exponent + cast[i64](intrinsics.trailing_zeros(mantissa)))
+    exact :: k + max(places, 0)
+    asked :: if fixed { k + wanted } else { wanted }
+    digits :: max(min(min(asked, exact), FLOAT_DIGITS_MAX), 0)
+    magnitude :: if exponent < 0 { -exponent } else { exponent }
+    return FLOAT_DIGIT_STEPS * (cast[u64](digits) + 1) + FLOAT_EXPONENT_STEPS * cast[u64](magnitude)
+}
+
+/**
+ * Charges the budget of L's state luaO_floatsteps(n, wanted, fixed), for writing float n in decimal (plan 9.5);
+ * nothing with no budget. Writing a float as luaO_tostringbuff does is charged with wanted 17, as many digits as its
+ * second conversion works out (its first, of 15, is about as long, and needs a second only when it doesn't read back).
+ *
+ * @return Raises "budget exceeded" (luaE_budgetcharge: L is in the core) when the budget hasn't the steps left, before
+ *     any of the work.
+ */
+// Upstream: plan 9.5, an addition
+luaO_floatcharge :: fn(L : ptr[mut lua_State], n : lua_Number, wanted : i64, fixed : bool) -> Result[void, Thrown] {
+    if G(L).budget >= 0 {
+        luaE_budgetcharge(L, luaO_floatsteps(n, wanted, fixed))?
+    }
+    return .Ok
+}
+
+/*
  ** Convert a number object to a Lua string, replacing the value at 'obj'
  */
 /**
  * Replaces number obj with its text, as luaO_tostringbuff writes it, as a Lua string.
  *
  * @param obj A number (lua_assert); a string after.
- * @return Raises a memory error.
+ * @return Raises a memory error, or for a float "budget exceeded" (luaO_floatcharge) before the conversion.
  */
 luaO_tostring :: fn(L : ptr[mut lua_State], obj : ptr[mut TValue]) -> Result[void, Thrown] {
+    if ttisfloat(obj) {
+        luaO_floatcharge(L, fltvalue(obj), 17, false)? // Upstream: plan 9.5, an addition
+    }
     buff : u8[LUA_N2SBUFFSZ]
     len := luaO_tostringbuff(obj, buff)
     ts := luaS_newlstr(L, buffstring(buff, cast[i32](len)), cast[usize](len))?

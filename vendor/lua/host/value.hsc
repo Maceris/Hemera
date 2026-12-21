@@ -468,16 +468,20 @@ call_unbudgeted :: fn(
     base := lua.lua_gettop(L)
     request := CallRequest.{function = function, arguments = arguments}
     protected(L, call_step, cast[rawptr](&request), allocator)?
-    status := LUA_RAISED
+    status : i32 = lua.LUA_OK
     match lua.lua_pcall(L, cast[i32](arguments.count), lua.LUA_MULTRET, base + 1) {
         case Ok(result) => status = result
-        case Error(thrown) => lua.Thrown_release(thrown)
+        case Error(thrown) => {
+            /*
+             * Unreachable: lua_pcall with no continuation raises nothing (its function runs non-yieldable, so not even
+             * a coroutine closing itself gets a raise past it)
+             */
+            lua.Thrown_release(thrown)
+            restore_top(L, base)
+            return .Error(make_host_error(.Runtime, "lua_pcall raised", "", allocator))
+        }
     }
     if status != lua.LUA_OK {
-        if status == LUA_RAISED {
-            restore_top(L, base)
-            return .Error(make_host_error(.Runtime, RAISED_MESSAGE, "", allocator))
-        }
         error := error_at(L, -1, status, allocator)
         restore_top(L, base)
         return .Error(compiler.take(&error)) // Hemera: a Result literal doesn't move an owner (hemera_issues)

@@ -172,6 +172,71 @@ luaV_shiftr :: fn(x : lua_Integer, y : lua_Integer) -> lua_Integer {
 MAXTAGLOOP :: 2000
 
 /*
+ * Upstream: plan 9.5, an addition. What the VM's loops over a string's bytes charge the budget, before the work: the
+ * comparisons of long strings (==, <, <=, a table's long string key found), a string read as a numeral, and the steps
+ * of an __index or __newindex chain past its first table. A step is about an instruction's time (2 to 4 ns); measured
+ * on the port (-O2, lua_assert off, x86-64): luaS_eqstr's memcmp 0.26 ns a byte (lstate.hsc's LUAI_SCANBYTES), l_strcmp
+ * 0.47 ns a byte and 1.5 ns a byte of '\0's (each a segment of its own), luaO_str2num 0.2 to 0.8 ns a byte, a chain's
+ * step about 10 ns. A comparison is charged its shorter string's whole length, however soon the bytes differ. Each is
+ * charged in the core, the state's lock held (luaE_budgetcharge); lapi.hsc's luai_strtoncharge and luai_lngkeycharge
+ * charge for the library.
+ */
+
+/** Bytes l_strcmp compares for each budget step. */
+STRCMP_BYTES : u64 : 4
+
+/** Bytes of a string luaO_str2num reads as a numeral for each budget step (l_strton, lua_stringtonumber). */
+STRTON_BYTES : u64 : 4
+
+/** Steps for each table an __index or __newindex chain goes on to (luaV_finishget, luaV_finishset). */
+TAGLOOP_STEPS : u64 : 4
+
+/**
+ * Charges the budget of L's state for reading string obj as a numeral (l_strton): a step for each STRTON_BYTES bytes;
+ * nothing when obj isn't a string or there's no budget.
+ *
+ * Upstream: plan 9.5, an addition.
+ *
+ * @return Raises "budget exceeded" (luaE_budgetcharge) when the budget hasn't the steps left, before the reading.
+ */
+luaV_strtoncharge :: fn(L : ptr[mut lua_State], obj : ptr[TValue]) -> Result[void, Thrown] {
+    if ttisstring(obj) && G(L).budget >= 0 {
+        luaE_budgetcharge(L, cast[u64](tsslen(tsvalue(obj))) / STRTON_BYTES)?
+    }
+    return .Ok
+}
+
+/**
+ * Charges the budget of L's state for finding key in a table, when it's a long string, which a key found is compared
+ * with byte by byte (luaS_eqstr): a step for each LUAI_SCANBYTES bytes; nothing for any other key or with no budget.
+ *
+ * Upstream: plan 9.5, an addition.
+ *
+ * @return Raises "budget exceeded" (luaE_budgetcharge) when the budget hasn't the steps left, before the lookup.
+ */
+luaV_lngkeycharge :: fn(L : ptr[mut lua_State], key : ptr[TValue]) -> Result[void, Thrown] {
+    if ttislngstring(key) && G(L).budget >= 0 {
+        luaE_budgetcharge(L, cast[u64](tsslen(tsvalue(key))) / LUAI_SCANBYTES)?
+    }
+    return .Ok
+}
+
+/**
+ * Charges the budget of L's state for ordering strings l and r (l_strcmp) when either is long: a step for each
+ * STRCMP_BYTES bytes of the shorter; nothing for two short strings (at most LUAI_MAXSHORTLEN bytes) or with no budget.
+ *
+ * Upstream: plan 9.5, an addition.
+ *
+ * @return Raises "budget exceeded" (luaE_budgetcharge) when the budget hasn't the steps left, before the comparison.
+ */
+strcmpcharge :: fn(L : ptr[mut lua_State], l : ptr[TString], r : ptr[TString]) -> Result[void, Thrown] {
+    if (l.tt == LUA_VLNGSTR || r.tt == LUA_VLNGSTR) && G(L).budget >= 0 {
+        luaE_budgetcharge(L, cast[u64](min(tsslen(l), tsslen(r))) / STRCMP_BYTES)?
+    }
+    return .Ok
+}
+
+/*
  ** 'l_intfitsf' checks whether a given integer is in the range that
  ** can be converted to a float without rounding. Used in comparisons.
  */
@@ -342,6 +407,7 @@ forlimit :: fn(
     p : ptr[mut lua_Integer],
     step : lua_Integer
 ) -> Result[i32, Thrown] {
+    luaV_strtoncharge(L, lim)? // Upstream: plan 9.5, an addition
     if luaV_tointeger(lim, p, if step < 0 { F2Imod.F2Iceil } else { F2Imod.F2Ifloor }) == 0 {
         // not coercible to in integer
         flim : lua_Number // try to convert to float
@@ -442,6 +508,10 @@ forprep :: fn(L : ptr[mut lua_State], R : mut StackValue[], i : Instruction) -> 
         init : lua_Number
         limit : lua_Number
         step : lua_Number
+        // Upstream: plan 9.5, an addition: strings read as numerals charged first
+        luaV_strtoncharge(L, plimit)?
+        luaV_strtoncharge(L, pstep)?
+        luaV_strtoncharge(L, pinit)?
         if !tonumber(plimit, &limit) {
             return .Error(luaG_forerror(L, plimit, "limit"))
         }
@@ -542,6 +612,9 @@ luaV_finishget :: fn(
             return .Ok(luaT_callTMres(L, tm, t_, key, val)?) // call it; return tag of the result
         }
         t_ = tm // else try to access 'tm[key]'
+        // Upstream: plan 9.5, an addition: each table of the chain charged, a long string key's bytes too
+        luaE_budgetcharge(L, TAGLOOP_STEPS)?
+        luaV_lngkeycharge(L, key)?
         tag_ = luaV_fastget(t_, key, s2v(L, val), luaH_get)
         if !tagisempty(tag_) {
             return .Ok(tag_) // done
@@ -607,6 +680,9 @@ luaV_finishset :: fn(
         }
         else {
             h := hvalue(t_) // next call can change the value at 't'
+            // Upstream: plan 9.5, an addition: each table of the chain charged, a long string key's bytes too
+            luaE_budgetcharge(L, TAGLOOP_STEPS)?
+            luaV_lngkeycharge(L, key)?
             hres_ = luaH_pset(h, key, val)
             if hres_ == HOK {
                 luaC_barrierback(L, obj2gco(h), val) // luaV_finishfastset
@@ -856,12 +932,14 @@ LEnum :: fn(l : ptr[TValue], r : ptr[TValue]) -> i32 {
 /**
  * Whether l < r when they aren't both numbers: strings by l_strcmp, anything else by __lt.
  *
- * @return 1 or 0; raises an order error when there's no __lt, or what __lt raises.
+ * @return 1 or 0; raises an order error when there's no __lt, what __lt raises, or for a long string "budget
+ *     exceeded" (strcmpcharge) before comparing.
  */
 lessthanothers :: fn(L : ptr[mut lua_State], l : ptr[TValue], r : ptr[TValue]) -> Result[i32, Thrown] {
     lua_assert(!ttisnumber(l) || !ttisnumber(r))
     if ttisstring(l) && ttisstring(r) {
         // both are strings?
+        strcmpcharge(L, tsvalue(l), tsvalue(r))? // Upstream: plan 9.5, an addition
         return .Ok(if l_strcmp(tsvalue(l), tsvalue(r)) < 0 { 1 } else { 0 })
     }
     else {
@@ -893,12 +971,14 @@ luaV_lessthan :: fn(L : ptr[mut lua_State], l : ptr[TValue], r : ptr[TValue]) ->
 /**
  * Whether l <= r when they aren't both numbers: strings by l_strcmp, anything else by __le.
  *
- * @return 1 or 0; raises an order error when there's no __le, or what __le raises.
+ * @return 1 or 0; raises an order error when there's no __le, what __le raises, or for a long string "budget
+ *     exceeded" (strcmpcharge) before comparing.
  */
 lessequalothers :: fn(L : ptr[mut lua_State], l : ptr[TValue], r : ptr[TValue]) -> Result[i32, Thrown] {
     lua_assert(!ttisnumber(l) || !ttisnumber(r))
     if ttisstring(l) && ttisstring(r) {
         // both are strings?
+        strcmpcharge(L, tsvalue(l), tsvalue(r))? // Upstream: plan 9.5, an addition
         return .Ok(if l_strcmp(tsvalue(l), tsvalue(r)) <= 0 { 1 } else { 0 })
     }
     else {
@@ -932,8 +1012,9 @@ luaV_lessequal :: fn(L : ptr[mut lua_State], l : ptr[TValue], r : ptr[TValue]) -
  * Whether t1 == t2: an integer and a float equal when the float has the integer's value, strings by their bytes,
  * tables and full userdata by identity or else, when L is given, by their __eq metamethod.
  *
- * @param L The thread to call __eq on; null for raw equality, which never raises.
- * @return 1 if equal, 0 if not; raises what __eq raises.
+ * @param L The thread to call __eq on, and whose state's budget two long strings of one length are charged
+ *     (luaV_lngkeycharge); null for raw equality, which never raises and charges nothing.
+ * @return 1 if equal, 0 if not; raises what __eq raises, or "budget exceeded" before comparing two long strings.
  */
 luaV_equalobj :: fn(L : ptr[mut lua_State]?, t1 : ptr[TValue], t2 : ptr[TValue]) -> Result[i32, Thrown] {
     tm : ptr[TValue]? = null
@@ -996,6 +1077,10 @@ luaV_equalobj :: fn(L : ptr[mut lua_State]?, t1 : ptr[TValue], t2 : ptr[TValue])
             return .Ok(if eqshrstr(tsvalue(t1), tsvalue(t2)) { 1 } else { 0 })
         }
         else if tag == cast[i32](LUA_VLNGSTR) {
+            // Upstream: plan 9.5, an addition: with L (not a raw comparison), the bytes compared charged first
+            if L is_some && tsvalue(t1) != tsvalue(t2) && tsslen(tsvalue(t1)) == tsslen(tsvalue(t2)) {
+                luaV_lngkeycharge(bit_cast[ptr[mut lua_State]](L), t1)?
+            }
             return .Ok(luaS_eqstr(tsvalue(t1), tsvalue(t2)))
         }
         else if tag == cast[i32](LUA_VUSERDATA) {
@@ -1603,12 +1688,7 @@ protoof :: fn(L : ptr[mut lua_State], ci : ptr[CallInfo]) -> ptr[mut Proto] {
  * @param ra Its register A's stack index: base + A.
  * @return Raises "variable '?' got a non-closable value" and its kin (luaF_newtbcupval).
  */
-tforprep :: fn(
-    L : ptr[mut lua_State],
-    R : mut StackValue[],
-    i : Instruction,
-    ra : StkId
-) -> Result[void, Thrown] {
+tforprep :: fn(L : ptr[mut lua_State], R : mut StackValue[], i : Instruction, ra : StkId) -> Result[void, Thrown] {
     a := GETARG_A(i)
     /*
      * before: 'ra' has the iterator function, 'ra + 1' has the state,
@@ -1771,6 +1851,13 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                             tag = luaV_fastgeti(rb, ivalue(rc), reg(R, GETARG_A(i)))
                         }
                         else {
+                            if intrinsics.unlikely(ttislngstring(rc)) {
+                                // Upstream: plan 9.5, an addition: a long string key's bytes charged (Protect)
+                                ci.u.l.savedpc = pc // savestate
+                                L.top.p = ci.top.p
+                                luaV_lngkeycharge(L, rc)?
+                                trap = ci.u.l.trap // updatetrap
+                            }
                             tag = luaV_fastget(rb, rc, reg(R, GETARG_A(i)), luaH_get)
                         }
                         if tagisempty(tag) {
@@ -1833,6 +1920,13 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                             hres = luaV_fastseti(vra, ivalue(rb), rc)
                         }
                         else {
+                            if intrinsics.unlikely(ttislngstring(rb)) {
+                                // Upstream: plan 9.5, an addition: a long string key's bytes charged (Protect)
+                                ci.u.l.savedpc = pc // savestate
+                                L.top.p = ci.top.p
+                                luaV_lngkeycharge(L, rb)?
+                                trap = ci.u.l.trap // updatetrap
+                            }
                             hres = luaV_fastset(vra, rb, rc, luaH_pset)
                         }
                         if hres == HOK {

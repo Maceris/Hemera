@@ -717,6 +717,44 @@ a_coroutine_closing_itself_ends_its_resume #test :: fn(t : ptr[mut testing.T]) -
     return .Ok
 }
 
+/** A Pfunc closing its own thread, for lua_cpcall; notes 2 if lua_closethread returns. */
+closes_itself_step :: fn(L : ptr[mut lua_State], ud : rawptr) -> Result[void, Thrown] {
+    _ = lua_closethread(L, L)?
+    note(L, 2, 1) // never reached
+    return .Ok
+}
+
+/** A coroutine body closing itself inside lua_cpcall: gives lua_cpcall's status and notes 3 when it returns. */
+closes_itself_cpcall :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
+    status := lua_cpcall(L, closes_itself_step, null, 0)?
+    note(L, 3, 1)
+    lua_pushinteger(L, cast[lua_Integer](status))
+    return .Ok(2)
+}
+
+/*
+ * lua_cpcall runs its function non-yieldable, as a C function's lua_pcall does: a coroutine closing itself there gets
+ * "cannot close self when non-yieldable" as lua_cpcall's status, and goes on. Before, the close's LUA_OK raise ended
+ * at lua_cpcall's protected call, which took it for its function's success, the coroutine's frames left as they were.
+ */
+a_coroutine_cannot_close_itself_inside_lua_cpcall #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    counted := open_counted(0)
+    L := testing.require_some(t, counted.L, "a state")?
+    clear_notes(L)
+    n : i32 = -1
+    co := test_ok(lua_newthread(L))
+    push_cfunction(co, closes_itself_cpcall)
+    testing.expect_eq(t, test_ok(lua_resume(co, L, 0, &n)), LUA_OK, "the body returns")
+    testing.expect_eq(t, n, 2, "the error and the status")
+    testing.expect_eq(t, noted(L, 2), cast[u8](0), "lua_closethread didn't return")
+    testing.expect_eq(t, noted(L, 3), cast[u8](1), "lua_cpcall did")
+    testing.expect_eq(t, string_at(co, co.top.p - 2), "cannot close self when non-yieldable", "the message")
+    testing.expect_eq(t, lua_tointeger(co, -1), cast[lua_Integer](LUA_ERRRUN), "the status")
+    testing.expect_eq(t, lua_status(co), LUA_OK, "the coroutine ended well")
+    close_counted(t, counted)
+    return .Ok
+}
+
 /** A thread and its function's slot, for calls_on_other_thread. */
 OtherCall :: struct {
     L1 : ptr[mut lua_State],

@@ -13,8 +13,15 @@ import lua from "vendor:lua"
  *   insert, remove, concat or unpack goes through), and steps for each piece the string library's loops write one at
  *   a time (string.rep's copies, string.char's values, string.format's conversions, string.pack's options...),
  *   charged by luai_budgetcheck and luai_budgetcharge in the library (lua_setbudget lists them);
+ * - steps for the work that grows with a string's length or a float's digits, charged before it: two long strings
+ *   compared (==, <, rawequal, a long string key found in a table), a string read as a numeral (tonumber, arithmetic,
+ *   a library's number argument, a for loop's limit), the utf8 library's bytes, and a float written in decimal
+ *   (tostring, concatenation, string.format's %f, %e and %g: lobject.hsc's luaO_floatsteps, measured against base's
+ *   slow float formatting); a step for each table an __index or __newindex chain goes on to;
  * - one step per LUAI_BUDGETBYTES bytes the state allocates (a concatenation, string.rep, a table growing), charged as
- *   they're allocated.
+ *   they're allocated, and as many for the bytes a full collection goes over (an allocation failing under the memory
+ *   cap runs one, collectgarbage another);
+ * - for print, one step per LUAI_BUDGETBYTES bytes of the line it logs (the logger's own time is the host's).
  *
  * A budget of `steps` gets a reserve on top (budget_reserve: as big again, at least BUDGET_RESERVE_MIN). Once only the
  * reserve is left, budget_hook yields the thread the budget may yield (a running script's own, start_budget's
@@ -24,14 +31,24 @@ import lua from "vendor:lua"
  * code goes on on the reserve. Once the reserve is spent too (the state's budget is 0), the budget is exhausted: the
  * VM raises "budget exceeded" before each instruction any budgeted thread would run, the library raises it at its
  * next check, and no pcall can catch it (lua_pcallk and every coroutine resume give it back raised while the budget
- * is 0). So a run takes at most its budget plus the reserve, past it only the grain of a single instruction (its
- * allocation) or a library check (LUAI_BUDGETSTEP steps).
+ * is 0). So a run takes at most its budget plus the reserve, and past it only the grain of a single instruction, a
+ * library check (LUAI_BUDGETSTEP steps), or what's charged after it's done: one allocation (its bytes allocated and
+ * copied, as big as the memory cap lets it be) or one full collection (as long as the memory the state holds).
  *
  * What escapes a budget, for trusted code only: a thread with no count hook isn't charged for its instructions (a
  * coroutine a trusted script made during a run with no budget, which lcorolib's resume doesn't give a hook; the
  * sandbox's resume gives it the resumer's), and debug.sethook in a trusted script replaces budget_hook on its thread
  * (with a count hook of its own the instructions are still charged; without one they aren't, and the budget can't
- * yield the script). Finalizers (__gc) run with hooks off: the sandbox refuses them.
+ * yield the script). Loading source (load, and the host's own load_text) isn't charged for lexing and parsing it: a
+ * huge source, a 10 MB comment, takes about 50 times its steps' time, and a long string constant compared with ==
+ * (OP_EQK) isn't charged its bytes; the sandbox has no load, so its sources are the host's. Finalizers (__gc) run with
+ * hooks off: the sandbox refuses them. Before L7, collectgarbage was one too (a full collection charged a few steps):
+ * it's now charged for the bytes it goes over, and the sandbox doesn't grant it anyway.
+ *
+ * What escapes it in the sandbox too: a table's keys that all fall in one chain of its hash part (integers or floats
+ * chosen to collide: upstream's hashes for them have no seed) make each access walk the chain, which is charged as
+ * one instruction. 30,000 such keys took about 1,600 times their budget (5.4 us a step) and each lookup in them about
+ * 150 times; a seeded hash for numbers would close it, at the price of pairs' order differing from C Lua's.
  */
 
 /** How many instructions a budget's thread runs between two calls of budget_hook: the grain of a budget's yield. */

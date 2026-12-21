@@ -2570,12 +2570,18 @@ fullinc :: fn(L : ptr[mut lua_State], g : ptr[mut global_State]) -> Result[void,
 
 /**
  * Runs a full collection in the collector's mode; an emergency one (isemergency 1) runs no finalizers and shrinks
- * nothing, so it raises nothing.
+ * nothing, so it raises nothing. With a budget, it's charged first a step for each LUAI_BUDGETBYTES bytes the
+ * collector counts (luai_budgetbytes, which never raises: the next instruction or library check raises once the budget
+ * is spent): a full collection's time grows with the memory it goes over, 0.7 ns a byte measured (-O2, lua_assert
+ * off, x86-64: 76 MB of small tables in 53 ms), and an allocation that fails under the memory cap runs one each time.
  *
  * @return Raises what a finalizer's run raises.
  */
 luaC_fullgc :: fn(L : ptr[mut lua_State], isemergency : i32) -> Result[void, Thrown] {
     g := G(L)
+    if g.budget > 0 {
+        luai_budgetbytes(g, cast[usize](gettotalbytes(g))) // Upstream: plan 9.5, an addition
+    }
     lua_assert(g.gcemergency == 0)
     g.gcemergency = cast[lu_byte](isemergency) // set flag
     if g.gckind == KGC_GENMINOR {
