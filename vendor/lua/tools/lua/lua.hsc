@@ -15,7 +15,8 @@ import lua_os from "vendor:lua/os_lib"
  * - Its statics (progname, l_getenv, the line reader) are an Interpreter, which pmain gets where upstream's gets argv.
  * - No readline library, and no LUA_MAXINPUT: a line is read from standard input whole, however long, where upstream's
  *   fgets reads at most 511 bytes at a time and takes a longer line as several (lua_readline).
- * - Standard input is taken to be a terminal (upstream's ISO C lua_stdin_is_tty), since std:os can't tell.
+ * - No dynamic readline: on Linux a library LUA_READLINELIB names gives upstream's warning that it can't be loaded
+ *   (lua_initreadline).
  * - vendor:lua's base library reads no files: lua_os's loadfile and dofile replace its own.
  */
 
@@ -464,9 +465,71 @@ LUA_PROMPT2 :: ">> "
  ** lua_stdin_is_tty detects whether the standard input is a 'tty' (that
  ** is, whether we're running lua interactively).
  */
-// Upstream: ISO C's, as std:os can't tell a terminal from a file
+/**
+ * Whether standard input is a terminal: upstream's isatty(0) (LUA_USE_POSIX) or _isatty(_fileno(stdin))
+ * (LUA_USE_WINDOWS), here through the system's own calls, since std:os can't tell (stdin_is_terminal). A system with
+ * neither takes it to be one, as upstream's ISO C definition.
+ */
 lua_stdin_is_tty :: fn() -> bool {
-    return true // assume stdin is a tty
+    return stdin_is_terminal()
+}
+
+/*
+ * The system calls lua_stdin_is_tty needs, std:os having none (std:os should offer is_terminal(File)). Upstream: C's
+ * isatty, and on Windows the UCRT's _isatty, which is true for a character device (a console, or NUL), as
+ * GetFileType's FILE_TYPE_CHAR.
+ */
+#if OS == .Windows {
+    KERNEL32 :: #library("kernel32")
+    /** GetStdHandle(STD_INPUT_HANDLE): the process's standard input, null or INVALID_HANDLE_VALUE when it has none. */
+    GetStdHandle #foreign(KERNEL32) : fn(which : u32) -> rawptr : ---
+    /** The kind of file handle is: FILE_TYPE_CHAR (2) for a console or another character device. */
+    GetFileType #foreign(KERNEL32) : fn(handle : rawptr) -> u32 : ---
+    STD_INPUT_HANDLE : u32 : 0xFFFFFFF6
+    FILE_TYPE_CHAR : u32 : 2
+
+    /** Whether standard input is a character device, as _isatty says. */
+    stdin_is_terminal :: fn() -> bool {
+        handle := GetStdHandle(STD_INPUT_HANDLE)
+        if handle == null {
+            return false
+        }
+        return GetFileType(handle) == FILE_TYPE_CHAR
+    }
+}
+#else_if OS == .Linux {
+    #if TARGET_ARCH == .x86_64 {
+        /** ioctl's system call number on x86-64. */
+        SYS_IOCTL : u64 : 16
+    }
+    #else {
+        /** ioctl's system call number on AArch64 and RISC-V. */
+        SYS_IOCTL : u64 : 29
+    }
+    /** ioctl's request for a terminal's settings, which fails on anything else (what isatty asks). */
+    TCGETS : u64 : 0x5401
+
+    /** Whether standard input is a terminal: TCGETS on descriptor 0 succeeds, as glibc's isatty asks. */
+    stdin_is_terminal :: fn() -> bool {
+        termios : u8[64] // struct termios is 60 bytes
+        result := runtime.linux_syscall(SYS_IOCTL, 0, TCGETS, cast[u64](&termios[0]))
+        return result < 0xFFFFFFFFFFFFF001 // -4095 to -1 are failures
+    }
+}
+#else_if OS == .Mac {
+    LIBSYSTEM :: #library("System")
+    isatty #foreign(LIBSYSTEM) : fn(descriptor : i32) -> i32 : ---
+
+    /** Whether standard input is a terminal (isatty(0)). */
+    stdin_is_terminal :: fn() -> bool {
+        return isatty(0) != 0
+    }
+}
+#else {
+    /** Upstream's ISO C definition: assume stdin is a tty. */
+    stdin_is_terminal :: fn() -> bool {
+        return true
+    }
 }
 
 /**
@@ -491,6 +554,32 @@ lua_readline :: fn(L : ptr[mut lua.lua_State], interp : ptr[mut Interpreter], pr
         case Ok(line) => return line
         case Error(error) => return null
     }
+}
+
+/** The environment variable naming the readline library to load (LUA_RLLIB_VAR). */
+LUA_RLLIB_VAR :: "LUA_READLINELIB"
+
+/**
+ * Initializes the readline system (lua_initreadline): there's none to load, so on Linux, where upstream's
+ * LUA_USE_DLOPEN build tries to load the library LUA_READLINELIB names, a library named in the variable gives
+ * upstream's warning that it can't be loaded, and the REPL reads lines itself (lua_readline). Elsewhere nothing, as
+ * upstream's builds without dlopen (Windows) or with readline linked in (macOS).
+ *
+ * Upstream: tries the variable's library, or the default "libreadline.so" when it isn't set (or -E was given), and
+ * warns when that fails; with no dynamic libraries the port can load neither, but warns only for a library the
+ * environment names, since a warning for the default would come in every interactive session with warnings on.
+ */
+lua_initreadline :: fn(L : ptr[mut lua.lua_State], interp : ptr[mut Interpreter]) {
+    if OS != .Linux {
+        return void
+    }
+    rllib := l_getenv(interp, LUA_RLLIB_VAR) // name of readline library
+    if rllib is_none {
+        return void
+    }
+    lua.lua_warning(L, "unable to load readline library '", 1)
+    lua.lua_warning(L, rllib or_else "", 1)
+    lua.lua_warning(L, "'", 0)
 }
 
 /*
@@ -654,6 +743,7 @@ l_print :: fn(L : ptr[mut lua.lua_State], interp : ptr[mut Interpreter]) -> Resu
 doREPL :: fn(L : ptr[mut lua.lua_State], interp : ptr[mut Interpreter]) -> Result[void, lua.Thrown] {
     oldprogname := interp.progname
     interp.progname = null // no 'progname' on errors in interactive mode
+    lua_initreadline(L, interp)
     loop {
         status := loadline(L, interp)?
         if status == -1 {

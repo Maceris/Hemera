@@ -1,0 +1,22 @@
+main.lua: the C-module case of '-l' and the Ctrl-C section are skipped.
+
+Why: '-l lib2-v2' loads libs/lib2-v2.so, a C module, and the port has no C loaders (package's C searchers answer as a
+build without dynamic libraries does, plan.md 4.1). The Ctrl-C section sends SIGINT to a running interpreter and
+expects lua.c's signal handler to stop the running chunk; Hemera has no C signals, so tools/lua doesn't install one
+and Ctrl-C ends the program (tools/lua's lua.hsc, lstop and laction). The rest of main.lua is unchanged, and runs on a
+Linux machine (linux_vm.hsc), since it needs a Unix shell.
+
+--- a/main.lua
++++ b/main.lua
+@@ -250,4 +250,6 @@
+ -- test module names with version suffix ("libs/lib2-v2")
++if false then   -- Hemera port: no C modules
+ RUN("env LUA_CPATH='./libs/?.so' lua -l lib2-v2 -e 'print(lib2.id())' > %s",
+     out)
+ checkout("true\n")
++end
+@@ -550,3 +552,3 @@
+ print('testing Ctrl C')
+-do
++if false then   -- Hemera port: no C signals
+   -- interrupt a script

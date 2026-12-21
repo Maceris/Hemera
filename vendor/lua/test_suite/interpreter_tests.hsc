@@ -221,14 +221,14 @@ CLI_CASES :: CliCase.[
         exit_code = 0,
         output = "Lua 5.5.1  Copyright (C) 1994-2026 Lua.org, PUC-Rio\n> \n",
         error_output = "",
-        pending = "require: loadlib (L5)",
+        pending = "",
     },
     .{
         command = "-lstring",
         exit_code = 0,
         output = "Lua 5.5.1  Copyright (C) 1994-2026 Lua.org, PUC-Rio\n> \n",
         error_output = "",
-        pending = "require: loadlib (L5)",
+        pending = "",
     },
     .{command = "-e print(...)", exit_code = 0, output = "\n", error_output = "", pending = ""},
     .{command = "- a b", exit_code = 0, output = "", error_output = "", pending = ""},
@@ -377,8 +377,9 @@ run_interpreter :: fn(
 }
 
 /**
- * Runs the interpreter in run's folder with no arguments and the file input (in that folder) as standard input,
- * standard error merged into standard output.
+ * Runs the interpreter in run's folder with -i and the file input (in that folder) as standard input, standard error
+ * merged into standard output: -i, since standard input is a file, not a terminal, which without it would run as a
+ * script (lua.c's lua_stdin_is_tty), as C lua.exe does.
  */
 run_session :: fn(
     t : ptr[mut testing.T],
@@ -387,9 +388,9 @@ run_session :: fn(
 ) -> Result[os.ProcessResult, testing.Stopped] {
     if OS == .Windows {
         interpreter_in_folder(t, run)?
-        return run_tool(t, "cmd", string.["/d", "/c", ".\\lua.exe", "<", input, "2>&1"], run.folder)
+        return run_tool(t, "cmd", string.["/d", "/c", ".\\lua.exe", "-i", "<", input, "2>&1"], run.folder)
     }
-    return run_tool(t, "sh", string.["-c", "exec \"$0\" < \"$1\" 2>&1", run.interpreter, input], run.folder)
+    return run_tool(t, "sh", string.["-c", "exec \"$0\" -i < \"$1\" 2>&1", run.interpreter, input], run.folder)
 }
 
 /** Makes sure run's folder has the interpreter as lua.exe: copied there when it's HEMERA_LUA_INTERPRETER's. */
@@ -447,11 +448,11 @@ runs_command_lines_as_lua_exe #test #tags(LUA_SUITE) :: fn(t : ptr[mut testing.T
         testing.note(t, "lua %", c.command)
         if c.pending.count == 0 {
             testing.expect_eq(t, result.exit_code, c.exit_code, "the exit code")
-            testing.expect_eq(t, output, c.output, "standard output")
+            testing.expect_eq(t, output, expected_output(c), "standard output")
             testing.expect_eq(t, error_output, c.error_output, "standard error")
         }
         else {
-            same := result.exit_code == c.exit_code && output == c.output && error_output == c.error_output
+            same := result.exit_code == c.exit_code && output == expected_output(c) && error_output == c.error_output
             testing.note(t, "pending: %", c.pending)
             testing.expect(t, !same, "it matches lua.exe now: clear its pending reason")
             testing.end_note(t)
@@ -497,4 +498,19 @@ normalizes_what_runs_write #test :: fn(t : ptr[mut testing.T]) -> testing.Outcom
     testing.expect_eq(t, split.count, 3, "a command's arguments")
     testing.expect_eq(t, split.arguments[1], "print(1)", "each between spaces")
     return .Ok
+}
+
+/** What lua.exe writes for a command line with nothing to run, which starts the REPL on its empty input. */
+REPL_AT_ONCE :: "Lua 5.5.1  Copyright (C) 1994-2026 Lua.org, PUC-Rio\n> \n"
+
+/**
+ * c's standard output on this system. The cases were recorded on Windows, where "< NUL" is a character device, which
+ * _isatty takes for a terminal, so a command line with nothing to run starts the REPL (REPL_AT_ONCE); elsewhere
+ * /dev/null isn't a terminal (isatty), so lua.c runs standard input as an empty script and writes nothing.
+ */
+expected_output :: fn(c : CliCase) -> string {
+    if OS != .Windows && c.output == REPL_AT_ONCE {
+        return ""
+    }
+    return c.output
 }
