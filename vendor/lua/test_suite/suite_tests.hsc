@@ -108,14 +108,7 @@ ExpectedFailure :: struct {
  * The runs that fail for now, each with its cause and reason; remove an entry (or its mode's bit) when its run passes.
  * A file and mode has one entry at most.
  */
-EXPECTED_FAILURES :: ExpectedFailure.[
-    .{
-        file = "main",
-        modes = IN_LINUX_BASIC | IN_LINUX_FULL,
-        cause = "attempt to index a nil value (field '/tmp/lua-",
-        reason = "os.tmpname's names (os_lib/loslib.hsc, oslib) hold a '-', \"/tmp/lua-<hex>\" where upstream's mkstemp template is \"/tmp/lua_XXXXXX\": main.lua's '-l <tmpname>' (line 240) then cuts the global's name at the '-' (lua.c's LUA_IGMARK), so the module's global isn't where the script looks",
-    }
-]
+EXPECTED_FAILURES :: ExpectedFailure.[]
 
 /** Leaves the runs of suite files out unless a run asks: they build the interpreter, and take a while. */
 LUA_SUITE :: testing.Tag.{name = "lua_suite", by_default = .Excluded}

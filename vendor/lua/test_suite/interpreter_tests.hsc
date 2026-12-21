@@ -514,3 +514,29 @@ expected_output :: fn(c : CliCase) -> string {
     }
     return c.output
 }
+
+/** A script mixing io.write, file:write and print on standard output, in each of its buffering modes. */
+MIXED_OUTPUT_SCRIPT :: "io.write(\"a\") print(\"b\") io.write(\"c\")\nio.stdout:setvbuf(\"full\") io.write(\"d\") print(\"e\") io.stdout:write(\"f\\n\")\nio.stdout:setvbuf(\"no\") io.write(\"g\") print(\"h\") io.write(\"i\\n\")\nio.write(\"no newline at exit\")\n"
+
+/** lua.exe's standard output for MIXED_OUTPUT_SCRIPT ("\r\n" read as "\n"). */
+MIXED_OUTPUT :: "ab\ncde\nf\ngh\ni\nno newline at exit"
+
+/*
+ * io.write and print write one stream, as C's stdout is one FILE: their output comes in the order the script wrote it,
+ * whatever io.stdout's buffering, and what's still buffered at the end, with no newline after it, is written at exit.
+ */
+mixes_io_write_and_print_in_order #test #tags(LUA_SUITE) :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    run : SuiteRun
+    defer clean_up(&run)
+    prepare(t, &run)?
+    write_in_folder(t, &run, "mixed.lua", MIXED_OUTPUT_SCRIPT)?
+    result := run_interpreter(t, &run, string.["mixed.lua"])?
+    output := normalize(result.output, program_name(&run))
+    testing.expect_eq(t, result.exit_code, 0, "the script runs to its end")
+    testing.expect_eq(t, output, MIXED_OUTPUT, "in the order it wrote, its last write too")
+    testing.expect_eq(t, result.error_output, "", "with nothing on standard error")
+    strings.free_string(output)
+    strings.free_string(result.output)
+    strings.free_string(result.error_output)
+    return .Ok
+}
