@@ -1455,13 +1455,21 @@ luaG_traceexec :: fn(L : ptr[mut lua_State], pc_ : u32) -> Result[i32, Thrown] {
     if counthook {
         resethookcount(L) // reset count
     }
-    else if (cast[i32](mask) & LUA_MASKLINE) == 0 {
-        return .Ok(1) // no line hook and count != 0; nothing to be done now
-    }
+    /*
+     * Upstream: the mark is checked before the return for "no line hook and count != 0", where upstream checks it
+     * after. Upstream relies on the count being 1 when the thread resumes (set as the hook yields, below), so the
+     * resumed instruction is a count event and clears the mark. A lua_sethook between the yield and the resume
+     * resets the count, and upstream's order then kept the mark to the next count event, which it skipped: a host
+     * setting a count hook of N before each resume (lua_host's budgets) saw a yield only every 2N instructions.
+     * Checked first, the mark is cleared on the resumed instruction either way.
+     */
     if (ci.callstatus & CIST_HOOKYIELD) != 0 {
         // hook yielded last time?
         ci.callstatus &= ~CIST_HOOKYIELD // erase mark
         return .Ok(1) // do not call hook again (VM yielded, so it did not move)
+    }
+    if !counthook && (cast[i32](mask) & LUA_MASKLINE) == 0 {
+        return .Ok(1) // no line hook and count != 0; nothing to be done now
     }
     previous := ci.u.l.savedpc - 1
     if cast[usize](previous) >= p.code.count {

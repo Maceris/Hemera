@@ -2074,6 +2074,29 @@ lua_gc :: fn(L : ptr[mut lua_State], what : i32, args : any...) -> Result[i32, T
     return .Ok(res)
 }
 
+/**
+ * Sets the budget of L's state: the steps code running in it, on any of its threads, may still take before
+ * luai_budgetcheck raises "budget exceeded" from a long library call (a pattern match's items, a plain find's bytes,
+ * table.sort's comparisons). A host's count hook charges the same count for the instructions it sees (lua_host).
+ *
+ * Upstream: an addition for lua_host.
+ *
+ * @param budget The steps left, 0 for spent (the next library check raises), or LUA_NOBUDGET (any negative value
+ *     reads back as it) for no limit.
+ */
+lua_setbudget :: fn(L : ptr[mut lua_State], budget : i64) {
+    G(L).budget = if budget < 0 { LUA_NOBUDGET } else { budget }
+}
+
+/**
+ * The budget of L's state (lua_setbudget): the steps left, 0 when spent, LUA_NOBUDGET when there's no limit.
+ *
+ * Upstream: an addition for lua_host.
+ */
+lua_getbudget :: fn(L : ptr[mut lua_State]) -> i64 {
+    return G(L).budget
+}
+
 /*
  ** miscellaneous functions
  */

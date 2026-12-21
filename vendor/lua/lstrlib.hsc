@@ -626,8 +626,8 @@ matchcharge :: fn(ms : ptr[mut MatchState], n : int) -> Result[void, Thrown] {
 
 /**
  * Charges n steps of a library loop's work to a count of steps left (steps^, at most LUAI_BUDGETSTEP), calling
- * luai_budgetcheck on L once for each LUAI_BUDGETSTEP steps spent, which raises "budget exceeded" once L's budget is
- * spent; with no budget (LUA_NOBUDGET) nothing raises.
+ * luai_budgetcheck on L once for each LUAI_BUDGETSTEP steps spent, which raises "budget exceeded" once the state's
+ * budget is spent; with no budget (LUA_NOBUDGET) nothing raises.
  *
  * @param n The steps, 0 or more: bytes a loop scanned or compared.
  * @param steps Left above 0 and at most LUAI_BUDGETSTEP when it returns .Ok.
@@ -968,7 +968,7 @@ end_capture :: fn(ms : ptr[mut MatchState], s : int, p : int) -> Result[int, Thr
  * Matches a back reference "%1"-"%9" (l the digit's byte) at index s: the same bytes as that capture.
  *
  * @return The index past them, or -1; raises "invalid capture index %<n>" as check_capture does, and "budget
- *     exceeded" when the capture's length, charged as that many steps, spends the thread's budget.
+ *     exceeded" when the capture's length, charged as that many steps, spends the state's budget.
  */
 match_capture :: fn(ms : ptr[mut MatchState], s : int, l_in : i32) -> Result[int, Thrown] {
     l :: check_capture(ms, l_in)?
@@ -992,7 +992,7 @@ match_capture :: fn(ms : ptr[mut MatchState], s : int, l_in : i32) -> Result[int
  * Matches the pattern from index p at index s of the subject, recursively for captures, '?' and repetitions.
  *
  * @return The index past the match, or -1 for none; raises the pattern's errors, "pattern too complex" past
- *     MAXCCALLS nested calls, and "budget exceeded" (luai_budgetcheck) once the thread's budget is spent.
+ *     MAXCCALLS nested calls, and "budget exceeded" (luai_budgetcheck) once the state's budget is spent.
  */
 // Upstream: match, renamed: it's one of Hemera's keywords
 match_ :: fn(ms : ptr[mut MatchState], s_in : int, p_in : int) -> Result[int, Thrown] {
@@ -1130,11 +1130,11 @@ match_ :: fn(ms : ptr[mut MatchState], s_in : int, p_in : int) -> Result[int, Th
 
 /**
  * Where s2's first l2 bytes first appear in s1's first l1 bytes. Each byte scanned for s2's first byte and each byte
- * compared after it is a step charged to L's budget, as the matcher charges its steps.
+ * compared after it is a step charged to the state's budget, as the matcher charges its steps.
  *
  * @param l1 At most s1's count; l2 at most s2's.
  * @return The index in s1 where they start: 0 for l2 0 (empty strings are everywhere), -1 when they don't appear;
- *     raises "budget exceeded" (luai_budgetcheck) once L's budget is spent.
+ *     raises "budget exceeded" (luai_budgetcheck) once the state's budget is spent.
  */
 /*
  * Upstream: gives a pointer into s1, or NULL; an index or -1 here. Takes L and raises: an addition (plan 9.5), so a

@@ -293,16 +293,15 @@ preinit_thread :: fn(L #escaping : ptr[mut lua_State], g #escaping : ptr[mut glo
     L.oldpc = 0
     L.base_ci.previous = null
     L.base_ci.next = null
-    L.budget = LUA_NOBUDGET // Upstream: plan 9.5
 }
 
 /*
  * Upstream: plan 9.5, an addition. Library functions that can run long without running Lua code (lstrlib's matcher,
- * table.sort) charge their work against the running thread's budget, which the count hook can't see.
+ * table.sort) charge their work against the state's budget, which the count hook can't see.
  */
 
 /**
- * `lua_State.budget`'s value for "no limit": every thread starts with it, and luai_budgetcheck then charges nothing.
+ * `global_State.budget`'s value for "no limit": every state starts with it, and luai_budgetcheck then charges nothing.
  */
 LUA_NOBUDGET : i64 : -1
 
@@ -313,21 +312,23 @@ LUA_NOBUDGET : i64 : -1
 LUAI_BUDGETSTEP : i32 : 1024
 
 /**
- * Charges LUAI_BUDGETSTEP library steps to thread L's budget (`L.budget`). With no budget (`L.budget` negative,
- * LUA_NOBUDGET) it does nothing. Otherwise, when fewer than LUAI_BUDGETSTEP steps are left, it sets the budget to 0
- * (spent: every later check raises too, until the host sets a new budget) and raises "budget exceeded" as a normal
- * runtime error (LUA_ERRRUN, no position: it's raised from inside a C function); otherwise it takes the steps off.
+ * Charges LUAI_BUDGETSTEP library steps to the budget of L's state (`G(L).budget`, which all its threads share). With
+ * no budget (negative, LUA_NOBUDGET) it does nothing. Otherwise, when fewer than LUAI_BUDGETSTEP steps are left, it
+ * sets the budget to 0 (spent: every later check raises too, until the host sets a new budget) and raises "budget
+ * exceeded" as a normal runtime error (LUA_ERRRUN, no position: it's raised from inside a C function); otherwise it
+ * takes the steps off.
  */
 // Upstream: plan 9.5
 luai_budgetcheck :: fn(L : ptr[mut lua_State]) -> Result[void, Thrown] {
-    if L.budget < 0 {
+    g := G(L)
+    if g.budget < 0 {
         return .Ok
     }
-    if L.budget < cast[i64](LUAI_BUDGETSTEP) {
-        L.budget = 0
+    if g.budget < cast[i64](LUAI_BUDGETSTEP) {
+        g.budget = 0
         return .Error(luaG_runerror(L, "budget exceeded"))
     }
-    L.budget -= cast[i64](LUAI_BUDGETSTEP)
+    g.budget -= cast[i64](LUAI_BUDGETSTEP)
     return .Ok
 }
 
@@ -517,6 +518,7 @@ lua_newstate :: fn(allocator : runtime.Allocator, seed : u32) -> ptr[mut lua_Sta
     incnny(L) // main thread is always non yieldable
     g.allocator = allocator // Upstream: g->frealloc = f; g->ud = ud
     g.memlimit = 0 // Upstream: an addition, no limit
+    g.budget = LUA_NOBUDGET // Upstream: plan 9.5, no budget
     g.allocfbytes = 0 // Upstream: an addition, nothing held through l_stateallocf yet
     g.warnf = null
     g.ud_warn = null

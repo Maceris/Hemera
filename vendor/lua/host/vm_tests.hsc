@@ -548,7 +548,11 @@ memory_cap_is_hit_and_recovered #test :: fn(t : ptr[mut testing.T]) -> testing.O
     run_only(t, &vm, "local hog = {} for i = 1, 20000 do hog[i] = string.rep('x', 100) .. i end")?
     // live data filling the cap: nothing loads until the cap is raised (a host's way out), then the data can go
     set_memory_cap(&vm, memory_usage(&vm) + 64 * 1024)
-    run_only(t, &vm, "kept = {} pcall(function() for i = 1, 1e7 do kept[i] = {} end end)")?
+    /*
+     * A chain of small tables, so no allocation is bigger than one of them and the cap is reached to within a table's
+     * size (a growing array would fail on a doubling and could leave half of it free).
+     */
+    run_only(t, &vm, "kept = false pcall(function() while true do kept = {kept} end end)")?
     full := require_failure(t, load_text(&vm, "kept = nil", "free"), release_ref, "nothing loads while full")?
     defer release_host_error(full)
     testing.expect_eq(t, full.kind, HostErrorKind.Memory, "a Memory error")

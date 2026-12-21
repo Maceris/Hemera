@@ -385,12 +385,12 @@ set2 :: fn(L : ptr[mut lua_State], i : IdxT, j : IdxT) -> Result[void, Thrown] {
  * Whether the value at a (a negative index) sorts before the one at b: '<' with metamethods with no order function
  * (argument 2 nil), or the order function's result as a boolean.
  *
- * Each comparison is a step of L's budget: every LUAI_BUDGETSTEP of them, counted in steps (the sort's own count,
- * from 0), charge it with luai_budgetcheck.
+ * Each comparison is a step of the state's budget: every LUAI_BUDGETSTEP of them, counted in steps (the sort's own
+ * count, from 0), charge it with luai_budgetcheck.
  *
  * Upstream: plan 9.5; upstream's sort_comp has no steps and no budget.
  *
- * @return 1 or 0. Raises "budget exceeded" once L's budget is spent, or what '<' or the order function raises.
+ * @return 1 or 0. Raises "budget exceeded" once the state's budget is spent, or what '<' or the order function raises.
  */
 sort_comp :: fn(L : ptr[mut lua_State], a : i32, b : i32, steps : ptr[mut u32]) -> Result[i32, Thrown] {
     // Upstream: plan 9.5
@@ -590,8 +590,8 @@ auxsort :: fn(
  * table.sort(t [, comp]): sorts t[1..#t] in place, by comp(a, b) (a before b) or '<'; not stable.
  *
  * @return No results. Raises "bad argument #1 to 'sort' (array too big)" for #t INT_MAX or more, a type error when
- *     comp isn't a function, "invalid order function for sorting", "budget exceeded" once L's budget is spent (a
- *     check every LUAI_BUDGETSTEP comparisons, plan 9.5), or what comp or '<' raises.
+ *     comp isn't a function, "invalid order function for sorting", "budget exceeded" once the state's budget is spent
+ *     (a check every LUAI_BUDGETSTEP comparisons, plan 9.5), or what comp or '<' raises.
  */
 // Upstream: a lua_CFunction; its type is that function type's
 sort :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {

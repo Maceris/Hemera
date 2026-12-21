@@ -426,11 +426,6 @@ lua_State :: struct {
     hookcount     : i32,
     hookmask      : i32,
     transferinfo  : lua_State_transferinfo,
-    /*
-     * Upstream: plan 9.5, an addition: the library steps this thread may still take (luai_budgetcheck), or
-     * LUA_NOBUDGET (negative) for no limit, as every thread starts
-     */
-    budget : i64,
 }
 
 /*
@@ -452,6 +447,12 @@ global_State :: struct {
     allocator : runtime.Allocator,
     // Upstream: an addition, the most bytes the state may hold (capbytes), or 0 for no limit (README, Memory)
     memlimit : l_mem,
+    /*
+     * Upstream: plan 9.5, an addition: the steps whatever runs in this state may still take (luai_budgetcheck, and
+     * lua_host's count hook), or LUA_NOBUDGET (negative) for no limit, as every state starts. One count for all the
+     * state's threads, so a coroutine's work is charged to the budget of the code that resumed it (lua_setbudget)
+     */
+    budget : i64,
     /*
      * Upstream: an addition, the bytes held through l_stateallocf (lauxlib's buffer boxes, and the external strings
      * luaL_pushresult makes of them), which the collector doesn't count; the cap counts them (capbytes), pacing doesn't

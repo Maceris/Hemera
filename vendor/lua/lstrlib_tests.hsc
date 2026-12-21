@@ -713,7 +713,7 @@ budget_checks :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
     for i in 0..<n {
         luai_budgetcheck(L)?
     }
-    lua_pushinteger(L, L.budget)
+    lua_pushinteger(L, lua_getbudget(L))
     return .Ok(1)
 }
 
@@ -733,25 +733,25 @@ call_budget_checks :: fn(L : ptr[mut lua_State], n : lua_Integer) -> i32 {
 charges_and_raises_on_the_budget #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     L := strlib_state()
     defer lua_close(L)
-    testing.expect_eq(t, L.budget, LUA_NOBUDGET, "a thread starts with no budget")
+    testing.expect_eq(t, lua_getbudget(L), LUA_NOBUDGET, "a state starts with no budget")
     testing.expect_eq(t, call_budget_checks(L, 1000), LUA_OK, "with no budget, checks never raise")
     testing.expect_eq(t, lua_tointegerx(L, -1, null), LUA_NOBUDGET, "and charge nothing")
     clear_stack(L)
     step :: cast[i64](LUAI_BUDGETSTEP)
-    L.budget = 3 * step + 5
+    lua_setbudget(L, 3 * step + 5)
     testing.expect_eq(t, call_budget_checks(L, 3), LUA_OK, "three steps' worth fit")
     testing.expect_eq(t, lua_tointegerx(L, -1, null), 5, "each check takes LUAI_BUDGETSTEP off")
     clear_stack(L)
     testing.expect_eq(t, call_budget_checks(L, 1), LUA_ERRRUN, "fewer than a step's worth left raises")
     s := lua_tolstring(L, -1, null) or_else null
     testing.expect_eq(t, s or_else "(none)", "budget exceeded", "a runtime error with no position (a C function)")
-    testing.expect_eq(t, L.budget, 0, "the budget is spent")
+    testing.expect_eq(t, lua_getbudget(L), 0, "the budget is spent")
     clear_stack(L)
     testing.expect_eq(t, call_budget_checks(L, 1), LUA_ERRRUN, "a spent budget raises at every check")
     clear_stack(L)
     testing.expect_eq(t, call_budget_checks(L, 0), LUA_OK, "no check, no raise")
     clear_stack(L)
-    L.budget = step
+    lua_setbudget(L, step)
     testing.expect_eq(t, call_budget_checks(L, 1), LUA_OK, "exactly a step's worth is enough for one check")
     testing.expect_eq(t, lua_tointegerx(L, -1, null), 0, "leaving nothing")
     clear_stack(L)
@@ -910,7 +910,7 @@ formats_hexadecimal_floats_as_glibc #test :: fn(t : ptr[mut testing.T]) -> testi
 
 /*
  * The budget (plan 9.5) inside the matcher: a long match, a gsub calling a function at each match, gmatch across its
- * calls, and a %b scan each raise "budget exceeded" once the thread's budget is spent, as a Lua error pcall catches;
+ * calls, and a %b scan each raise "budget exceeded" once the state's budget is spent, as a Lua error pcall catches;
  * with no budget (as every thread starts) the same work runs and nothing is charged.
  */
 raises_when_the_budget_runs_out_mid_match #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
@@ -921,28 +921,28 @@ raises_when_the_budget_runs_out_mid_match #test :: fn(t : ptr[mut testing.T]) ->
     defer lua_close(L)
     // about 20000^2 / 2 steps: a '.-' tried from each start
     long_match :: "return string.find(string.rep(\"a\", 20000), \".-b\")"
-    L.budget = 100000
+    lua_setbudget(L, 100000)
     expect_lua(t, L, long_match, "false,budget exceeded")
-    testing.expect_eq(t, L.budget, 0, "the budget is spent")
+    testing.expect_eq(t, lua_getbudget(L), 0, "the budget is spent")
     // a spent budget raises again at the next check (a match's first is after LUAI_BUDGETSTEP steps)
     expect_lua(t, L, "return string.find(string.rep(\"a\", 2000), \".-b\")", "false,budget exceeded")
-    L.budget = 100000
+    lua_setbudget(L, 100000)
     expect_lua(
         t,
         L,
         "local n = 0 return string.gsub(string.rep(\"x\", 200000), \"x\", function(c) n = n + 1 return c end)",
         "false,budget exceeded"
     )
-    L.budget = 100000
+    lua_setbudget(L, 100000)
     expect_lua(
         t,
         L,
         "local n = 0 for w in string.gmatch(string.rep(\"ab \", 100000), \"%a+\") do n = n + 1 end return n",
         "false,budget exceeded"
     )
-    L.budget = 100000
+    lua_setbudget(L, 100000)
     expect_lua(t, L, "return string.find(string.rep(\"(\", 1000), \"%b()\")", "false,budget exceeded")
-    L.budget = 100000
+    lua_setbudget(L, 100000)
     expect_lua(
         t,
         L,
@@ -950,10 +950,10 @@ raises_when_the_budget_runs_out_mid_match #test :: fn(t : ptr[mut testing.T]) ->
         "true,false,budget exceeded,2,2"
     )
     // enough budget: the match runs and is charged
-    L.budget = 1000000
+    lua_setbudget(L, 1000000)
     expect_lua(t, L, "return string.find(string.rep(\"a\", 500), \".-b\")", "true,nil")
-    testing.expect(t, L.budget > 0 && L.budget < 1000000, "a match is charged its steps")
-    L.budget = LUA_NOBUDGET
+    testing.expect(t, lua_getbudget(L) > 0 && lua_getbudget(L) < 1000000, "a match is charged its steps")
+    lua_setbudget(L, LUA_NOBUDGET)
     expect_lua(t, L, long_match, "true,nil")
     expect_lua(
         t,
@@ -961,7 +961,7 @@ raises_when_the_budget_runs_out_mid_match #test :: fn(t : ptr[mut testing.T]) ->
         "local n = 0 for w in string.gmatch(string.rep(\"ab \", 100000), \"%a+\") do n = n + 1 end return n",
         "true,100000"
     )
-    testing.expect_eq(t, L.budget, LUA_NOBUDGET, "with no budget nothing is charged")
+    testing.expect_eq(t, lua_getbudget(L), LUA_NOBUDGET, "with no budget nothing is charged")
     return .Ok
 }
 
@@ -977,14 +977,14 @@ charges_plain_finds_and_back_references #test :: fn(t : ptr[mut testing.T]) -> t
     L := strlib_state()
     defer lua_close(L)
     // about 10000 * 10001 byte compares: the needle's 10000 a's match at each of the 10001 starts, then 'b' doesn't
-    L.budget = 100000
+    lua_setbudget(L, 100000)
     expect_lua(
         t,
         L,
         "return string.find(string.rep(\"a\", 20000), string.rep(\"a\", 10000) .. \"b\", 1, true)",
         "false,budget exceeded"
     )
-    L.budget = 100000
+    lua_setbudget(L, 100000)
     expect_lua(
         t,
         L,
@@ -992,23 +992,23 @@ charges_plain_finds_and_back_references #test :: fn(t : ptr[mut testing.T]) -> t
         "false,budget exceeded"
     )
     // the scan for the first byte is charged too: 1e7 bytes with no 'b'
-    L.budget = 100000
+    lua_setbudget(L, 100000)
     expect_lua(t, L, "return string.find(string.rep(\"a\", 10000000), \"b\", 1, true)", "false,budget exceeded")
     // "^(a*)%1b": for each a* of i <= 10000 a's, match_capture compares i bytes, about 5e7 in all
-    L.budget = 10000000
+    lua_setbudget(L, 10000000)
     expect_lua(t, L, "return string.find(string.rep(\"a\", 20000), \"^(a*)%1b\")", "false,budget exceeded")
     // enough budget: the finds run and are charged
-    L.budget = 1000000
+    lua_setbudget(L, 1000000)
     expect_lua(t, L, "return string.find(string.rep(\"a\", 20000) .. \"b\", \"b\", 1, true)", "true,20001,20001")
-    testing.expect(t, L.budget > 0 && L.budget < 1000000, "a plain find is charged its bytes")
-    L.budget = LUA_NOBUDGET
+    testing.expect(t, lua_getbudget(L) > 0 && lua_getbudget(L) < 1000000, "a plain find is charged its bytes")
+    lua_setbudget(L, LUA_NOBUDGET)
     expect_lua(
         t,
         L,
         "return string.find(string.rep(\"a\", 20000), string.rep(\"a\", 10000) .. \"b\", 1, true)",
         "true,nil"
     )
-    testing.expect_eq(t, L.budget, LUA_NOBUDGET, "with no budget nothing is charged")
+    testing.expect_eq(t, lua_getbudget(L), LUA_NOBUDGET, "with no budget nothing is charged")
     return .Ok
 }
 
@@ -1022,28 +1022,28 @@ keeps_the_state_sound_after_a_budget_raise_mid_gsub #test :: fn(t : ptr[mut test
     }
     L := strlib_state()
     defer lua_close(L)
-    L.budget = 200000
+    lua_setbudget(L, 200000)
     expect_lua(
         t,
         L,
         "local s = string.rep(\"ab\", 300000) local ok, e = pcall(string.gsub, s, \"(a)(b)\", \"%2%1%0\") collectgarbage() return ok, e, 0",
         "true,false,budget exceeded,0"
     )
-    L.budget = LUA_NOBUDGET
+    lua_setbudget(L, LUA_NOBUDGET)
     expect_lua(
         t,
         L,
         "collectgarbage() local r, n = string.gsub(string.rep(\"ab\", 1000), \"(a)(b)\", \"%2%1\") return #r, n, r:sub(1, 4)",
         "true,2000,1000,baba"
     )
-    L.budget = 200000
+    lua_setbudget(L, 200000)
     expect_lua(
         t,
         L,
         "local n = 0 local ok, e = pcall(string.gsub, string.rep(\"x\", 400000), \"x\", function(c) n = n + 1 return c .. c end) collectgarbage() return ok, e, n > 0",
         "true,false,budget exceeded,true"
     )
-    L.budget = LUA_NOBUDGET
+    lua_setbudget(L, LUA_NOBUDGET)
     return .Ok
 }
 
