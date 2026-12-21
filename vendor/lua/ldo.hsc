@@ -139,7 +139,8 @@ luaD_seterrorobj :: fn(L : ptr[mut lua_State], errcode : TStatus, oldtop : StkId
 /**
  * Raises: records errcode where the innermost luaD_rawrunprotected reads it, and gives the Thrown to return. With no
  * protected call on this thread, resets the thread, and moves the error to the main thread to raise there; with none
- * there either, calls the panic function and ends the program, as upstream's abort.
+ * there either, calls the panic function: a raise it returns is given back (its jump out), else the program ends, as
+ * upstream's abort.
  *
  * @param L The thread raising; its error object is on its stack's top, as upstream leaves it.
  * @param errcode The status: LUA_ERRRUN, LUA_ERRMEM, LUA_ERRERR, LUA_ERRSYNTAX, or LUA_YIELD for a yield.
@@ -181,15 +182,14 @@ luaD_throw :: fn(L : ptr[mut lua_State], errcode : TStatus) -> Thrown {
         // panic function?
         panic := g.panic or_else abort_state("unreachable")
         /*
-         * Upstream: the panic function may longjmp out, its last chance; nothing can jump here, so what it raises is
-         * dropped and the program ends all the same
+         * Upstream: the panic function may longjmp out, its last chance; here it jumps out by raising, and that raise
+         * is passed on, up through every caller as a longjmp would skip them, to whoever made the call that raised
+         * (ltests' checkpanic catches it). A panic function that returns ends the program, as upstream's.
          */
         // call panic function (last chance to jump out)
         match panic(L) {
             case Ok(n) => {}
-            case Error(thrown) => {
-                Thrown_release(thrown)
-            }
+            case Error(thrown) => return thrown
         }
     }
     abort_state("an error with no protected call to catch it")
