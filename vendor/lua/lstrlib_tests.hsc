@@ -62,30 +62,16 @@ expect_char :: fn(t : ptr[mut testing.T], form : string, c : i32, expected : str
     expect_string(t, form, bytes_string(one), expected, location)
 }
 
-/** x through lua_number2strx's "%a" and "%A". */
+/** x through upstream's own hexadecimal writer, num2straux (the test build's %a), in lowercase and in uppercase. */
 expect_hex :: fn(t : ptr[mut testing.T], x : lua_Number, lower : string, upper : string, location := #caller_location) {
-    L := state_for_tests() or_else abort_state("no memory for a state")
-    defer lua_close(L)
     buff : u8[MAX_ITEM]
-    nb := 0
-    match lua_number2strx(L, buff, MAX_ITEM, "%a", x) {
-        case Ok(n) => nb = n
-        case Error(e) => {
-            Thrown_release(e)
-            testing.expect(t, false, "%a raised", location)
-            return void
-        }
+    nb :: cast[usize](num2straux(buff, x))
+    got :: buff[..<min(nb, buff.count)]
+    testing.expect_eq(t, bytes_string(got), lower, "%a", location)
+    for i in 0..<got.count {
+        buff[i] = c_toupper(buff[i])
     }
-    testing.expect_eq(t, bytes_string(buff[..<min(cast[usize](nb), buff.count)]), lower, "%a", location)
-    match lua_number2strx(L, buff, MAX_ITEM, "%A", x) {
-        case Ok(n) => nb = n
-        case Error(e) => {
-            Thrown_release(e)
-            testing.expect(t, false, "%A raised", location)
-            return void
-        }
-    }
-    testing.expect_eq(t, bytes_string(buff[..<min(cast[usize](nb), buff.count)]), upper, "%A", location)
+    testing.expect_eq(t, bytes_string(got), upper, "%A", location)
 }
 
 /*
@@ -239,7 +225,7 @@ formats_strings_and_characters_as_printf #test :: fn(t : ptr[mut testing.T]) -> 
     return .Ok
 }
 
-/* upstream's own hexadecimal writer, which the reference build uses too (its %5.2a raises, as here) */
+/* upstream's own hexadecimal writer, which the test build uses (ltests.h), as the reference build does */
 writes_hexadecimal_floats_as_upstream #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     expect_hex(t, 1.5, "0x1.8p+0", "0X1.8P+0")
     expect_hex(t, 255.5, "0x1.ffp+7", "0X1.FFP+7")
@@ -532,18 +518,9 @@ runs_the_string_library_as_upstream #test :: fn(t : ptr[mut testing.T]) -> testi
     expect_lua(t, L, "return string.format(\"%q\", -0.0)", "true,-0x0p+0")
     expect_lua(t, L, "return string.format(\"%a\", 1.5)", "true,0x1.8p+0")
     expect_lua(t, L, "return string.format(\"%A\", 0.1)", "true,0X1.999999999999AP-4")
-    expect_lua(
-        t,
-        L,
-        "return string.format(\"%5a\", 1.5)",
-        "false,strlib:1: modifiers for format '%a'/'%A' not implemented"
-    )
-    expect_lua(
-        t,
-        L,
-        "return string.format(\"%.3a\", 1.5)",
-        "false,strlib:1: modifiers for format '%a'/'%A' not implemented"
-    )
+    // the default build's %a has modifiers, as C99's printf (the test build's, as ltests.h's, has none)
+    expect_lua(t, L, "return string.format(\"%5a\", 1.5)", "true,0x1.8p+0")
+    expect_lua(t, L, "return string.format(\"%.3a\", 1.5)", "true,0x1.800p+0")
     expect_lua(
         t,
         L,
@@ -646,25 +623,13 @@ runs_the_string_library_as_upstream #test :: fn(t : ptr[mut testing.T]) -> testi
     return .Ok
 }
 
-/* what L3 leaves for L5 raises a Lua error a script can catch, rather than ending the program */
-raises_for_what_isnt_ported_yet #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+/* a plain find takes magic characters as themselves */
+finds_magic_characters_plainly #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     if !LVM_PORTED {
         return testing.skip(t, "needs lvm (luaV_execute)")
     }
     L := strlib_state()
     defer lua_close(L)
-    expect_lua(t, L, "return string.find(\"hello\", \"l+\")", "false,strlib:1: pattern matching is not ported yet")
-    expect_lua(t, L, "return string.match(\"hello\", \"l\")", "false,strlib:1: pattern matching is not ported yet")
-    expect_lua(t, L, "return string.gmatch(\"hello\", \"l\")", "false,strlib:1: pattern matching is not ported yet")
-    expect_lua(
-        t,
-        L,
-        "return string.gsub(\"hello\", \"l\", \"L\")",
-        "false,strlib:1: pattern matching is not ported yet"
-    )
-    expect_lua(t, L, "return string.pack(\"i4\", 1)", "false,strlib:1: 'string.pack' is not ported yet")
-    expect_lua(t, L, "return string.unpack(\"i4\", \"abcd\")", "false,strlib:1: 'string.unpack' is not ported yet")
-    expect_lua(t, L, "return string.packsize(\"i4\")", "false,strlib:1: 'string.packsize' is not ported yet")
     expect_lua(t, L, "return string.find(\"a+b\", \"+\", 1, true)", "true,2,2")
     return .Ok
 }
@@ -786,4 +751,916 @@ clear_stack :: fn(L : ptr[mut lua_State]) {
         case Ok => {}
         case Error(e) => Thrown_release(e)
     }
+}
+
+/*
+ * %a and %A as glibc's printf writes them (the default build's lua_number2strx): testdata/hexfloat_glibc.tsv holds
+ * glibc 2.41's snprintf for 23 conversions (flags, widths, precisions 0 to 99) of 26 values (normal, subnormal, zero,
+ * -0, ties at each digit for the rounding, the largest double, infinities, NaN and -NaN), one per line as
+ * "<form>\t<the value's bits in hexadecimal>\t<glibc's text>", made on the Linux VM through Python's ctypes.
+ */
+
+/** testdata/hexfloat_glibc.tsv, as described above. */
+HEXFLOAT_GLIBC :: #file_data("testdata/hexfloat_glibc.tsv")
+
+/** The value of hexadecimal digits text, which has only '0'-'9' and 'a'-'f'. */
+parse_hex_u64 :: fn(text : u8[]) -> u64 {
+    v : u64 = 0
+    for i in 0..<text.count {
+        c :: cast[i32](text[i])
+        d :: if c >= cast[i32]('a') { c - cast[i32]('a') + 10 } else { c - cast[i32]('0') }
+        v = (v << 4) | cast[u64](d)
+    }
+    return v
+}
+
+writes_hexadecimal_floats_as_glibc #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    data :: string_bytes(string_of(&HEXFLOAT_GLIBC[0], HEXFLOAT_GLIBC.count))
+    cases := 0
+    at : usize = 0
+    loop {
+        if at >= data.count {
+            break
+        }
+        // a line's three fields
+        tab1 : usize = 0
+        tab2 : usize = 0
+        end := at
+        loop {
+            if end >= data.count || data[end] == cast[u8]('\n') {
+                break
+            }
+            if data[end] == cast[u8]('\t') {
+                if tab1 == 0 {
+                    tab1 = end
+                }
+                else {
+                    tab2 = end
+                }
+            }
+            end += 1
+        }
+        if tab1 < at || tab2 <= tab1 || end <= tab2 || end > data.count {
+            testing.expect(t, false, "a malformed line in hexfloat_glibc.tsv")
+            return .Ok
+        }
+        form_bytes : u8[MAX_FORMAT]
+        form := text_buffer.make(form_bytes)
+        text_buffer.append(&form, bytes_string(data[at..<tab1]))
+        x :: bit_cast[f64](parse_hex_u64(data[tab1 + 1..<tab2]))
+        expected :: bytes_string(data[tab2 + 1..<end])
+        buff : u8[MAX_ITEM]
+        nb :: cast[usize](lua_hexfloat_format(buff, text_buffer.as_string(&form), x))
+        testing.expect_eq(t, bytes_string(buff[..<min(nb, buff.count)]), expected, text_buffer.as_string(&form))
+        cases += 1
+        at = end + 1
+    }
+    testing.expect_eq(t, cases, 598, "every line ran")
+    return .Ok
+}
+
+/*
+ * Pattern matching, gsub, gmatch, pack and unpack through Lua, as runs_the_string_library_as_upstream: each section's
+ * snippets and their expected strings come from the reference build (the agent's gen.lua over snippets.txt).
+ */
+
+/** expect_lua for a result that isn't text a Hemera literal can hold: expected is its bytes in hexadecimal. */
+expect_lua_hex :: fn(
+    t : ptr[mut testing.T],
+    L : ptr[mut lua_State],
+    code : string,
+    expected : string,
+    location := #caller_location
+) {
+    match run_strlib_chunk(L, code) {
+        case Ok(status) => {
+            got := ""
+            match lua_tolstring(L, -1, null) {
+                case Ok(s) => got = s or_else ""
+                case Error(e) => Thrown_release(e)
+            }
+            hex_bytes : u8[512]
+            hex := text_buffer.make(hex_bytes)
+            bytes :: string_bytes(got)
+            for i in 0..<bytes.count {
+                text_buffer.append_unsigned(&hex, cast[u64](bytes[i]), 16, 2)
+            }
+            testing.expect_eq(t, status, LUA_OK, code, location)
+            testing.expect_eq(t, text_buffer.as_string(&hex), expected, code, location)
+        }
+        case Error(e) => {
+            Thrown_release(e)
+            testing.expect(t, false, "the chunk raised out of its protected call", location)
+        }
+    }
+    clear_stack(L)
+}
+
+/*
+ * %a and %A through string.format in the default build, as glibc's printf writes them (the reference build, on the
+ * UCRT, has no modifiers for them); %q of floats through the same writer, read back exactly
+ */
+formats_hexadecimal_floats_as_glibc #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    if !LVM_PORTED {
+        return testing.skip(t, "needs lvm (luaV_execute)")
+    }
+    L := strlib_state()
+    defer lua_close(L)
+    expect_lua(t, L, "return string.format(\"%a|%A\", 1, -0.1)", "true,0x1p+0|-0X1.999999999999AP-4")
+    expect_lua(t, L, "return string.format(\"%.3a|%+.2A|%.4A\", 0, 12, -12)", "true,0x0.000p+0|+0X1.80P+3|-0X1.8000P+3")
+    expect_lua(t, L, "return string.format(\"[%12.1a]\", 1.96875)", "true,[    0x2.0p+0]")
+    expect_lua(t, L, "return string.format(\"[%-#9.0a][%012a]\", 1, 2.5)", "true,[0x1.p+0  ][0x00001.4p+1]")
+    expect_lua(t, L, "return (string.format(\"%a|%a|%A\", 1/0, -1/0, 0/0):gsub(\"%-\", \"\"))", "true,inf|inf|NAN")
+    expect_lua(t, L, "return string.format(\"%a\", 2^-1074)", "true,0x0.0000000000001p-1022")
+    expect_lua(t, L, "return string.format(\"%q\", 2^-1074)", "true,0x0.0000000000001p-1022")
+    expect_lua(
+        t,
+        L,
+        "return tonumber(string.format(\"%a\", 0.1)) == 0.1, tonumber(string.format(\"%A\", -1/3)) == -1/3, tonumber(string.format(\"%.20a\", 1e300)) == 1e300",
+        "true,true,true,true"
+    )
+    expect_lua(
+        t,
+        L,
+        "return load(\"return \" .. string.format(\"%q\", 0.1))() == 0.1, load(\"return \" .. string.format(\"%q\", 5e-324))() == 5e-324",
+        "true,true,true"
+    )
+    expect_lua(t, L, "return #string.format(\"%099.99a\", -1)", "true,107")
+    expect_lua(
+        t,
+        L,
+        "return string.format(\"%10.100a\", 1)",
+        "false,strlib:1: invalid conversion specification: '%10.100a'"
+    )
+    return .Ok
+}
+
+/*
+ * The budget (plan 9.5) inside the matcher: a long match, a gsub calling a function at each match, gmatch across its
+ * calls, and a %b scan each raise "budget exceeded" once the thread's budget is spent, as a Lua error pcall catches;
+ * with no budget (as every thread starts) the same work runs and nothing is charged.
+ */
+raises_when_the_budget_runs_out_mid_match #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    if !LVM_PORTED {
+        return testing.skip(t, "needs lvm (luaV_execute)")
+    }
+    L := strlib_state()
+    defer lua_close(L)
+    // about 20000^2 / 2 steps: a '.-' tried from each start
+    long_match :: "return string.find(string.rep(\"a\", 20000), \".-b\")"
+    L.budget = 100000
+    expect_lua(t, L, long_match, "false,budget exceeded")
+    testing.expect_eq(t, L.budget, 0, "the budget is spent")
+    // a spent budget raises again at the next check (a match's first is after LUAI_BUDGETSTEP steps)
+    expect_lua(t, L, "return string.find(string.rep(\"a\", 2000), \".-b\")", "false,budget exceeded")
+    L.budget = 100000
+    expect_lua(
+        t,
+        L,
+        "local n = 0 return string.gsub(string.rep(\"x\", 200000), \"x\", function(c) n = n + 1 return c end)",
+        "false,budget exceeded"
+    )
+    L.budget = 100000
+    expect_lua(
+        t,
+        L,
+        "local n = 0 for w in string.gmatch(string.rep(\"ab \", 100000), \"%a+\") do n = n + 1 end return n",
+        "false,budget exceeded"
+    )
+    L.budget = 100000
+    expect_lua(t, L, "return string.find(string.rep(\"(\", 1000), \"%b()\")", "false,budget exceeded")
+    L.budget = 100000
+    expect_lua(
+        t,
+        L,
+        "local ok, e = pcall(string.find, string.rep(\"a\", 20000), \".-b\") return ok, e, string.find(\"abc\", \"b\")",
+        "true,false,budget exceeded,2,2"
+    )
+    // enough budget: the match runs and is charged
+    L.budget = 1000000
+    expect_lua(t, L, "return string.find(string.rep(\"a\", 500), \".-b\")", "true,nil")
+    testing.expect(t, L.budget > 0 && L.budget < 1000000, "a match is charged its steps")
+    L.budget = LUA_NOBUDGET
+    expect_lua(t, L, long_match, "true,nil")
+    expect_lua(
+        t,
+        L,
+        "local n = 0 for w in string.gmatch(string.rep(\"ab \", 100000), \"%a+\") do n = n + 1 end return n",
+        "true,100000"
+    )
+    testing.expect_eq(t, L.budget, LUA_NOBUDGET, "with no budget nothing is charged")
+    return .Ok
+}
+
+/*
+ * pm.lua's first section: find with patterns, positions, anchors, init and plain finds; the expected strings are the
+ * reference build's
+ */
+finds_with_patterns_as_upstream #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    if !LVM_PORTED {
+        return testing.skip(t, "needs lvm (luaV_execute)")
+    }
+    L := strlib_state()
+    defer lua_close(L)
+    expect_lua(t, L, "return string.find('', '')", "true,1,0")
+    expect_lua(t, L, "return string.find('alo', '')", "true,1,0")
+    expect_lua(t, L, "return string.find('a\\0o a\\0o a\\0o', 'a', 1)", "true,1,1")
+    expect_lua(t, L, "return string.find('a\\0o a\\0o a\\0o', 'a\\0o', 2)", "true,5,7")
+    expect_lua(t, L, "return string.find('a\\0a\\0a\\0a\\0\\0ab', '\\0ab', 2)", "true,9,11")
+    expect_lua(t, L, "return string.find('a\\0a\\0a\\0a\\0\\0ab', 'b')", "true,11,11")
+    expect_lua(t, L, "return string.find('a\\0a\\0a\\0a\\0\\0ab', 'b\\0')", "true,nil")
+    expect_lua(t, L, "return string.find('', '\\0')", "true,nil")
+    expect_lua(t, L, "return string.find('alo123alo', '12')", "true,4,5")
+    expect_lua(t, L, "return string.find('alo123alo', '^12')", "true,nil")
+    expect_lua(t, L, "return string.find('aaab', 'a*')", "true,1,3")
+    expect_lua(t, L, "return string.find('aaa', '^.*$')", "true,1,3")
+    expect_lua(t, L, "return string.find('aaa', 'b*')", "true,1,0")
+    expect_lua(t, L, "return string.find('aaa', 'ab*a')", "true,1,2")
+    expect_lua(t, L, "return string.find('aba', 'ab*a')", "true,1,3")
+    expect_lua(t, L, "return string.find('aaab', 'a+')", "true,1,3")
+    expect_lua(t, L, "return string.find('aaa', '^.+$')", "true,1,3")
+    expect_lua(t, L, "return string.find('aaa', 'b+')", "true,nil")
+    expect_lua(t, L, "return string.find('aaa', 'ab+a')", "true,nil")
+    expect_lua(t, L, "return string.find('aba', 'ab+a')", "true,1,3")
+    expect_lua(t, L, "return string.find('a$a', '.$')", "true,3,3")
+    expect_lua(t, L, "return string.find('a$a', '.%$')", "true,1,2")
+    expect_lua(t, L, "return string.find('a$a', '.$.')", "true,1,3")
+    expect_lua(t, L, "return string.find('a$a', '$$')", "true,nil")
+    expect_lua(t, L, "return string.find('a$b', 'a$')", "true,nil")
+    expect_lua(t, L, "return string.find('a$a', '$')", "true,4,3")
+    expect_lua(t, L, "return string.find('', 'b*')", "true,1,0")
+    expect_lua(t, L, "return string.find('aaa', 'bb*')", "true,nil")
+    expect_lua(t, L, "return string.find('aaab', 'a-')", "true,1,0")
+    expect_lua(t, L, "return string.find('aaa', '^.-$')", "true,1,3")
+    expect_lua(t, L, "return string.find('aabaaabaaabaaaba', 'b.*b')", "true,3,15")
+    expect_lua(t, L, "return string.find('aabaaabaaabaaaba', 'b.-b')", "true,3,7")
+    expect_lua(t, L, "return string.find('alo xo', '.o$')", "true,5,6")
+    expect_lua(t, L, "return string.find(' \\n isto é assim', '%S%S*')", "true,4,7")
+    expect_lua(t, L, "return string.find(' \\n isto é assim', '%S*$')", "true,12,16")
+    expect_lua(t, L, "return string.find(' \\n isto é assim', '[a-z]*$')", "true,12,16")
+    expect_lua(t, L, "return string.find('um caracter ? extra', '[^%sa-z]')", "true,13,13")
+    expect_lua(t, L, "return string.find('', 'a?')", "true,1,0")
+    expect_lua(t, L, "return string.find('ábl', 'á?b?l?')", "true,1,4")
+    expect_lua(t, L, "return string.find('  ábl', 'á?b?l?')", "true,3,6")
+    expect_lua(t, L, "return string.find('aa', '^aa?a?a')", "true,1,2")
+    expect_lua(t, L, "return string.find(']]]áb', '[^]]')", "true,4,4")
+    expect_lua(t, L, "return string.find(\"0alo alo\", \"%x*\")", "true,1,2")
+    expect_lua(t, L, "return string.find(\"alo alo\", \"%C+\")", "true,1,7")
+    expect_lua(t, L, "return string.find('(álo)', '%(á')", "true,1,3")
+    expect_lua(t, L, "return string.find('alo', 'alo', -1)", "true,nil")
+    expect_lua(t, L, "return string.find('alo', 'alo', -3)", "true,1,3")
+    expect_lua(t, L, "return string.find('alo', 'lo', 10)", "true,nil")
+    expect_lua(t, L, "return string.find('alo', '', 4)", "true,4,3")
+    expect_lua(t, L, "return string.find('alo', '', 5)", "true,nil")
+    expect_lua(t, L, "return string.find('a+b', '+', 1, true)", "true,2,2")
+    expect_lua(t, L, "return string.find('a.b', '.', 2, true)", "true,2,2")
+    expect_lua(t, L, "return string.find('abc', 'b()c')", "true,2,3,3")
+    return .Ok
+}
+
+/*
+ * pm.lua's string.match section: captures, position captures and back references; the expected strings are the
+ * reference build's
+ */
+matches_captures_as_upstream #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    if !LVM_PORTED {
+        return testing.skip(t, "needs lvm (luaV_execute)")
+    }
+    L := strlib_state()
+    defer lua_close(L)
+    expect_lua(t, L, "return string.match(\"aaab\", \".*b\")", "true,aaab")
+    expect_lua(t, L, "return string.match(\"aaa\", \".*$\")", "true,aaa")
+    expect_lua(t, L, "return string.match(\"aaa\", \"b*\")", "true,")
+    expect_lua(t, L, "return string.match(\"aaab\", \"a-b\")", "true,aaab")
+    expect_lua(t, L, "return string.match(\"alo xyzK\", \"(%w+)K\")", "true,xyz")
+    expect_lua(t, L, "return string.match(\"254 K\", \"(%d*)K\")", "true,")
+    expect_lua(t, L, "return string.match(\"alo \", \"(%w*)$\")", "true,")
+    expect_lua(t, L, "return string.match(\"alo \", \"(%w+)$\")", "true,nil")
+    expect_lua(t, L, "return string.find(\"(álo)\", \"%((á)\")", "true,1,3,á")
+    expect_lua_hex(
+        t,
+        L,
+        "return string.match(\"âlo alo\", \"^(((.).).* (%w*))$\")",
+        "747275652cc3a26c6f20616c6f2cc3a22cc32c616c6f"
+    )
+    expect_lua(t, L, "return string.match('0123456789', '(.+(.?)())')", "true,0123456789,,11")
+    expect_lua(t, L, "return string.match(\"  x  y\", \"()x()\")", "true,3,4")
+    expect_lua(
+        t,
+        L,
+        "return string.match(\"hello world\", \"^(h)(e)(l)(l)(o)( )(w)(o)(r)(l)(d)$\")",
+        "true,h,e,l,l,o, ,w,o,r,l,d"
+    )
+    expect_lua(t, L, "return string.match(\"abcabc\", \"(a(b)(c))%1\")", "true,abc,b,c")
+    expect_lua(t, L, "return string.match(\"xuxx uu ppar r\", \"(.)%1\")", "true,x")
+    expect_lua(t, L, "return string.match(\"hello\", \"(l)%1\")", "true,l")
+    return .Ok
+}
+
+/* pm.lua's %f section, and %b; the expected strings are the reference build's */
+matches_frontiers_and_balances_as_upstream #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    if !LVM_PORTED {
+        return testing.skip(t, "needs lvm (luaV_execute)")
+    }
+    L := strlib_state()
+    defer lua_close(L)
+    expect_lua(t, L, "return string.gsub(\"aaa aa a aaa a\", \"%f[%w]%a\", \"x\")", "true,xaa xa x xaa x,5")
+    expect_lua(t, L, "return string.gsub(\"[[]] [][] [[[[\", \"%f[[].\", \"x\")", "true,x[]] x]x] x[[[,4")
+    expect_lua(t, L, "return string.gsub(\"01abc45de3\", \"%f[%d]\", \".\")", "true,.01abc.45de.3,3")
+    expect_lua(t, L, "return string.gsub(\"01abc45 de3x\", \"%f[%D]%w\", \".\")", "true,01.bc45 de3.,2")
+    expect_lua(t, L, "return string.gsub(\"function\", \"%f[\\1-\\255]%w\", \".\")", "true,.unction,1")
+    expect_lua(t, L, "return string.gsub(\"function\", \"%f[^\\1-\\255]\", \".\")", "true,function.,1")
+    expect_lua(t, L, "return string.find(\"a\", \"%f[a]\")", "true,1,0")
+    expect_lua(t, L, "return string.find(\"a\", \"%f[^%z]\")", "true,1,0")
+    expect_lua(t, L, "return string.find(\"a\", \"%f[^%l]\")", "true,2,1")
+    expect_lua(t, L, "return string.find(\"aba\", \"%f[a%z]\")", "true,3,2")
+    expect_lua(t, L, "return string.find(\"aba\", \"%f[%z]\")", "true,4,3")
+    expect_lua(t, L, "return string.find(\"aba\", \"%f[%l%z]\")", "true,nil")
+    expect_lua(t, L, "return string.find(\"aba\", \"%f[^%l%z]\")", "true,nil")
+    expect_lua(t, L, "return string.gsub(\"alo 'oi' alo\", \"%b''\", '\"')", "true,alo \" alo,1")
+    expect_lua(t, L, "return string.gsub(\"alo(x(y)z) (w)\", \"%b()\", \"\")", "true,alo ,2")
+    expect_lua(t, L, "return string.match(\"((a)b)\", \"%b()\")", "true,((a)b)")
+    expect_lua(t, L, "return string.match(\"(a\", \"%b()\")", "true,nil")
+    expect_lua(
+        t,
+        L,
+        "return string.gsub(\"(x)\", \"%b\", \"\")",
+        "false,strlib:1: malformed pattern (missing arguments to '%b')"
+    )
+    return .Ok
+}
+
+/*
+ * pm.lua's character classes: each %x class, its complement, sets, ranges and escapes; the expected strings are the
+ * reference build's
+ */
+matches_classes_and_sets_as_upstream #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    if !LVM_PORTED {
+        return testing.skip(t, "needs lvm (luaV_execute)")
+    }
+    L := strlib_state()
+    defer lua_close(L)
+    expect_lua(t, L, "return string.gsub(\"abc 123 ABC !@#\\t\\n\", \"%a\", \"a\")", "true,aaa 123 aaa !@#\t\n,6")
+    expect_lua(t, L, "return string.gsub(\"abc 123 ABC !@#\\t\\n\", \"%A\", \"-\")", "true,abc-----ABC------,11")
+    expect_lua(t, L, "return string.gsub(\"abc 123 ABC !@#\\t\\n\", \"%d\", \"d\")", "true,abc ddd ABC !@#\t\n,3")
+    expect_lua(t, L, "return string.gsub(\"abc 123 ABC !@#\\t\\n\", \"%l\", \"l\")", "true,lll 123 ABC !@#\t\n,3")
+    expect_lua(t, L, "return string.gsub(\"abc 123 ABC !@#\\t\\n\", \"%u\", \"u\")", "true,abc 123 uuu !@#\t\n,3")
+    expect_lua(t, L, "return string.gsub(\"abc 123 ABC !@#\\t\\n\", \"%p\", \"p\")", "true,abc 123 ABC ppp\t\n,3")
+    expect_lua(t, L, "return string.gsub(\"abc 123 ABC !@#\\t\\n\", \"%s\", \"s\")", "true,abcs123sABCs!@#ss,5")
+    expect_lua(t, L, "return string.gsub(\"abc 123 ABC !@#\\t\\n\", \"%c\", \"c\")", "true,abc 123 ABC !@#cc,2")
+    expect_lua(t, L, "return string.gsub(\"abc 123 ABC !@#\\t\\n\", \"%w\", \"w\")", "true,www www www !@#\t\n,9")
+    expect_lua(t, L, "return string.gsub(\"abc 123 ABC !@#\\t\\nfF\", \"%x\", \"x\")", "true,xxx xxx xxx !@#\t\nxx,11")
+    expect_lua(t, L, "return string.gsub(\"abc 123 ABC !@#\\t\\n\", \"%g\", \"g\")", "true,ggg ggg ggg ggg\t\n,12")
+    expect_lua(t, L, "return string.gsub(\"a\\0b\\0c\", \"%z\", \"Z\")", "true,aZbZc,2")
+    expect_lua(t, L, "return string.gsub(\"a\\0b\\0c\", \"[%z]\", \"Z\")", "true,aZbZc,2")
+    expect_lua(t, L, "return string.gsub(\"a-b]c^d\", \"[%]^-]\", \"_\")", "true,a_b_c_d,3")
+    expect_lua(t, L, "return string.gsub(\"abc-xyz\", \"[a-c%-]\", \"_\")", "true,____xyz,4")
+    expect_lua(t, L, "return string.gsub(\"abcdef\", \"[^b-d]\", \"_\")", "true,_bcd__,3")
+    expect_lua(t, L, "return string.gsub(\"a.b\", \"%.\", \"%%\")", "true,a%b,1")
+    expect_lua(t, L, "return string.gsub(\"hello world\", \"[^%s]+\", \"X\")", "true,X X,2")
+    expect_lua_hex(t, L, "return string.gsub(\"\\200\\201\\202\", \"[\\200-\\201]\", \"x\")", "747275652c7878ca2c32")
+    return .Ok
+}
+
+/*
+ * pm.lua's gsub section: string replacements with %0-%9 and %%, counts, anchors, empty matches; the expected strings
+ * are the reference build's
+ */
+substitutes_strings_as_upstream #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    if !LVM_PORTED {
+        return testing.skip(t, "needs lvm (luaV_execute)")
+    }
+    L := strlib_state()
+    defer lua_close(L)
+    expect_lua(t, L, "return string.gsub('ülo ülo', 'ü', 'x')", "true,xlo xlo,2")
+    expect_lua(t, L, "return string.gsub('alo úlo  ', ' +$', '')", "true,alo úlo,1")
+    expect_lua(t, L, "return string.gsub('  alo alo  ', '^%s*(.-)%s*$', '%1')", "true,alo alo,1")
+    expect_lua(t, L, "return string.gsub('alo  alo  \\n 123\\n ', '%s+', ' ')", "true,alo alo 123 ,3")
+    expect_lua(t, L, "return string.gsub(\"abc\", \"%w\", \"%1%0\")", "true,aabbcc,3")
+    expect_lua(t, L, "return string.gsub(\"abc\", \"%w+\", \"%0%1\")", "true,abcabc,1")
+    expect_lua(t, L, "return string.gsub('áéí', '$', '\\0óú')", "true,áéí\0óú,1")
+    expect_lua(t, L, "return string.gsub('', '^', 'r')", "true,r,1")
+    expect_lua(t, L, "return string.gsub('', '$', 'r')", "true,r,1")
+    expect_lua(
+        t,
+        L,
+        "return string.gsub(\"um (dois) tres (quatro)\", \"(%(%w+%))\", string.upper)",
+        "true,um (DOIS) tres (QUATRO),2"
+    )
+    expect_lua(t, L, "return string.gsub(\"hello world\", \"(%w+) (%w+)\", \"%2 %1\")", "true,world hello,1")
+    expect_lua(t, L, "return string.gsub(\"abc\", \"\", \"-\")", "true,-a-b-c-,4")
+    expect_lua(t, L, "return string.gsub(\"abc\", \".\", \"%%\")", "true,%%%,3")
+    expect_lua(t, L, "return string.gsub(\"hello\", \"l\", \"L\", 1)", "true,heLlo,1")
+    expect_lua(t, L, "return string.gsub(\"hello\", \"l\", \"L\", 0)", "true,hello,0")
+    expect_lua(t, L, "return string.gsub(\"hello\", \"l\", \"L\", -1)", "true,hello,0")
+    expect_lua(t, L, "return string.gsub(\"hello\", \"\", \"-\", 3)", "true,-h-e-llo,3")
+    expect_lua(t, L, "return string.gsub(\"hello\", \"^h\", \"H\")", "true,Hello,1")
+    expect_lua(t, L, "return string.gsub(\"hello\", \"^l\", \"L\")", "true,hello,0")
+    expect_lua(t, L, "return string.gsub(\"abc\", \"()\", \"%1\")", "true,1a2b3c4,4")
+    expect_lua(t, L, "return string.gsub(\"x y\", \"(x) (y)\", \"%2%9\")", "false,strlib:1: invalid capture index %9")
+    expect_lua(
+        t,
+        L,
+        "return string.gsub(\"abc\", \"b\", \"%\")",
+        "false,strlib:1: invalid use of '%' in replacement string"
+    )
+    expect_lua(
+        t,
+        L,
+        "return string.gsub(\"abc\", \"b\", \"%x\")",
+        "false,strlib:1: invalid use of '%' in replacement string"
+    )
+    expect_lua(t, L, "return string.gsub(\"abc\", \"b\", 9)", "true,a9c,1")
+    expect_lua(t, L, "return string.gsub(\"1 2 3\", \"%d\", 1.5)", "true,1.5 1.5 1.5,3")
+    return .Ok
+}
+
+/*
+ * pm.lua's gsub section: table and function replacements, nil and false keeping the match, bad values; the expected
+ * strings are the reference build's
+ */
+substitutes_tables_and_functions_as_upstream #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    if !LVM_PORTED {
+        return testing.skip(t, "needs lvm (luaV_execute)")
+    }
+    L := strlib_state()
+    defer lua_close(L)
+    expect_lua(t, L, "return string.gsub(\"$name is $age\", \"%$(%w+)\", {name=\"Lua\", age=30})", "true,Lua is 30,2")
+    expect_lua(t, L, "return string.gsub(\"$name is $x\", \"%$(%w+)\", {name=\"Lua\"})", "true,Lua is $x,2")
+    expect_lua(
+        t,
+        L,
+        "return string.gsub(\"abc\", \"%w\", {a=false, b=true})",
+        "false,strlib:1: invalid replacement value (a boolean)"
+    )
+    expect_lua(t, L, "return string.gsub(\"abc\", \"%w\", {a=1, b=2.5})", "true,12.5c,3")
+    expect_lua(
+        t,
+        L,
+        "return string.gsub(\"abc\", \"%w\", {a={}})",
+        "false,strlib:1: invalid replacement value (a table)"
+    )
+    expect_lua(t, L, "return string.gsub(\"abc\", \"(%w)(%w)\", function(a, b) return b .. a end)", "true,bac,1")
+    expect_lua(
+        t,
+        L,
+        "return string.gsub(\"abc\", \"%w\", function(c) if c == \"b\" then return nil end return c:upper() end)",
+        "true,AbC,3"
+    )
+    expect_lua(
+        t,
+        L,
+        "return string.gsub(\"abc\", \"()%w()\", function(i, j) return i .. \"-\" .. j end)",
+        "true,1-22-33-4,3"
+    )
+    expect_lua(
+        t,
+        L,
+        "return string.gsub(\"abc\", \"%w\", function() return {} end)",
+        "false,strlib:1: invalid replacement value (a table)"
+    )
+    expect_lua(t, L, "return string.gsub(\"hello world\", \"%w+\", function(w) return #w end)", "true,5 5,2")
+    expect_lua(
+        t,
+        L,
+        "return string.gsub(\"abc\", \"%w\", setmetatable({}, {__index = function(t, k) return k .. k end}))",
+        "true,aabbcc,3"
+    )
+    expect_lua(t, L, "return string.gsub(\"abc\", \"x*\", \"-\")", "true,-a-b-c-,4")
+    expect_lua(t, L, "return string.gsub(\"a b c\", \" \", \"\", 1)", "true,ab c,1")
+    expect_lua(
+        t,
+        L,
+        "return string.gsub(\"abc\", \"b\", nil)",
+        "false,strlib:1: bad argument #3 to 'gsub' (string/function/table expected, got nil)"
+    )
+    expect_lua(
+        t,
+        L,
+        "return string.gsub(\"abc\", \"b\", true)",
+        "false,strlib:1: bad argument #3 to 'gsub' (string/function/table expected, got boolean)"
+    )
+    return .Ok
+}
+
+/*
+ * pm.lua's gmatch section: captures, positions, empty matches, init, and '^' matching nothing (5.4 on); the expected
+ * strings are the reference build's
+ */
+iterates_matches_as_upstream #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    if !LVM_PORTED {
+        return testing.skip(t, "needs lvm (luaV_execute)")
+    }
+    L := strlib_state()
+    defer lua_close(L)
+    expect_lua(
+        t,
+        L,
+        "local t = {} for w in string.gmatch(\"first second word\", \"%w+\") do t[#t + 1] = w end return t[1], t[2], t[3], #t",
+        "true,first,second,word,3"
+    )
+    expect_lua(
+        t,
+        L,
+        "local s = \"\" for k, v in string.gmatch(\"a=1, b=2, c=3\", \"(%w+)=(%w+)\") do s = s .. k .. v .. \";\" end return s",
+        "true,a1;b2;c3;"
+    )
+    expect_lua(
+        t,
+        L,
+        "local s = \"\" for i in string.gmatch(\"xuxx uu ppar r\", \"()(.)%2\") do s = s .. i .. \",\" end return s",
+        "true,3,6,9,"
+    )
+    expect_lua(t, L, "local n = 0 for w in string.gmatch(\"abc\", \"\") do n = n + 1 end return n", "true,4")
+    expect_lua(
+        t,
+        L,
+        "local s = \"\" for w in string.gmatch(\"abc\", \"x*\") do s = s .. \"[\" .. w .. \"]\" end return s",
+        "true,[][][][]"
+    )
+    expect_lua(
+        t,
+        L,
+        "local s = \"\" for a in string.gmatch(\"abcde\", \"()\", 3) do s = s .. a end return s",
+        "true,3456"
+    )
+    expect_lua(
+        t,
+        L,
+        "local s = \"\" for a in string.gmatch(\"abcde\", \"()\", -2) do s = s .. a end return s",
+        "true,456"
+    )
+    expect_lua(t, L, "local s = \"\" for a in string.gmatch(\"abcde\", \"()\", 10) do s = s .. a end return s", "true,")
+    expect_lua(t, L, "local s = \"\" for a in string.gmatch(\"abc\", \"^.\") do s = s .. a end return s", "true,")
+    expect_lua(t, L, "local f = string.gmatch(\"12 34\", \"%d+\") return f(), f(), f()", "true,12,34")
+    return .Ok
+}
+
+/*
+ * pm.lua's malformed patterns and limits: each error's message, MAXCCALLS ('pattern too complex'), LUA_MAXCAPTURES; the
+ * expected strings are the reference build's
+ */
+raises_pattern_errors_as_upstream #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    if !LVM_PORTED {
+        return testing.skip(t, "needs lvm (luaV_execute)")
+    }
+    L := strlib_state()
+    defer lua_close(L)
+    expect_lua(t, L, "return string.find(\"a\", \"(\")", "false,strlib:1: unfinished capture")
+    expect_lua(t, L, "return string.find(\"a\", \"%\")", "false,strlib:1: malformed pattern (ends with '%')")
+    expect_lua(t, L, "return string.find(\"a\", \"[a\")", "false,strlib:1: malformed pattern (missing ']')")
+    expect_lua(t, L, "return string.find(\"a\", \"[]\")", "false,strlib:1: malformed pattern (missing ']')")
+    expect_lua(t, L, "return string.find(\"a\", \"[^]\")", "false,strlib:1: malformed pattern (missing ']')")
+    expect_lua(t, L, "return string.find(\"a\", \"[a%]\")", "false,strlib:1: malformed pattern (missing ']')")
+    expect_lua(t, L, "return string.find(\"a\", \"[a%\")", "false,strlib:1: malformed pattern (missing ']')")
+    expect_lua(
+        t,
+        L,
+        "return string.find(\"a\", \"%b\")",
+        "false,strlib:1: malformed pattern (missing arguments to '%b')"
+    )
+    expect_lua(
+        t,
+        L,
+        "return string.find(\"a\", \"%ba\")",
+        "false,strlib:1: malformed pattern (missing arguments to '%b')"
+    )
+    expect_lua(t, L, "return string.find(\"a\", \"%f\")", "false,strlib:1: missing '[' after '%f' in pattern")
+    expect_lua(t, L, "return string.find(\"a\", \"%fa\")", "false,strlib:1: missing '[' after '%f' in pattern")
+    expect_lua(t, L, "return string.find(\"a\", \")\")", "true,nil")
+    expect_lua(t, L, "return string.find(\"a\", \"()%2\")", "false,strlib:1: invalid capture index %2")
+    expect_lua(t, L, "return string.find(\"a\", \"(.)%2\")", "false,strlib:1: invalid capture index %2")
+    expect_lua(t, L, "return string.find(\"a\", \"%1\")", "false,strlib:1: invalid capture index %1")
+    expect_lua(t, L, "return string.find(\"aa\", \"(.)(%1)\")", "true,1,2,a,a")
+    expect_lua(t, L, "return string.match(\"a\", \"(()\")", "false,strlib:1: unfinished capture")
+    expect_lua(t, L, "return string.gsub(\"alo\", \"(%a)\", \"%2\")", "false,strlib:1: invalid capture index %2")
+    expect_lua(t, L, "return string.gsub(\"alo\", \"(%a\", \"%1\")", "false,strlib:1: unfinished capture")
+    expect_lua(
+        t,
+        L,
+        "return string.gsub(\"alo\", \".\", \"%x\")",
+        "false,strlib:1: invalid use of '%' in replacement string"
+    )
+    expect_lua(
+        t,
+        L,
+        "return string.gsub(\"alo\", \".\", \"%\")",
+        "false,strlib:1: invalid use of '%' in replacement string"
+    )
+    expect_lua(
+        t,
+        L,
+        "return string.gsub(\"alo\", \".\", {a = {}})",
+        "false,strlib:1: invalid replacement value (a table)"
+    )
+    expect_lua(
+        t,
+        L,
+        "return string.gsub(\"alo\", \".\", function() return {} end)",
+        "false,strlib:1: invalid replacement value (a table)"
+    )
+    expect_lua(
+        t,
+        L,
+        "return string.gsub(\"alo\", \".\", true)",
+        "false,strlib:1: bad argument #3 to 'gsub' (string/function/table expected, got boolean)"
+    )
+    expect_lua(
+        t,
+        L,
+        "return string.gsub(\"alo\", \".\")",
+        "false,strlib:1: bad argument #3 to 'gsub' (string/function/table expected, got no value)"
+    )
+    expect_lua(
+        t,
+        L,
+        "return string.find(string.rep(\"a\", 10), string.rep(\"(\", 33))",
+        "false,strlib:1: too many captures"
+    )
+    expect_lua(t, L, "return pcall(string.rep, \"x\", -1)", "true,true,")
+    expect_lua(t, L, "return #string.gsub(string.rep(\"a\", 1000), \"a\", \"%0%0\")", "true,2000")
+    expect_lua(
+        t,
+        L,
+        "return string.find(string.rep(\"a\", 300), string.rep(\"a?\", 300) .. string.rep(\"a\", 300))",
+        "false,strlib:1: pattern too complex"
+    )
+    expect_lua(
+        t,
+        L,
+        "return string.find(string.rep(\"a\", 200), string.rep(\"a?\", 200))",
+        "false,strlib:1: pattern too complex"
+    )
+    expect_lua(
+        t,
+        L,
+        "return string.match(string.rep(\"a\", 199) .. \"b\", string.rep(\".-\", 199) .. \"b\")",
+        "true,aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab"
+    )
+    expect_lua(
+        t,
+        L,
+        "return string.match(string.rep(\"a\", 400), string.rep(\"a?\", 400))",
+        "false,strlib:1: pattern too complex"
+    )
+    return .Ok
+}
+
+/*
+ * tpack.lua: every option's size, round trips at each size, endianness and alignment, sign extension past 8 bytes, and
+ * each error; the expected strings are the reference build's
+ */
+packs_and_unpacks_as_upstream #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    if !LVM_PORTED {
+        return testing.skip(t, "needs lvm (luaV_execute)")
+    }
+    L := strlib_state()
+    defer lua_close(L)
+    expect_lua(
+        t,
+        L,
+        "return string.packsize(\"b\"), string.packsize(\"h\"), string.packsize(\"i\"), string.packsize(\"j\"), string.packsize(\"T\"), string.packsize(\"f\"), string.packsize(\"d\"), string.packsize(\"n\")",
+        "true,1,2,4,8,8,4,8,8"
+    )
+    expect_lua(
+        t,
+        L,
+        "return string.unpack(\"b\", string.pack(\"b\", -128)), string.unpack(\"B\", string.pack(\"B\", 255))",
+        "true,-128,255,2"
+    )
+    expect_lua(
+        t,
+        L,
+        "return string.unpack(\"<h\", string.pack(\"<h\", -2)), string.unpack(\">H\", string.pack(\">H\", 65535))",
+        "true,-2,65535,3"
+    )
+    expect_lua(
+        t,
+        L,
+        "return string.pack(\"<i4\", 0x01020304) == \"\\4\\3\\2\\1\", string.pack(\">i4\", 0x01020304) == \"\\1\\2\\3\\4\"",
+        "true,true,true"
+    )
+    expect_lua(
+        t,
+        L,
+        "return string.unpack(\"<i3\", string.pack(\"<i3\", -8388608)), string.unpack(\">I3\", string.pack(\">I3\", 16777215))",
+        "true,-8388608,16777215,4"
+    )
+    expect_lua(
+        t,
+        L,
+        "return string.unpack(\"<j\", string.pack(\"<j\", -9223372036854775807 - 1)), string.unpack(\">J\", string.pack(\">J\", -1))",
+        "true,-9223372036854775808,-1,9"
+    )
+    expect_lua(
+        t,
+        L,
+        "return string.unpack(\"<i16\", string.pack(\"<i16\", -3)), string.unpack(\">i16\", string.pack(\">i16\", 3))",
+        "true,-3,3,17"
+    )
+    expect_lua(
+        t,
+        L,
+        "return string.pack(\"<i16\", -3) == \"\\253\" .. string.rep(\"\\255\", 15), string.pack(\">I16\", 7) == string.rep(\"\\0\", 15) .. \"\\7\"",
+        "true,true,true"
+    )
+    expect_lua(t, L, "return string.unpack(\"<I9\", string.pack(\"<I9\", 1) )", "true,1,10")
+    expect_lua(
+        t,
+        L,
+        "return string.unpack(\"<i9\", \"\\0\\0\\0\\0\\0\\0\\0\\0\\1\")",
+        "false,strlib:1: 9-byte integer does not fit into Lua Integer"
+    )
+    expect_lua(
+        t,
+        L,
+        "return string.unpack(\">i9\", \"\\255\\128\\0\\0\\0\\0\\0\\0\\0\")",
+        "true,-9223372036854775808,10"
+    )
+    expect_lua(
+        t,
+        L,
+        "return string.unpack(\"<i9\", \"\\0\\0\\0\\0\\0\\0\\0\\128\\255\")",
+        "true,-9223372036854775808,10"
+    )
+    expect_lua(
+        t,
+        L,
+        "return string.unpack(\"<f\", string.pack(\"<f\", 1.5)), string.unpack(\">f\", string.pack(\">f\", -0.25))",
+        "true,1.5,-0.25,5"
+    )
+    expect_lua(
+        t,
+        L,
+        "return string.unpack(\"<d\", string.pack(\"<d\", 0.1)), string.unpack(\">n\", string.pack(\">n\", -1e300))",
+        "true,0.1,-1e+300,9"
+    )
+    expect_lua(
+        t,
+        L,
+        "return string.pack(\">d\", 1.0) == \"\\63\\240\\0\\0\\0\\0\\0\\0\", string.pack(\"<f\", 1.0) == \"\\0\\0\\128\\63\"",
+        "true,true,true"
+    )
+    expect_lua(
+        t,
+        L,
+        "return string.unpack(\"<f\", string.pack(\"<f\", 1/0)), string.unpack(\"<d\", string.pack(\"<d\", -1/0))",
+        "true,inf,-inf,9"
+    )
+    expect_lua(
+        t,
+        L,
+        "return string.unpack(\"z\", string.pack(\"z\", \"hello\")), #string.pack(\"z\", \"hello\")",
+        "true,hello,6"
+    )
+    expect_lua(
+        t,
+        L,
+        "return string.unpack(\"s1\", string.pack(\"s1\", \"hi\")), string.pack(\">s2\", \"ab\") == \"\\0\\2ab\"",
+        "true,hi,true"
+    )
+    expect_lua(
+        t,
+        L,
+        "return string.unpack(\"c5\", string.pack(\"c5\", \"ab\")) == \"ab\\0\\0\\0\", string.unpack(\"c0\", \"\")",
+        "true,true,,1"
+    )
+    expect_lua(
+        t,
+        L,
+        "return string.packsize(\"c10\"), string.packsize(\"!8 b d\"), string.packsize(\"!4 b d\"), string.packsize(\"!2 b i8\")",
+        "true,10,16,12,10"
+    )
+    expect_lua(
+        t,
+        L,
+        "return string.pack(\"!4 b i4\", 1, 2) == \"\\1\\0\\0\\0\\2\\0\\0\\0\", string.pack(\"!8 i1 Xi8 i1\", 1, 2) == \"\\1\\0\\0\\0\\0\\0\\0\\0\\2\"",
+        "true,true,true"
+    )
+    expect_lua(
+        t,
+        L,
+        "return string.pack(\"<!4 i3 x i2\", 1, 2) == \"\\1\\0\\0\\0\\2\\0\", string.pack(\"<!8 b Xh h\", 1, 2) == \"\\1\\0\\2\\0\"",
+        "false,strlib:1: bad argument #1 to 'pack' (format asks for alignment not power of 2)"
+    )
+    expect_lua(t, L, "return string.unpack(\"!4 b i4\", string.pack(\"!4 b i4\", -1, -2))", "true,-1,-2,9")
+    expect_lua(t, L, "return string.unpack(\"<!8 b d\", string.pack(\"<!8 b d\", 7, 2.5))", "true,7,2.5,17")
+    expect_lua(
+        t,
+        L,
+        "return string.pack(\"i1 i1 xx i1\", 1, 2, 3) == \"\\1\\2\\0\\0\\3\", string.packsize(\"i1 i1 xx i1\")",
+        "true,true,5"
+    )
+    expect_lua(t, L, "return string.unpack(\"<i2 >i2 =i2\", string.pack(\"<i2 >i2 =i2\", 1, 2, 3))", "true,1,2,3,7")
+    expect_lua(t, L, "return string.unpack(\"i4\", string.pack(\"i4 i4\", 1, 2), 5)", "true,2,9")
+    expect_lua(t, L, "return string.unpack(\"i4\", string.pack(\"i4 i4\", 1, 2), -4)", "true,2,9")
+    expect_lua(t, L, "return string.unpack(\"z B\", \"abc\\0\\7\")", "true,abc,7,6")
+    expect_lua(
+        t,
+        L,
+        "return string.unpack(\"s4\", string.pack(\"s4\", string.rep(\"x\", 300))) == string.rep(\"x\", 300)",
+        "true,true"
+    )
+    expect_lua(t, L, "return string.pack(\"i1\", 128)", "false,strlib:1: bad argument #2 to 'pack' (integer overflow)")
+    expect_lua(t, L, "return string.pack(\"I1\", 256)", "false,strlib:1: bad argument #2 to 'pack' (unsigned overflow)")
+    expect_lua(t, L, "return string.pack(\"I1\", -1)", "false,strlib:1: bad argument #2 to 'pack' (unsigned overflow)")
+    expect_lua(t, L, "return string.pack(\"i17\", 1)", "false,strlib:1: integral size (17) out of limits [1,16]")
+    expect_lua(t, L, "return string.pack(\"i0\", 1)", "false,strlib:1: integral size (0) out of limits [1,16]")
+    expect_lua(
+        t,
+        L,
+        "return string.pack(\"c2\", \"abc\")",
+        "false,strlib:1: bad argument #2 to 'pack' (string longer than given size)"
+    )
+    expect_lua(t, L, "return string.pack(\"c\", \"a\")", "false,strlib:1: missing size for format option 'c'")
+    expect_lua(
+        t,
+        L,
+        "return string.pack(\"z\", \"a\\0b\")",
+        "false,strlib:1: bad argument #2 to 'pack' (string contains zeros)"
+    )
+    expect_lua(
+        t,
+        L,
+        "return string.pack(\"s1\", string.rep(\"x\", 256))",
+        "false,strlib:1: bad argument #2 to 'pack' (string length does not fit in given size)"
+    )
+    expect_lua(
+        t,
+        L,
+        "return string.pack(\"!3 i4\", 1)",
+        "false,strlib:1: bad argument #1 to 'pack' (format asks for alignment not power of 2)"
+    )
+    expect_lua(t, L, "return string.pack(\"!17 i4\", 1)", "false,strlib:1: integral size (17) out of limits [1,16]")
+    expect_lua(
+        t,
+        L,
+        "return string.pack(\"X\", 1)",
+        "false,strlib:1: bad argument #1 to 'pack' (invalid next option for option 'X')"
+    )
+    expect_lua(
+        t,
+        L,
+        "return string.pack(\"Xc1\", 1)",
+        "false,strlib:1: bad argument #1 to 'pack' (invalid next option for option 'X')"
+    )
+    expect_lua(t, L, "return string.pack(\"w\", 1)", "false,strlib:1: invalid format option 'w'")
+    expect_lua(
+        t,
+        L,
+        "return string.pack(\"i4\")",
+        "false,strlib:1: bad argument #2 to 'pack' (number expected, got nil)"
+    )
+    expect_lua(
+        t,
+        L,
+        "return string.packsize(\"s\")",
+        "false,strlib:1: bad argument #1 to 'packsize' (variable-length format)"
+    )
+    expect_lua(
+        t,
+        L,
+        "return string.packsize(\"z\")",
+        "false,strlib:1: bad argument #1 to 'packsize' (variable-length format)"
+    )
+    expect_lua(
+        t,
+        L,
+        "return string.packsize(\"c9223372036854775807 c9223372036854775807\")",
+        "false,strlib:1: invalid format option '7'"
+    )
+    expect_lua(
+        t,
+        L,
+        "return string.unpack(\"i4\", \"abc\")",
+        "false,strlib:1: bad argument #2 to 'unpack' (data string too short)"
+    )
+    expect_lua(
+        t,
+        L,
+        "return string.unpack(\"i4\", \"abcd\", 6)",
+        "false,strlib:1: bad argument #3 to 'unpack' (initial position out of string)"
+    )
+    expect_lua(
+        t,
+        L,
+        "return string.unpack(\"z\", \"abc\")",
+        "false,strlib:1: bad argument #2 to 'unpack' (unfinished string for format 'z')"
+    )
+    expect_lua(
+        t,
+        L,
+        "return string.unpack(\"s1\", \"\\5abc\")",
+        "false,strlib:1: bad argument #2 to 'unpack' (data string too short)"
+    )
+    expect_lua(
+        t,
+        L,
+        "return string.unpack(\"<i9\", \"\\0\\0\\0\\0\\0\\0\\0\\0\\2\")",
+        "false,strlib:1: 9-byte integer does not fit into Lua Integer"
+    )
+    expect_lua(t, L, "return string.unpack(\"<I9\", \"\\0\\0\\0\\0\\0\\0\\0\\128\\0\")", "true,-9223372036854775808,10")
+    expect_lua(t, L, "return string.unpack(\"i4\", \"abcd\", 0)", "true,1684234849,5")
+    expect_lua(t, L, "return string.unpack(\"i4\", \"abcd\", -10)", "true,1684234849,5")
+    return .Ok
 }
