@@ -768,13 +768,14 @@ doREPL :: fn(L : ptr[mut lua.lua_State], interp : ptr[mut Interpreter]) -> Resul
 // }==================================================================
 
 /**
- * Opens the standard libraries (luai_openlibs), then lua_os's file loaders over the base library's; in a test build
- * (`--setting=lua_tests=on`, lua.LUA_TESTS), then the T library as global T, as ltests.h's luai_openlibs does.
+ * Opens the standard libraries (luai_openlibs), then lua_os's io and os and its file loaders over the base library's;
+ * in a test build (`--setting=lua_tests=on`, lua.LUA_TESTS), then the T library as global T, as ltests.h's
+ * luai_openlibs does.
  */
 luai_openlibs :: fn(L : ptr[mut lua.lua_State]) -> Result[void, lua.Thrown] {
     lua.luaL_openselectedlibs(L, ~0, 0)? // The default is to open all standard libraries
-    // Upstream: none; vendor:lua's loadfile and dofile read no files
-    lua_os.luaopen_fileloaders(L)?
+    // Upstream: none; io and os are lua_os's, and vendor:lua's loadfile and dofile read no files
+    lua_os.luaL_openoslibs(L)? // io and os, and the file-reading loadfile and dofile
     if lua.LUA_TESTS {
         // ltests.h's luai_openlibs
         lua.luaL_requiref(L, "T", lua.luaB_opentests, 1)?
@@ -867,6 +868,8 @@ main :: fn() -> int {
     L := bit_cast[ptr[mut lua.lua_State]](made)
     // Upstream: none; lua_writestring writes to stdout and stderr itself
     lua_os.lua_setprocesswrite(L, &interp.output)
+    lua_os.lua_setprocesspackage(L) // Upstream: none; package reaches files and the environment through these
+    lua_os.lua_setprocessread(L) // Upstream: none; debug.debug reads stdin through this
     status : i32 = lua.LUA_ERRRUN
     result := 0
     // Upstream: a raise outside the protected calls calls the panic function, which ends the program

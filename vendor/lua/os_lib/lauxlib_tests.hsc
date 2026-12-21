@@ -211,11 +211,17 @@ keeps_line_numbers_past_a_hash_line #test :: fn(t : ptr[mut testing.T]) -> testi
         strings.ends_with(message, "chunk.lua:2: unexpected symbol near '='"),
         "line 2, as the '#' line's newline is kept"
     )
-    testing.expect(
-        t,
-        strings.starts_with(message, "..."),
-        "the chunk is named by its path, cut to LUA_IDSIZE from the left"
-    )
+    // luaO_chunkid keeps "@" and the path whole when they fit in LUA_IDSIZE, as a short temporary folder's may
+    if file.path.count + 1 > lua.LUA_IDSIZE {
+        testing.expect(
+            t,
+            strings.starts_with(message, "..."),
+            "the chunk is named by its path, cut to LUA_IDSIZE from the left"
+        )
+    }
+    else {
+        testing.expect(t, strings.starts_with(message, file.path), "the chunk is named by its whole path")
+    }
     return .Ok
 }
 

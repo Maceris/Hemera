@@ -1,6 +1,7 @@
 package lua_os
 
 import runtime from "base:runtime"
+import os from "std:os"
 import lua from "vendor:lua"
 
 /*
@@ -78,4 +79,96 @@ process_write :: fn(ud : rawptr, s : string, toerror : bool) {
  */
 lua_setprocesswrite :: fn(L : ptr[mut lua.lua_State], out #escaping : ptr[mut ProcessOutput]) {
     lua.lua_setwritef(L, process_write, cast[rawptr](out))
+}
+
+/** Whether filename can be opened for reading (a lua_ReadableFunction; Upstream: loadlib.c's readable, by fopen). */
+process_readable :: fn(ud : rawptr, filename : string) -> bool {
+    match os.open(filename, .READ) {
+        case Ok(file) => {
+            os.close(file)
+            return true
+        }
+        case Error(_) => return false
+    }
+}
+
+/** luaL_loadfilex as a lua_LoadFileFunction, for package's Lua searcher. */
+process_loadfile :: fn(
+    L : ptr[mut lua.lua_State],
+    ud : rawptr,
+    filename : string,
+    mode #escaping : string?
+) -> Result[i32, lua.Thrown] {
+    return luaL_loadfilex(L, filename, mode)
+}
+
+/** The process's environment as a lua_GetenvFunction (C's getenv), for package.path's variables. */
+process_getenv :: fn(L : ptr[mut lua.lua_State], ud : rawptr, name : string) -> Result[bool, lua.Thrown] {
+    return push_environment(L, name)
+}
+
+/**
+ * Makes L's package library reach the process's files and environment, as upstream's does through the C library:
+ * files are readable when they open, load with luaL_loadfilex, and LUA_PATH and its kin come from the environment. Call
+ * it before opening the libraries (luaL_openlibs), which read LUA_PATH_5_5 and LUA_PATH when package opens.
+ */
+lua_setprocesspackage :: fn(L : ptr[mut lua.lua_State]) {
+    lua.lua_setpackagef(
+        L,
+        lua.lua_PackageFunctions.{readable = process_readable, loadfile = process_loadfile, getenv = process_getenv},
+        null
+    )
+}
+
+/**
+ * A lua_ReadFunction over the process's standard input, as C's fgets from stdin: a line, '\n' kept, or as much as fits.
+ * It reads a byte at a time, so nothing past the line is taken from the input (which io.read's buffer then gets).
+ *
+ * @return The bytes read, from 1 to buffer.count; 0 at the input's end, on an error, or when there's no input.
+ */
+process_read :: fn(ud : rawptr, buffer : mut u8[]) -> usize {
+    input : os.File
+    match os.standard_input() {
+        case Ok(file) => input = file
+        case Error(_) => return 0
+    }
+    n : usize = 0
+    loop {
+        if n >= buffer.count {
+            break
+        }
+        match os.read(input, buffer[n..<n + 1]) {
+            case Ok(count) => {
+                if count == 0 {
+                    break
+                }
+            }
+            case Error(_) => break
+        }
+        n += 1
+        if buffer[n - 1] == '\n' {
+            break
+        }
+    }
+    return n
+}
+
+/** Makes debug.debug read L's commands from the process's standard input (process_read), as upstream's from stdin. */
+lua_setprocessread :: fn(L : ptr[mut lua.lua_State]) {
+    lua.lua_setreadf(L, process_read, null)
+}
+
+/**
+ * Opens the io and os libraries (luaL_requiref, so they're in package.loaded and the globals), and puts the
+ * file-reading loadfile and dofile in the base library's place (luaopen_fileloaders). Call it after luaL_openlibs.
+ *
+ * Upstream: none; linit.c's loadedlibs has io and os, which here are this package's (vendor:lua's linit can't reach
+ * them).
+ */
+luaL_openoslibs :: fn(L : ptr[mut lua.lua_State]) -> Result[void, lua.Thrown] {
+    lua.luaL_requiref(L, lua.LUA_IOLIBNAME, luaopen_io, 1)?
+    lua.lua_pop(L, 1)?
+    lua.luaL_requiref(L, lua.LUA_OSLIBNAME, luaopen_os, 1)?
+    lua.lua_pop(L, 1)?
+    return luaopen_fileloaders(L)
 }

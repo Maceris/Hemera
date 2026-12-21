@@ -60,15 +60,16 @@ SNIPPET_PRELUDE :: "local function strip (s)\n"
 
 /**
  * Runs SNIPPET_PRELUDE then code, as the chunk "=snippet", in a new state with the standard libraries and
- * luaopen_fileloaders, the global dir set to folder, and checks what it printed is expected (a raise out of it adds
- * "ERROR: <message>").
+ * luaopen_fileloaders (or with oslibs, io and os too: luaL_openoslibs), the global dir set to folder, and checks what
+ * it printed is expected (a raise out of it adds "ERROR: <message>").
  */
 expect_base_snippet :: fn(
     t : ptr[mut testing.T],
     folder #escaping : string,
     code : string,
     expected : string,
-    location := #caller_location
+    location := #caller_location,
+    oslibs := false
 ) -> testing.Outcome {
     out := runtime.new(SnippetOutput)
     defer runtime.free(out)
@@ -77,7 +78,7 @@ expect_base_snippet :: fn(
     lua.lua_setwritef(L, snippet_output, cast[rawptr](out))
     text := strings.format("%\n%", SNIPPET_PRELUDE, code) or_else ""
     defer strings.free_string(text)
-    match run_base_snippet(L, folder, text) {
+    match run_base_snippet(L, folder, text, oslibs) {
         case Ok(s) => {
             if s != lua.LUA_OK {
                 snippet_output(cast[rawptr](out), "ERROR: ", false)
@@ -98,14 +99,23 @@ expect_base_snippet :: fn(
     return .Ok
 }
 
-/** Opens the libraries and the file loaders in L, sets dir, and runs text in protected mode: the status. */
+/**
+ * Opens the libraries and the file loaders in L (and io and os with oslibs, luaL_openoslibs), sets dir, and runs text
+ * in protected mode: the status.
+ */
 run_base_snippet :: fn(
     L : ptr[mut lua.lua_State],
     folder #escaping : string,
-    text #escaping : string
+    text #escaping : string,
+    oslibs : bool
 ) -> Result[i32, lua.Thrown] {
     lua.luaL_openlibs(L)?
-    luaopen_fileloaders(L)?
+    if oslibs {
+        luaL_openoslibs(L)?
+    }
+    else {
+        luaopen_fileloaders(L)?
+    }
     _ = lua.lua_pushstring(L, folder)?
     lua.lua_setglobal(L, "dir")?
     status := lua.luaL_loadbufferx(L, text, text.count, "=snippet", "t")?

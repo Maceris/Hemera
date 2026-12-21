@@ -60,8 +60,8 @@ luaL_openlibs :: fn(L : ptr[mut lua_State]) -> Result[void, Thrown] {
  * The standard libraries and their openers, in the order of their LUA_<libname>K bits.
  *
  * Upstream: io's and os's openers are luaopen_io and luaopen_os; here they're in os_lib (package lua_os, which
- * imports this one and so can't be imported by it), their entries placeholders that luaL_openselectedlibs skips. A
- * host that grants them opens them itself, with luaL_requiref.
+ * imports this one and so can't be imported by it), their entries placeholders for the openers the host gives
+ * luaL_setoslibs. With none given, luaL_openselectedlibs skips them.
  */
 stdlibs :: luaL_Reg.[
     .{name = LUA_GNAME, func = luaopen_base},
@@ -77,6 +77,20 @@ stdlibs :: luaL_Reg.[
     // Upstream: ends in {NULL, NULL}; the view's count ends it here
 ]
 
+/**
+ * Sets the openers luaL_openselectedlibs uses for io and os (Upstream: none; linit.c names luaopen_io and luaopen_os),
+ * which this package doesn't hold (stdlibs): a host with os_lib gives lua_os's. Set before opening the libraries; a
+ * new state has none, and then neither library is opened or preloaded. T.newstate's states take their maker's.
+ *
+ * @param openio io's opener; null for none.
+ * @param openos os's opener; null for none.
+ */
+luaL_setoslibs :: fn(L : ptr[mut lua_State], openio : lua_CFunction?, openos : lua_CFunction?) {
+    g := G(L)
+    g.openio = openio
+    g.openos = openos
+}
+
 /*
  ** require and preload selected standard libraries
  */
@@ -86,7 +100,7 @@ stdlibs :: luaL_Reg.[
  * LUA_<libname>K bit is set in load, and adds to the registry's _PRELOAD table each one whose bit is set in preload
  * but not in load. package.loaded and package.preload are those tables, once package is open.
  *
- * Upstream: opens io and os too; here they're never opened (stdlibs).
+ * Upstream: io and os are linit.c's own; here they're the openers luaL_setoslibs gave, skipped without them.
  *
  * @param load The libraries to open: an OR of LUA_<libname>K bits; ~0 for all of them.
  * @param preload The libraries to preload, likewise.
@@ -96,17 +110,25 @@ luaL_openselectedlibs :: fn(L : ptr[mut lua_State], load : i32, preload : i32) -
     luaL_getsubtable(L, LUA_REGISTRYINDEX, LUA_PRELOAD_TABLE)?
     mask : i32 = 1
     for lib in stdlibs {
-        if lib.func is_none {
-            // Upstream: none; io and os are os_lib's (stdlibs)
+        func := lib.func
+        // Upstream: none; io's and os's openers are the host's (stdlibs)
+        if mask == LUA_IOLIBK {
+            func = G(L).openio
+        }
+        else if mask == LUA_OSLIBK {
+            func = G(L).openos
+        }
+        if func is_none {
+            // Upstream: none; the host gave no opener (luaL_setoslibs)
         }
         else if (load & mask) != 0 {
             // selected?
-            luaL_requiref(L, lib.name, bit_cast[lua_CFunction](lib.func), 1)? // require library
+            luaL_requiref(L, lib.name, bit_cast[lua_CFunction](func), 1)? // require library
             lua_pop(L, 1)? // remove result from the stack
         }
         else if (preload & mask) != 0 {
             // selected?
-            lua_pushcfunction(L, bit_cast[lua_CFunction](lib.func))
+            lua_pushcfunction(L, bit_cast[lua_CFunction](func))
             lua_setfield(L, -2, lib.name)? // add library to PRELOAD table
         }
         mask <<= 1

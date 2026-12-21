@@ -1664,3 +1664,32 @@ packs_and_unpacks_as_upstream #test :: fn(t : ptr[mut testing.T]) -> testing.Out
     expect_lua(t, L, "return string.unpack(\"i4\", \"abcd\", -10)", "true,1684234849,5")
     return .Ok
 }
+
+/* pack's 'l' and 'L' are the target's C long, as C Lua on the same target: 4 bytes on Windows, 8 elsewhere */
+packs_longs_as_the_targets_c_long #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    if !LVM_PORTED {
+        return testing.skip(t, "needs lvm (luaV_execute)")
+    }
+    L := strlib_state()
+    defer lua_close(L)
+    four :: SIZEOF_LONG == 4
+    expect_lua(
+        t,
+        L,
+        "return string.packsize(\"l\"), string.packsize(\"L\")",
+        if four { "true,4,4" } else { "true,8,8" }
+    )
+    expect_lua(
+        t,
+        L,
+        "return string.unpack(\"<l\", string.pack(\"<l\", -2))",
+        if four { "true,-2,5" } else { "true,-2,9" }
+    )
+    expect_lua(
+        t,
+        L,
+        "return string.pack(\"l\", 2147483648) ~= nil",
+        if four { "false,strlib:1: bad argument #2 to 'pack' (integer overflow)" } else { "true,true" }
+    )
+    return .Ok
+}

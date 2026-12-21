@@ -1,0 +1,30 @@
+attrib.lua: the tests of require over files run under _port, and its C modules' don't.
+
+Why: upstream guards the whole second half of its require tests with `if not _port`, since they need a libs/ folder
+and C modules built from libs/*.c. The port has no C modules, but its require over files (package's Lua searcher,
+through the host's lua_PackageFunctions, and searchpath) is what those tests check, so the block runs here
+(the driver makes the empty folders libs/ and libs/P1/ it writes its files into, as upstream's tarball has them).
+Of the C-module parts, package.loadlib's takes its "cannot load dynamic library" branch, which checks the port's
+message ("absent"), as a C Lua without dynamic libraries does; "testing external strings" requires the C module
+lib2-v2, so it runs only without _port, which the port always sets. The rest of attrib.lua is unchanged.
+
+--- a/attrib.lua
++++ b/attrib.lua
+@@ -76,7 +76,7 @@
+ -- The next tests for 'require' assume some specific directories and
+ -- libraries.
+ 
+-if not _port then --[
++do --[ the port: if not _port then
+ 
+ local dirsep = string.match(package.config, "^([^\n]+)\n")
+ 
+@@ -332,7 +332,7 @@
+ end
+ 
+ 
+-do  print("testing external strings")
++if not _port then print("testing external strings")
+   package.cpath = DC"?"
+   local lib2 = require"lib2-v2"
+   local t = {}

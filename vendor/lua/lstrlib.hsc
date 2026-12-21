@@ -2542,6 +2542,12 @@ nativeendian_little : i32 : 1
  */
 NATIVE_MAXALIGN : usize : 8
 
+/**
+ * C's sizeof(long) on the target, the size of pack's 'l' and 'L': 4 on Windows (LLP64), 8 on Linux, macOS and
+ * freestanding targets (LP64), as C Lua on each. Hemera has no C long, so it's chosen by OS.
+ */
+SIZEOF_LONG : usize : #run (if OS == .Windows { 4 } else { 8 })
+
 /*
  ** Read an integer numeral from string 'fmt' or return 'df' if
  ** there is no numeral
@@ -2642,10 +2648,10 @@ getoption :: fn(
             size^ = 2
             return .Ok(.Kuint)
         case 'l':
-            size^ = 8 // Upstream: sizeof(long), 8 on Linux and macOS and 4 on Windows; the former everywhere here
+            size^ = SIZEOF_LONG // Upstream: sizeof(long)
             return .Ok(.Kint)
         case 'L':
-            size^ = 8
+            size^ = SIZEOF_LONG
             return .Ok(.Kuint)
         case 'j':
             size^ = size_of(lua_Integer)

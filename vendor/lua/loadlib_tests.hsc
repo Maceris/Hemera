@@ -294,3 +294,64 @@ paths_from_the_environment #test :: fn(t : ptr[mut testing.T]) -> testing.Outcom
     // lua.c's -E: the registry's LUA_NOENV, so the defaults whatever the environment
     return expect_snippet_after(t, with_noenv, code, string.[LUA_PATH_DEFAULT, LUA_CPATH_DEFAULT])
 }
+
+/** A stand-in for os_lib's luaopen_io: a table naming itself. */
+fake_open_io :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
+    lua_newtable(L)?
+    lua_pushliteral(L, "io stand-in")?
+    lua_setfield(L, -2, "name")?
+    return .Ok(1)
+}
+
+/** A stand-in for os_lib's luaopen_os: a table naming itself. */
+fake_open_os :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
+    lua_newtable(L)?
+    lua_pushliteral(L, "os stand-in")?
+    lua_setfield(L, -2, "name")?
+    return .Ok(1)
+}
+
+/** Setup: the stand-ins as io's and os's openers. */
+with_fake_oslibs :: fn(L : ptr[mut lua_State]) {
+    luaL_setoslibs(L, fake_open_io, fake_open_os)
+}
+
+/** luaL_setoslibs's openers: luaL_openlibs opens io and os through them, as globals and in package.loaded. */
+openlibs_opens_the_hosts_io_and_os #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    code : string :
+        \\print(io.name, os.name, require "io" == io, package.loaded.os == os)
+    return expect_snippet_after(t, with_fake_oslibs, code, string.["io stand-in\tos stand-in\ttrue\ttrue"])
+}
+
+/** Without luaL_setoslibs, io and os aren't opened, nor preloaded; require says so as for any missing module. */
+openlibs_without_oslibs_skips_them #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    code : string :
+        \\print(io, os, package.preload.io, package.loaded.os)
+    return expect_snippet(t, code, string.["nil\tnil\tnil\tnil"])
+}
+
+/**
+ * api.lua's T.loadlib(L1, 2, ~2): package alone loaded, the rest preloaded, io among them through the host's opener;
+ * requiring each gives it, once.
+ */
+openselectedlibs_preloads_the_hosts_io #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    if !LVM_PORTED {
+        return testing.skip(t, "needs lvm (luaV_execute)")
+    }
+    L := state_for_tests() or_return testing.require(t, false, "a state")
+    defer lua_close(L)
+    luaL_setoslibs(L, fake_open_io, fake_open_os)
+    test_done(luaL_openselectedlibs(L, LUA_LOADLIBK, ~LUA_LOADLIBK))
+    testing.expect_eq(t, lua_getglobal(L, "io") or_else -1, LUA_TNIL, "io isn't opened")
+    test_done(lua_settop(L, 0))
+    code :: "local io = require 'io'; local st = require 'string'; return io.name, require 'io' == io, st.rep('a', 2)"
+    status := test_ok(luaL_loadbufferx(L, code, code.count, "=snippet", null))
+    if status == LUA_OK {
+        status = test_ok(lua_pcall(L, 0, 3, 0))
+    }
+    testing.require_eq(t, status, LUA_OK, "the chunk runs")?
+    testing.expect_eq(t, test_ok(lua_tostring(L, 1)) or_else "", "io stand-in", "io from its preload entry")
+    testing.expect_eq(t, lua_toboolean(L, 2), 1, "kept in package.loaded")
+    testing.expect_eq(t, test_ok(lua_tostring(L, 3)) or_else "", "aa", "string from its preload entry")
+    return .Ok
+}

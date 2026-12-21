@@ -507,6 +507,9 @@ global_State :: struct {
     // Upstream: none; package's searchers and paths ask the host through these, where upstream asks the C library
     packagef : lua_PackageFunctions,
     ud_package : rawptr, // auxiliary data to 'packagef'
+    // Upstream: none; linit's openers of io and os, which are the host's (luaL_setoslibs)
+    openio : lua_CFunction?,
+    openos : lua_CFunction?,
     // Upstream: ltable.c's static dummynode_, the node array of every table with no hash part
     dummynode : Node[1],
     mainth : LX, // main thread of this state

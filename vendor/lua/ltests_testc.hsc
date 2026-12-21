@@ -29,6 +29,8 @@ newstate :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
     if L1 is_some {
         state := bit_cast[ptr[mut lua_State]](L1)
         _ = lua_atpanic(state, tpanic)
+        // Upstream: none; the host's io and os, which luaL_openselectedlibs in L1 opens as upstream's linit does
+        luaL_setoslibs(state, G(L).openio, G(L).openos)
         lua_pushlightuserdata(L, cast[rawptr](onheap(state)))
     }
     else {
