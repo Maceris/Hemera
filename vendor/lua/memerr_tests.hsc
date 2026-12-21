@@ -1,0 +1,305 @@
+package lua
+
+import intrinsics from "base:intrinsics"
+import runtime from "base:runtime"
+import memory from "std:memory"
+import testing from "std:testing"
+
+/*
+ * Allocation failures through the public API, as memerr.lua tests them with T's memory limit: a state and its
+ * libraries opening, a lua_load, and a table growing in a Lua function under pcall, each run once failing every one of
+ * its allocations in turn. Every failure is upstream's: "not enough memory" (LUA_ERRMEM with its preallocated
+ * message), caught by the innermost protected call, Lua's pcall included, after which the state goes on working; and
+ * closing the state frees every block it took (open_counted's live count).
+ *
+ * Once the collector runs (L4), a failed allocation in a complete state first runs an emergency collection and tries
+ * again (lmem's tryagain), so a FailingAllocator's single failure is usually made good: those runs either end as if
+ * nothing failed or fail as above. StickyFailing fails every allocation from one on, so the emergency collection can't
+ * help, and the error has to come.
+ */
+
+/** The string at idx, or "(not a string)": a result or an error message read back. */
+text_at :: fn(L : ptr[mut lua_State], idx : i32) -> string {
+    if lua_type(L, idx) != LUA_TSTRING {
+        return "(not a string)"
+    }
+    return test_ok(lua_tostring(L, idx)) or_else ""
+}
+
+/** Opens the standard libraries, as a lua_CFunction for lua_pcall. */
+me_openlibs :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
+    luaL_openlibs(L)?
+    return .Ok(0)
+}
+
+/** A chunk with something of everything the parser allocates: constants, nested functions, upvalues, a table. */
+ME_LOAD_CHUNK :: "local a, b = 1, 'two'\nlocal function f(x, ...) local t = {x, ..., k = 'v'} return function() return t, a, b end end\nreturn #f(1, 2, 3)() + 1"
+
+/** A Lua function under pcall growing a table's array and hash parts, giving pcall's results. */
+ME_GROW_CHUNK :: "local ok, e = pcall(function () local t = {} for i = 1, 300 do t[i] = i; t['k' .. i] = i end return #t end)\nreturn ok, e"
+
+/*
+ * lua_newstate, then luaL_openlibs under lua_pcall, failing each allocation in turn: newstate gives null for one of its
+ * own (lstate_tests has those), and a failure while opening the libraries is a memory error from lua_pcall.
+ */
+opens_a_state_and_its_libraries_failing_each_allocation #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    counted := open_counted(0)
+    L := testing.require_some(t, counted.L, "a state with all the memory it wants")?
+    lua_pushcfunction(L, me_openlibs)
+    testing.require_eq(t, test_ok(lua_pcall(L, 0, 0, 0)), LUA_OK, "the libraries open")?
+    total := counted.failing.allocations
+    close_counted(t, counted)
+    failed_in_newstate := 0
+    failed_in_libraries := 0
+    for fail_at in 1..=total {
+        failing := open_counted(fail_at)
+        match failing.L {
+            case None => {
+                testing.expect(t, failing.failing.failed, "lua_newstate gives null only when an allocation fails")
+                failed_in_newstate += 1
+            }
+            case Some(Lf) => {
+                lua_pushcfunction(Lf, me_openlibs)
+                status := test_ok(lua_pcall(Lf, 0, 0, 0))
+                if status != LUA_OK {
+                    testing.note(t, "allocation %", fail_at)
+                    testing.expect_eq(t, status, LUA_ERRMEM, "a memory error")
+                    testing.expect_eq(t, text_at(Lf, -1), MEMERRMSG, "upstream's message")
+                    testing.end_note(t)
+                    failed_in_libraries += 1
+                }
+            }
+        }
+        close_counted(t, failing)
+    }
+    testing.expect_gt(t, failed_in_newstate, 0, "some allocations are lua_newstate's")
+    // Before the collector, each failure in the libraries is an error; after it, tryagain may make it good
+    testing.expect(t, LGC_PORTED || failed_in_newstate + failed_in_libraries == cast[int](total), "every one fails")
+    return .Ok
+}
+
+/*
+ * luaL_loadbufferx (lua_load) failing each of its allocations: the status is LUA_ERRMEM with the message on the top,
+ * or, when the collector made the failure good, LUA_OK; either way the state loads and runs the chunk next.
+ */
+loads_failing_each_allocation #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    counted := open_counted(0)
+    L := testing.require_some(t, counted.L, "a state")?
+    opened := counted.failing.allocations
+    testing.require_eq(
+        t,
+        test_ok(luaL_loadbufferx(L, ME_LOAD_CHUNK, ME_LOAD_CHUNK.count, "=chunk", null)),
+        LUA_OK,
+        "it loads"
+    )?
+    total := counted.failing.allocations
+    close_counted(t, counted)
+    testing.require_gt(t, total, opened + 20, "the load allocates")?
+    errors := 0
+    for fail_at in (opened + 1)..=total {
+        failing := open_counted(fail_at)
+        Lf := testing.require_some(t, failing.L, "a state, its allocations all before the failing one")?
+        testing.note(t, "allocation %", fail_at)
+        status := test_ok(luaL_loadbufferx(Lf, ME_LOAD_CHUNK, ME_LOAD_CHUNK.count, "=chunk", null))
+        if status != LUA_OK {
+            testing.expect_eq(t, status, LUA_ERRMEM, "a memory error")
+            testing.expect_eq(t, text_at(Lf, -1), MEMERRMSG, "upstream's message")
+            errors += 1
+        }
+        test_done(lua_settop(Lf, 0))
+        // The state goes on: the same chunk loads and runs
+        testing.expect_eq(
+            t,
+            test_ok(luaL_loadbufferx(Lf, ME_LOAD_CHUNK, ME_LOAD_CHUNK.count, "=chunk", null)),
+            LUA_OK,
+            "it loads after"
+        )
+        testing.expect_eq(t, test_ok(lua_pcall(Lf, 0, 1, 0)), LUA_OK, "and runs")
+        testing.expect_eq(
+            t,
+            lua_tointeger(Lf, -1),
+            3,
+            "#{1, 2} + 1: a vararg not last in a constructor gives one value"
+        )
+        testing.end_note(t)
+        close_counted(t, failing)
+    }
+    testing.expect(t, LGC_PORTED || errors == cast[int](total - opened), "before the collector, every one fails")
+    return .Ok
+}
+
+/** A state over failing's allocator (from open_counted) with its libraries open and ME_GROW_CHUNK loaded. */
+open_grow_chunk :: fn(t : ptr[mut testing.T], L : ptr[mut lua_State]) -> testing.Outcome {
+    lua_pushcfunction(L, me_openlibs)
+    testing.require_eq(t, test_ok(lua_pcall(L, 0, 0, 0)), LUA_OK, "the libraries open")?
+    status := test_ok(luaL_loadbufferx(L, ME_GROW_CHUNK, ME_GROW_CHUNK.count, "=grow", null))
+    testing.require_eq(t, status, LUA_OK, "the chunk loads")?
+    return .Ok
+}
+
+/**
+ * Checks a run of ME_GROW_CHUNK, whose lua_pcall gave status with pcall's two results on the stack when it's LUA_OK:
+ * either the function ran (true, 300), or pcall caught "not enough memory", or the failure came outside pcall (making
+ * the function's closure) and lua_pcall gives it.
+ *
+ * @return Whether Lua's pcall caught the memory error.
+ */
+check_grow_run :: fn(t : ptr[mut testing.T], L : ptr[mut lua_State], status : i32) -> bool {
+    if status != LUA_OK {
+        testing.expect_eq(t, status, LUA_ERRMEM, "a memory error outside pcall")
+        testing.expect_eq(t, text_at(L, -1), MEMERRMSG, "upstream's message")
+        return false
+    }
+    if lua_toboolean(L, 1) != 0 {
+        testing.expect_eq(t, lua_tointeger(L, 2), 300, "the table grew whole")
+        return false
+    }
+    testing.expect_eq(t, text_at(L, 2), MEMERRMSG, "pcall gives upstream's message")
+    return true
+}
+
+/*
+ * A table growing in a Lua function under pcall, failing each allocation of the run in turn: each is caught, by Lua's
+ * pcall or by lua_pcall, as "not enough memory", or made good by the collector, and the state then runs the chunk
+ * again to its end.
+ */
+grows_a_table_failing_each_allocation #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    counted := open_counted(0)
+    L := testing.require_some(t, counted.L, "a state")?
+    open_grow_chunk(t, L)?
+    loaded := counted.failing.allocations
+    testing.require_eq(t, test_ok(lua_pcall(L, 0, 2, 0)), LUA_OK, "it runs")?
+    testing.require_eq(t, lua_toboolean(L, 1), 1, "the function ran")?
+    testing.require_eq(t, lua_tointeger(L, 2), 300, "300 entries")?
+    total := counted.failing.allocations
+    close_counted(t, counted)
+    testing.require_gt(t, total, loaded + 10, "the growth allocates")?
+    caught := 0
+    for fail_at in (loaded + 1)..=total {
+        failing := open_counted(fail_at)
+        Lf := testing.require_some(t, failing.L, "a state")?
+        testing.note(t, "allocation %", fail_at)
+        open_grow_chunk(t, Lf)?
+        if check_grow_run(t, Lf, test_ok(lua_pcall(Lf, 0, 2, 0))) {
+            caught += 1
+        }
+        // The state goes on
+        test_done(lua_settop(Lf, 0))
+        testing.expect_eq(
+            t,
+            test_ok(luaL_loadbufferx(Lf, ME_GROW_CHUNK, ME_GROW_CHUNK.count, "=grow", null)),
+            LUA_OK,
+            "it loads after"
+        )
+        testing.expect_eq(t, test_ok(lua_pcall(Lf, 0, 2, 0)), LUA_OK, "and runs")
+        testing.expect_eq(t, lua_tointeger(Lf, 2), 300, "to its end")
+        testing.end_note(t)
+        close_counted(t, failing)
+    }
+    testing.expect(t, LGC_PORTED || caught > 0, "before the collector, Lua's pcall catches some")
+    return .Ok
+}
+
+/*
+ * -------------------------------------------------------------------------------------------------
+ * StickyFailing: every allocation from one on fails, until it's turned off
+ */
+
+/** An allocator failing every allocation from fail_from on while failing is on: memory that has run out. */
+StickyFailing :: struct {
+    /** The allocator every request is passed on to that doesn't fail. */
+    inner : runtime.Allocator,
+    /** The first allocation that fails, counting from 1; 0 fails none. */
+    fail_from : u64,
+    /** Whether allocations from fail_from on fail; turned off to let the state go on. */
+    on : bool,
+    /** Allocations asked for so far, the failed ones among them. */
+    allocations : u64,
+    /** Blocks given out and not yet freed. */
+    live : i64,
+}
+
+/** StickyFailing's allocator function: runtime.AllocatorFn, failing as StickyFailing says. */
+sticky_function : runtime.AllocatorFn : fn(
+    allocator_data : rawptr,
+    size : usize,
+    alignment : usize,
+    old_memory : rawptr,
+    old_size : usize,
+    location := #caller_location
+) -> (mut u8[], runtime.AllocatorError?) {
+    sticky :: cast[ptr[mut StickyFailing]](allocator_data)
+    if size > 0 {
+        sticky.allocations += 1
+        if sticky.on && sticky.fail_from != 0 && sticky.allocations >= sticky.fail_from {
+            empty : mut u8[]
+            return empty, runtime.AllocatorError.OutOfMemory
+        }
+    }
+    result, error :: sticky.inner.function(sticky.inner.data, size, alignment, old_memory, old_size, location)
+    if error == null {
+        if old_memory == null && size > 0 {
+            sticky.live += 1
+        }
+        else if old_memory != null && size == 0 {
+            sticky.live -= 1
+        }
+    }
+    return result, error
+}
+
+/*
+ * Memory running out for good while a table grows under pcall, from each allocation of the run on: the emergency
+ * collection can't help, so pcall (or lua_pcall, outside it) gets "not enough memory"; with memory back, the state
+ * runs the chunk to its end, and closing it frees every block.
+ */
+grows_a_table_until_memory_runs_out #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    counting := runtime.new(StickyFailing)
+    defer runtime.free(counting)
+    counting^ = StickyFailing.{inner = context.allocator}
+    L := testing.require_some(
+        t,
+        lua_newstate(runtime.Allocator.{sticky_function, cast[rawptr](counting)}, TEST_SEED),
+        "a state"
+    )?
+    open_grow_chunk(t, L)?
+    loaded := counting.allocations
+    testing.require_eq(t, test_ok(lua_pcall(L, 0, 2, 0)), LUA_OK, "it runs")?
+    total := counting.allocations
+    lua_close(L)
+    testing.expect_eq(t, counting.live, 0, "closing frees every block")
+    caught := 0
+    for fail_from in (loaded + 1)..=total {
+        sticky := runtime.new(StickyFailing)
+        defer runtime.free(sticky)
+        sticky^ = StickyFailing.{inner = context.allocator, fail_from = fail_from}
+        made := lua_newstate(runtime.Allocator.{sticky_function, cast[rawptr](sticky)}, TEST_SEED)
+        Ls := testing.require_some(t, made, "a state")?
+        testing.note(t, "from allocation %", fail_from)
+        open_grow_chunk(t, Ls)?
+        sticky.on = true
+        status := test_ok(lua_pcall(Ls, 0, 2, 0))
+        sticky.on = false
+        testing.expect(t, sticky.allocations >= fail_from, "memory ran out during the run")
+        if status == LUA_OK {
+            testing.expect_eq(t, lua_toboolean(Ls, 1), 0, "pcall fails: nothing can be freed to make room")
+        }
+        if check_grow_run(t, Ls, status) {
+            caught += 1
+        }
+        test_done(lua_settop(Ls, 0))
+        testing.expect_eq(
+            t,
+            test_ok(luaL_loadbufferx(Ls, ME_GROW_CHUNK, ME_GROW_CHUNK.count, "=grow", null)),
+            LUA_OK,
+            "with memory back, it loads"
+        )
+        testing.expect_eq(t, test_ok(lua_pcall(Ls, 0, 2, 0)), LUA_OK, "and runs")
+        testing.expect_eq(t, lua_tointeger(Ls, 2), 300, "to its end")
+        testing.end_note(t)
+        lua_close(Ls)
+        testing.expect_eq(t, sticky.live, 0, "closing frees every block")
+    }
+    testing.expect_gt(t, caught, 0, "Lua's pcall catches it")
+    return .Ok
+}
