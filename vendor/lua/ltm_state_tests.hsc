@@ -19,7 +19,7 @@ set_field_for_tests :: fn(L : ptr[mut lua_State], t : ptr[mut Table], name : str
 
 /** luaT_init (run by lua_newstate) interns each event's name, fixed so it's never collected. */
 init_interns_fixed_event_names #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    L := state_for_tests() or_return testing.require(t, false, "a state")
+    L := state_for_internals_tests() or_return testing.require(t, false, "a state")
     defer lua_close(L)
     for name, i in luaT_eventname {
         ts := gtmname(G(L), cast[TMS](i))
@@ -37,7 +37,7 @@ init_interns_fixed_event_names #test :: fn(t : ptr[mut testing.T]) -> testing.Ou
  * which checknoTM and fasttm then read without a lookup.
  */
 gettm_caches_absence #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    L := state_for_tests() or_return testing.require(t, false, "a state")
+    L := state_for_internals_tests() or_return testing.require(t, false, "a state")
     defer lua_close(L)
     mt := luaH_new(L) or_else abort_state("no memory")
     value : TValue
@@ -58,7 +58,7 @@ gettm_caches_absence #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
 
 /** luaT_gettmbyobj finds a table's tag method in its own metatable, and a number's in G(L).mt. */
 gettmbyobj_reads_metatables #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    L := state_for_tests() or_return testing.require(t, false, "a state")
+    L := state_for_internals_tests() or_return testing.require(t, false, "a state")
     defer lua_close(L)
     mt := luaH_new(L) or_else abort_state("no memory")
     value : TValue
@@ -79,7 +79,7 @@ gettmbyobj_reads_metatables #test :: fn(t : ptr[mut testing.T]) -> testing.Outco
 
 /** luaT_objtypename uses a metatable's __name when it's a string, else the type's name. */
 objtypename_uses_name_strings #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    L := state_for_tests() or_return testing.require(t, false, "a state")
+    L := state_for_internals_tests() or_return testing.require(t, false, "a state")
     defer lua_close(L)
     mt := luaH_new(L) or_else abort_state("no memory")
     table := luaH_new(L) or_else abort_state("no memory")
@@ -105,7 +105,7 @@ objtypename_uses_name_strings #test :: fn(t : ptr[mut testing.T]) -> testing.Out
  * parameter; luaT_getvarargs reads it back.
  */
 vararg_tables_round_trip #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    L := state_for_tests() or_return testing.require(t, false, "a state")
+    L := state_for_internals_tests() or_return testing.require(t, false, "a state")
     defer lua_close(L)
     ci := bit_cast[ptr[mut CallInfo]](L.ci)
     func := L.top.p
@@ -148,7 +148,7 @@ vararg_tables_round_trip #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome 
  * no tag methods (G(L).nilvalue) even when that is set. A light userdata reads G(L).mt[LUA_TLIGHTUSERDATA].
  */
 gettmbyobj_reads_a_full_userdatas_own_metatable #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    L := state_for_tests() or_return testing.require(t, false, "a state")
+    L := state_for_internals_tests() or_return testing.require(t, false, "a state")
     defer lua_close(L)
     mt := luaH_new(L) or_else abort_state("no memory")
     value : TValue
@@ -204,7 +204,7 @@ vararg_table_frame :: fn(L : ptr[mut lua_State], ci : ptr[mut CallInfo], nargs :
  * the slots past n get nil; with wanted under n, only wanted are read; -1 gives all n and sets top after them.
  */
 vararg_tables_with_holes_and_more_wanted #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    L := state_for_tests() or_return testing.require(t, false, "a state")
+    L := state_for_internals_tests() or_return testing.require(t, false, "a state")
     defer lua_close(L)
     ci := bit_cast[ptr[mut CallInfo]](L.ci)
     func := vararg_table_frame(L, ci, 4) // 1 fixed, 3 extra: 20, 30, 40
@@ -247,7 +247,7 @@ vararg_tables_with_holes_and_more_wanted #test :: fn(t : ptr[mut testing.T]) -> 
  * 0x3FFFFFFF itself and 0 are accepted.
  */
 vararg_table_n_must_be_proper #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    L := state_for_tests() or_return testing.require(t, false, "a state")
+    L := state_for_internals_tests() or_return testing.require(t, false, "a state")
     defer lua_close(L)
     ci := bit_cast[ptr[mut CallInfo]](L.ci)
     func := vararg_table_frame(L, ci, 3)

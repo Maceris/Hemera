@@ -1842,8 +1842,15 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                             L.top.p = ra + 1
                             luaC_step(L)?
                             trap = ci.u.l.trap // updatetrap
-                            luai_threadyield(L)
                         }
+                        if LUA_HARDMEMTESTS && gcrunning(G(L)) {
+                            // condchangemem
+                            ci.u.l.savedpc = pc
+                            L.top.p = ra + 1
+                            luaC_fullgc(L, 0)?
+                            trap = ci.u.l.trap // updatetrap
+                        }
+                        luai_threadyield(L)
                     case .OP_SELF:
                         ra := base + cast[StkId](GETARG_A(i))
                         rb := &R[GETARG_B(i)].val
@@ -2276,8 +2283,14 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                             ci.u.l.savedpc = pc // Upstream: and L->top.p = L->top.p, which does nothing
                             luaC_step(L)?
                             trap = ci.u.l.trap // updatetrap
-                            luai_threadyield(L)
                         } // 'luaV_concat' ensures correct top
+                        if LUA_HARDMEMTESTS && gcrunning(G(L)) {
+                            // condchangemem
+                            ci.u.l.savedpc = pc
+                            luaC_fullgc(L, 0)?
+                            trap = ci.u.l.trap // updatetrap
+                        }
+                        luai_threadyield(L)
                     case .OP_CLOSE:
                         ra := base + cast[StkId](GETARG_A(i))
                         lua_assert(GETARG_B(i) == 0) // 'close must be alive
@@ -2819,8 +2832,15 @@ luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[vo
                             L.top.p = ra + 1
                             luaC_step(L)?
                             trap = ci.u.l.trap // updatetrap
-                            luai_threadyield(L)
                         }
+                        if LUA_HARDMEMTESTS && gcrunning(G(L)) {
+                            // condchangemem
+                            ci.u.l.savedpc = pc
+                            L.top.p = ra + 1
+                            luaC_fullgc(L, 0)?
+                            trap = ci.u.l.trap // updatetrap
+                        }
+                        luai_threadyield(L)
                     case .OP_VARARG:
                         ra := base + cast[StkId](GETARG_A(i))
                         n := GETARG_C(i) - 1 // required results (-1 means all)

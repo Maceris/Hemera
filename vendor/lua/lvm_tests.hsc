@@ -20,7 +20,7 @@ vm_string :: fn(L : ptr[mut lua_State], o : ptr[mut TValue], text : string) {
  * absent key an empty tag, which luaV_finishget/luaV_finishset finish.
  */
 fast_gets_and_sets_reach_tables_only #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    L := state_for_tests() or_return testing.require(t, false, "a state")
+    L := state_for_internals_tests() or_return testing.require(t, false, "a state")
     defer lua_close(L)
     h := luaH_new(L) or_else abort_state("no memory")
     tv : TValue
@@ -53,7 +53,7 @@ fast_gets_and_sets_reach_tables_only #test :: fn(t : ptr[mut testing.T]) -> test
  * converts, "1e1" is the float 10.0, "3.5" isn't an integer, "1\0" isn't a numeral).
  */
 conversions_coerce_numerals #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    L := state_for_tests() or_return testing.require(t, false, "a state")
+    L := state_for_internals_tests() or_return testing.require(t, false, "a state")
     defer lua_close(L)
     o : TValue
     n : lua_Number
@@ -410,6 +410,9 @@ run_expect_libs :: fn(
 
 /** Metamethods of every kind the VM calls, through tables' metatables. */
 runs_metamethods #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    if LUA_HARDSTACKTESTS {
+        return testing.skip(t, "LUA_HARDSTACKTESTS: a stack overflow moves the whole stack at each call (quadratic)")
+    }
     run_expect_libs(
         t,
         "local t = setmetatable({}, {__add = function(a, b) return 42 end}) return t + 1, 1 + t, t + t",

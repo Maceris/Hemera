@@ -53,7 +53,8 @@ capbytes :: fn(g : ptr[global_State]) -> l_mem {
  *
  * @param g The state.
  * @param block The block to free or resize, or null for a new one.
- * @param osize block's size in bytes; with block null, upstream's tag, which isn't a size and is ignored.
+ * @param osize block's size in bytes; with block null, upstream's tag (the LUA_T* type the block is for), which
+ *     isn't a size: the debug allocator counts blocks by it, any other allocator is given 0.
  * @param nsize The size wanted in bytes; 0 frees block.
  * @return The new block, or null: when freeing, and when there wasn't the memory.
  */
@@ -280,7 +281,8 @@ luaM_saferealloc_ :: fn(
 /**
  * A new block of size bytes, zeroed (the allocator zeroes new blocks); null for size 0.
  *
- * @param tag The type of object it's for (LUA_T...), which upstream passes its lua_Alloc; not used.
+ * @param tag The type of object it's for (LUA_T...), which upstream passes its lua_Alloc: the debug allocator counts
+ *     blocks by it (T.totalmem(typename)); any other allocator doesn't see it.
  * @return The block; raises a memory error when there's no memory even after an emergency collection.
  */
 luaM_malloc_ :: fn(L : ptr[mut lua_State], size : usize, tag : i32) -> Result[rawptr, Thrown] {

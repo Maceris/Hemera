@@ -140,6 +140,7 @@ fake_table_state :: fn() -> ptr[mut lua_State] {
     g.allocator = context.allocator
     g.currentwhite = cast[lu_byte](bitmask(WHITE0BIT))
     g.seed = 0x2545F491
+    g.gcstp = GCSTPGC // no collector here, a LUA_HARDMEMTESTS one at each new key included
     L := &g.mainth.l
     L.l_G = g
     L.tt = LUA_VTHREAD

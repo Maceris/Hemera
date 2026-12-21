@@ -83,6 +83,9 @@ tail_calls_run_in_constant_stack #test :: fn(t : ptr[mut testing.T]) -> testing.
  * and the state runs the next chunk. Calling nil names the variable (luaG_callerror), as lua.exe.
  */
 lua_errors_through_calls #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    if LUA_HARDSTACKTESTS {
+        return testing.skip(t, "LUA_HARDSTACKTESTS: a stack overflow moves the whole stack at each call (quadratic)")
+    }
     counted := open_counted(0)
     L := testing.require_some(t, counted.L, "a state")?
     testing.expect_eq(t, ldo_run_chunk(L, "local function f() return 1 + f() end return f()"), LUA_ERRRUN, "overflows")
@@ -182,6 +185,9 @@ lua_coroutines_yield_and_resume #test :: fn(t : ptr[mut testing.T]) -> testing.O
  * output.
  */
 lua_errors_through_pcall #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    if LUA_HARDSTACKTESTS {
+        return testing.skip(t, "LUA_HARDSTACKTESTS: a stack overflow moves the whole stack at each call (quadratic)")
+    }
     code : string :
         \\print(pcall(error, "x"))
         \\print(pcall(function() error({}) end) == false)
@@ -258,6 +264,9 @@ lua_coroutines_and_yields_across_pcall #test :: fn(t : ptr[mut testing.T]) -> te
  * and works again after; calls adjust their results. Expected: C lua.exe's output.
  */
 lua_stack_grows_and_shrinks #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    if LUA_HARDSTACKTESTS {
+        return testing.skip(t, "LUA_HARDSTACKTESTS: a stack overflow moves the whole stack at each call (quadratic)")
+    }
     code : string :
         \\local function depth(n) if n == 0 then return 0 end return 1 + depth(n - 1) end
         \\print(depth(10000))

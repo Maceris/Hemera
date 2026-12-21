@@ -104,6 +104,13 @@ pcall_at :: fn(L : ptr[mut lua_State], func : StkId, nresults : i32, ef : int = 
 
 /** A table whose metatable has field event (like "__call") set to value. */
 table_with_meta :: fn(L : ptr[mut lua_State], event : string, value : ptr[mut TValue]) -> ptr[mut Table] {
+    /*
+     * t, mt and the key are anchored nowhere until the caller pushes t: no collection meanwhile, a LUA_HARDMEMTESTS
+     * one at luaH_set's new key included
+     */
+    oldstp := G(L).gcstp
+    G(L).gcstp |= GCSTPGC
+    defer G(L).gcstp = oldstp
     t := test_ok(luaH_new(L))
     mt := test_ok(luaH_new(L))
     key : TValue

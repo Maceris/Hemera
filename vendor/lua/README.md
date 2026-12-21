@@ -215,17 +215,57 @@ the suite's internal tests need:
 * `lua_lock` and `lua_unlock` check that the core is entered and left in turn; the lock is in each thread's extra space,
   so `LUA_EXTRASPACE` is 16 and none of it is the host's. A raise leaves the core locked, as upstream's longjmp does.
 * `luaL_newstate` makes the state on the debug allocator (`debug_newstate`): each block with a header and marks, counted
-  in all and by type, under the limits `T.totalmem` and `T.alloccount` set. Closing the last state on it checks every
-  block came back.
+  in all and by type, under the limits `T.totalmem` and `T.alloccount` set. Each state on it (`T.newstate`'s share it)
+  is counted, and when the last one closes, `checkfinalmem` asserts every block came back, as upstream's `atexit` check
+  does, and the allocator's data (`Memcontrol`) is freed. A test can have these checks counted rather than asserted
+  (`DebugReport`).
 * `luai_tracegc` calls the registry's `tracegc` function, and `tools/lua` opens the `T` library.
 * `ltests.h`'s smaller limits, each a constant that follows the setting where upstream defines it: `LUAL_BUFFERSIZE` 23,
   `MINSTRTABSIZE` 2, `MAXIWTHABS` 3, `STRCACHE_N` and `STRCACHE_M` 23 and 5, `MAXINDEXRK` 1, `LUAI_MAXSTACK` 68000,
   `LUAI_MAXCCALLS` 180, and `LUA_COMPAT_GLOBAL` off.
 
+Of the rest of `ltests.h`, four things don't apply to the port: `l_sprintf`'s prefill of its buffer (the port writes
+numbers through its own buffers, never `sprintf`), `LUA_USE_JUMPTABLE` 0 (`luaV_execute` is always a `switch`),
+`LUAI_STRICT_ADDRESS` 0 (stack slots are indexes, which a reallocation leaves valid), and the undefs of
+`lua_strx2number` and `lua_number2strx` (the port always uses upstream's own). Two are for L5 to make follow the
+setting, with the libraries they're in: `LUA_COMPAT_MATHLIB` (`math.atan2`, `cosh`, `sinh`, `tanh`, `pow`, `log10`) and
+`LUA_RAND32` (the random generator on 32-bit halves); `lmathlib.hsc` notes both.
+
 The code of `ltests.hsc` compiles in every build and its own tests run in the default one, on a state they make with
 `debug_newstate`. The port's unit tests run only without the setting: `MAXINDEXRK` changes the code generated, which
 they compare byte for byte with `luac`'s listings, the smaller limits change what others count, and many call the core
 directly, outside `lua_lock`.
+
+### Stress Builds
+
+Two more settings stand for upstream's `HARDMEMTESTS` and `HARDSTACKTESTS`, off by default and independent of
+`lua_tests`:
+
+* `--setting=lua_hardmemtests=on` (`LUA_HARDMEMTESTS`, `condchangemem`): a full collection at every chance to collect,
+  while the collector runs: each `luaC_checkGC`, the VM's three `checkGC`s, `lua_gc`'s `LUA_GCSTEP`, and each new table
+  key (an emergency one there). An object the core leaves unanchored across one is freed at once.
+* `--setting=lua_hardstacktests=on` (`LUA_HARDSTACKTESTS`, `condmovestack`): the stack reallocated at its size at every
+  `luaD_checkstack` that has the room already, and in `luaD_shrinkstack` when it doesn't shrink. A view or pointer into
+  the stack kept across one reads freed memory.
+
+Run the unit tests and the suite under them, as upstream's heavy tests, with the setting on every build (here from
+`vendor/lua`; the suite's driver takes the interpreters it's given, the test build for L4's files):
+
+```
+hemera --test --setting=lua_hardmemtests=on . -o hard.exe && hard.exe
+hemera --setting=lua_hardmemtests=on tools/lua -o lua_hard.exe
+hemera --setting=lua_hardmemtests=on --setting=lua_tests=on tools/lua -o lua_hard_tests.exe
+cd test_suite
+hemera --test --test-tags=lua_suite . -o suite.exe
+HEMERA_LUA_INTERPRETER=<full path>/lua_hard.exe HEMERA_LUA_TEST_INTERPRETER=<full path>/lua_hard_tests.exe suite.exe
+```
+
+and the same with `lua_hardstacktests`. Both are slower: the unit tests take minutes rather than seconds. The unit
+tests that only see what the settings change are left out under them, each saying why: under `LUA_HARDMEMTESTS`, those
+pinning when finalizers run, objects' ages or how many collections ran; under `LUA_HARDSTACKTESTS`, Lua stack
+overflows (each call moves the whole stack: quadratic) and the tests failing each allocation in turn (the stack's moves
+are allocations too, whose failure is ignored, as upstream's). Tests that build objects through the core's internals,
+anchored nowhere, stop the collector while they do (`state_for_internals_tests`).
 
 ## Tools
 

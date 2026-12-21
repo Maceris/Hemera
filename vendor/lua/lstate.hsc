@@ -332,7 +332,7 @@ close_state :: fn(L : ptr[mut lua_State]) -> Result[void, Thrown] {
     // Upstream: (*g->frealloc)(g->ud, g, sizeof(global_State), 0); g's own allocator here, read before g is freed
     allocator := g.allocator
     allocator.function(allocator.data, 0, LUAI_ALIGN, cast[rawptr](g), size_of(global_State)) // free main block
-    debug_closed(allocator) // Upstream: ltests' atexit(checkfinalmem), once the last state is closed
+    debug_closed(allocator) // Upstream: ltests' atexit(checkfinalmem), once the last state on it is closed
     return .Ok
 }
 
@@ -469,6 +469,8 @@ lua_newstate :: fn(allocator : runtime.Allocator, seed : u32) -> ptr[mut lua_Sta
         }
         return null
     }
+    // Upstream: an addition; a state on the debug allocator is counted on it, and counted out by close_state
+    debug_opened(allocator)
     g := cast[ptr[mut global_State]](cast[rawptr](memory.data))
     L := &g.mainth.l
     L.tt = LUA_VTHREAD

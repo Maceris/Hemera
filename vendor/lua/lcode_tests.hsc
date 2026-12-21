@@ -24,6 +24,11 @@ CodeFixture :: struct {
 open_code :: fn() -> CodeFixture {
     counted := open_counted(0)
     L := counted.L or_else abort_state("no state")
+    /*
+     * the Proto and kcache below are anchored nowhere, as the parser anchors them (luaY_parser's closure, open_func's
+     * stack slot): no collection may run while the fixture is open, a LUA_HARDMEMTESTS one at each new key included
+     */
+    G(L).gcstp |= GCSTPGC
     ls := test_ok(luaM_new(L, LexState))
     ls.L = L
     ls.dyd = test_ok(luaM_new(L, Dyndata))

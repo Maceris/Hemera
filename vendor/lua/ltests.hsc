@@ -22,11 +22,12 @@ import text_buffer from "std:text_buffer"
  * Upstream's differences, each marked where it is:
  * - No mutable globals: upstream's l_memcontrol and its statics (warnf's buffer and mode, tracinggc, l_Trick) are a
  *   Memcontrol on the heap, the debug allocator's data, made by luaL_newstate in the test build and freed when the
- *   last state on it closes (where upstream's atexit runs checkfinalmem).
+ *   last state on it closes, after checkfinalmem (which upstream runs at exit).
  * - What upstream prints with printf goes to the state's write function (lua_writestring), as everything the package
  *   writes does; badexit can't exit with a status from a package at the Allocating tier, so it ends the program as
  *   abort_state does.
- * - The heap checker's asserts can count failures rather than end the program (Checker), so a test can see it fail.
+ * - The heap checker's asserts can count failures rather than end the program (Checker), and so can the debug
+ *   allocator's (DebugReport), so a test can see them fail.
  */
 
 /** Whether all of ltests.c but testC and runC (ltests_testc.hsc) is ported. */
@@ -394,6 +395,28 @@ Memcontrol :: struct {
     tracinggc : i32,
     // Upstream: the global l_Trick, "generic variable for debug tricks", which T.trick sets
     l_Trick : ptr[mut GCObject]?,
+    /*
+     * Upstream: an addition, the states on it (lua_newstate counts one in, close_state one out) and holds
+     * (debug_newstate's, while it makes one); at 0 it's checked and freed (releasememcontrol)
+     */
+    nstates : u64,
+    // Upstream: an addition, where the checks' failures are counted rather than asserted; null to assert
+    report : ptr[mut DebugReport]?,
+}
+
+/**
+ * What the debug allocator's checks found, when a Memcontrol's report points to one: for the port's tests, which break
+ * them on purpose. Upstream: the checks assert, as they do here without a report.
+ */
+DebugReport :: struct {
+    /** How many blocks were freed with a mark after them overwritten (freeblock's check). */
+    badmarks : int,
+    /** Whether checkfinalmem ran, as the last state on the Memcontrol closed. */
+    finalchecked : bool,
+    /** The blocks given and not freed when checkfinalmem ran: 0 unless something leaked. */
+    leakedblocks : u64,
+    /** The bytes in them, headers and marks not counted. */
+    leakedbytes : u64,
 }
 
 /** Frees block, a header the debug allocator made, after checking its marks and erasing it (freeblock). */
@@ -402,9 +425,19 @@ freeblock :: fn(mc : ptr[mut Memcontrol], block : ptr[mut memHeader]?) {
         b := bit_cast[ptr[mut memHeader]](block)
         size := b.size
         after := view_of(cast[ptr[mut u8]](cast[rawptr](b) + size_of(memHeader) + size), MARKSIZE)
+        marked := true
         for i in 0..<after.count {
             // check marks after block
-            lua_assert(after[i] == MARK)
+            marked = marked && after[i] == MARK
+        }
+        // Upstream: lua_assert of each mark; counted once per block with a report
+        if mc.report is_some {
+            if !marked {
+                bit_cast[ptr[mut DebugReport]](mc.report).badmarks += 1
+            }
+        }
+        else {
+            lua_assert(marked)
         }
         mc.objcount[cast[usize](cast[u32](b.type_)) % LUA_NUMTYPES] -= 1 // Bounds: type_ is below LUA_NUMTYPES
         realsize := size_of(memHeader) + size + MARKSIZE
@@ -560,7 +593,8 @@ getmemcontrol :: fn(L : ptr[lua_State]) -> ptr[mut Memcontrol] {
  * A new Memcontrol over inner, its counts 0 and no limits: the debug allocator's data. Upstream: the global
  * l_memcontrol, {0, 0UL, 0UL, 0UL, 0UL, (~0UL), {0UL...}}.
  *
- * @return The Memcontrol, which the last state using it frees when it closes (debug_closed); null without memory.
+ * @return The Memcontrol, no state on it yet: the last state on it frees it when it closes (debug_closed), and one
+ *     no state ever uses is freed with releasememcontrol after holding it (nstates 1); null without memory.
  */
 newmemcontrol :: fn(inner : runtime.Allocator) -> ptr[mut Memcontrol]? {
     memory, error :: inner.function(inner.data, size_of(Memcontrol), DEBUG_ALIGN, null, 0)
@@ -586,39 +620,67 @@ debug_allocator :: fn(mc #escaping : ptr[mut Memcontrol]) -> runtime.Allocator {
 
 /**
  * The test build's luaL_newstate's state (ltests.h's luaL_newstate): a state on the debug allocator, over a new
- * Memcontrol from inner, with seed.
+ * Memcontrol from inner, with seed. The Memcontrol is held while lua_newstate runs, so a failed one, whose close_state
+ * counts its state out, doesn't free it before this does.
  *
- * @return The state, or null without memory (the Memcontrol freed again).
+ * @return The state, or null without memory (the Memcontrol checked and freed, every block given back to inner).
  */
 debug_newstate :: fn(inner : runtime.Allocator, seed : u32) -> ptr[mut lua_State]? {
     mc := newmemcontrol(inner) or_return null
+    mc.nstates = 1 // held while the state is made
     L := lua_newstate(debug_allocator(mc), seed)
-    if L is_none {
-        freememcontrol(mc)
-    }
+    releasememcontrol(mc) // the state, if made, holds it now
     return L
 }
 
 /*
  ** Upstream's atexit(checkfinalmem): every block freed.
  */
-/** Asserts every block mc counted was freed (checkfinalmem). */
+/**
+ * Asserts every block mc counted was freed (checkfinalmem); with a report, records what's left there instead.
+ */
 checkfinalmem :: fn(mc : ptr[mut Memcontrol]) {
+    if mc.report is_some {
+        // Upstream: always asserts
+        report := bit_cast[ptr[mut DebugReport]](mc.report)
+        report.finalchecked = true
+        report.leakedblocks = mc.numblocks
+        report.leakedbytes = mc.total
+        return void
+    }
     lua_assert(mc.numblocks == 0)
     lua_assert(mc.total == 0)
 }
 
 /**
- * Called by close_state once a state on allocator a is freed: when a is the debug allocator and that was the last
- * state on it (no block left), checks the memory is all back (checkfinalmem, which upstream runs at exit) and frees
- * the Memcontrol. Nothing for any other allocator.
+ * Called by lua_newstate once it has a state's first block from allocator a: when a is the debug allocator, counts
+ * the state on its Memcontrol (nstates), which close_state counts out (debug_closed). Nothing for any other allocator.
+ */
+debug_opened :: fn(a : runtime.Allocator) {
+    if isdebugalloc(a) {
+        cast[ptr[mut Memcontrol]](a.data).nstates += 1
+    }
+}
+
+/**
+ * Called by close_state once a state on allocator a is freed, its partly built state's too: when a is the debug
+ * allocator, counts the state out (releasememcontrol), which checks and frees the Memcontrol after its last one.
+ * Nothing for any other allocator.
  */
 debug_closed :: fn(a : runtime.Allocator) {
-    if !isdebugalloc(a) {
-        return void
+    if isdebugalloc(a) {
+        releasememcontrol(cast[ptr[mut Memcontrol]](a.data))
     }
-    mc := cast[ptr[mut Memcontrol]](a.data)
-    if mc.numblocks == 0 {
+}
+
+/**
+ * Counts a state or hold out of mc; after the last, checks every block came back (checkfinalmem, which upstream runs
+ * at exit) and frees mc, invalid afterwards.
+ */
+releasememcontrol :: fn(mc : ptr[mut Memcontrol]) {
+    lua_assert(mc.nstates > 0)
+    mc.nstates -= 1
+    if mc.nstates == 0 {
         checkfinalmem(mc)
         freememcontrol(mc)
     }
@@ -1943,10 +2005,19 @@ log2_aux :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
     return .Ok(1)
 }
 
-/** T.externKstr(s): an external string over s's bytes, with no function to free them (externKstr). */
+/**
+ * T.externKstr(s): an external string over s's own bytes, with no function to free them (externKstr); it's valid only
+ * while s is alive, as upstream's.
+ */
 externKstr :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
     len : usize = 0
-    s := luaL_checklstring(L, 1, &len)?
+    _ = luaL_checklstring(L, 1, &len)?
+    /*
+     * Upstream: passes luaL_checklstring's pointer, its '\0' after len; the view ends at len, so the same bytes are
+     * taken again with the '\0' every string has after its contents (an external one's too)
+     */
+    bytes := getstr(tsvalue(obj_at(L, 1)))
+    s := string_of(cast[ptr[u8]](bytes.data), len + 1)
     lua_pushexternalstring(L, s, len, null, null)?
     return .Ok(1)
 }

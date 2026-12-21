@@ -201,6 +201,13 @@ clears_weak_tables_and_ephemerons_in_both_modes #test :: fn(t : ptr[mut testing.
  * __gc (...)"); finalizers may allocate; generational mode finalizes too; and lua_close runs those left, newest first.
  */
 runs_finalizers_in_order_with_resurrection_and_errors #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    if LUA_HARDMEMTESTS {
+        // only the timing of collections differs
+        return testing.skip(
+            t,
+            "LUA_HARDMEMTESTS: full collections at every check run finalizers earlier, so in another order"
+        )
+    }
     code : string :
         \\collectgarbage("incremental")
         \\local log = ""
@@ -368,6 +375,10 @@ steps_through_each_state_keeping_the_invariant #test :: fn(t : ptr[mut testing.T
 
 /* Upstream: entering generational mode makes everything alive old; new objects are G_NEW, survivors age. */
 ages_objects_in_generational_mode #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    if LUA_HARDMEMTESTS {
+        // only the timing of collections differs
+        return testing.skip(t, "LUA_HARDMEMTESTS: the ages it pins assume no collection but the ones it makes")
+    }
     counted := open_counted(0)
     L := testing.require_some(t, counted.L, "a state")?
     g := G(L)
@@ -542,6 +553,10 @@ SWITCH_CHUNK :: "K = K or {} for i = 1, 2000 do K[i % 500 + 1] = {i} end"
  * collects majorminor percent of what was added; minormajor 0 means never major.
  */
 switches_between_minor_and_major_by_the_parameters #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    if LUA_HARDMEMTESTS {
+        // only the timing of collections differs
+        return testing.skip(t, "LUA_HARDMEMTESTS: the collections it counts assume no collection but the ones it makes")
+    }
     counted := open_counted(0)
     L := testing.require_some(t, counted.L, "a state")?
     test_done(luaL_openlibs(L))

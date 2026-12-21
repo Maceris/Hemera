@@ -13,8 +13,26 @@ state_for_tests :: fn() -> ptr[mut lua_State]? {
     return lua_newstate(context.allocator, TEST_SEED)
 }
 
+/** state_for_tests for tests that make objects through the core's internals, anchored nowhere. */
+state_for_internals_tests :: fn() -> ptr[mut lua_State]? {
+    L := lua_newstate(context.allocator, TEST_SEED) or_return null
+    if LUA_HARDMEMTESTS {
+        /*
+         * the tests on these states make objects through the core's internals and keep them anchored nowhere, which
+         * only a collection between two of their steps would show: under LUA_HARDMEMTESTS, which runs one at each new
+         * table key, the collector stays stopped
+         */
+        G(L).gcstp |= GCSTPGC
+    }
+    return L
+}
+
 /** A table whose metatable has field __close set to true: a value luaF_newtbcupval accepts. */
 closable_table :: fn(L : ptr[mut lua_State]) -> ptr[mut Table] {
+    // what's made here is anchored nowhere until the caller anchors it: no collection meanwhile (LUA_HARDMEMTESTS')
+    oldstp := G(L).gcstp
+    G(L).gcstp |= GCSTPGC
+    defer G(L).gcstp = oldstp
     t := luaH_new(L) or_else abort_state("no memory")
     mt := luaH_new(L) or_else abort_state("no memory")
     key : TValue

@@ -436,6 +436,9 @@ testc_coroutine_instructions #test :: fn(t : ptr[mut testing.T]) -> testing.Outc
  * frames, a stack overflow, and to-be-closed variables closed before the panic.
  */
 testc_states_and_checkpanic #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    if LUA_HARDSTACKTESTS {
+        return testing.skip(t, "LUA_HARDSTACKTESTS: a stack overflow moves the whole stack at each call (quadratic)")
+    }
     code : string :
         \\local L1 = T.newstate()
         \\print(type(L1))

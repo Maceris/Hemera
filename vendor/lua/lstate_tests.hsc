@@ -235,6 +235,10 @@ new_thread_protected :: fn(L : ptr[mut lua_State], ud : rawptr) -> Result[void, 
  * still closes, freeing all it took (a thread whose stack failed has none to free).
  */
 newthread_fails_cleanly_at_each_allocation #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    if LUA_HARDSTACKTESTS {
+        // condmovestack's reallocations are allocations too, and their failures are ignored, as upstream's
+        return testing.skip(t, "LUA_HARDSTACKTESTS: the stack's moves add allocations whose failure is ignored")
+    }
     counted := open_counted(0)
     L := testing.require_some(t, counted.L, "a state")?
     first := counted.failing.allocations

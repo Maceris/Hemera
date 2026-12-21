@@ -1418,10 +1418,8 @@ luaH_newkey :: fn(
             newcheckedkey(t, key, value) // insert key in grown table
         }
         luaC_barrierback(L, obj2gco(t), key)
-        /*
-         * for debugging only: any new key may force an emergency collection
-         * Upstream: condchangemem(L, (void)0, (void)0, 1), which does nothing without HARDMEMTESTS
-         */
+        // for debugging only: any new key may force an emergency collection
+        condchangemem(L, 1)?
     }
     return .Ok
 }

@@ -116,6 +116,10 @@ keeps_an_unreachable_threads_open_upvalue_for_a_live_closure #test :: fn(t : ptr
  * finobj and their ages kept consistent (correctpointers), and all are finalized.
  */
 finalizes_objects_marked_at_each_age #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    if LUA_HARDMEMTESTS {
+        // only the timing of collections differs
+        return testing.skip(t, "LUA_HARDMEMTESTS: the ages it pins assume no collection but the ones it makes")
+    }
     code : string :
         \\collectgarbage("generational")
         \\collectgarbage("generational")
@@ -144,6 +148,10 @@ finalizes_objects_marked_at_each_age #test :: fn(t : ptr[mut testing.T]) -> test
  * old0 and gray.
  */
 ages_objects_through_barriers #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    if LUA_HARDMEMTESTS {
+        // only the timing of collections differs
+        return testing.skip(t, "LUA_HARDMEMTESTS: the ages it pins assume no collection but the ones it makes")
+    }
     code : string :
         \\collectgarbage("generational")
         \\collectgarbage("generational")
@@ -193,6 +201,13 @@ ages_objects_through_barriers #test :: fn(t : ptr[mut testing.T]) -> testing.Out
  * Upstream: a finalizer that runs in lua_close and sets another finalizer: the new one never runs (GCSTPCLS).
  */
 never_runs_a_finalizer_set_while_closing #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    if LUA_HARDMEMTESTS {
+        // only the timing of collections differs
+        return testing.skip(
+            t,
+            "LUA_HARDMEMTESTS: a full collection at the chunk's next check finalizes the object before \"end\""
+        )
+    }
     code : string :
         \\collectgarbage("incremental")
         \\setmetatable({}, {__gc = function ()

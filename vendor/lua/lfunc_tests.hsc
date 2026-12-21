@@ -350,6 +350,10 @@ poptbclist_skips_dummy_nodes #test :: fn(t : ptr[mut testing.T]) -> testing.Outc
  * fake "__close" for the lookup, which needs no string table since luaT_gettmbyobj compares short strings by address.
  */
 fake_closable_table :: fn(L : ptr[mut lua_State]) -> ptr[mut Table] {
+    // what's made here is anchored nowhere until the caller anchors it: no collection meanwhile (LUA_HARDMEMTESTS')
+    oldstp := G(L).gcstp
+    G(L).gcstp |= GCSTPGC
+    defer G(L).gcstp = oldstp
     closename := fake_string(L, "__close")
     G(L).tmname[cast[usize](TMS.TM_CLOSE)] = closename
     mt := luaH_new(L) or_else abort_state("no memory")

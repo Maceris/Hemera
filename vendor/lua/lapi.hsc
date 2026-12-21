@@ -1878,6 +1878,11 @@ lua_gc :: fn(L : ptr[mut lua_State], what : i32, args : any...) -> Result[i32, T
             luaC_step(L)?
             work = 1
         }
+        if LUA_HARDMEMTESTS && gcrunning(g) {
+            // condchangemem
+            luaC_fullgc(L, 0)?
+            work = 1
+        }
         if work != 0 && g.gcstate == GCSpause {
             // end of cycle?
             res = 1 // signal it

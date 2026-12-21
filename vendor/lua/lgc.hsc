@@ -276,7 +276,7 @@ gcrunning :: fn(g : ptr[global_State]) -> bool {
  * Runs a collector step when g's debt is due (luaC_checkGC; luaC_condGC with no pre and pos code). Callers with pre
  * and pos code (the VM's checkGC, lua_gc's LUA_GCSTEP) write luaC_condGC out.
  *
- * Upstream: condchangemem, HARDMEMTESTS' full collection at every check, isn't ported.
+ * Then, in a LUA_HARDMEMTESTS build, a full collection (condchangemem).
  *
  * @return Raises what luaC_step raises: a finalizer's error is a warning, so only a raise to L's outermost protected
  *     call (luaD_throwbaselevel, which GCTM's luaD_pcall passes on), or, in the test build, what luai_tracegc's traced
@@ -285,6 +285,21 @@ gcrunning :: fn(g : ptr[global_State]) -> bool {
 luaC_checkGC :: fn(L : ptr[mut lua_State]) -> Result[void, Thrown] {
     if G(L).GCdebt <= 0 {
         luaC_step(L)?
+    }
+    condchangemem(L, 0)?
+    return .Ok
+}
+
+/**
+ * A full collection while the collector runs, in a LUA_HARDMEMTESTS build only (condchangemem, with no pre and pos
+ * code: a caller with some writes it around the call). Nothing otherwise.
+ *
+ * @param emg 1 for an emergency collection (luaH_newkey's), which runs no finalizers; 0 for a full one.
+ * @return Raises what luaC_fullgc raises.
+ */
+condchangemem :: fn(L : ptr[mut lua_State], emg : i32) -> Result[void, Thrown] {
+    if LUA_HARDMEMTESTS && gcrunning(G(L)) {
+        luaC_fullgc(L, emg)?
     }
     return .Ok
 }

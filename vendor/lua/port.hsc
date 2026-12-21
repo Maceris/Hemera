@@ -38,6 +38,23 @@ LUA_TESTS :: #run compiler.target_setting("lua_tests", default = "off") == "on"
  */
 LUAI_ASSERT :: LUA_TESTS || #run compiler.target_setting("lua_assert", default = "on") != "off"
 
+/**
+ * Whether every chance to collect runs a full collection (upstream's HARDMEMTESTS, its condchangemem): each
+ * luaC_checkGC, the VM's checkGC, lua_gc's LUA_GCSTEP and each new table key (an emergency collection there) run
+ * luaC_fullgc while the collector runs, so an object left unanchored across one is freed at once. On with
+ * `--setting=lua_hardmemtests=on`, off by default; a stress build, far slower, for running the tests and the suite
+ * under (README, The Test Build).
+ */
+LUA_HARDMEMTESTS :: #run compiler.target_setting("lua_hardmemtests", default = "off") == "on"
+
+/**
+ * Whether every stack check moves the stack (upstream's HARDSTACKTESTS, its condmovestack): luaD_checkstack, when it
+ * has the room already, and luaD_shrinkstack, when it doesn't shrink, reallocate the stack at its size, so a view or
+ * pointer into it kept across one reads freed memory. On with `--setting=lua_hardstacktests=on`, off by default; a
+ * stress build, as LUA_HARDMEMTESTS is.
+ */
+LUA_HARDSTACKTESTS :: #run compiler.target_setting("lua_hardstacktests", default = "off") == "on"
+
 /** Ends the program for a stack index past the stack's end, which upstream's checks before each push rule out. */
 stack_overrun :: fn(location := #caller_location) #never_returns {
     runtime.assert(false, "a stack slot past the stack's end", location)

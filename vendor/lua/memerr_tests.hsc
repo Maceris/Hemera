@@ -65,6 +65,10 @@ ME_GROW_CHUNK :: "local ok, e = pcall(function () local t = {} for i = 1, 300 do
  * own (lstate_tests has those), and a failure while opening the libraries is a memory error from lua_pcall.
  */
 opens_a_state_and_its_libraries_failing_each_allocation #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    if LUA_HARDSTACKTESTS {
+        // condmovestack's reallocations are allocations too, and their failures are ignored, as upstream's
+        return testing.skip(t, "LUA_HARDSTACKTESTS: the stack's moves add allocations whose failure is ignored")
+    }
     counted := open_counted(0)
     L := testing.require_some(t, counted.L, "a state with all the memory it wants")?
     _ = pause_emergency_gc(L)
@@ -106,6 +110,10 @@ opens_a_state_and_its_libraries_failing_each_allocation #test :: fn(t : ptr[mut 
  * with the message on the top; then, the collector back, the state loads and runs the chunk.
  */
 loads_failing_each_allocation #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    if LUA_HARDSTACKTESTS {
+        // condmovestack's reallocations are allocations too, and their failures are ignored, as upstream's
+        return testing.skip(t, "LUA_HARDSTACKTESTS: the stack's moves add allocations whose failure is ignored")
+    }
     counted := open_counted(0)
     L := testing.require_some(t, counted.L, "a state")?
     _ = pause_emergency_gc(L)
@@ -250,6 +258,10 @@ strt_watch_function : runtime.AllocatorFn : fn(
  * failed.
  */
 grows_a_table_failing_each_allocation #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    if LUA_HARDSTACKTESTS {
+        // condmovestack's reallocations are allocations too, and their failures are ignored, as upstream's
+        return testing.skip(t, "LUA_HARDSTACKTESTS: the stack's moves add allocations whose failure is ignored")
+    }
     grow_failing_each(t, true)?
     grow_failing_each(t, false)?
     return .Ok

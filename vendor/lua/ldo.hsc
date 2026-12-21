@@ -75,21 +75,43 @@ ERRORSTACKSIZE :: MAXSTACK + STACKERRSPACE
 /*
  * ldo.h's macros, to port as functions or constants (README, Names):
  *
- * #define condmovestack(L,pre,pos) ((void)0)  (defined more than once, under #if)
  * #define luaD_checkstackaux(L,n,pre,pos) \
  * 	if (l_unlikely(L->stack_last.p - L->top.p <= (n))) \
  * 	  { pre; luaD_growstack(L, n, 1); pos; } \
  * 	else { condmovestack(L,pre,pos); }
  */
 
+/*
+ * 'condmovestack' is used in heavy tests to force a stack reallocation
+ * at every check.
+ */
+
 /**
- * Makes room for n more slots above L.top, growing the stack when fewer than n + 1 are left (luaD_checkstack).
+ * Reallocates L's stack at its size, in a LUA_HARDSTACKTESTS build only (condmovestack, with no pre and pos code: a
+ * stack index needs no saving); nothing otherwise. A failed reallocation is ignored, the stack left where it was.
+ *
+ * @return Raises nothing a failed reallocation would (raiseerror 0); the Result is luaD_reallocstack's.
+ */
+condmovestack :: fn(L : ptr[mut lua_State]) -> Result[void, Thrown] {
+    if LUA_HARDSTACKTESTS {
+        sz := stacksize(L)
+        _ = luaD_reallocstack(L, sz, 0)?
+    }
+    return .Ok
+}
+
+/**
+ * Makes room for n more slots above L.top, growing the stack when fewer than n + 1 are left (luaD_checkstack); in a
+ * LUA_HARDSTACKTESTS build, moves it otherwise (condmovestack).
  *
  * @return Raises a stack overflow or memory error.
  */
 luaD_checkstack :: fn(L : ptr[mut lua_State], n : i32) -> Result[void, Thrown] {
     if intrinsics.unlikely(cast[i64](L.stack_last.p) - cast[i64](L.top.p) <= cast[i64](n)) {
         luaD_growstack(L, n, 1)?
+    }
+    else {
+        condmovestack(L)?
     }
     return .Ok
 }
@@ -458,7 +480,10 @@ luaD_shrinkstack :: fn(L : ptr[mut lua_State]) -> Result[void, Thrown] {
         nsize := if inuse > MAXSTACK / 2 { MAXSTACK } else { inuse * 2 }
         _ = luaD_reallocstack(L, nsize, 0)? // ok if that fails
     }
-    // Upstream: else condmovestack, which moves the stack only in a debugging build
+    else {
+        // (change only for debugging)
+        condmovestack(L)?
+    }
     luaE_shrinkCI(L) // shrink CI list
     return .Ok
 }

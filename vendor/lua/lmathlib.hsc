@@ -8,6 +8,13 @@ package lua
 /** Whether all of lmathlib.c is ported. */
 LMATHLIB_PORTED :: false
 
+/*
+ * To port with the rest (L5): the test build (LUA_TESTS) must define what ltests.h does here. LUA_RAND32 makes the
+ * generator (xoshiro256**) run on pairs of 32-bit halves, upstream's code for machines without a 64-bit integer, so the
+ * test build exercises it; and LUA_COMPAT_MATHLIB adds atan2, cosh, sinh, tanh, pow and log10 to mathlib. Each a
+ * constant following the setting, as ltests.h's limits are (README, The Test Build).
+ */
+
 RanState :: struct {
     s : lua_Unsigned[4],
 }
