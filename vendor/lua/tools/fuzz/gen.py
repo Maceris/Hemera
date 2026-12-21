@@ -178,7 +178,7 @@ class Gen:
             op = self.pick(self.ARITH)
             if op == "^":
                 # Exponents at the edges of pow's special cases; std:math's pow is off by an ulp from libm's now
-                # and then (lmathlib_tests.hsc), which fuzz.py tells apart (allow.py's pow-last-bit).
+                # and then (lmathlib_tests.hsc), which fuzz.py tells apart (allow.py's libm-last-bits).
                 e = lit("num", self.pick(["0", "1", "2", "3", "-1", "-2", "0.5", "10", "0.0", "-0.0", "(1/0)", "(-1/0)", "(0/0)", "64", "63", "-1074"]))
                 return join("num", "(", self.num(d - 1), " ^ ", e, ")")
             return join("num", "(", self.num(d - 1), " ", op, " ", self.num(d - 1), ")")
@@ -199,7 +199,7 @@ class Gen:
         return self.num(d)
 
     def num_call(self, d):
-        f = self.r.randint(0, 17)
+        f = self.r.randint(0, 19)
         a = lambda: self.num(d - 1)
         if f == 0:
             return join("num", "math.floor(", a(), ")")
@@ -239,6 +239,17 @@ class Gen:
             return join("num", "(", a(), " % ", self.pick(["0", "0.0", "-0.0", "1", "-1", "math.huge", "-math.huge", "3", "-3", "0.5"]), ")")
         if f == 16:
             return join("num", "utf8.len(", self.str_expr(d - 1), ")")
+        if f == 17:
+            # libm's functions: std:math's round differently now and then (fuzz.py tells those apart, allow.py's
+            # libm-last-bits).
+            name = self.pick(["exp", "log", "sin", "cos", "tan", "asin", "acos", "atan"])
+            return join("num", "math." + name + "(", a(), ")")
+        if f == 18:
+            if self.chance(0.5):
+                base = lit("num", self.pick(["2", "10", "3", "0.5", "1", "0", "-2", "math.huge", "2.0", "10.0"]))
+            else:
+                base = a()
+            return join("num", "math." + self.pick(["log", "atan"]) + "(", a(), ", ", base, ")")
         return join("num", "(", self.num_leaf(), " + 0.0)")
 
     def small_int(self):
@@ -467,7 +478,8 @@ class Gen:
         "table.pack", "table.sort", "math.abs", "math.ceil", "math.floor", "math.fmod", "math.max", "math.min",
         "math.modf", "math.tointeger", "math.type", "math.ult", "math.sqrt", "tonumber", "tostring", "select",
         "type", "rawlen", "rawequal", "rawget", "utf8.char", "utf8.codepoint", "utf8.len", "utf8.offset",
-        "utf8.codes", "next", "ipairs", "setmetatable", "getmetatable", "assert", "error", "pcall",
+        "utf8.codes", "next", "ipairs", "setmetatable", "getmetatable", "assert", "error", "pcall", "math.exp",
+        "math.log", "math.sin", "math.cos", "math.tan", "math.asin", "math.acos", "math.atan",
     ]
 
     def arg_any(self, d):
@@ -515,11 +527,288 @@ class Gen:
 
     # --- statement blocks ---
 
+    # --- blocks for what the expressions above don't reach ---
+    #
+    # Each is the text of a chunk loaded and run by its case ('chunk' below), so a syntax error in one (5.5's syntax
+    # cases make some on purpose) is that case's result, not the program's end. Based on the L7 review's gen2.py.
+
+    GAP_VALUES = ["0", "1", "-1", "2", "3", "7", "10", "100", "math.maxinteger", "math.mininteger",
+                  "(math.maxinteger - 1)", "(math.mininteger + 1)", "2^53", "-2^63", "2^63", "1.5", "-0.0", "0.0", "3.0",
+                  "1e308", "(1/0)", "(-1/0)", "0x7fffffff", "4294967296"]
+    GAP_STRINGS = ['"abc"', '""', '"\\0a\\0"', '"10"', '"0x10"', '" 5 "', '"1e1"', '"x y"', '"\\xff\\xfe"',
+                   '"\\u{10FFFF}"', '"\\xF4\\x90\\x80\\x80"', '"\\xED\\xA0\\x80"', '"\\xC0\\x80"', '"a\\u{7FF}b\\u{800}c"',
+                   '"\\xF0\\x9F\\x98\\x80z"', '"\\x80"', '"\\xE4\\xBD"', '"\\u{7FFFFFFF}"', '"\\xFD\\xBF\\xBF\\xBF\\xBF\\xBF"']
+
+    def chunk(self, body):
+        """A block running `body` as a chunk of its own: its syntax error, if any, is its result."""
+        return lit("block", "local f, e = load([=====[%s]=====], '=c') if not f then return 'SYNTAX', e end\nreturn f()"
+                   % body)
+
+    def random_block(self):
+        """math.random's results after math.randomseed: xoshiro256**'s sequence, its ranges and its errors."""
+        seed = self.pick(["0", "1", "42", "-1", "math.maxinteger", "math.mininteger", "1.5", "2^53", "-0.0",
+                          "123456789012", "'7'", "{}"])
+        seed2 = self.pick(["", ", 0", ", 7", ", math.mininteger", ", -1", ", 2.5"])
+        ints = self.GAP_VALUES[:12]
+        calls = []
+        for _ in range(self.r.randint(1, 8)):
+            calls.append(self.pick(["math.random()", "math.random(0)", "math.random(%s)" % self.pick(ints),
+                                    "math.random(%s, %s)" % (self.pick(ints), self.pick(ints)), "math.random(3.0)",
+                                    "math.random(1, 2, 3)", "math.random(1.5)", "math.random(-10, -1)",
+                                    "math.random(math.mininteger, math.maxinteger)", "math.random('5')"]))
+        # A seed math.randomseed refuses leaves the state it had, which the interpreter seeded at random: seed again.
+        body = ("local s = table.pack(pcall(math.randomseed, %s%s)) local r = {tostring(s[1]), select('#', s[2], s[3])} "
+                "if not s[1] then math.randomseed(1) end " % (seed, seed2))
+        body += " ".join("r[#r + 1] = select(2, pcall(function() return %s end))" % c for c in calls)
+        body += (" local o = {} for i = 1, #r do o[i] = (math.type(r[i]) or type(r[i])) .. ':' .. tostring(r[i]) end "
+                 "return table.concat(o, ' ')")
+        return self.chunk(body)
+
+    def closure_block(self):
+        """Closures over loop variables and block locals, each iteration's its own; goto backward and past blocks."""
+        n = self.r.randint(1, 5)
+        kind = self.r.randint(0, 4)
+        if kind == 0:
+            body = ("local fs = {} for i = 1, %d do local j = i * 2 fs[#fs + 1] = function() j = j + 1 return i, j end end "
+                    "local o = {} for k = 1, #fs do local a, b = fs[k]() local c, d = fs[k]() o[#o + 1] = a .. ':' .. b .. ':' .. d end "
+                    "return table.concat(o, ' ')" % n)
+        elif kind == 1:
+            body = ("local fs = {} local i = 1 repeat local x = i * 3 fs[#fs + 1] = function() x = x + 1 return x end i = i + 1 "
+                    "until x > %d or i > 50 local o = {} for k = 1, #fs do o[#o + 1] = fs[k]() + fs[k]() end "
+                    "return #fs, table.concat(o, ',')" % (n * 4))
+        elif kind == 2:
+            body = ("local o = {} for i = 1, %d do if i %% 2 == 0 then goto cont end do local v = i o[#o + 1] = function() return v end end "
+                    "::cont:: end local s = 0 for _, f in ipairs(o) do s = s * 10 + f() end return s" % (n * 3))
+        elif kind == 3:
+            body = ("local a = 0 local fs = {} ::top:: a = a + 1 local b = a fs[#fs + 1] = function() b = b + 10 return b end "
+                    "if a < %d then goto top end local o = {} for k = 1, #fs do o[k] = fs[k]() end return a, table.concat(o, ',')" % n)
+        else:
+            body = ("local fs = {} for k, v in ipairs({%s}) do fs[#fs + 1] = function() return k, v end end "
+                    "local o = {} for _, f in ipairs(fs) do local k, v = f() o[#o + 1] = k .. '=' .. tostring(v) end "
+                    "while #o < 10 do local w = #o fs[#fs + 1] = function() return w end o[#o + 1] = fs[#fs]() end "
+                    "return table.concat(o, ' ')" % ", ".join(self.pick(["'a'", "1", "2.5", "true"]) for _ in range(n)))
+        return self.chunk(body)
+
+    def load_block(self):
+        """load with a string or a reader, an environment and a mode, and what the loaded function then sees."""
+        src = self.pick(["return x", "x = 5 return x", "return ...", "local a <const> = 1 return a + (y or 0)", "return _ENV",
+                         "return function() return x end", "x =", "\\27Lua", "return 1 .. ", "goto nope", "return #arg",
+                         "local x <close> = nil return 1", "return select('#', ...)", "return y, z", "return x.y",
+                         "local _ENV = {x = 3} return x"])
+        env = self.pick(["", ", nil", ", {x = 1, y = 2}", ", setmetatable({}, {__index = function(t, k) return k end})",
+                         ", 3", ", {}"])
+        mode = self.pick(["nil", "'t'", "'b'", "'bt'", "'x'", "'tb'"])
+        how = self.r.randint(0, 2)
+        quoted = "'" + src.replace("\\", "\\\\").replace("'", "\\'") + "'"
+        if how == 0:
+            loader = "load(%s, '=c', %s%s)" % (quoted.replace("\\\\27", "\\27"), mode, env)
+        elif how == 1:
+            pieces = [src[i:i + 3] for i in range(0, len(src), 3)] + [self.pick(["nil", "''"])]
+            loader = ("(function() local p = {%s} local i = 0 return load(function() i = i + 1 return p[i] end, '=r', %s%s) end)()"
+                      % (", ".join(x if x in ("nil", "''") else "'" + x.replace("\\27", "\\27").replace("'", "\\'") + "'"
+                                   for x in pieces), mode, env))
+        else:
+            # A reader that gives one odd value, then nothing (a number is a string to it).
+            first = self.pick(["1", "{}", "nil", "''", "error('in reader')", "'return 7'", "true"])
+            loader = ("(function() local k = 0 return load(function() k = k + 1 if k == 1 then return %s end end, %s) end)()"
+                      % (first, self.pick(["'=e'", "nil", "{}"])))
+        return self.chunk("local f, e = %s if not f then return 'E', e end local res = table.pack(pcall(f, 7, 8)) "
+                          "local o = {} for i = 1, res.n do local v = res[i] o[i] = type(v) == 'table' and (v == _G and 'G' or 'tbl') "
+                          "or tostring(v) end return table.concat(o, ' ')" % loader)
+
+    def xpcall_block(self):
+        """Error objects of every type (one with __tostring), error levels, and xpcall's handlers, from deep inside."""
+        obj = self.pick(["'msg'", "{code = 1}", "setmetatable({}, {__tostring = function() return 'OBJ' end})", "nil",
+                         "42", "true", "2^63", "function() end", "coroutine.running()", "1.5"])
+        lvl = self.pick(["", ", 0", ", 1", ", 2", ", 3", ", -1", ", 'x'"])
+        handler = self.pick(["function(m) return 'H:' .. type(m) end", "function(m) error('again') end",
+                             "function(m) return m end", "false", "function(m) return select('#', m) end",
+                             "function(m) return tostring(m) end", "function(m) return m, 2, 3 end",
+                             "function(m) local t = setmetatable({}, {__index = function() error('deeper') end}) return t.x end"])
+        deep = self.pick(["", "local function rec(n) if n == 0 then error(%s%s) end return rec(n - 1) + 1 end return rec(5)",
+                          "return setmetatable({}, {__index = function() error(%s%s) end}).x",
+                          "local x <close> = setmetatable({}, {__close = function(o, e) error(%s%s) end}) return 1",
+                          "return coroutine.wrap(function() error(%s%s) end)()",
+                          "return string.gsub('ab', '.', function() error(%s%s) end)",
+                          "return table.sort({3, 2, 1}, function() error(%s%s) end)",
+                          "return tostring(setmetatable({}, {__tostring = function() error(%s%s) end}))"])
+        inner = "error(%s%s)" % (obj, lvl) if deep == "" else deep % (obj, lvl)
+        fn = "function() %s end" % inner
+        call = "pcall(%s)" % fn if self.chance(0.4) else "xpcall(%s, %s)" % (fn, handler)
+        return self.chunk("local res = table.pack(%s) local o = {} for i = 1, res.n do local v = res[i] "
+                          "o[i] = type(v) == 'string' and (v:gsub('\\n.*', '')) or "
+                          "(type(v) == 'table' and getmetatable(v) and tostring(v)) or type(v) end "
+                          "return table.concat(o, ' | ')" % call)
+
+    def close_block(self):
+        """To-be-closed variables left by return, error, break, goto and a coroutine's close; __close erring and
+        yielding."""
+        n = self.r.randint(1, 3)
+        decls = []
+        for k in range(n):
+            cl = self.pick(["function(o, e) log[#log + 1] = 'c%d:' .. tostring(e) end" % k,
+                            "function(o, e) log[#log + 1] = 'c%d' error('x%d', 0) end" % (k, k),
+                            "function(o, e) log[#log + 1] = 'c%d' coroutine.yield('y%d') end" % (k, k),
+                            "function(o, e) log[#log + 1] = 'c%d' error(setmetatable({}, {__tostring = function() return 'E%d' end})) end" % (k, k)])
+            v = self.pick(["setmetatable({}, {__close = %s})" % cl, "nil", "false", "{}", "setmetatable({}, {__close = 1})"])
+            decls.append("local v%d <close> = %s" % (k, v))
+        exitway = self.pick(["return 'r'", "error('boom', 0)", "do end", "goto out", "break"])
+        body = " ".join(decls) + " " + exitway
+        if exitway == "break":
+            body = "for _ = 1, 2 do %s end" % body
+        elif exitway == "goto out":
+            body = "do %s end ::out::" % body
+        else:
+            body = "do %s end" % body
+        wrap = self.r.randint(0, 2)
+        if wrap == 0:
+            run = "local ok, e = pcall(function() %s end) log[#log + 1] = tostring(ok) .. '/' .. tostring(e)" % body
+        elif wrap == 1:
+            run = ("local co = coroutine.create(function() %s return 'end' end) for i = 1, 5 do local ok, a = coroutine.resume(co) "
+                   "log[#log + 1] = tostring(ok) .. '/' .. tostring(a) .. '/' .. coroutine.status(co) end" % body)
+        else:
+            run = ("local co = coroutine.create(function() %s coroutine.yield('mid') return 'end' end) local ok, a = coroutine.resume(co) "
+                   "log[#log + 1] = tostring(a) local r = table.pack(coroutine.close(co)) "
+                   "log[#log + 1] = tostring(r[1]) .. '/' .. tostring(r[2]) .. '/' .. coroutine.status(co)" % body)
+        return self.chunk("local log = {} %s return table.concat(log, ' ')" % run)
+
+    def yield_block(self):
+        """Yields across pcall, xpcall, sort, gsub and from inside metamethods, resumed until the coroutine ends."""
+        where = self.pick([
+            "local t = setmetatable({}, {__index = function(t, k) return coroutine.yield(k) end}) return t.a .. t.b",
+            "local t = setmetatable({}, {__add = function(a, b) return coroutine.yield('add') end}) return t + 1",
+            "local t = setmetatable({}, {__lt = function(a, b) return coroutine.yield('lt') end}) return t < t",
+            "local t = setmetatable({}, {__le = function(a, b) return coroutine.yield('le') end}) return 1 <= t",
+            "local t = setmetatable({}, {__concat = function(a, b) return coroutine.yield('cat') end}) return 'x' .. t .. 'y'",
+            "local t = setmetatable({}, {__eq = function(a, b) return coroutine.yield('eq') end}) return t == setmetatable({}, getmetatable(t))",
+            "local t = setmetatable({}, {__len = function(a) return coroutine.yield('len') end}) return #t",
+            "local t = setmetatable({}, {__call = function(self, a) return coroutine.yield(a) end}) return t('call')",
+            "local t = setmetatable({}, {__unm = function(a) return coroutine.yield('unm') end}) return -t",
+            "local t = setmetatable({}, {__close = function() coroutine.yield('close') end}) do local x <close> = t end return 'after'",
+            "return pcall(function() return coroutine.yield('inpcall') end)",
+            "return pcall(pcall, function() coroutine.yield('pp') error('e2') end)",
+            "return select(2, xpcall(function() return coroutine.yield('inxpcall') end, print))",
+            "return xpcall(function() error('x') end, function(m) return coroutine.yield('inhandler') end)",
+            "return table.sort({3, 1, 2}, function(a, b) coroutine.yield('sort') return a < b end)",
+            "return string.gsub('ab', '.', function(c) return coroutine.yield(c) end)",
+            "for i = 1, 3 do coroutine.yield(i) end return 'fin'",
+            "local t = setmetatable({}, {__newindex = function(t, k, v) coroutine.yield('ni') rawset(t, k, v) end}) t.a = 1 return t.a",
+            "return coroutine.wrap(function() coroutine.yield('inner') end)(), coroutine.yield('outer')",
+            "return coroutine.isyieldable(), coroutine.status(coroutine.running())",
+            "local co = coroutine.running() return coroutine.resume(co)",
+            "return coroutine.close(coroutine.running())",
+            "for k, v in function(s, c) if c < 3 then return coroutine.yield(c) or c + 1 end end, nil, 0 do end return 'gf'",
+        ])
+        vals = self.pick(["", ", 1", ", 'v'", ", nil, 2"])
+        return self.chunk("local co = coroutine.create(function() %s end) local o = {} for i = 1, 5 do "
+                          "local res = table.pack(coroutine.resume(co%s)) for j = 1, res.n do o[#o + 1] = tostring(res[j]) end "
+                          "o[#o + 1] = coroutine.status(co) end return table.concat(o, ' ')" % (where, vals))
+
+    def syntax55_block(self):
+        """5.5's syntax: global declarations, named varargs (...t), const and close locals, read-only loop variables."""
+        src = self.pick([
+            "local function f(...t) return t.n, #t, t[1], t[t.n] end return f(%s)",
+            "local function f(a, ...t) t.n = 99 return select('#', ...), t.n end return f(%s)",
+            "local function f(...t) local u = t return function() return u.n end end return f(%s)()",
+            "local function f(...t) t = nil return select('#', ...) end return f(%s)",
+            "local function f(...t) return ... end return f(%s)",
+            "global x x = %s return x",
+            "global<const> y return y, %s",
+            "global none local function g() return %s end return g()",
+            "global none return math, %s",
+            "for i = 1, 3 do i = i + 1 end return %s",
+            "for k, v in pairs({}) do k = 1 end return %s",
+            "for i = 1, 2 do local f = function() i = 5 end end return %s",
+            "global<const> * return math.max(%s)",
+            "local a <const> = %s a = 1 return a",
+            "local a <const> = %s return function() a = 2 end",
+            "global function gf() return %s end return gf()",
+            "local x <close>, y = nil, %s return y",
+            "local x <close>, y <close> = nil, nil return %s",
+            "global a, b = %s return a, b",
+            "global<close> c = nil return %s",
+            "local a <foo> = %s",
+            "global *; x = %s return x",
+        ])
+        args = ", ".join(self.pick(["1", "nil", "'s'", "2.5", "nil, nil"]) for _ in range(self.r.randint(0, 4)))
+        code = src % (args if args else "nil")
+        return self.chunk("local f, e = load(%s, '=s', 't', setmetatable({}, {__index = _G})) if not f then return 'E', e end "
+                          "local res = table.pack(pcall(f)) local o = {} for i = 1, res.n do o[i] = tostring(res[i]) end "
+                          "return table.concat(o, ' ')" % ("[==[" + code + "]==]"))
+
+    def keys_block(self):
+        """Float keys and their normalisation to integers (2^53, -0.0, 3.0), NaN and nil keys, and the keys pairs
+        sees, sorted."""
+        values = self.GAP_VALUES + ['"1"', '"a"', "true", "false", "0/0", "nil", "2^63 - 1024", "1e15", "-(2^53)"]
+        ks = [self.pick(values) for _ in range(self.r.randint(1, 8))]
+        lines = ["local t = {}"]
+        for i, k in enumerate(ks):
+            lines.append("pcall(function() t[%s] = %d end)" % (k, i))
+        if self.chance(0.3):
+            lines.append("t = {%s}" % ", ".join("[%s] = %d" % (k, i) for i, k in enumerate(ks) if k not in ("0/0", "nil")))
+        probes = [self.pick(values) for _ in range(4)]
+        lines.append("local o = {} for _, k in ipairs({%s}) do o[#o + 1] = tostring(t[k]) end" % ", ".join(probes))
+        lines.append("local ks = {} for k, v in pairs(t) do ks[#ks + 1] = (math.type(k) or type(k)) .. ':' .. tostring(k) .. '=' .. v end table.sort(ks)")
+        lines.append("o[#o + 1] = table.concat(ks, ',') o[#o + 1] = select(2, pcall(rawset, t, 0/0, 1)) "
+                     "o[#o + 1] = select(2, pcall(rawset, t, nil, 1)) o[#o + 1] = (pcall(next, t, %s))" % self.pick(values))
+        lines.append("for i = 1, #o do o[i] = tostring(o[i]) end return table.concat(o, ' ')")
+        return self.chunk(" ".join(lines))
+
+    def utf8_block(self):
+        """utf8's functions on strict and lax input: surrogates, overlongs, sequences past 10FFFF, 6-byte forms."""
+        s = self.pick(self.GAP_STRINGS)
+        f = self.pick(["utf8.len(%s, %s, %s, %s)", "utf8.codepoint(%s, %s, %s, %s)", "utf8.offset(%s, %s, %s)",
+                       "(function(s, lax) local o = {} for p, c in utf8.codes(s, lax) do o[#o + 1] = p .. '=' .. c end "
+                       "return table.concat(o, ',') end)(%s, %s)", "utf8.char(%s, %s)", "string.match(%s, utf8.charpattern)",
+                       "(function(s) local o = {} for c in string.gmatch(s, utf8.charpattern) do o[#o + 1] = #c end "
+                       "return table.concat(o, ',') end)(%s)"])
+        n = f.count("%s")
+        args = [s] + [self.pick(["1", "-1", "2", "0", "3", "-3", "10", "nil", "true", "false", "math.mininteger", "0x7FFFFFFF",
+                                 "0x80000000"]) for _ in range(n - 1)]
+        return self.chunk("local res = table.pack(pcall(function() return %s end)) local o = {} for i = 1, res.n do "
+                          "o[i] = tostring(res[i]) end return table.concat(o, ' ')" % (f % tuple(args)))
+
+    def strmeta_block(self):
+        """Arithmetic on strings through the string metatable, and its metamethods called directly."""
+        pool = self.GAP_STRINGS + self.GAP_VALUES[:10]
+        a, b = self.pick(pool + ["{}", "nil", "true"]), self.pick(pool + ["{}"])
+        op = self.pick(["+", "-", "*", "/", "//", "%", "^", "&", "|", "~", "<<", ">>"])
+        direct = self.pick(["__add", "__sub", "__unm", "__mod", "__idiv", "__div", "__pow", "__mul", "__index"])
+        r = self.r.random()
+        if r < 0.5:
+            e = "(%s) %s (%s)" % (a, op, b)
+        elif r < 0.65:
+            e = "-(%s)" % a
+        else:
+            e = "getmetatable('').%s(%s%s)" % (direct, a, self.pick(["", ", " + b, ", " + b + ", 3"]))
+        return self.chunk("local res = table.pack(pcall(function() return %s end)) local o = {} for i = 1, res.n do "
+                          "local v = res[i] o[i] = (math.type(v) or type(v)) .. ':' .. tostring(v) end "
+                          "return table.concat(o, ' ')" % e)
+
+    def gap_block(self):
+        return self.pick([self.random_block, self.closure_block, self.load_block, self.xpcall_block, self.close_block,
+                          self.yield_block, self.syntax55_block, self.keys_block, self.utf8_block,
+                          self.strmeta_block])()
+
+    TOP_ENDINGS = [
+        "error('top')", "error({})", "error(setmetatable({}, {__tostring = function() return 'OBJ' end}))",
+        "error(setmetatable({}, {__tostring = function() return 42 end}))", "error(nil)", "error(12)", "error(true)",
+        "error('x', 0)", "error(setmetatable({}, {__name = 'NN'}))", "local t = nil; t.x = 1",
+        "coroutine.wrap(function() error('in co') end)()", "os.exit(3)", "os.exit(true)", "os.exit(false)",
+        "io.write('partial') error('after')", "error(2^63)", "local function f() return f() + 1 end f()",
+    ]
+
+    def top_ending(self):
+        """A program's last statement, outside any pcall: an uncaught error (lua.c's message) or os.exit's code."""
+        return lit("top", self.pick(self.TOP_ENDINGS))
+
     def block(self):
         """
         A statement case: a Node of kind 'block', the body of a function returning what it computed. Its
         expressions are Nodes inside it, so fuzz.py shrinks them and looks into them as it does an expression case's.
         """
+        if self.chance(0.5):
+            return self.gap_block()
         f = self.r.randint(0, 9)
         if f == 6:
             return self.meta_block()
@@ -714,14 +1003,20 @@ end
 
 
 def case_text(index, case):
-    """The program text of one case: an expression Node, or a Node of kind 'block' (a function's body)."""
+    """
+    The program text of one case: an expression Node, a Node of kind 'block' (a function's body), or one of kind
+    'top' (a program's last statement, run as it is).
+    """
+    if case.kind == "top":
+        return case.text() + "\n"
     if case.kind == "block":
         return "T(%d, function()\n%s\nend)\n" % (index, case.text())
     return "T(%d, function() return %s end)\n" % (index, case.text())
 
 
 def program(cases, first_index=0):
-    return PRELUDE + "".join(case_text(first_index + i, c) for i, c in enumerate(cases))
+    """The program of `cases`, numbered from `first_index`; its last line, "@done", says it ran to its end."""
+    return PRELUDE + "".join(case_text(first_index + i, c) for i, c in enumerate(cases)) + "io.write('@done\\n')\n"
 
 
 def make_cases(seed, count):
@@ -730,4 +1025,6 @@ def make_cases(seed, count):
     out = []
     for _ in range(count):
         out.append(g.case() if g.chance(0.75) else g.block())
+    if count > 1 and g.chance(0.1):
+        out[-1] = g.top_ending()
     return out

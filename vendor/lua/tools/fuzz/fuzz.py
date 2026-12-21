@@ -1,21 +1,35 @@
 """
 Differential fuzzer: random Lua programs run on C Lua and on the port's tools/lua, their outputs compared.
 
-    python -I fuzz.py --c <C lua.exe> --port <port lua.exe> [--port <another build>] [--mode expr|parse|dump]
-                      [--seed N] [--programs N | --minutes M] [--jobs N] [--out <findings folder>]
+    python -I fuzz.py --c <C lua.exe> --port <port lua.exe> [--port <another build>] --out <findings folder>
+                      [--mode expr|parse|dump] [--seed N] [--programs N | --minutes M] [--cases N] [--jobs N]
+                      [--c-551]
+
+--c is the reference: C Lua 5.5.1 with upstream's fixes for its 12 bugs (build_fixed.sh's fixed/lua.exe, beside the
+other reference builds); --c-551 says it is plain 5.5.1 instead (jumptable/lua.exe), which turns on allow.py's entries
+for 5.5.1's own bugs. --c isn't needed in dump mode. --port may be given for several builds. --out is required: the
+findings go there, one .lua file each, and the programs' scratch under it. Without --programs or --minutes a run is
+100 programs; --cases is an expr program's case count (60); --jobs how many programs run at once (6).
 
 Modes:
 - expr (default): programs of random cases (gen.py): expressions over integers and floats at their edges,
-  conversions, string.format, tostring/tonumber, the string library with random patterns, string.pack, tables, sort,
-  integer division and modulo, comparisons, concatenation, loops. Each case runs in a pcall and prints its results or
-  its error message, so a divergence is pinned to one case, which is then shrunk (its expression tree cut down while
-  it still diverges) and written to the findings folder.
+  conversions, string.format, tostring/tonumber, the string library with random patterns, string.pack, the math
+  library (exp, log and trigonometry too), tables, sort, integer division and modulo, comparisons, concatenation,
+  loops; blocks of statements: metamethods, coroutines (yields across pcall and inside metamethods), varargs, errors
+  (xpcall's handlers, error objects with __tostring), to-be-closed variables, goto and closures over loop variables,
+  load with an environment, a reader and a mode, math.random after randomseed, 5.5's syntax (global, ...t, const
+  loop variables), float keys, utf8's lax mode, the string metatable's metamethods. Each case runs in a pcall and
+  prints its results or its error message, so a divergence is pinned to one case, which is then shrunk (its
+  expression tree cut down while it still diverges) and written to the findings folder. A case one side printed and
+  the other didn't is a divergence, and so, program-wide, are a missing @done line (the program's last), different
+  exit codes and different error output (a program may end with an uncaught error).
 - parse: programs mutated by bytes and tokens (generated ones, and the suite's files), loaded on both sides; the
   generated ones that load also run, in an environment without os and io and under an instruction limit. The load
-  errors and outputs are compared.
+  errors, the outputs line by line (a line one side lacks too) and the exit codes are compared.
 - dump: the port alone. Functions are compiled, dumped with string.dump, their bytes flipped, inserted, cut and
   overwritten, and loaded back in binary mode: lverify must refuse a chunk or the chunk must run safely (under an
-  instruction limit, in a small environment).
+  instruction limit, in a small environment, with a line hook reading each frame's line information and now and then
+  a traceback).
 
 In every mode, on the port's side a timeout where C finishes, an exit code other than 0 or 1, or an abort is a fault,
 reported apart from divergences. Program k's seed is seed + k, so `--seed S --programs 1` gives program S again.
@@ -24,7 +38,9 @@ A divergence matching an entry of allow.py's list is counted under that entry ra
 
 import argparse
 import concurrent.futures
+import copy
 import hashlib
+import itertools
 import os
 import random
 import re
@@ -71,6 +87,8 @@ def run(exe, path, cwd, args=(), timeout=TIMEOUT, text_mode=False):
         out, err = p.stdout.decode("latin-1"), p.stderr.decode("latin-1")
         if text_mode and os.name == "nt":
             out, err = out.replace("\r\n", "\n"), err.replace("\r\n", "\n")
+        # An uncaught error's message starts with the program's name, argv[0]: the interpreter's path.
+        err = err.replace(exe, "lua")
         return Run(p.returncode, out, err, time.time() - start)
     except subprocess.TimeoutExpired as e:
         out = (e.stdout or b"").decode("latin-1")
@@ -79,7 +97,7 @@ def run(exe, path, cwd, args=(), timeout=TIMEOUT, text_mode=False):
 
 NAN = re.compile(r"-?nan(\(ind\))?", re.IGNORECASE)
 # A type name (or a __name) and an address as "%p" writes it: UCRT 16 digits, the port and glibc 0x and digits.
-ADDRESS = re.compile(r"\b([A-Za-z_][A-Za-z0-9_.]*): (0x[0-9A-Fa-f]+|[0-9A-F]{16})\b")
+ADDRESS = re.compile(r"([A-Za-z_][A-Za-z0-9_.]*): (0x[0-9A-Fa-f]+|[0-9A-F]{16})\b")
 FILE_ADDRESS = re.compile(r"file \((0x)?[0-9A-Fa-f]+\)")
 
 
@@ -103,6 +121,36 @@ def case_lines(text):
             if n.isdigit():
                 lines[int(n)] = rest
     return lines
+
+
+def ending(r):
+    """How a run ended, as compared between the sides: its exit code, its error output and whether it printed @done."""
+    return r.code, normalize(r.err).strip(), "@done" in r.out
+
+
+# A probe's line: a float's bits as string.pack('<d') gives them, in hex.
+HEX_DOUBLE = re.compile(r'"([0-9a-f]{16})"')
+FMOD_ARG = re.compile(r"bad argument #(\d) to '(?:math\.)?fmod'")
+LIBM_CALLS = [name for name in allow.ULP_LIMITS if name != "^"]
+
+
+def libm_limit(node):
+    """
+    The ulp limit (allow.ULP_LIMITS) of a node computed by libm: a '^' or a call of a libm function, as gen.py writes
+    them (the operator a part of its own, a call's name and '(' its first part); None for any other node.
+    """
+    if any(isinstance(p, str) and p.strip() == "^" for p in node.parts):
+        return allow.ULP_LIMITS["^"]
+    first = node.parts[0] if node.parts else None
+    if not isinstance(first, str) or not first.endswith("("):
+        return None
+    name = first[:-1].lstrip("(")
+    if name not in LIBM_CALLS:
+        return None
+    args = node.children()
+    if name == "math.log" and len(args) > 1 and args[1].text().strip() not in ("2", "10"):
+        return allow.ULP_LIMIT_LOG_BASE
+    return allow.ULP_LIMITS[name]
 
 
 class Findings:
@@ -156,12 +204,13 @@ class Expr:
         self.findings = findings
         self.started = started
 
-    def outputs(self, folder, text):
+    def outputs(self, folder, text, c_only=False):
+        """C's run and each port's (none when c_only) of a program."""
         path = os.path.join(folder, "p.lua")
         with open(path, "w", encoding="utf-8", newline="\n") as f:
             f.write(text)
         c = run(self.opts.c, "p.lua", folder, text_mode=True)
-        ports = [run(p, "p.lua", folder) for p in self.opts.port]
+        ports = [] if c_only else [run(p, "p.lua", folder) for p in self.opts.port]
         return c, ports
 
     def diverges(self, folder, case, port_index):
@@ -170,58 +219,117 @@ class Expr:
         p = ports[port_index]
         if p.faulted() and not c.faulted():
             return "fault", c, p
-        cl = normalize(case_lines(c.out).get(0, "<none> " + c.describe() + " " + c.err.strip()))
-        pl = normalize(case_lines(p.out).get(0, "<none> " + p.describe() + " " + p.err.strip()))
-        if cl != pl:
+        if c.faulted():
+            return None, c, p  # C hung or crashed: nothing to compare.
+        cl = normalize(case_lines(c.out).get(0, "<none>"))
+        pl = normalize(case_lines(p.out).get(0, "<none>"))
+        if cl != pl or ending(c) != ending(p):
             return "diff", c, p
         return None, c, p
 
-    def pow_differs(self, folder, case, port_index):
+    def libm_rounding(self, folder, case, port_index):
         """
-        Whether one of the case's '^' operations gives a different result on the two sides: std:math's pow is off by
-        an ulp now and then (allow.py's pow-last-bit), and later operations (a '%', a floor) can make that ulp any
-        difference at all.
+        Whether the case's divergence is std:math's rounding (allow.py's libm-last-bits): each '^' and call of a libm
+        function in it is run alone, printing its result's bits, and at least one differs, each that differs is
+        within its ulp limit or has one that differs inside it (an ulp in its argument, which it may make any
+        number), and the rest of the case may turn those ulps into any difference (a '%', a floor, tostring).
         """
-        if not isinstance(case, gen.Node):
-            return False
-        pows = []
+        nodes = []
 
         def walk(node):
-            if any(isinstance(p, str) and p.strip() == "^" for p in node.parts):
-                pows.append(node)
+            limit = libm_limit(node)
+            if limit is not None:
+                nodes.append((node, limit))
             for ch in node.children():
                 walk(ch)
 
         walk(case)
-        for node in pows:
-            got, _, _ = self.diverges(folder, node, port_index)
-            if got == "diff":
+        if not nodes:
+            return False
+        probes = [gen.join("str", "(function() local v = ", n, " if math.type(v) == 'float' then return "
+                           "(string.pack('<d', v):gsub('.', function(c) return string.format('%02x', c:byte()) end)) "
+                           "end return v end)()") for n, _ in nodes]
+        c, ports = self.outputs(folder, program_text(probes))
+        cl = case_lines(c.out)
+        pl = case_lines(ports[port_index].out)
+        differ = {}
+        for i, (n, limit) in enumerate(nodes):
+            a, b = cl.get(i), pl.get(i)
+            if a == b:
+                continue
+            ha, hb = HEX_DOUBLE.fullmatch(a or ""), HEX_DOUBLE.fullmatch(b or "")
+            d = allow.bits_ulps(ha.group(1), hb.group(1)) if ha and hb else None
+            differ[id(n)] = d is not None and d <= limit
+        if not differ:
+            return False
+
+        def differs_inside(node):
+            return any(id(ch) in differ or differs_inside(ch) for ch in node.children())
+
+        return all(differ[id(n)] or differs_inside(n) for n, _ in nodes if id(n) in differ)
+
+    def fmod_order(self, folder, case, c_line, port_line):
+        """
+        Whether the case's divergence is math.fmod's argument order (allow.py's fmod-argument-order): C blames #2 and
+        the port #1, and C, given a math.fmod call's first argument and 1, blames #1 too.
+        """
+        if not (FMOD_ARG.search(c_line) and FMOD_ARG.search(c_line).group(1) == "2"
+                and FMOD_ARG.search(port_line) and FMOD_ARG.search(port_line).group(1) == "1"):
+            return False
+        calls = []
+
+        def walk(node):
+            if node.parts and isinstance(node.parts[0], str) and node.parts[0].endswith("math.fmod("):
+                calls.append(node)
+            for ch in node.children():
+                walk(ch)
+
+        walk(case)
+        for call in calls:
+            args = call.children()
+            if not args:
+                return True  # math.fmod(): no first argument either
+            c, _ = self.outputs(folder, program_text([gen.join("any", "math.fmod(", args[0], ", 1)")]), c_only=True)
+            m = FMOD_ARG.search(case_lines(c.out).get(0, ""))
+            if m and m.group(1) == "1":
                 return True
         return False
 
     def nan_involved(self, folder, case, port_index):
         """
-        Whether one of the case's subexpressions is a NaN on both sides. A NaN's sign and spelling come from the C
-        library (UCRT's "-nan(ind)", glibc's "-nan"; the port writes glibc's, and std:math's functions choose their
-        own NaN's sign: lmathlib_tests.hsc), and once a NaN is a string (tostring, '..', a format, string.pack's
-        bytes) that difference can turn into any other: a length, a position. Each expression inside the case is
-        probed on its own (a block's statements aren't).
+        Whether a NaN's sign or spelling explains the case's divergence (allow.py's nan-sign-and-spelling). A NaN's
+        sign comes from the C library (std:math's functions choose their own: lmathlib_tests.hsc) and its spelling
+        too (UCRT's "-nan(ind)", glibc's and the port's "-nan"), and once a NaN is a string (tostring, '..', a
+        format) or packed bytes, that difference can turn into any other: a length, a position. So each expression
+        inside the case (a block's statements aren't) is run alone, and the divergence is allowed when one is a NaN
+        on both sides with different bits, or a negative NaN on both (spelled differently as text: x86's 0/0 is one),
+        or a string that differs and holds "nan" on both sides. A positive NaN both sides agree on (spelled "nan" by
+        both) explains nothing.
         """
         nodes = []
 
         def walk(node):
-            if node.kind != "block":
+            if node.kind not in ("block", "top"):
                 nodes.append(node)
             for ch in node.children():
                 walk(ch)
 
         walk(case)
-        probes = [gen.join("bool", "(function() local v = ", n, " return math.type(v) == 'float' and v ~= v end)()")
-                  for n in nodes]
+        probes = [gen.join("str", "(function() local v = ", n, " if math.type(v) == 'float' and v ~= v then return 'N' .. "
+                           "(string.pack('<d', v):gsub('.', function(c) return string.format('%02x', c:byte()) end)) "
+                           "elseif type(v) == 'string' then return 'S' .. v end return 'O' end)()") for n in nodes]
         c, ports = self.outputs(folder, program_text(probes))
         cl = case_lines(c.out)
         pl = case_lines(ports[port_index].out)
-        return any(cl.get(i) == "true" and pl.get(i) == "true" for i in range(len(probes)))
+        for i in range(len(probes)):
+            a, b = cl.get(i, ""), pl.get(i, "")
+            if a.startswith('"N') and b.startswith('"N') and (a != b or int(a[16:18], 16) >= 0x80):
+                return True  # '"N' and 16 hex digits, little-endian: the sign is the last byte's top bit
+            if a == b:
+                continue
+            if a.startswith('"S') and b.startswith('"S') and "nan" in a.lower() and "nan" in b.lower():
+                return True
+        return False
 
     def shrink(self, folder, case, port_index, kind):
         """Cuts the expression tree down while the case still shows `kind`."""
@@ -269,51 +377,67 @@ class Expr:
         with self.findings.lock:
             self.findings.programs += 1
             self.findings.cases += len(cases)
+        if c.faulted():
+            return  # C hung or crashed: nothing to compare.
         cl = case_lines(normalize(c.out))
         for pi, p in enumerate(ports):
             pl = case_lines(normalize(p.out))
             suspects = []
-            if p.faulted() and not c.faulted():
+            if p.faulted():
                 # The case that was running: the first one without output.
                 missing = [i for i in range(len(cases)) if i not in pl]
                 suspects = [("fault", i) for i in missing[:1]] or [("fault", None)]
-            for i in range(len(cases)):
-                if i in cl and i in pl and cl[i] != pl[i]:
-                    suspects.append(("diff", i))
-            if c.faulted() and not p.faulted():
-                pass  # C hung or crashed: nothing to compare past it.
+            else:
+                # A line both printed that differs, or one only one side printed.
+                suspects = [("diff", i) for i in range(len(cases)) if cl.get(i) != pl.get(i)]
+            if not suspects and ending(c) != ending(p):
+                suspects = [("exit", None)]
             for kind, i in suspects:
                 if i is None:
-                    self.findings.record("fault", "program %d" % seed, comment(
-                        "seed %d, port %s: %s\n%s" % (seed, self.opts.port[pi], p.describe(), p.err)) + program_text(cases), self.started)
+                    self.findings.record(kind, "program %d %s" % (seed, kind), comment(
+                        "seed %d, port %s\nC:    %s, @done %s\n%s\nport: %s, @done %s\n%s" % (
+                            seed, self.opts.port[pi], c.describe(), "@done" in c.out, c.err.strip(), p.describe(),
+                            "@done" in p.out, p.err.strip())) + program_text(cases), self.started)
                     continue
                 case = cases[i]
                 got, c1, p1 = self.diverges(folder, case, pi)
                 if got is None:
-                    continue  # Depends on the cases before it.
-                small = self.shrink(folder, case, pi, got)
+                    # Not alone: it depends on the cases before it, which no case should.
+                    hit = allow.match(case.text(), cl.get(i, "<none>"), pl.get(i, "<none>"), self.opts.c_551)
+                    if hit:
+                        self.findings.allow_hit(hit)
+                        continue
+                    self.findings.record("context", case.text(), comment(
+                        "seed %d case %d, port %s: differs only after the cases before it\nC:    %s\nport: %s" % (
+                            seed, i, self.opts.port[pi], cl.get(i, "<none>"), pl.get(i, "<none>")))
+                        + program_text(cases[:i + 1]), self.started)
+                    continue
+                # On a copy: shrink changes the tree in place, and the next port compares the same cases.
+                small = self.shrink(folder, copy.deepcopy(case), pi, got)
                 got, c1, p1 = self.diverges(folder, small, pi)
                 if got is None:
                     small = case
                     got, c1, p1 = self.diverges(folder, small, pi)
                     if got is None:
-                        continue  # Not reproducible alone.
+                        continue  # Not reproducible: the cases' results vary from run to run.
                 src = program_text([small])
-                c_line = case_lines(normalize(c1.out)).get(0, c1.describe())
-                p_line = case_lines(normalize(p1.out)).get(0, p1.describe())
-                text_of_case = small.text() if isinstance(small, gen.Node) else small
-                hit = allow.match(text_of_case, c_line, p_line)
-                if not hit and got == "diff" and self.pow_differs(folder, small, pi):
-                    hit = "pow-last-bit"
+                c_line = case_lines(normalize(c1.out)).get(0, "<none>")
+                p_line = case_lines(normalize(p1.out)).get(0, "<none>")
+                text_of_case = small.text()
+                hit = allow.match(text_of_case, c_line, p_line, self.opts.c_551) if got == "diff" else None
+                if not hit and got == "diff" and self.libm_rounding(folder, small, pi):
+                    hit = "libm-last-bits"
                 if not hit and got == "diff" and self.nan_involved(folder, small, pi):
                     hit = "nan-sign-and-spelling"
+                if not hit and got == "diff" and self.fmod_order(folder, small, c_line, p_line):
+                    hit = "fmod-argument-order"
                 if hit:
                     self.findings.allow_hit(hit)
                     continue
-                key = text_of_case if got == "fault" else text_of_case
-                self.findings.record(got, key, comment(
-                    "seed %d case %d, port %s\nC:    %s\nport: %s\n%s" % (seed, i, self.opts.port[pi], c_line, p_line,
-                                                                       p1.err if got == "fault" else "")) + src, self.started)
+                self.findings.record(got, text_of_case, comment(
+                    "seed %d case %d, port %s\nC:    %s\n      %s\n%s\nport: %s\n      %s\n%s" % (
+                        seed, i, self.opts.port[pi], c_line, c1.describe(), c1.err.strip(), p_line, p1.describe(),
+                        p1.err.strip())) + src, self.started)
 
 
 # --- parse mode ---
@@ -336,7 +460,9 @@ for i = 0, n - 1 do
   local runnable = src:sub(1, 6) == '--RUN\n'
   local env = {io = {write = io.write}, string = string, math = math, table = table, utf8 = utf8, pcall = pcall,
                select = select, type = type, tostring = tostring, tonumber = tonumber, rawlen = rawlen,
-               error = error, ipairs = ipairs, rawequal = rawequal, setmetatable = setmetatable}
+               error = error, ipairs = ipairs, rawequal = rawequal, setmetatable = setmetatable, next = next,
+               pairs = pairs, rawget = rawget, rawset = rawset, getmetatable = getmetatable, assert = assert,
+               xpcall = xpcall}
   local f, e = load(src, '=m' .. i, 't', env)
   io.write('@', i, ' ', f and 'ok' or tostring(e), '\n')
   if f and runnable then
@@ -352,8 +478,23 @@ io.write('@done\n')
 
 
 # What in a source can make a case's results differ for the C library's sake: pow ('^'), fmod (' % ' as gen.py
-# writes the operator, math.fmod), sqrt, and NaNs.
-LIBM = re.compile(r"\^| % |fmod|sqrt|0/0|nan|-0\.0")
+# writes the operator, math.fmod), sqrt, exp, log, the trigonometric functions, NaNs, and floats in hex ('%a', '%q':
+# UCRT writes a subnormal normalized).
+LIBM = re.compile(r"\^| % |fmod|sqrt|exp|log|sin|cos|tan|0/0|nan|-0\.0|%[-+ #0-9.]*[aAq]")
+# A source's load line in the runner's output: '@i ok' or '@i <its syntax error>' (its run's end is '@i run ...').
+LOAD_LINE = re.compile(r"@(\d+) (?!run )")
+
+
+def by_source(lines):
+    """The runner's output lines by the source they belong to (its index; None for those before the first)."""
+    blocks = {}
+    current = None
+    for line in lines:
+        m = LOAD_LINE.match(line)
+        if m:
+            current = int(m.group(1))
+        blocks.setdefault(current, []).append(line)
+    return blocks
 
 
 def mutate(rng, src):
@@ -443,24 +584,35 @@ class Parse:
             pl = normalize(p.out).split("\n")
             if c.faulted():
                 continue
-            i = -1  # the source whose output this is
-            for a, b in zip(cl, pl):
-                if a.startswith("@") and a[1:].split(" ")[0].isdigit():
-                    i = int(a[1:].split(" ")[0])
-                if a != b:
-                    src = sources[i].decode("latin-1") if 0 <= i < self.PER else ""
-                    if a.startswith("#") and b.startswith("#") and LIBM.search(src):
-                        # A case's results, where pow, fmod or sqrt may have made the difference (expr mode tells
-                        # those apart; a mutated program isn't a tree): only the load and the run's end are compared.
-                        continue
-                    hit = allow.match(src, a, b)
-                    if hit:
-                        self.findings.allow_hit(hit)
-                    else:
-                        self.findings.record("parsediff", src, comment(
-                            "parse seed %d source %d, port %s\nC:    %s\nport: %s" % (seed, i, self.opts.port[pi], a, b)) + src,
-                            self.started)
-                    break
+            # Source by source, so a difference in one can't shift the lines of the next.
+            cb, pb = by_source(cl), by_source(pl)
+            diverged = False
+            for i in sorted(set(cb) | set(pb), key=lambda k: (k is None, k if k is not None else 0)):
+                if cb.get(i) == pb.get(i):
+                    continue
+                diverged = True
+                src = sources[i].decode("latin-1") if i is not None and 0 <= i < self.PER else ""
+                for a, b in itertools.zip_longest(cb.get(i, []), pb.get(i, []), fillvalue="<none>"):
+                    if a != b:
+                        break
+                if not (LOAD_LINE.match(a) and LOAD_LINE.match(b)) and LIBM.search(src):
+                    # What the source printed or how its run ended, where libm's functions, a NaN or a float in hex
+                    # may have made the difference (expr mode tells those apart; a mutated program isn't a tree):
+                    # only its load is compared.
+                    continue
+                hit = allow.match(src, a, b, self.opts.c_551)
+                if hit:
+                    self.findings.allow_hit(hit)
+                else:
+                    self.findings.record("parsediff", src, comment(
+                        "parse seed %d source %s, port %s\nC:    %s\nport: %s" % (seed, i, self.opts.port[pi], a, b)) + src,
+                        self.started)
+            if not diverged and ending(c) != ending(p):
+                # The same output, but not the same ending: the runner itself raised on one side, past its last line.
+                self.findings.record("parseexit", "parse seed %d exit" % seed, comment(
+                    "parse seed %d, port %s\nC:    %s\n%s\nport: %s\n%s\nrerun: runner.lua m %d in a copy of %s" % (
+                        seed, self.opts.port[pi], c.describe(), c.err.strip(), p.describe(), p.err.strip(), self.PER,
+                        folder)), self.started)
 
 
 # --- dump mode ---
@@ -511,10 +663,24 @@ for it = first, first + iters - 1 do
   end
   local g, e = load(m, '=mut', 'b', env)
   if g then
-    local steps = 0
+    -- The line information as the debug library reads it: the active lines, each line event's frame and line, now
+    -- and then a traceback through the frames.
+    pcall(debug.getinfo, g, 'SL')
+    local steps, lines = 0, 0
     local co = coroutine.create(function() return g() end)
-    debug.sethook(co, function() steps = steps + 1 if steps > 100 then error('steps') end end, '', 1000)
+    debug.sethook(co, function(event)
+      if event == 'count' then
+        steps = steps + 1
+        if steps > 100 then error('steps') end
+      else
+        lines = lines + 1
+        if lines > 20000 then error('lines') end
+        local info = debug.getinfo(2, 'Sl')
+        if lines % 97 == 0 then local _ = debug.traceback('t', 2) end
+      end
+    end, 'l', 1000)
     local ok, err = coroutine.resume(co)
+    local _ = debug.traceback(co)
     io.write('@', it, ' ran ', tostring(ok), '\n')
   else
     io.write('@', it, ' refused ', (tostring(e):gsub('\n', ' ')), '\n')
@@ -575,7 +741,10 @@ class Dump:
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--c", required=True, help="C Lua's lua.exe, the reference")
+    ap.add_argument("--c", help="C Lua's lua.exe, the reference: 5.5.1 with upstream's fixes (build_fixed.sh), unless "
+                                "--c-551; not needed in dump mode")
+    ap.add_argument("--c-551", action="store_true",
+                    help="the reference is plain C Lua 5.5.1 (jumptable/lua.exe): allow.py's entries for its own bugs apply")
     ap.add_argument("--port", action="append", required=True, help="the port's tools/lua; give it again for more builds")
     ap.add_argument("--mode", default="expr", choices=["expr", "parse", "dump"])
     ap.add_argument("--seed", type=int, default=1)
@@ -585,7 +754,9 @@ def main():
     ap.add_argument("--jobs", type=int, default=6)
     ap.add_argument("--out", required=True, help="the findings folder (and the programs' scratch under it)")
     opts = ap.parse_args()
-    opts.c = os.path.abspath(opts.c)
+    if opts.mode != "dump" and not opts.c:
+        ap.error("--c is required in mode %s" % opts.mode)
+    opts.c = os.path.abspath(opts.c) if opts.c else None
     opts.port = [os.path.abspath(p) for p in opts.port]
     opts.work = os.path.join(opts.out, "work")
     if not opts.programs and not opts.minutes:
