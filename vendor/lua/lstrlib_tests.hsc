@@ -724,3 +724,67 @@ formats_the_review_s_edges #test :: fn(t : ptr[mut testing.T]) -> testing.Outcom
     expect_lua(t, L, "return string.format(\"abc%\", 1)", "false,strlib:1: invalid conversion '%' to 'format'")
     return .Ok
 }
+
+/*
+ * The budget check (plan 9.5): luai_budgetcheck charges LUAI_BUDGETSTEP steps a call and raises "budget exceeded"
+ * once fewer than that are left; with no budget it charges nothing.
+ */
+
+/** A C function calling luai_budgetcheck as many times as its integer argument says, then giving the budget left. */
+budget_checks :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
+    n :: lua_tointegerx(L, 1, null)
+    for i in 0..<n {
+        luai_budgetcheck(L)?
+    }
+    lua_pushinteger(L, L.budget)
+    return .Ok(1)
+}
+
+/** Calls budget_checks(n) protected on L, giving its status, with its result or error message left on top. */
+call_budget_checks :: fn(L : ptr[mut lua_State], n : lua_Integer) -> i32 {
+    lua_pushcfunction(L, budget_checks)
+    lua_pushinteger(L, n)
+    match lua_pcall(L, 1, 1, 0) {
+        case Ok(status) => return status
+        case Error(e) => {
+            Thrown_release(e)
+            return -1
+        }
+    }
+}
+
+charges_and_raises_on_the_budget #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    L := strlib_state()
+    defer lua_close(L)
+    testing.expect_eq(t, L.budget, LUA_NOBUDGET, "a thread starts with no budget")
+    testing.expect_eq(t, call_budget_checks(L, 1000), LUA_OK, "with no budget, checks never raise")
+    testing.expect_eq(t, lua_tointegerx(L, -1, null), LUA_NOBUDGET, "and charge nothing")
+    clear_stack(L)
+    step :: cast[i64](LUAI_BUDGETSTEP)
+    L.budget = 3 * step + 5
+    testing.expect_eq(t, call_budget_checks(L, 3), LUA_OK, "three steps' worth fit")
+    testing.expect_eq(t, lua_tointegerx(L, -1, null), 5, "each check takes LUAI_BUDGETSTEP off")
+    clear_stack(L)
+    testing.expect_eq(t, call_budget_checks(L, 1), LUA_ERRRUN, "fewer than a step's worth left raises")
+    s := lua_tolstring(L, -1, null) or_else null
+    testing.expect_eq(t, s or_else "(none)", "budget exceeded", "a runtime error with no position (a C function)")
+    testing.expect_eq(t, L.budget, 0, "the budget is spent")
+    clear_stack(L)
+    testing.expect_eq(t, call_budget_checks(L, 1), LUA_ERRRUN, "a spent budget raises at every check")
+    clear_stack(L)
+    testing.expect_eq(t, call_budget_checks(L, 0), LUA_OK, "no check, no raise")
+    clear_stack(L)
+    L.budget = step
+    testing.expect_eq(t, call_budget_checks(L, 1), LUA_OK, "exactly a step's worth is enough for one check")
+    testing.expect_eq(t, lua_tointegerx(L, -1, null), 0, "leaving nothing")
+    clear_stack(L)
+    return .Ok
+}
+
+/** Empties L's stack, releasing a raise (there's none: settop to 0 closes nothing in these tests). */
+clear_stack :: fn(L : ptr[mut lua_State]) {
+    match lua_settop(L, 0) {
+        case Ok => {}
+        case Error(e) => Thrown_release(e)
+    }
+}

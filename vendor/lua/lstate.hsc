@@ -293,6 +293,42 @@ preinit_thread :: fn(L #escaping : ptr[mut lua_State], g #escaping : ptr[mut glo
     L.oldpc = 0
     L.base_ci.previous = null
     L.base_ci.next = null
+    L.budget = LUA_NOBUDGET // Upstream: plan 9.5
+}
+
+/*
+ * Upstream: plan 9.5, an addition. Library functions that can run long without running Lua code (lstrlib's matcher,
+ * table.sort) charge their work against the running thread's budget, which the count hook can't see.
+ */
+
+/**
+ * `lua_State.budget`'s value for "no limit": every thread starts with it, and luai_budgetcheck then charges nothing.
+ */
+LUA_NOBUDGET : i64 : -1
+
+/**
+ * How many steps one luai_budgetcheck charges: a library function counts its own steps (a matcher's step, a sort's
+ * comparison) and calls luai_budgetcheck once every LUAI_BUDGETSTEP of them.
+ */
+LUAI_BUDGETSTEP : i32 : 1024
+
+/**
+ * Charges LUAI_BUDGETSTEP library steps to thread L's budget (`L.budget`). With no budget (`L.budget` negative,
+ * LUA_NOBUDGET) it does nothing. Otherwise, when fewer than LUAI_BUDGETSTEP steps are left, it sets the budget to 0
+ * (spent: every later check raises too, until the host sets a new budget) and raises "budget exceeded" as a normal
+ * runtime error (LUA_ERRRUN, no position: it's raised from inside a C function); otherwise it takes the steps off.
+ */
+// Upstream: plan 9.5
+luai_budgetcheck :: fn(L : ptr[mut lua_State]) -> Result[void, Thrown] {
+    if L.budget < 0 {
+        return .Ok
+    }
+    if L.budget < cast[i64](LUAI_BUDGETSTEP) {
+        L.budget = 0
+        return .Error(luaG_runerror(L, "budget exceeded"))
+    }
+    L.budget -= cast[i64](LUAI_BUDGETSTEP)
+    return .Ok
 }
 
 /** The bytes thread L holds: its LX, its CallInfos past the base one, and its stack once it has one. */

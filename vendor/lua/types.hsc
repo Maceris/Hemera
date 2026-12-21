@@ -426,6 +426,11 @@ lua_State :: struct {
     hookcount     : i32,
     hookmask      : i32,
     transferinfo  : lua_State_transferinfo,
+    /*
+     * Upstream: plan 9.5, an addition: the library steps this thread may still take (luai_budgetcheck), or
+     * LUA_NOBUDGET (negative) for no limit, as every thread starts
+     */
+    budget : i64,
 }
 
 /*
