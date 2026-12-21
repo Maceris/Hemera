@@ -932,6 +932,15 @@ resizebox :: fn(L : ptr[mut lua_State], idx : i32, newsize : usize) -> Result[ra
         ud : rawptr = null
         allocf := lua_getallocf(L, &ud)
         temp := allocf(ud, box.box, box.bsize, newsize)
+        if temp == null && newsize > 0 && cantryagain(G(L)) {
+            /*
+             * Upstream: an addition. The cap (memlimit) counts the box, so a failure may be the cap's, with dead
+             * buffer strings (external, which the collector's pacing doesn't count) holding it: an emergency
+             * collection frees them, as lmem's tryagain does for the collector's own blocks.
+             */
+            luaC_fullgc(L, 1)?
+            temp = allocf(ud, box.box, box.bsize, newsize)
+        }
         if temp == null && newsize > 0 {
             // allocation error?
             lua_pushliteral(L, "not enough memory")?

@@ -445,8 +445,13 @@ global_State :: struct {
      * Upstream: lua_Alloc frealloc and void *ud
      */
     allocator : runtime.Allocator,
-    // Upstream: an addition, the most bytes the state may hold (gettotalbytes), or 0 for no limit (README, Memory)
-    memlimit     : l_mem,
+    // Upstream: an addition, the most bytes the state may hold (capbytes), or 0 for no limit (README, Memory)
+    memlimit : l_mem,
+    /*
+     * Upstream: an addition, the bytes held through l_stateallocf (lauxlib's buffer boxes, and the external strings
+     * luaL_pushresult makes of them), which the collector doesn't count; the cap counts them (capbytes), pacing doesn't
+     */
+    allocfbytes  : l_mem,
     GCtotalbytes : l_mem, // number of bytes currently allocated + debt
     GCdebt       : l_mem, // bytes counted but not yet allocated
     GCmarked     : l_mem, // number of objects marked in a GC cycle

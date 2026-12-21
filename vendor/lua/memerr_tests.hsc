@@ -163,32 +163,91 @@ open_grow_chunk :: fn(t : ptr[mut testing.T], L : ptr[mut lua_State]) -> testing
     return .Ok
 }
 
+/** How a run of ME_GROW_CHUNK under a failing allocation ended (check_grow_run). */
+GrowRun :: enum {
+    /** lua_pcall gave the memory error: the failure came outside Lua's pcall (making the function's closure). */
+    Outside,
+    /** Lua's pcall caught "not enough memory". */
+    Caught,
+    /** The function ran to its end (true, 300): the failure was one the code allows for. */
+    Ran,
+}
+
 /**
  * Checks a run of ME_GROW_CHUNK, whose lua_pcall gave status with pcall's two results on the stack when it's LUA_OK:
  * either the function ran (true, 300), or pcall caught "not enough memory", or the failure came outside pcall (making
  * the function's closure) and lua_pcall gives it.
- *
- * @return Whether Lua's pcall caught the memory error.
  */
-check_grow_run :: fn(t : ptr[mut testing.T], L : ptr[mut lua_State], status : i32) -> bool {
+check_grow_run :: fn(t : ptr[mut testing.T], L : ptr[mut lua_State], status : i32) -> GrowRun {
     if status != LUA_OK {
         testing.expect_eq(t, status, LUA_ERRMEM, "a memory error outside pcall")
         testing.expect_eq(t, text_at(L, -1), MEMERRMSG, "upstream's message")
-        return false
+        return .Outside
     }
     if lua_toboolean(L, 1) != 0 {
         testing.expect_eq(t, lua_tointeger(L, 2), 300, "the table grew whole")
-        return false
+        return .Ran
     }
     testing.expect_eq(t, text_at(L, 2), MEMERRMSG, "pcall gives upstream's message")
-    return true
+    return .Caught
+}
+
+/** The most string table growths StrtWatch records. */
+STRT_WATCH_MAX :: 16
+
+/**
+ * An allocator over a FailingAllocator's that records which of its allocations grew a state's string table: luaS_resize
+ * sets strt.size right after its one allocation, so a size changed by the next request means the allocation before it
+ * was the growth.
+ */
+StrtWatch :: struct {
+    /** The FailingAllocator every request is passed on to, whose count numbers the allocations. */
+    failing : ptr[mut memory.FailingAllocator],
+    /** The state watched; null until it's set, and while it's being made. */
+    g : ptr[global_State]?,
+    /** The string table's size when last seen. */
+    size : i32,
+    /** The allocations, numbered as failing counts them, that grew the table, in order. */
+    growths : u64[STRT_WATCH_MAX],
+    /** How many of growths are set. */
+    count : usize,
+}
+
+/** Records, if g's string table changed size since watch last saw it, the allocation before now as its growth. */
+strt_watch_see :: fn(watch : ptr[mut StrtWatch]) {
+    g := watch.g or_return void
+    if g.strt.size != watch.size {
+        n := watch.count
+        if g.strt.size > watch.size && n < watch.growths.count {
+            watch.growths[n] = watch.failing.allocations
+            watch.count = n + 1
+        }
+        watch.size = g.strt.size
+    }
+}
+
+/** StrtWatch's allocator function: runtime.AllocatorFn, seeing the string table, then passing the call on. */
+strt_watch_function : runtime.AllocatorFn : fn(
+    allocator_data : rawptr,
+    size : usize,
+    alignment : usize,
+    old_memory : rawptr,
+    old_size : usize,
+    location := #caller_location
+) -> (mut u8[], runtime.AllocatorError?) {
+    watch :: cast[ptr[mut StrtWatch]](allocator_data)
+    strt_watch_see(watch)
+    return memory.failing_function(cast[rawptr](watch.failing), size, alignment, old_memory, old_size, location)
 }
 
 /*
  * A table growing in a Lua function under pcall, failing each allocation of the run in turn. With no emergency
- * collection, each is caught, by Lua's pcall or by lua_pcall, as "not enough memory", and the state, its collector
- * back, then runs the chunk again to its end. With it, as upstream runs, each failure is made good: the run ends as if
- * nothing failed.
+ * collection, each is caught, by Lua's pcall or by lua_pcall, as "not enough memory", but for the string table's
+ * growths: growstrtab ignores a failed luaS_resize (the old table is kept and grown later), as upstream does. The
+ * counting run records which allocations those are (StrtWatch), and the runs that end as if nothing failed must be
+ * exactly they, so no other failure can be swallowed unseen. The state, its collector back, then runs the chunk again
+ * to its end. With the emergency collection, as upstream runs, each failure is made good: the run ends as if nothing
+ * failed.
  */
 grows_a_table_failing_each_allocation #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     grow_failing_each(t, true)?
@@ -198,20 +257,32 @@ grows_a_table_failing_each_allocation #test :: fn(t : ptr[mut testing.T]) -> tes
 
 /** grows_a_table_failing_each_allocation's runs, with the emergency collection stopped (stopped) or as upstream's. */
 grow_failing_each :: fn(t : ptr[mut testing.T], stopped : bool) -> testing.Outcome {
-    counted := open_counted(0)
+    watch := runtime.new(StrtWatch)
+    defer runtime.free(watch)
+    failing0 := memory.make_failing(0) or_else abort_state("no memory for a FailingAllocator")
+    watch^ = StrtWatch.{failing = failing0}
+    counted := CountedState.{
+        failing = failing0,
+        L = lua_newstate(runtime.Allocator.{strt_watch_function, cast[rawptr](watch)}, TEST_SEED),
+    }
     L := testing.require_some(t, counted.L, "a state")?
     open_grow_chunk(t, L)?
     if stopped {
         _ = pause_emergency_gc(L)
     }
     loaded := counted.failing.allocations
+    watch.g = G(L)
+    watch.size = G(L).strt.size
     testing.require_eq(t, test_ok(lua_pcall(L, 0, 2, 0)), LUA_OK, "it runs")?
     testing.require_eq(t, lua_toboolean(L, 1), 1, "the function ran")?
     testing.require_eq(t, lua_tointeger(L, 2), 300, "300 entries")?
     total := counted.failing.allocations
+    strt_watch_see(watch)
+    watch.g = null
     close_counted(t, counted)
     testing.require_gt(t, total, loaded + 10, "the growth allocates")?
     caught := 0
+    ran := 0
     for fail_at in (loaded + 1)..=total {
         failing := open_counted(fail_at)
         Lf := testing.require_some(t, failing.L, "a state")?
@@ -221,9 +292,18 @@ grow_failing_each :: fn(t : ptr[mut testing.T], stopped : bool) -> testing.Outco
             saved := pause_emergency_gc(Lf)
             status := test_ok(lua_pcall(Lf, 0, 2, 0))
             restart_emergency_gc(Lf, saved)
-            // Or neither: a failure the code allows for, the string table's growth (luaS_resize keeps the old one)
-            if check_grow_run(t, Lf, status) {
-                caught += 1
+            run := check_grow_run(t, Lf, status)
+            switch run {
+                case .Caught: caught += 1
+                case .Ran:
+                    // a failure the code allows for, the string table's growth (luaS_resize keeps the old one)
+                    ran += 1
+                    growth := false
+                    for i in 0..<watch.growths.count {
+                        growth = growth || (i < watch.count && watch.growths[i] == fail_at)
+                    }
+                    testing.expect(t, growth, "only a string table growth fails unseen")
+                case .Outside: {}
             }
         }
         else {
@@ -247,6 +327,9 @@ grow_failing_each :: fn(t : ptr[mut testing.T], stopped : bool) -> testing.Outco
     }
     if stopped {
         testing.expect_gt(t, caught, 0, "Lua's pcall catches it, for the failures inside the function")
+        testing.expect_gt(t, watch.count, 0, "the run grows the string table")
+        testing.expect_lt(t, watch.count, STRT_WATCH_MAX, "and the watch saw every growth")
+        testing.expect_eq(t, cast[usize](ran), watch.count, "every growth, failing, ends the run as if nothing failed")
     }
     return .Ok
 }
@@ -335,7 +418,7 @@ grows_a_table_until_memory_runs_out #test :: fn(t : ptr[mut testing.T]) -> testi
         if status == LUA_OK {
             testing.expect_eq(t, lua_toboolean(Ls, 1), 0, "pcall fails: nothing can be freed to make room")
         }
-        if check_grow_run(t, Ls, status) {
+        if check_grow_run(t, Ls, status) == .Caught {
             caught += 1
         }
         test_done(lua_settop(Ls, 0))

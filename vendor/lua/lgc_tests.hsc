@@ -6,7 +6,7 @@ import testing from "std:testing"
 /*
  * Tests of lgc.hsc, the collector, with upstream's behavior as the expectation: C lua.exe's output for the same
  * snippets (run after collectgarbage("incremental"), as lua.exe starts generational), and upstream's states and lists
- * where the tests step the collector themselves. Every state is made through a counting FailingAllocator, so closing it
+ * where the tests step the collector themselves. Every state is made through a counting allocator, so closing it
  * shows every block came back.
  */
 
@@ -107,14 +107,14 @@ collectgarbage_answers_every_option #test :: fn(t : ptr[mut testing.T]) -> testi
         \\print(collectgarbage("param", "pause", 100), collectgarbage("param", "pause"))
         \\print(pcall(collectgarbage, "param", "bogus"))
         \\print(pcall(collectgarbage, "bogus"))
-        \\print(collectgarbage("step", 0) ~= nil)
+        \\print(collectgarbage("step", 0) == true or collectgarbage("step", 0) == false)
         \\local done = false
         \\for i = 1, 1000 do if collectgarbage("step") then done = true break end end
         \\print(done)
         \\print(select("#", collectgarbage("collect")), collectgarbage("collect"))
         \\local co = coroutine.wrap(function() return collectgarbage() end)
         \\print(pcall(co))
-        \\print(collectgarbage("count") > 0, math == nil or true)
+        \\print(collectgarbage("count") > 0, collectgarbage("count") % 1 ~= 0 or collectgarbage("count") == 0)
     expected :: string.[
         "true\t0",
         "true\t0",
@@ -430,19 +430,42 @@ gives_memory_back_after_garbage_is_dropped #test :: fn(t : ptr[mut testing.T]) -
 }
 
 /*
- * Upstream: a long loop making garbage stays bounded, in both modes: under a 2 MB cap (global_State.memlimit), 200000
- * tables and strings, tens of megabytes in all, fit, as the collector keeps up.
+ * Upstream: a long loop making garbage stays bounded, in both modes. Uncapped, the collector's steps alone keep it so:
+ * the most the allocator ever holds is a few times what's live (the pause is 250%), where 200000 tables and strings
+ * are tens of megabytes in all; this fails if luaC_step does nothing. Under a 2 MB cap (global_State.memlimit), it
+ * fits too, and with the collector stopped, the cap's emergency collections alone keep it there.
  */
 keeps_a_long_allocating_loop_bounded #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
-    counted := open_counted(0)
-    L := testing.require_some(t, counted.L, "a state")?
+    counter := runtime.new(ByteCounter)
+    defer runtime.free(counter)
+    counter^ = ByteCounter.{inner = context.allocator}
+    L := testing.require_some(
+        t,
+        lua_newstate(runtime.Allocator.{byte_counter_function, cast[rawptr](counter)}, TEST_SEED),
+        "a state"
+    )?
     test_done(luaL_openlibs(L))
+    _ = test_ok(lua_gc(L, LUA_GCCOLLECT))
+    baseline := counter.bytes
+    counter.peak = counter.bytes
+    gc_run(t, L, "for i = 1, 200000 do local t = {i, 'garbage ' .. i} end")
+    testing.expect_lt(t, counter.peak, baseline * 4, "incremental: the collector's steps keep up")
+    _ = test_ok(lua_gc(L, LUA_GCGEN))
+    _ = test_ok(lua_gc(L, LUA_GCCOLLECT))
+    counter.peak = counter.bytes
+    gc_run(t, L, "for i = 1, 200000 do local t = {i, 'garbage ' .. i} end")
+    testing.expect_lt(t, counter.peak, baseline * 4, "generational: so do young collections")
+    _ = test_ok(lua_gc(L, LUA_GCINC))
     G(L).memlimit = 2 * 1024 * 1024
     gc_run(t, L, "for i = 1, 200000 do local t = {i, 'garbage ' .. i} end")
     gc_run(t, L, "collectgarbage('generational') for i = 1, 200000 do local t = {i, 'garbage ' .. i} end")
     testing.expect_lt(t, gettotalbytes(G(L)), 2 * 1024 * 1024, "under the cap")
+    counter.peak = counter.bytes
+    gc_run(t, L, "collectgarbage('stop') for i = 1, 200000 do local t = {i, 'garbage ' .. i} end")
+    testing.expect_le(t, counter.peak, 2 * 1024 * 1024, "with the collector stopped, the cap's emergencies")
     G(L).memlimit = 0
-    close_counted(t, counted)
+    lua_close(L)
+    testing.expect_eq(t, counter.bytes, 0, "closing gives everything back")
     return .Ok
 }
 
@@ -496,6 +519,219 @@ runs_no_finalizer_in_an_emergency #test :: fn(t : ptr[mut testing.T]) -> testing
     _ = test_ok(lua_getglobal(L, "ran"))
     testing.expect_eq(t, lua_tointegerx(L, -1, null), 1, "once")
     test_done(lua_settop(L, 0))
+    close_counted(t, counted)
+    return .Ok
+}
+
+/** The collector's kinds seen while running chunk n times, each run followed by a step: a bit per KGC_ kind. */
+kinds_seen :: fn(t : ptr[mut testing.T], L : ptr[mut lua_State], chunk #escaping : string, n : int) -> u32 {
+    seen : u32 = 0
+    for i in 0..<n {
+        gc_run(t, L, chunk)
+        seen |= 1 << cast[u32](G(L).gckind)
+    }
+    return seen
+}
+
+/** Makes garbage, and live tables that replace each other: young collections find work, and old objects pile up. */
+SWITCH_CHUNK :: "K = K or {} for i = 1, 2000 do K[i % 500 + 1] = {i} end"
+
+/*
+ * Upstream: in generational mode, minor collections shift to major ones (checkminormajor) once enough is marked old,
+ * minormajor percent of what lived after the last major collection, and back (checkmajorminor) when a major one
+ * collects majorminor percent of what was added; minormajor 0 means never major.
+ */
+switches_between_minor_and_major_by_the_parameters #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    counted := open_counted(0)
+    L := testing.require_some(t, counted.L, "a state")?
+    test_done(luaL_openlibs(L))
+    gc_run(t, L, "collectgarbage('generational') collectgarbage('param', 'minormajor', 1)")
+    seen := kinds_seen(t, L, SWITCH_CHUNK, 100)
+    testing.expect_ne(t, seen & (1 << cast[u32](KGC_GENMAJOR)), 0, "minormajor 1: a major collection comes")
+    gc_run(t, L, "collectgarbage('param', 'minormajor', 70) collectgarbage('param', 'majorminor', 1)")
+    seen = kinds_seen(t, L, SWITCH_CHUNK, 100)
+    testing.expect_ne(t, seen & (1 << cast[u32](KGC_GENMINOR)), 0, "majorminor 1: back to minor collections")
+    gc_run(t, L, "collectgarbage('param', 'minormajor', 0)")
+    seen = kinds_seen(t, L, SWITCH_CHUNK, 100)
+    testing.expect_eq(t, seen, 1 << cast[u32](KGC_GENMINOR), "minormajor 0: never a major collection")
+    close_counted(t, counted)
+    return .Ok
+}
+
+/*
+ * Upstream: a suspended coroutine whose stack grew deep and is now shallow has it shrunk in the atomic phase
+ * (traversethread's luaD_shrinkstack), not in an emergency collection; it resumes as before.
+ */
+shrinks_a_suspended_coroutines_stack_in_the_atomic_phase #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    counted := open_counted(0)
+    L := testing.require_some(t, counted.L, "a state")?
+    test_done(luaL_openlibs(L))
+    gc_run(
+        t,
+        L,
+        "local function deep (n) if n == 0 then return 0 end return 1 + deep(n - 1) end CO = coroutine.create(function () local d = deep(5000) coroutine.yield() return d end) coroutine.resume(CO)"
+    )
+    _ = test_ok(lua_getglobal(L, "CO"))
+    co := thvalue(s2v(L, L.top.p - 1))
+    grown := stacksize(co)
+    testing.expect_gt(t, grown, 5000, "the recursion grew the stack")
+    test_done(luaC_fullgc(L, 1))
+    testing.expect_eq(t, stacksize(co), grown, "an emergency collection leaves it")
+    _ = test_ok(lua_gc(L, LUA_GCCOLLECT))
+    testing.expect_lt(t, stacksize(co), grown / 10, "a normal one shrinks it")
+    test_done(lua_settop(L, 0))
+    gc_run(t, L, "local ok, d = coroutine.resume(CO) assert(ok and d == 5000)")
+    close_counted(t, counted)
+    return .Ok
+}
+
+/** The collectable object in global name, which must be one. */
+global_object :: fn(L : ptr[mut lua_State], name : string) -> ptr[mut GCObject] {
+    _ = test_ok(lua_getglobal(L, name))
+    o := gcvalue(s2v(L, L.top.p - 1))
+    test_done(lua_pop(L, 1))
+    return o
+}
+
+/** The first upvalue of the Lua closure o, which must have one. */
+first_upvalue :: fn(o : ptr[mut GCObject]) -> ptr[mut GCObject] {
+    upvals := lclosure_upvals(gco2lcl(o))
+    if upvals.count == 0 || upvals[0] is_none {
+        abort_state("first_upvalue: a closure with no upvalue")
+    }
+    return obj2gco(bit_cast[ptr[mut UpVal]](upvals[0]))
+}
+
+/** A new table pushed on L's stack: white, made after any marking. */
+push_white_table :: fn(L : ptr[mut lua_State]) -> ptr[mut GCObject] {
+    test_done(lua_createtable(L, 0, 0))
+    return gcvalue(s2v(L, L.top.p - 1))
+}
+
+/** Stops L's collector and runs a full collection, then a new cycle's marking to its atomic phase: the live black. */
+mark_all_live :: fn(L : ptr[mut lua_State]) {
+    _ = test_ok(lua_gc(L, LUA_GCSTOP))
+    _ = test_ok(lua_gc(L, LUA_GCCOLLECT))
+    gc_runtil(L, GCSenteratomic)
+}
+
+/*
+ * Upstream: lua_setiuservalue's back barrier: a black userdata given a white user value turns gray again (in
+ * grayagain), so the atomic phase traverses it and the value lives.
+ */
+lua_setiuservalue_grays_a_black_userdata #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    counted := open_counted(0)
+    L := testing.require_some(t, counted.L, "a state")?
+    g := G(L)
+    test_done(luaL_openlibs(L))
+    _ = test_ok(lua_newuserdatauv(L, 8, 1))
+    test_done(lua_setglobal(L, "U"))
+    mark_all_live(L)
+    u := global_object(L, "U")
+    testing.require(t, isblack(u), "the userdata is black")?
+    _ = test_ok(lua_getglobal(L, "U"))
+    v := push_white_table(L)
+    testing.expect(t, iswhite(v), "the new table is white")
+    testing.expect_eq(t, lua_setiuservalue(L, -2, 1), 1, "set")
+    testing.expect(t, isgray(u), "the back barrier grays the userdata")
+    testing.expect(t, iswhite(v), "and leaves the value white")
+    test_done(lua_settop(L, 0))
+    gc_runtil(L, GCSpause)
+    testing.expect(t, !isdead(g, v), "the value lives through the cycle")
+    _ = test_ok(lua_getglobal(L, "U"))
+    testing.expect_eq(t, lua_getiuservalue(L, -1, 1), LUA_TTABLE, "and is the user value")
+    testing.expect(t, gcvalue(s2v(L, L.top.p - 1)) == v, "the same table")
+    test_done(lua_settop(L, 0))
+    _ = test_ok(lua_gc(L, LUA_GCRESTART))
+    close_counted(t, counted)
+    return .Ok
+}
+
+/** A C function for a C closure with one upvalue. */
+one_upvalue_function :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
+    return .Ok(0)
+}
+
+/*
+ * Upstream: lua_setupvalue's forward barrier: a black closed upvalue (a Lua closure's) or a black C closure given a
+ * white value marks the value while marking (keepinvariant), and in the sweep phase whitens the owner instead.
+ */
+lua_setupvalue_marks_or_whitens #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    counted := open_counted(0)
+    L := testing.require_some(t, counted.L, "a state")?
+    g := G(L)
+    test_done(luaL_openlibs(L))
+    gc_run(t, L, "local function mk () local u = {} return function () return u end end F = mk() F2 = mk()")
+    _ = test_ok(lua_pushstring(L, "first"))
+    test_done(lua_pushcclosure(L, one_upvalue_function, 1))
+    test_done(lua_setglobal(L, "C"))
+    mark_all_live(L)
+    f := global_object(L, "F")
+    up := first_upvalue(f)
+    c := global_object(L, "C")
+    testing.require(t, isblack(up) && isblack(c), "the closed upvalue and the C closure are black")?
+    // marking: the value is marked
+    _ = test_ok(lua_getglobal(L, "F"))
+    v := push_white_table(L)
+    testing.expect_eq(t, lua_setupvalue(L, -2, 1) or_else "(none)", "u", "the Lua closure's upvalue set")
+    testing.expect(t, !iswhite(v), "the barrier marks the value")
+    testing.expect(t, isblack(up), "the upvalue stays black")
+    _ = test_ok(lua_getglobal(L, "C"))
+    w := push_white_table(L)
+    testing.expect_eq(t, lua_setupvalue(L, -2, 1) or_else "(none)", "", "the C closure's upvalue set")
+    testing.expect(t, !iswhite(w), "the barrier marks the value")
+    test_done(lua_settop(L, 0))
+    gc_runtil(L, GCSpause)
+    testing.expect(t, !isdead(g, v) && !isdead(g, w), "both values live through the cycle")
+    // the sweep phase: the owner is whitened
+    gc_runtil(L, GCSenteratomic)
+    gc_runtil(L, GCSswpallgc)
+    f2 := global_object(L, "F2")
+    up2 := first_upvalue(f2)
+    testing.require(t, isblack(up2), "F2's upvalue isn't swept yet")?
+    _ = test_ok(lua_getglobal(L, "F2"))
+    x := push_white_table(L)
+    testing.expect_eq(t, lua_setupvalue(L, -2, 1) or_else "(none)", "u", "set in the sweep phase")
+    testing.expect(t, iswhite(up2), "the barrier whitens the upvalue")
+    test_done(lua_settop(L, 0))
+    gc_runtil(L, GCSpause)
+    testing.expect(t, !isdead(g, x), "the value lives")
+    gc_run(t, L, "assert(F2() ~= nil) assert(F() ~= nil)")
+    _ = test_ok(lua_gc(L, LUA_GCRESTART))
+    close_counted(t, counted)
+    return .Ok
+}
+
+/*
+ * Upstream: lua_upvaluejoin's forward barrier: a black Lua closure made to share a white upvalue (a new closure's)
+ * marks the upvalue, which then lives through the cycle with its value.
+ */
+lua_upvaluejoin_marks_the_upvalue #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    counted := open_counted(0)
+    L := testing.require_some(t, counted.L, "a state")?
+    g := G(L)
+    test_done(luaL_openlibs(L))
+    gc_run(t, L, "function mk (v) local u = v return function () return u end end F1 = mk('old')")
+    mark_all_live(L)
+    f1 := global_object(L, "F1")
+    testing.require(t, isblack(f1), "F1 is black")?
+    _ = test_ok(lua_getglobal(L, "F1"))
+    // F2, a new closure, only on the stack: once it's popped, F1 alone holds its upvalue
+    _ = test_ok(lua_getglobal(L, "mk"))
+    test_done(lua_createtable(L, 0, 1))
+    _ = test_ok(lua_pushstring(L, "new"))
+    test_done(lua_setfield(L, -2, "name"))
+    test_done(lua_call(L, 1, 1))
+    f2 := gcvalue(s2v(L, L.top.p - 1))
+    up2 := first_upvalue(f2)
+    testing.require(t, iswhite(up2), "F2's upvalue is white")?
+    lua_upvaluejoin(L, 1, 1, 2, 1)
+    testing.expect(t, !iswhite(up2), "the barrier marks the shared upvalue")
+    test_done(lua_settop(L, 0))
+    gc_runtil(L, GCSpause)
+    testing.expect(t, !isdead(g, up2), "it lives through the cycle")
+    gc_run(t, L, "assert(F1().name == 'new')")
+    _ = test_ok(lua_gc(L, LUA_GCRESTART))
     close_counted(t, counted)
     return .Ok
 }

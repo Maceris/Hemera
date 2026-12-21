@@ -78,7 +78,7 @@ for a name finds both. `lua_host` is the port's own and uses Hemera's names.
 | `GCObject *` and its casts (`gco2t`, `obj2gco`) | `ptr[mut GCObject]`, cast to and from the object's own type | Every GC object starts with upstream's `CommonHeader` fields, in order |
 | `lua_CFunction` | `alias fn(L : ptr[mut lua_State]) -> Result[i32, Thrown]` | A function value, stored in a `TValue` or a `CClosure` |
 | `lua_KFunction`, `lua_Hook`, `lua_Reader`, `lua_Writer`, `lua_WarnFunction` | Function values, their `void *ud` a `rawptr` marked `#escaping` | |
-| `lua_Alloc` | `runtime.Allocator`, `global_State.allocator` | `memlimit` caps the bytes it holds (plan.md 2.5); `lua_Alloc` stays only for external strings |
+| `lua_Alloc` | `runtime.Allocator`, `global_State.allocator` | `memlimit` caps the bytes it holds for the state (plan.md 2.5): `capbytes(g)`, what the collector counts (`gettotalbytes`) plus what's held through `l_stateallocf` (`allocfbytes`: `luaL_Buffer`'s boxes and the external strings `luaL_pushresult` makes of them, which upstream leaves out of `GCdebt`; the pacing still does). `lua_Alloc` stays only for external strings, as `l_stateallocf` |
 | A function's `...` (`lua_pushfstring`) | `args : any...` | |
 
 ## Errors and Yields

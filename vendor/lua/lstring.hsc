@@ -215,9 +215,12 @@ luaS_resize :: fn(L : ptr[mut lua_State], nsize : i32) -> Result[void, Thrown] {
     /*
      * Upstream: lets an emergency collection run inside a failed shrink's reallocation, while the strings are
      * rehashed for nsize but tb.size is still osize, so freeing a dead string (luaS_remove) looks in the wrong bucket
-     * and dereferences NULL. Shrinks never fail with real allocators; a test's can (lstring_tests'
-     * keeps_the_table_when_resizing_fails, which crashed so). The port stops emergency collections during a shrink: it
-     * then just fails, and the table keeps its size, as upstream's code means.
+     * and dereferences NULL. Shrinks come only from lgc's checkSizes, which skips emergency collections but not a
+     * failed shrink's own: at the end of an incremental cycle's sweep, and on the generational path from
+     * finishgencycle, after a young collection (luaC_step) and after atomic2gen (entergen, and fullgen through it).
+     * Shrinks never fail with real allocators; a test's can (lstring_tests' keeps_the_table_when_resizing_fails, which
+     * crashed so, and guards_a_failed_shrink_on_the_generational_path). The port stops emergency collections during
+     * a shrink: it then just fails, and the table keeps its size, as upstream's code means.
      */
     g := G(L)
     oldgcstopem := g.gcstopem

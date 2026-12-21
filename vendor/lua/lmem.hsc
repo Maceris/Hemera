@@ -37,8 +37,19 @@ MINSIZEARRAY :: 4
  */
 
 /**
+ * The bytes the cap (g.memlimit) counts: what the collector counts (gettotalbytes) and what's held through
+ * l_stateallocf (g.allocfbytes: buffer boxes and the external strings made of them): exactly the bytes the state has
+ * asked g's allocator for and not yet given back.
+ *
+ * Upstream: none; the cap is an addition.
+ */
+capbytes :: fn(g : ptr[global_State]) -> l_mem {
+    return gettotalbytes(g) + g.allocfbytes
+}
+
+/**
  * Upstream's callfrealloc: frees block (nsize 0), allocates one (block null), or resizes it, through g's allocator.
- * Fails, without calling the allocator, when the new size would take the state past g.memlimit.
+ * Fails, without calling the allocator, when the new size would take capbytes(g) past g.memlimit.
  *
  * @param g The state.
  * @param block The block to free or resize, or null for a new one.
@@ -48,7 +59,7 @@ MINSIZEARRAY :: 4
  */
 callfrealloc :: fn(g : ptr[mut global_State], block : rawptr, osize : usize, nsize : usize) -> rawptr {
     old_size := if block == null { 0 } else { osize }
-    if nsize > old_size && g.memlimit > 0 && gettotalbytes(g) + cast[l_mem](nsize - old_size) > g.memlimit {
+    if nsize > old_size && g.memlimit > 0 && capbytes(g) + cast[l_mem](nsize - old_size) > g.memlimit {
         return null // Upstream: an addition, the memory limit
     }
     if isdebugalloc(g.allocator) {

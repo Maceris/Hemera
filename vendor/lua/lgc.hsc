@@ -278,7 +278,9 @@ gcrunning :: fn(g : ptr[global_State]) -> bool {
  *
  * Upstream: condchangemem, HARDMEMTESTS' full collection at every check, isn't ported.
  *
- * @return Raises what a step raises: an error a finalizer's warning raises, or what the stack's reallocation raises.
+ * @return Raises what luaC_step raises: a finalizer's error is a warning, so only a raise to L's outermost protected
+ *     call (luaD_throwbaselevel, which GCTM's luaD_pcall passes on), or, in the test build, what luai_tracegc's traced
+ *     function raises.
  */
 luaC_checkGC :: fn(L : ptr[mut lua_State]) -> Result[void, Thrown] {
     if G(L).GCdebt <= 0 {
@@ -508,6 +510,7 @@ getgclist :: fn(o : ptr[mut GCObject]) -> GCObjectLink {
             lua_assert(u.nuvalue > 0)
             return &u.gclist
         }
+        // Upstream: lua_assert(0) and NULL; the port has no null link to give, so it aborts in every build
         case _ => abort_state("getgclist: an object with no gray-list link")
     }
 }
@@ -2495,7 +2498,9 @@ luai_tracegc :: fn(L : ptr[mut lua_State], first : i32) -> Result[void, Thrown] 
  * A step of the collector, in its mode, if it's running; stopped by the user, sets a debt of 20000 bytes. Never in an
  * emergency collection.
  *
- * @return Raises what a finalizer's run raises.
+ * @return Raises only a raise to L's outermost protected call (luaD_throwbaselevel from a finalizer, which GCTM's
+ *     luaD_pcall passes on; a finalizer's error is a warning), or, in the test build, what luai_tracegc's traced
+ *     function raises.
  */
 luaC_step :: fn(L : ptr[mut lua_State]) -> Result[void, Thrown] {
     g := G(L)

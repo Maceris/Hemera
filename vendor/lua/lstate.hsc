@@ -480,6 +480,7 @@ lua_newstate :: fn(allocator : runtime.Allocator, seed : u32) -> ptr[mut lua_Sta
     incnny(L) // main thread is always non yieldable
     g.allocator = allocator // Upstream: g->frealloc = f; g->ud = ud
     g.memlimit = 0 // Upstream: an addition, no limit
+    g.allocfbytes = 0 // Upstream: an addition, nothing held through l_stateallocf yet
     g.warnf = null
     g.ud_warn = null
     g.writef = null // Upstream: none (lua_writestring)

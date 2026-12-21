@@ -1534,7 +1534,8 @@ lua_rawseti :: fn(L : ptr[mut lua_State], idx : i32, n : lua_Integer) -> Result[
  * Pops a table, or nil, and makes it the metatable of the value at objindex: a table's or a full userdata's own, or
  * else the one all values of its type share.
  *
- * @return 1; raises what marking the object for finalization raises.
+ * @return 1. Never raises: marking the object for finalization (luaC_checkfinalizer) raises nothing; the Result is
+ *     the API's shape, kept should a later release raise here.
  */
 lua_setmetatable :: fn(L : ptr[mut lua_State], objindex : i32) -> Result[i32, Thrown] {
     lua_lock(L)
@@ -1828,15 +1829,14 @@ lua_status :: fn(L : ptr[mut lua_State]) -> i32 {
  *     every option while the collector is stopped internally. Raises what a collection raises.
  */
 lua_gc :: fn(L : ptr[mut lua_State], what : i32, args : any...) -> Result[i32, Thrown] {
-    lua_lock(L)
     next : usize = 0 // Upstream: the va_list's place
     res : i32 = 0
     g := G(L)
     if (g.gcstp & (GCSTPGC | GCSTPCLS)) != 0 {
         // internal stop?
-        lua_unlock(L)
         return .Ok(-1) // all options are invalid when stopped
     }
+    lua_lock(L)
     // Upstream: a switch on what; an if-chain here, as a switch takes no named constants as cases
     if what == LUA_GCSTOP {
         g.gcstp = GCSTPUSR // stopped by the user
@@ -2009,12 +2009,23 @@ lua_len :: fn(L : ptr[mut lua_State], idx : i32) -> Result[void, Thrown] {
 
 /**
  * A lua_Alloc over a state's allocator, ud the global_State: upstream's frealloc for code that allocates outside the
- * collector's count (lauxlib's buffer box). Frees when nsize is 0; fails (null) past memlimit.
+ * collector's count (lauxlib's buffer box, and the external string luaL_pushresult makes of it, given back here when
+ * it's freed). Frees when nsize is 0; fails (null) past memlimit. What it holds is counted in g.allocfbytes, which the
+ * cap counts (capbytes) and the collector's pacing doesn't, as upstream's GCdebt leaves these blocks out.
  *
  * Upstream: none; the state's own lua_Alloc.
+ *
+ * @param osize ptr_'s size in bytes; ignored when ptr_ is null.
+ * @return The block, or null: when freeing, and when there wasn't the memory (ptr_ then unchanged).
  */
 l_stateallocf :: fn(ud : rawptr, ptr_ : rawptr, osize : usize, nsize : usize) -> rawptr {
-    return callfrealloc(cast[ptr[mut global_State]](ud), ptr_, osize, nsize)
+    g := cast[ptr[mut global_State]](ud)
+    old_size : l_mem = if ptr_ == null { 0 } else { cast[l_mem](osize) }
+    block := callfrealloc(g, ptr_, osize, nsize)
+    if block != null || nsize == 0 {
+        g.allocfbytes += cast[l_mem](nsize) - old_size // Upstream: an addition, the cap's count
+    }
+    return block
 }
 
 /**

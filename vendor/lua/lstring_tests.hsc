@@ -343,3 +343,135 @@ clears_the_string_cache #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     close_counted(t, counted)
     return .Ok
 }
+
+/**
+ * An allocator over another that, while armed, fails the string table's shrink (a resize of the table's block to half
+ * its size), recording whether emergency collections were stopped when it came.
+ */
+ShrinkFailing :: struct {
+    inner : runtime.Allocator,
+    /** The state whose table is watched; null while it's being made. */
+    g : ptr[global_State]?,
+    /** Whether a shrink of the table fails. */
+    armed : bool,
+    /** How many shrinks failed. */
+    failed : int,
+    /** How many of them came with g.gcstopem set, no emergency collection to run inside them. */
+    stopped : int,
+}
+
+/** ShrinkFailing's allocator function: runtime.AllocatorFn, failing the table's shrink while armed. */
+shrink_failing_function : runtime.AllocatorFn : fn(
+    allocator_data : rawptr,
+    size : usize,
+    alignment : usize,
+    old_memory : rawptr,
+    old_size : usize,
+    location := #caller_location
+) -> (mut u8[], runtime.AllocatorError?) {
+    sf :: cast[ptr[mut ShrinkFailing]](allocator_data)
+    if sf.armed && sf.g is_some && old_memory != null && size > 0 {
+        g := bit_cast[ptr[global_State]](sf.g)
+        table_bytes := cast[usize](g.strt.size) * size_of(Optional[ptr[mut TString]])
+        if old_size == table_bytes && size == table_bytes / 2 {
+            sf.failed += 1
+            if g.gcstopem != 0 {
+                sf.stopped += 1
+            }
+            empty : mut u8[]
+            return empty, runtime.AllocatorError.OutOfMemory
+        }
+    }
+    return sf.inner.function(sf.inner.data, size, alignment, old_memory, old_size, location)
+}
+
+/** Makes 5000 strings in a table, then drops it: the string table grows for them, and they're garbage. */
+DEAD_STRINGS_CHUNK :: "local t = {} for i = 1, 5000 do t[i] = 'dead string ' .. i end t = nil"
+
+/**
+ * Fails the shrink the collection collect leads to, which is checkSizes' from finishgencycle, then lets it succeed:
+ * the failed one ran with emergency collections stopped, and kept the table's size and strings; gcstopem is back to 0.
+ */
+fails_a_generational_shrink :: fn(
+    t : ptr[mut testing.T],
+    L : ptr[mut lua_State],
+    sf : ptr[mut ShrinkFailing],
+    collect : (fn(L : ptr[mut lua_State])),
+    what : string
+) {
+    g := G(L)
+    testing.note(t, "%", what)
+    kept := test_ok(luaS_new(L, "a string kept through the shrinks"))
+    setsvalue2s(L, L.top.p, kept) // anchored on the stack
+    api_incr_top(L)
+    size := g.strt.size
+    testing.expect_ge(t, size, 8192, "5000 strings grew the table")
+    sf.failed = 0
+    sf.stopped = 0
+    sf.armed = true
+    collect(L)
+    sf.armed = false
+    testing.expect_eq(t, sf.failed, 1, "the shrink came, and failed")
+    testing.expect_eq(t, sf.stopped, 1, "with emergency collections stopped")
+    testing.expect_eq(t, g.gcstopem, 0, "and allowed again after")
+    testing.expect_eq(t, g.strt.size, size, "the table keeps its size")
+    testing.expect(t, kept == test_ok(luaS_new(L, "a string kept through the shrinks")), "and its strings")
+    collect(L)
+    testing.expect_lt(t, g.strt.size, size, "the next shrink succeeds")
+    testing.expect(t, kept == test_ok(luaS_new(L, "a string kept through the shrinks")), "with the strings")
+    test_done(lua_settop(L, 0))
+    testing.end_note(t)
+}
+
+/** A young collection, as luaC_step runs one in generational mode: the collector running for it only. */
+collect_young :: fn(L : ptr[mut lua_State]) {
+    _ = test_ok(lua_gc(L, LUA_GCRESTART))
+    test_done(luaC_step(L))
+    _ = test_ok(lua_gc(L, LUA_GCSTOP))
+}
+
+/** Entering generational mode from incremental, leaving it again for the next. */
+collect_entering_gen :: fn(L : ptr[mut lua_State]) {
+    test_done(luaC_changemode(L, KGC_GENMINOR))
+    test_done(luaC_changemode(L, KGC_INC))
+}
+
+/** A full collection in generational mode. */
+collect_fullgen :: fn(L : ptr[mut lua_State]) {
+    test_done(fullgen(L, G(L)))
+}
+
+/*
+ * luaS_resize's guard on the generational path: checkSizes runs from finishgencycle after a young collection
+ * (luaC_step), and after atomic2gen when entering generational mode (entergen) and in a full generational collection
+ * (fullgen), not in an emergency. A failed shrink there runs with emergency collections stopped (upstream's would run
+ * one with the strings rehashed for the smaller size), and keeps the table.
+ */
+guards_a_failed_shrink_on_the_generational_path #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    sf := runtime.new(ShrinkFailing)
+    defer runtime.free(sf)
+    sf^ = ShrinkFailing.{inner = context.allocator}
+    L := testing.require_some(
+        t,
+        lua_newstate(runtime.Allocator.{shrink_failing_function, cast[rawptr](sf)}, TEST_SEED),
+        "a state"
+    )?
+    defer lua_close(L)
+    sf.g = G(L)
+    test_done(luaL_openlibs(L))
+    _ = test_ok(lua_gc(L, LUA_GCSTOP)) // only the test collects
+    // young: the strings, made in generational mode, die young
+    test_done(luaC_changemode(L, KGC_GENMINOR))
+    gc_run(t, L, DEAD_STRINGS_CHUNK)
+    fails_a_generational_shrink(t, L, sf, collect_young, "a young collection")
+    // entergen: from incremental mode, the collector paused, so no incremental sweep shrinks the table first
+    test_done(luaC_changemode(L, KGC_INC))
+    test_done(luaC_fullgc(L, 0))
+    gc_run(t, L, DEAD_STRINGS_CHUNK)
+    fails_a_generational_shrink(t, L, sf, collect_entering_gen, "entering generational mode")
+    // fullgen
+    test_done(luaC_changemode(L, KGC_GENMINOR))
+    gc_run(t, L, DEAD_STRINGS_CHUNK)
+    fails_a_generational_shrink(t, L, sf, collect_fullgen, "a full generational collection")
+    return .Ok
+}
