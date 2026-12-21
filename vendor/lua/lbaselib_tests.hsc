@@ -623,8 +623,7 @@ type_names_and_globals #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
 }
 
 /**
- * collectgarbage's option checks (luaL_checkoption's messages) and count's float. The options that reach the collector
- * are L4's.
+ * collectgarbage's option checks (luaL_checkoption's messages) and count's float; lgc_tests.hsc runs each option.
  */
 collectgarbage_checks_its_options #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     code : string :
@@ -686,5 +685,27 @@ warn_cuts_a_piece_at_its_nul #test :: fn(t : ptr[mut testing.T]) -> testing.Outc
         \\warn("a\0b", "c\0d")
         \\print()
     expected :: string.["[a|1][c|0]"]
+    return expect_snippet(t, code, expected)
+}
+
+/* lundump.hsc's luaU_undump before L5: a binary chunk loads as a bad one would, nil and the message */
+load_gives_back_binary_chunks_as_not_ported #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    code : string :
+        \\print(load("\27Lua"))
+        \\print(load("\27Lua", "=named"))
+        \\print(load("\27Lua", "@file.luac", "b"))
+        \\print(load("\27Lua", "chunk"))
+        \\print(load("\27Lua", nil, "t"))
+        \\local parts = {"\27", "Lua", "more"}
+        \\local i = 0
+        \\print(load(function() i = i + 1 return parts[i] end, "=reader"))
+    expected :: string.[
+        "nil\tbinary string: loading a binary chunk is not ported yet",
+        "nil\tnamed: loading a binary chunk is not ported yet",
+        "nil\tfile.luac: loading a binary chunk is not ported yet",
+        "nil\tchunk: loading a binary chunk is not ported yet",
+        "nil\tattempt to load a binary chunk (mode is 't')",
+        "nil\treader: loading a binary chunk is not ported yet"
+    ]
     return expect_snippet(t, code, expected)
 }
