@@ -12,11 +12,33 @@ import testing from "std:testing"
  * message), caught by the innermost protected call, Lua's pcall included, after which the state goes on working; and
  * closing the state frees every block it took (open_counted's live count).
  *
- * Once the collector runs (L4), a failed allocation in a complete state first runs an emergency collection and tries
- * again (lmem's tryagain), so a FailingAllocator's single failure is usually made good: those runs either end as if
- * nothing failed or fail as above. StickyFailing fails every allocation from one on, so the emergency collection can't
- * help, and the error has to come.
+ * A failed allocation in a complete state first runs an emergency collection and tries again (lmem's tryagain), which
+ * makes a FailingAllocator's single failure good. So the runs that test the error stop the emergency collection
+ * (stop_emergency_gc, the counting run too, so both allocate alike), and grows_a_table_failing_each_allocation also
+ * runs each with it, checking the failure is made good. StickyFailing fails every allocation from one on, so the
+ * emergency collection runs and can't help, and the error comes as it does with memory really gone.
  */
+
+/** What stop_emergency_gc changed in a state, for restart_emergency_gc. */
+EmergencyGc :: struct {
+    gcstopem : u8,
+    gcstp : u8,
+}
+
+/** Stops L's emergency collections and collector steps (stop_emergency_gc), giving what they were. */
+pause_emergency_gc :: fn(L : ptr[mut lua_State]) -> EmergencyGc {
+    g := G(L)
+    saved := EmergencyGc.{gcstopem = g.gcstopem, gcstp = g.gcstp}
+    stop_emergency_gc(L)
+    return saved
+}
+
+/** Puts back what pause_emergency_gc stopped, so the state collects as before. */
+restart_emergency_gc :: fn(L : ptr[mut lua_State], saved : EmergencyGc) {
+    g := G(L)
+    g.gcstopem = saved.gcstopem
+    g.gcstp = saved.gcstp
+}
 
 /** The string at idx, or "(not a string)": a result or an error message read back. */
 text_at :: fn(L : ptr[mut lua_State], idx : i32) -> string {
@@ -45,6 +67,7 @@ ME_GROW_CHUNK :: "local ok, e = pcall(function () local t = {} for i = 1, 300 do
 opens_a_state_and_its_libraries_failing_each_allocation #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     counted := open_counted(0)
     L := testing.require_some(t, counted.L, "a state with all the memory it wants")?
+    _ = pause_emergency_gc(L)
     lua_pushcfunction(L, me_openlibs)
     testing.require_eq(t, test_ok(lua_pcall(L, 0, 0, 0)), LUA_OK, "the libraries open")?
     total := counted.failing.allocations
@@ -59,6 +82,7 @@ opens_a_state_and_its_libraries_failing_each_allocation #test :: fn(t : ptr[mut 
                 failed_in_newstate += 1
             }
             case Some(Lf) => {
+                _ = pause_emergency_gc(Lf) // the one failure is final
                 lua_pushcfunction(Lf, me_openlibs)
                 status := test_ok(lua_pcall(Lf, 0, 0, 0))
                 if status != LUA_OK {
@@ -73,18 +97,18 @@ opens_a_state_and_its_libraries_failing_each_allocation #test :: fn(t : ptr[mut 
         close_counted(t, failing)
     }
     testing.expect_gt(t, failed_in_newstate, 0, "some allocations are lua_newstate's")
-    // Before the collector, each failure in the libraries is an error; after it, tryagain may make it good
-    testing.expect(t, LGC_PORTED || failed_in_newstate + failed_in_libraries == cast[int](total), "every one fails")
+    testing.expect_eq(t, failed_in_newstate + failed_in_libraries, cast[int](total), "every one fails")
     return .Ok
 }
 
 /*
- * luaL_loadbufferx (lua_load) failing each of its allocations: the status is LUA_ERRMEM with the message on the top,
- * or, when the collector made the failure good, LUA_OK; either way the state loads and runs the chunk next.
+ * luaL_loadbufferx (lua_load) failing each of its allocations, with no emergency collection: the status is LUA_ERRMEM
+ * with the message on the top; then, the collector back, the state loads and runs the chunk.
  */
 loads_failing_each_allocation #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     counted := open_counted(0)
     L := testing.require_some(t, counted.L, "a state")?
+    _ = pause_emergency_gc(L)
     opened := counted.failing.allocations
     testing.require_eq(
         t,
@@ -100,10 +124,12 @@ loads_failing_each_allocation #test :: fn(t : ptr[mut testing.T]) -> testing.Out
         failing := open_counted(fail_at)
         Lf := testing.require_some(t, failing.L, "a state, its allocations all before the failing one")?
         testing.note(t, "allocation %", fail_at)
+        saved := pause_emergency_gc(Lf) // the one failure is final
         status := test_ok(luaL_loadbufferx(Lf, ME_LOAD_CHUNK, ME_LOAD_CHUNK.count, "=chunk", null))
-        if status != LUA_OK {
-            testing.expect_eq(t, status, LUA_ERRMEM, "a memory error")
-            testing.expect_eq(t, text_at(Lf, -1), MEMERRMSG, "upstream's message")
+        restart_emergency_gc(Lf, saved)
+        testing.expect_eq(t, status, LUA_ERRMEM, "a memory error")
+        testing.expect_eq(t, text_at(Lf, -1), MEMERRMSG, "upstream's message")
+        if status == LUA_ERRMEM {
             errors += 1
         }
         test_done(lua_settop(Lf, 0))
@@ -124,7 +150,7 @@ loads_failing_each_allocation #test :: fn(t : ptr[mut testing.T]) -> testing.Out
         testing.end_note(t)
         close_counted(t, failing)
     }
-    testing.expect(t, LGC_PORTED || errors == cast[int](total - opened), "before the collector, every one fails")
+    testing.expect_eq(t, errors, cast[int](total - opened), "every one fails")
     return .Ok
 }
 
@@ -159,14 +185,25 @@ check_grow_run :: fn(t : ptr[mut testing.T], L : ptr[mut lua_State], status : i3
 }
 
 /*
- * A table growing in a Lua function under pcall, failing each allocation of the run in turn: each is caught, by Lua's
- * pcall or by lua_pcall, as "not enough memory", or made good by the collector, and the state then runs the chunk
- * again to its end.
+ * A table growing in a Lua function under pcall, failing each allocation of the run in turn. With no emergency
+ * collection, each is caught, by Lua's pcall or by lua_pcall, as "not enough memory", and the state, its collector
+ * back, then runs the chunk again to its end. With it, as upstream runs, each failure is made good: the run ends as if
+ * nothing failed.
  */
 grows_a_table_failing_each_allocation #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    grow_failing_each(t, true)?
+    grow_failing_each(t, false)?
+    return .Ok
+}
+
+/** grows_a_table_failing_each_allocation's runs, with the emergency collection stopped (stopped) or as upstream's. */
+grow_failing_each :: fn(t : ptr[mut testing.T], stopped : bool) -> testing.Outcome {
     counted := open_counted(0)
     L := testing.require_some(t, counted.L, "a state")?
     open_grow_chunk(t, L)?
+    if stopped {
+        _ = pause_emergency_gc(L)
+    }
     loaded := counted.failing.allocations
     testing.require_eq(t, test_ok(lua_pcall(L, 0, 2, 0)), LUA_OK, "it runs")?
     testing.require_eq(t, lua_toboolean(L, 1), 1, "the function ran")?
@@ -178,10 +215,22 @@ grows_a_table_failing_each_allocation #test :: fn(t : ptr[mut testing.T]) -> tes
     for fail_at in (loaded + 1)..=total {
         failing := open_counted(fail_at)
         Lf := testing.require_some(t, failing.L, "a state")?
-        testing.note(t, "allocation %", fail_at)
+        testing.note(t, "allocation %, emergency collection stopped: %", fail_at, stopped)
         open_grow_chunk(t, Lf)?
-        if check_grow_run(t, Lf, test_ok(lua_pcall(Lf, 0, 2, 0))) {
-            caught += 1
+        if stopped {
+            saved := pause_emergency_gc(Lf)
+            status := test_ok(lua_pcall(Lf, 0, 2, 0))
+            restart_emergency_gc(Lf, saved)
+            // Or neither: a failure the code allows for, the string table's growth (luaS_resize keeps the old one)
+            if check_grow_run(t, Lf, status) {
+                caught += 1
+            }
+        }
+        else {
+            testing.expect_eq(t, test_ok(lua_pcall(Lf, 0, 2, 0)), LUA_OK, "it runs")
+            testing.expect_eq(t, lua_toboolean(Lf, 1), 1, "the failure made good: the function ran")
+            testing.expect_eq(t, lua_tointeger(Lf, 2), 300, "and the table grew whole")
+            testing.expect(t, failing.failing.failed, "the failing allocation was reached")
         }
         // The state goes on
         test_done(lua_settop(Lf, 0))
@@ -196,7 +245,9 @@ grows_a_table_failing_each_allocation #test :: fn(t : ptr[mut testing.T]) -> tes
         testing.end_note(t)
         close_counted(t, failing)
     }
-    testing.expect(t, LGC_PORTED || caught > 0, "before the collector, Lua's pcall catches some")
+    if stopped {
+        testing.expect_gt(t, caught, 0, "Lua's pcall catches it, for the failures inside the function")
+    }
     return .Ok
 }
 
