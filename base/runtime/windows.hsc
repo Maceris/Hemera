@@ -39,6 +39,22 @@ import intrinsics from "base:intrinsics"
      */
     HeapFree #foreign(KERNEL32) #writes_nothing : fn(heap : rawptr, flags : u32, memory : rawptr) -> i32 : ---
     /**
+     * Resize a block of a heap, in place when the heap can, otherwise moving it.
+     *
+     * @param heap The heap it came from.
+     * @param flags 0, or HEAP_ZERO_MEMORY for the bytes past the old size zeroed when it grows.
+     * @param memory The block, as HeapAlloc or HeapReAlloc gave it; after a success, only the result may be used.
+     * @param size The block's new size in bytes.
+     * @return The block, aligned as HeapAlloc's, its first min(old, new size) bytes as they were, which HeapFree gives
+     *     back; or null without the memory, memory then left as it was.
+     */
+    HeapReAlloc #foreign(KERNEL32) #writes_nothing : fn(
+        heap : rawptr,
+        flags : u32,
+        memory : rawptr,
+        size : usize
+    ) -> rawptr : ---
+    /**
      * Start a thread of this process, calling start(parameter) on its own stack.
      *
      * @param attributes Security attributes, or null for the defaults, with a handle that isn't inherited.
@@ -215,23 +231,29 @@ import intrinsics from "base:intrinsics"
     STD_OUTPUT_HANDLE : u32 : 0xfffffff5
     /** GetStdHandle's choice of standard error, (DWORD)-12. */
     STD_ERROR_HANDLE : u32 : 0xfffffff4
-    /** HeapAlloc's flag for a block zeroed. */
+    /** HeapAlloc's flag for a block zeroed, and HeapReAlloc's for a grown block's new bytes zeroed. */
     HEAP_ZERO_MEMORY : u32 : 8
+    /** The alignment of every block HeapAlloc gives (MEMORY_ALLOCATION_ALIGNMENT): two pointers, 16 bytes on 64-bit. */
+    HEAP_ALIGNMENT :: 2 * size_of(rawptr)
 
     /**
      * Allocate, resize or free a block of the process heap, as an AllocatorFn, for HEAP_ALLOCATOR.
      *
-     * The process heap is one any thread can use. Each block has room in front of it for where HeapAlloc's block
-     * starts, so any alignment works and freeing needs only the pointer. Blocks are zeroed; a resized block's bytes
-     * past the old size are too.
+     * The process heap is one any thread can use. A block aligned to at most HEAP_ALIGNMENT is HeapAlloc's own, with
+     * nothing added, and is resized with HeapReAlloc, in place when the heap can. One aligned to more is aligned
+     * within a bigger block, with where that starts just in front of it for freeing; it's resized by a new block, a
+     * copy and a free. Since freeing and resizing pass the alignment the block was allocated with, they can tell the
+     * two apart. New blocks are zeroed; a resized block's bytes past old_size aren't.
      *
      * @param allocator_data Unused: the allocator has no state.
-     * @param size The new block's size in bytes; 0 for no new block, only freeing old_memory.
-     * @param alignment The new block's alignment, a power of two; anything up to 16 gives 16.
-     * @param old_memory A block this allocator gave, to copy from and free, or null for none.
-     * @param old_size old_memory's size in bytes, of which as many as fit are copied into the new block.
+     * @param size The block's size in bytes: a new block's, or old_memory's new size; 0 only to free old_memory.
+     * @param alignment The block's alignment, a power of two: a new block's, or old_memory's as it was allocated; up to
+     *     HEAP_ALIGNMENT, it's HEAP_ALIGNMENT.
+     * @param old_memory A block this allocator gave, to resize or free, or null for a new block.
+     * @param old_size old_memory's size in bytes, of which as many as fit are kept when it's resized; unused otherwise.
      * @param location Where the allocation was asked for; unused.
-     * @return The new block, which the caller owns until it gives it back; empty when size is 0 or on an error.
+     * @return The block, which the caller owns until it gives it back: a new one zeroed, or old_memory resized, which
+     *     may have moved, with its first min(old_size, size) bytes kept. Empty when size is 0, or on an error.
      * @return An error, or null: OutOfMemory if the heap couldn't give the block, InvalidArgument if alignment isn't a
      *     power of two. On an error, old_memory is left as it was.
      */
@@ -245,32 +267,54 @@ import intrinsics from "base:intrinsics"
     ) -> (mut u8[], AllocatorError?) {
         empty : mut u8[]
         heap :: GetProcessHeap()
-        result := empty
-        if size > 0 {
-            align :: max(alignment, 16)
-            if !is_power_of_two(align) {
-                return empty, AllocatorError.InvalidArgument
+        // HeapAlloc's own block, with no header
+        plain :: alignment <= HEAP_ALIGNMENT
+        if size == 0 {
+            if old_memory != null {
+                if plain {
+                    HeapFree(heap, 0, old_memory)
+                } else {
+                    header :: cast[ptr[AlignedBlockHeader]](cast[rawptr](cast[usize](old_memory) - 8))
+                    HeapFree(heap, 0, header.start)
+                }
             }
-            raw :: HeapAlloc(heap, HEAP_ZERO_MEMORY, size + align + 16)
+            return empty, null
+        }
+        if plain {
+            raw :: if old_memory == null {
+                HeapAlloc(heap, HEAP_ZERO_MEMORY, size)
+            } else {
+                HeapReAlloc(heap, 0, old_memory, size)
+            }
             if raw == null {
                 return empty, AllocatorError.OutOfMemory
             }
-            // At least 8 bytes in, for the header just in front
-            start :: align_up(cast[usize](raw) + 8, align)
-            cast[ptr[mut AlignedBlockHeader]](cast[rawptr](start - 8))^ = AlignedBlockHeader.{raw}
-            result = view_of(cast[ptr[mut u8]](cast[rawptr](start)), size)
+            return view_of(cast[ptr[mut u8]](raw), size), null
         }
+        if !is_power_of_two(alignment) {
+            return empty, AllocatorError.InvalidArgument
+        }
+        // HeapAlloc's block is aligned to HEAP_ALIGNMENT, so the aligned start is at most alignment bytes in, with
+        // room for the header in front of it
+        raw :: HeapAlloc(heap, if old_memory == null { HEAP_ZERO_MEMORY } else { 0 }, size + alignment)
+        if raw == null {
+            return empty, AllocatorError.OutOfMemory
+        }
+        start :: align_up(cast[usize](raw) + 8, alignment)
+        cast[ptr[mut AlignedBlockHeader]](cast[rawptr](start - 8))^ = AlignedBlockHeader.{raw}
+        result :: view_of(cast[ptr[mut u8]](cast[rawptr](start)), size)
         if old_memory != null {
-            if size > 0 {
-                intrinsics.mem_copy(cast[mut rawptr](result.data), old_memory, min(old_size, size))
-            }
+            intrinsics.mem_copy(cast[mut rawptr](result.data), old_memory, min(old_size, size))
             header :: cast[ptr[AlignedBlockHeader]](cast[rawptr](cast[usize](old_memory) - 8))
             HeapFree(heap, 0, header.start)
         }
         return result, null
     }
 
-    /** The process heap, as an allocator any thread can use, giving zeroed blocks of any alignment. */
+    /**
+     * The process heap, as an allocator any thread can use, giving zeroed blocks of any alignment, resized in place
+     * where the heap can (heap_allocator_function).
+     */
     HEAP_ALLOCATOR :: Allocator.{heap_allocator_function, null}
 
     /**

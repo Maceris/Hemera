@@ -218,8 +218,8 @@ array_try_add :: fn[T](array : ptr[mut T[..]], value #escaping : T, location := 
  * the memory.
  *
  * @tparam T The element type.
- * @param source The elements, copied; source itself isn't changed. It mustn't view target's own memory, which may
- *     move as target grows.
+ * @param source The elements, copied; source itself isn't changed. It may view target's own elements, which are
+ *     found again if target grows and moves them.
  * @param target The array they're added to. When it grows, its elements move, so addresses of them taken before are
  *     no longer good.
  * @param location Where it was called, which the allocator may report; the caller's own by default.
@@ -229,13 +229,37 @@ array_try_add :: fn[T](array : ptr[mut T[..]], value #escaping : T, location := 
 array_try_copy :: fn[T](source : T[], target : ptr[mut T[..]], location := #caller_location) -> AllocatorError? {
     raw :: resizable(target)
     if raw.count + source.count > raw.capacity {
+        old_data :: raw.data
+        old_capacity :: raw.capacity
         error :: array_try_reserve(target, raw.count + source.count, location)
         if error != null {
             return error
         }
+        array_copy(array_moved_source(source, old_data, old_capacity, raw), target, location)
+        return null
     }
     array_copy(source, target, location)
     return null
+}
+
+/**
+ * Find a copy's source again after its target grew: where it is in the target's new block if it viewed the old one,
+ * which growing freed, or source itself if not.
+ *
+ * @tparam T The element type.
+ * @param source The elements being copied, as they were before the target grew; may be empty.
+ * @param old_data The target's block before it grew; null if it had none.
+ * @param old_capacity How many elements the old block held; 0 if it had none.
+ * @param raw The target, grown, with every element the old block had at the same index in its new block.
+ * @return The same elements, at the same index in raw's block if source was in the old block; source otherwise.
+ */
+array_moved_source :: fn[T](source : T[], old_data : rawptr, old_capacity : usize, raw : ptr[ResizableArray]) -> T[] {
+    start :: cast[usize](cast[rawptr](source.data))
+    old_start :: cast[usize](old_data)
+    if source.count == 0 || old_capacity == 0 || start < old_start || start >= old_start + old_capacity * size_of(T) {
+        return source
+    }
+    return view_of(cast[ptr[T]](element_address(raw, (start - old_start) / size_of(T), T)), source.count)
 }
 
 /**
@@ -245,8 +269,8 @@ array_try_copy :: fn[T](source : T[], target : ptr[mut T[..]], location := #call
  * the program; array_try_copy gives the error instead.
  *
  * @tparam T The element type.
- * @param source The elements, copied; source itself isn't changed, and may be empty, which does nothing. It mustn't
- *     view target's own memory, which may move as target grows.
+ * @param source The elements, copied; source itself isn't changed, and may be empty, which does nothing. It may
+ *     view target's own elements, which are found again if target grows and moves them.
  * @param target The array they're added to. When it grows, its elements move, so addresses of them taken before are
  *     no longer good.
  * @param location Where it was called, which the allocator and the assertion handler may report; the caller's own
@@ -257,11 +281,15 @@ array_copy :: fn[T](source : T[], target : ptr[mut T[..]], location := #caller_l
     if source.count == 0 {
         return void
     }
+    from := source
     if raw.count + source.count > raw.capacity {
+        old_data :: raw.data
+        old_capacity :: raw.capacity
         array_reserve(target, raw.count + source.count, location)
+        from = array_moved_source(source, old_data, old_capacity, raw)
     }
     // One at a time, so the elements are checked like array_add's: they're kept, but source isn't
-    for element in source {
+    for element in from {
         array_add(target, element, location)
     }
 }
