@@ -32,6 +32,36 @@ small :: if b { 0 } else { count() } // count's type, say u64: 0 is a u64
 either :: if b { 0 } else { 1.5 } // both untyped: f64
 ```
 
+### Likely and Unlikely Branches
+
+Without a hint, the optimizer guesses how often a condition holds, and may take a rare path, like a debug hook checked
+before every step of a loop, to be a common one: it keeps that path's values in registers and moves the common path's
+to the stack. `base/intrinsics`' branch hints say which way a condition almost always goes, as C's `__builtin_expect`
+does:
+
+* `intrinsics.likely(condition)`: almost always true.
+* `intrinsics.unlikely(condition)`: almost always false.
+* `intrinsics.expect(condition, expected)`: almost always `expected`, which has to be a constant to be a hint.
+
+Each gives back its condition, so a program does the same with or without them, at compile time too; only its speed
+changes. The optimizer takes the hinted way to be about 2000 times as likely as the other, so a hint that's wrong
+often costs more than none.
+
+```
+import intrinsics from "base:intrinsics"
+
+step :: fn(machine : ptr[mut Machine]) {
+    if intrinsics.unlikely(machine.hook != null) {
+        call_hook(machine)
+    }
+    ...
+}
+```
+
+A hint counts where it's written: as the condition of an `if` or a loop's `while`, a part of one joined with `&&` or
+`||`, or a value one compares. A function that returns a hint gives its caller the condition but not the hint, even
+when it's inlined, since the optimizer reads hints before it inlines anything.
+
 ## Defer
 
 The `defer` keyword is used to defer a statement until the end of a block. It will be executed before leaving the block,

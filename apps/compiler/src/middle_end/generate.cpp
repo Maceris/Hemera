@@ -8371,6 +8371,15 @@ namespace hemera {
 		if (name == "stack_pointer") {
 			return value(LLVM::StackSaveOp::create(b, l, pointer_type(generator)), result_type);
 		}
+		/*
+		 * llvm.expect, which LowerExpectIntrinsic turns into branch weights (2000 to 1) on the branch the condition
+		 * decides, then drops: without them LLVM guesses, and takes x != 0 to be true 5 times in 8. It runs before
+		 * inlining, so the hint only counts where it's written, never through a function that returns it.
+		 */
+		if ((name == "expect" && arguments.size() == 2) || ((name == "likely" || name == "unlikely") && arguments.size() == 1)) {
+			const mlir::Value expected = name == "expect" ? arguments[1] : boolean(generator, name == "likely");
+			return value(LLVM::ExpectOp::create(b, l, arguments[0], expected), result_type);
+		}
 		// The vector and bit functions are matched by their generic's name, splat for splat[Words]
 		if (Emitted vector_result; emit_vector_intrinsic(generator, name.substr(0, name.find('[')), function, arguments, vector_result)) {
 			return vector_result;

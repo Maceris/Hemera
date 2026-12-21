@@ -2343,6 +2343,38 @@ TEST(Hosted, PassesLocationsAsConstants)
 	EXPECT_EQ(body.find("insertvalue"), std::string::npos) << body;
 }
 
+/*
+ * intrinsics.likely, unlikely and expect (docs/control_flow.md, Likely and Unlikely Branches) give back their
+ * conditions, at compile time and run time, optimized or not. In the IR LLVM is given, unoptimized or for -O2, each is
+ * an llvm.expect of the condition and a constant, and an if branches on its result: what LLVM's optimizer makes into
+ * branch weights. hemera -S writes the IR before LLVM optimizes it, so the weights themselves aren't seen here.
+ */
+TEST(Hosted, HintsBranches)
+{
+	run_hosted("branch_hints", hemera::TargetStackCheck::Off, 42);
+	run_hosted("branch_hints", hemera::TargetStackCheck::Off, 42, "", false, false, false, {}, false, "", "", false, "", true);
+	for (const std::string_view level : { "-O0", "-O2" }) {
+		const std::string name = std::format("branch_hints_ir{}", level);
+		const std::filesystem::path output = std::filesystem::path(HEMERA_TEST_OUTPUT_DIR) / name / "branch_hints";
+		const CompilerRun run = run_compiler(name, std::format("{} -S -o \"{}\" \"{}\"", level, output.string(),
+			std::filesystem::canonical(scenario("branch_hints")).string()));
+		ASSERT_EQ(run.exit_code, 0) << run.error;
+		const std::string ir = read_file(std::format("{}.ll", output.string()));
+		const std::string hooked = ir_function(ir, "branch_hints.hooked");
+		ASSERT_FALSE(hooked.empty()) << level;
+		const size_t expect = hooked.find("@llvm.expect.i1(i1 ");
+		ASSERT_NE(expect, std::string::npos) << level << ":\n" << hooked;
+		EXPECT_NE(hooked.find(", i1 false)", expect), std::string::npos) << level << ":\n" << hooked;
+		// The branch is on the call's result, as in "%4 = call i1 @llvm.expect.i1(i1 %3, i1 false)" and "br i1 %4, ..."
+		const size_t named = hooked.rfind('%', expect);
+		const std::string result = hooked.substr(named, hooked.find(" = ", named) - named);
+		EXPECT_NE(hooked.find(std::format("br i1 {},", result)), std::string::npos) << level << ":\n" << hooked;
+		const std::string cases = ir_function(ir, "branch_hints.cases");
+		EXPECT_NE(cases.find("@llvm.expect.i1(i1 %"), std::string::npos) << level << ":\n" << cases;
+		EXPECT_NE(cases.find(", i1 true)"), std::string::npos) << level << ":\n" << cases;
+	}
+}
+
 // Text's lines, without their line ends.
 static std::vector<std::string> lines_of(const std::string& text) {
 	std::vector<std::string> lines;

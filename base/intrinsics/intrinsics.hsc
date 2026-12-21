@@ -241,6 +241,37 @@ stack_pointer : fn() -> rawptr : ---
 spin_hint : fn() : ---
 
 /*
+ * Branch hints (docs/control_flow.md, Likely and Unlikely Branches), like C's __builtin_expect: the optimizer lays out
+ * the path a condition almost never takes out of the way, and gives its values registers last. They're only hints:
+ * each gives back its condition, and the program does the same with or without them, only faster or slower. A hint
+ * counts where it's the condition of an if or a loop's while, or what one compares; a function that returns one passes
+ * on its value, but not the hint.
+ */
+/**
+ * Hint that a condition is almost always true, as for a fast path that a rare case leaves.
+ *
+ * @param condition The condition, evaluated as written.
+ * @return condition, unchanged.
+ */
+likely : fn(condition : bool) -> bool : ---
+/**
+ * Hint that a condition is almost always false, as for a debug hook, an error or a slow path.
+ *
+ * @param condition The condition, evaluated as written.
+ * @return condition, unchanged.
+ */
+unlikely : fn(condition : bool) -> bool : ---
+/**
+ * Hint that a condition is almost always expected; likely and unlikely are this with true and false.
+ *
+ * @param condition The condition, evaluated as written.
+ * @param expected What condition almost always is. Only a constant, like true or a constant's value, is a hint; with
+ *     anything else the call just gives back condition.
+ * @return condition, unchanged.
+ */
+expect : fn(condition : bool, expected : bool) -> bool : ---
+
+/*
  * The compiler's services to compile-time code (docs/compilation.md, Compile-Time Execution), which
  * runtime.COMPILE_TIME_CONTEXT is made of. Only compile-time code can call them; a call in code
  * compiled into a program is an error.
