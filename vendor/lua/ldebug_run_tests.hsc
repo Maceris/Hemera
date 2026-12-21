@@ -327,6 +327,33 @@ gets_and_sets_live_locals #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome
     return .Ok
 }
 
+/**
+ * setown(v): lua_setlocal of its own slot 1 (a C function's, level 0) to "new", then "name top v", with name the
+ * result or "nil", top the stack's height after the call, and v slot 1's value. Upstream gives "(C temporary) 1 new";
+ * the port refuses C frames' slots, so "nil 2 <v>": nothing written, nothing popped.
+ */
+debug_setown :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
+    ar : lua_Debug
+    if lua_getstack(L, 0, &ar) == 0 {
+        return luaL_error(L, "no frame")
+    }
+    lua_settop(L, 1)?
+    _ = lua_pushstring(L, "new")?
+    name := lua_setlocal(L, &ar, 1)
+    top := lua_gettop(L)
+    _ = lua_pushfstring(L, "%s %d %s", name or_else "nil", top, luaL_tolstring(L, 1, null)?)?
+    return .Ok(1)
+}
+
+/** lua_setlocal on a C function's own slots: refused (an addition to upstream), the slot and the stack left. */
+refuses_c_frame_slots #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    L := testing.require_some(t, debug_run_state(), "a state")?
+    defer lua_close(L)
+    test_done(lua_register(L, "setown", debug_setown))
+    expect_result(t, L, "return setown('old')", "nil 2 old")
+    return .Ok
+}
+
 /** The hook's event names, by LUA_HOOK* number, as ldblib's hookf gives them. */
 debug_hook_events :: string.["call", "return", "line", "count", "tail call"]
 

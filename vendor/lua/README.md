@@ -177,6 +177,9 @@ panicking`.
   (`lua_setprocesswrite`, `lua_setprocessread`, `lua_setprocesspackage`); its `ProcessInput` is the one reader of
   standard input, shared by `io.stdin`, `debug.debug`, `luaL_loadfilex(NULL)` and the REPL, as C's `stdin` is.
   Package paths use POSIX defaults on every platform (`"/"`, no `"!"`).
+* **`lua_setlocal` (and `debug.setlocal`) never writes a C function's slots** ("(C temporary)"): it returns NULL (nil)
+  as for a missing local, popping nothing, since a C function keeps pointers into its arguments (a gsub replacement
+  function could otherwise unanchor the subject, which C Lua then reads freed). `lua_getlocal` still reads them.
 * **A parameter whose pointer is stored on the heap is `#escaping`** (docs/memory.md, Escaping Parameters):
   `setsvalue(L, obj, x #escaping : ptr[mut TString])`, and so a function passing its own parameter on to one. Objects
   loaded through pointers or made by `luaC_newobj` are unrestricted already, so this is needed only along such chains.

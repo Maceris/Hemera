@@ -241,6 +241,87 @@ getlocal_and_setlocal_as_upstream #test :: fn(t : ptr[mut testing.T]) -> testing
     return expect_snippet(t, code, expected)
 }
 
+/**
+ * debug.setlocal on a C function's slots ("(C temporary)"): nil, the slot left (an addition to upstream: C lua.exe
+ * sets them, printing "(C temporary)" where these lines have nil, "y" for "a", "ZZ" for "ABC"), from a gsub
+ * replacement function, a call hook and a suspended coroutine's yield; getlocal still reads them. A Lua function's
+ * temporaries, named locals and varargs are set as C lua.exe sets them.
+ */
+setlocal_refuses_c_temporaries #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    code : string :
+        \\local s = string.gsub("ab", "a", function ()
+        \\  print(debug.getlocal(2, 1), select(2, debug.getlocal(2, 2)))
+        \\  print(debug.setlocal(2, 1, "x"), debug.setlocal(2, 2, "y"), debug.setlocal(2, 9, 1))
+        \\  print(debug.getlocal(2, 1), select(2, debug.getlocal(2, 2)))
+        \\  return "A"
+        \\end)
+        \\print(s)
+        \\local function peek ()
+        \\  print(debug.getlocal(2, 1), debug.getlocal(2, 3))
+        \\  print(debug.setlocal(2, 3, 42), debug.setlocal(2, 1, 5))
+        \\  return 0
+        \\end
+        \\local function f ()
+        \\  local a = 10
+        \\  local r = math.max(a, peek())
+        \\  return r, a
+        \\end
+        \\print(f())
+        \\local function g (...)
+        \\  print(debug.setlocal(1, -1, "v"), ...)
+        \\end
+        \\g("w", "z")
+        \\debug.sethook(function (ev)
+        \\  if debug.getinfo(2, "f").func == string.upper then
+        \\    print(debug.getlocal(2, 1), debug.setlocal(2, 1, "zz"))
+        \\  end
+        \\end, "c")
+        \\local u = string.upper("abc")
+        \\debug.sethook()
+        \\print(u)
+        \\local co = coroutine.create(function (p) coroutine.yield(p, "k") end)
+        \\coroutine.resume(co, "m")
+        \\print(debug.getlocal(co, 0, 1), debug.getlocal(co, 0, 2), debug.setlocal(co, 0, 1, 1), debug.getlocal(co, 0, 1))
+        \\print(coroutine.resume(co))
+    expected :: string.[
+        "(C temporary)\ta",
+        "nil\tnil\tnil",
+        "(C temporary)\ta",
+        "Ab",
+        "a\t(temporary)\t10",
+        "(temporary)\ta",
+        "42\t5",
+        "(vararg)\tv\tz",
+        "(C temporary)\tnil",
+        "ABC",
+        "nil\tnil\tnil\tnil",
+        "true"
+    ]
+    return expect_snippet(t, code, expected)
+}
+
+/**
+ * The L5 review's uaf.lua: a gsub replacement function unanchors the subject with debug.setlocal(2, 1, "x") and
+ * collects; in C lua.exe (and the port before lua_setlocal refused C frames) str_gsub then reads the freed subject.
+ * Here setlocal gives nil and gsub finishes on the live subject.
+ */
+setlocal_cannot_unanchor_gsub_subject #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    code : string :
+        \\local n, set = 0, false
+        \\local r = string.gsub(string.rep("q", 1 << 24) .. "z", "^q", function ()
+        \\  n = n + 1
+        \\  if n == 1 then
+        \\    set = debug.setlocal(2, 1, "x")
+        \\    collectgarbage() collectgarbage()
+        \\    local junk = {} for i = 1, 100 do junk[i] = string.rep("W", 1 << 20) .. i end
+        \\  end
+        \\  return "Q"
+        \\end)
+        \\print(set, #r, r:sub(1, 8), r:sub(-4), select(2, r:gsub("q", "")))
+    expected :: string.["nil\t16777217\tQqqqqqqq\tqqqz\t16777215"]
+    return expect_snippet(t, code, expected)
+}
+
 /** debug.getupvalue, setupvalue, upvalueid and upvaluejoin, on Lua and C closures, and the errors. */
 upvalues_as_upstream #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     code : string :

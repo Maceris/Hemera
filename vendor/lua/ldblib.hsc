@@ -279,10 +279,13 @@ db_getlocal :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
 }
 
 /**
- * debug.setlocal([thread,] level, n, value): sets local n of the function at stack level level to value.
+ * debug.setlocal([thread,] level, n, value): sets local n of the function at stack level level to value. A Lua
+ * function's named locals, "(temporary)" slots and varargs (negative n) are set; a C function's slots ("(C temporary)",
+ * which debug.getlocal reads) are never set (lua_setlocal, an addition to upstream: a C function holds pointers into
+ * them).
  *
- * @return The local's name; nil when there's no such local. Raises "bad argument #1 to 'setlocal' (level out of
- *     range)", or an argument error for a missing value.
+ * @return The local's name; nil when there's no such local or level is a C function's, and then nothing is set. Raises
+ *     "bad argument #1 to 'setlocal' (level out of range)", or an argument error for a missing value.
  */
 // Upstream: a lua_CFunction; its type is that function type's
 db_setlocal :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
