@@ -167,7 +167,10 @@ luaL_getmetatable :: fn(L : ptr[mut lua_State], n : string) -> Result[i32, Throw
     return lua_getfield(L, LUA_REGISTRYINDEX, n)
 }
 
-/** Loads buffer s's sz bytes as chunk name, text or binary (luaL_loadbuffer); see luaL_loadbufferx. */
+/**
+ * Loads buffer s's sz bytes as chunk n, text or binary (luaL_loadbuffer): luaL_loadbufferx with mode null, so a binary
+ * chunk is copied ("b", never the fixed "B") and s need only last for the call.
+ */
 luaL_loadbuffer :: fn(
     L : ptr[mut lua_State],
     s #escaping : string,
@@ -1341,9 +1344,12 @@ getS :: fn(L : ptr[mut lua_State], ud : rawptr, size : ptr[mut usize]) -> Result
 /**
  * Loads buff's size bytes as a chunk (luaL_loadbufferx), as lua_load: pushes the function, or the error message.
  *
- * @param buff The chunk; it's kept while it's read.
+ * @param buff The chunk; it's kept while it's read. With mode "B" it's a fixed buffer (lua_load's contract): its bytes
+ *     must stay as they are until everything the chunk creates has been collected, and must be aligned to 4 bytes,
+ *     as a Lua string's are. This reader gives the whole buffer in its first block, as a fixed buffer needs.
  * @param name The chunk's name; null for lua_load's default.
- * @param mode "b", "t", or both ("bt"); null for both.
+ * @param mode "b", "t", or both ("bt"); "B" (or "Bt") in place of "b" for a binary chunk in a fixed buffer; null for
+ *     "bt".
  * @return LUA_OK, or lua_load's error status; LUA_ERRMEM, "not enough memory" pushed, when the reader's state can't
  *     be allocated.
  */

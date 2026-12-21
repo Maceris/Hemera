@@ -5,22 +5,49 @@ package lua
  * load precompiled Lua chunks
  *
  * Loading bytecode is unsafe in any Lua VM: a crafted chunk can make the VM misbehave, which is why a sandbox loads
- * text only (mode "t"). Here it can't break memory safety: every count and index the loader reads goes through a
- * view's bounds, and a malformed chunk raises upstream's "bad binary format" error, or, for what upstream never
- * checks and the VM reaches later, ends the program at a `// Bounds:` check (abort_state) instead of reading or
- * writing out of bounds.
+ * text only (mode "t"). The loader itself reads every count and index through a view's bounds, and a malformed chunk
+ * raises upstream's "bad binary format" error. What it accepts, as upstream's does, and the VM reaches later, is
+ * memory safe only while LUAI_ASSERT is on (the default build and the test build; not one built with
+ * `--setting=lua_assert=off`): the VM takes an operand's type from the bytecode, and its tag accessors (tsvalue,
+ * hvalue, clLvalue, gcvalue...) check the tag only by lua_assert. With LUAI_ASSERT off, a chunk whose operand has
+ * another type than its instruction expects (below) reads and writes through a bit-cast of the value, as upstream's
+ * release build does: a binary chunk from an untrusted source then breaks memory safety. This is to be revised (a
+ * load-time verifier, or tag checks in the VM, are the options; l5_review.md, chunks 1).
  *
- * What upstream doesn't check, and the port leaves to the VM's own bounds checks for now (plan 2.3's option (c)
- * would add a verifier here, luai_verifycode's hook):
+ * What upstream doesn't check, and the port leaves to the VM (plan 2.3's option (c) would add a verifier here,
+ * luai_verifycode's hook). Each item says what stops it; "ends the program" is a `// Bounds:` check (abort_state or
+ * stack_overrun) in every build, "asserts" is a lua_assert, on only with LUAI_ASSERT:
  * - registers against maxstacksize (an instruction's A, B, C, CALL's A+B, LOADNIL's A+B, FORLOOP's A+3, TFORCALL's
  *   A+5): each register access is a compare against the stack's count (plan 2.3 (b)), so a register past the stack
  *   ends the program, and one past maxstacksize but inside the stack reads another frame's slot, as in C;
  * - constant, upvalue and nested-function indexes in the code (K[B], UpValue[B], CLOSURE's Bx): views, checked;
  * - jumps out of the code, and code without a final RETURN: the fetch's check on pc ends the program;
+ * - opcodes 85 to 127, past OP_EXTRAARG: GET_OPCODE asserts; without LUAI_ASSERT luaV_execute's switch runs no case
+ *   for one (C's jump table jumps through an entry past its end);
+ * - operand types, which only the bytecode decides: a constant that isn't a short string where GETFIELD, SETFIELD,
+ *   SELF, GETTABUP or SETTABUP need one (tsvalue asserts), SETLIST's register not a table, nor OP_VARARG's vararg
+ *   table register (k set) (hvalue asserts), a frame's function slot that a misplaced OP_VARARGPREP (below) left
+ *   holding something else (ci_func's clLvalue asserts): without LUAI_ASSERT, a bit-cast of whatever the slot holds,
+ *   so a wild read or write (see above);
+ * - operands in another instruction's format (an A, B, C, k, Bx, sJ or vB/vC read as a field it doesn't have, an
+ *   MMBIN's event past TM_N): values only; what they index goes through the views above, and an event past TM_N ends
+ *   the program (gtmname's check);
+ * - OP_VARARGPREP anywhere but first, or in a function that isn't vararg: luaT_adjustvarargs runs on a frame it already
+ *   moved, or one with neither flag (it asserts one), its arguments counted from wherever L.top is, so the hidden
+ *   arguments' count can be negative or wrong and the frame's top can pass the room luaD_checkstack made;
+ *   each slot it then reaches is a stack index, checked (ends the program past the stack), and getinfo's activelines
+ *   asserts the first instruction is OP_VARARGPREP;
+ * - OP_EXTRAARG executed (not after an instruction that takes it): asserts; without LUAI_ASSERT, a no-op, as
+ *   upstream's;
+ * - numparams above maxstacksize: luaD_precall writes a nil for each missing parameter past the frame luaD_checkstack
+ *   made room for; s2v's bounds check ends the program once that passes the stack's end (a heap overflow in C);
+ * - flag bits: PF_VAHID and PF_VATAB choose luaT_adjustvarargs' path (a vararg table or hidden arguments; it asserts
+ *   exactly one is set) and how rethook and getvarargs find the arguments, so a wrong pair is the case above of
+ *   arguments in the wrong place; PF_FIXED is masked off (the loader sets it only for mode "B");
  * - an upvalue description's idx (in the enclosing function's registers or upvalues): checked where luaF_initupvals
  *   and OP_CLOSURE read it;
  * - lineinfo shorter than the code, or abslineinfo out of order: ldebug's lookups go through the views;
- * - locals' startpc/endpc, numparams above maxstacksize, flag bits: values only, no memory is reached through them;
+ * - locals' startpc/endpc: values only, no memory is reached through them;
  * - a long string's '\0' after its bytes: in a fixed buffer it isn't checked, as upstream; the port's strings are
  *   views with a count, so nothing reads up to a '\0'.
  * One addition: nested functions count as C calls (luaE_incCstack, as the parser's levels), so a chunk nested deeper

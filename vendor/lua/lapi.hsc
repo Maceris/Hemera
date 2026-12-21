@@ -1808,8 +1808,16 @@ cut_at_nul :: fn(s : string) -> string {
  *
  * @param chunkname The chunk's name for messages ("=name", "@file" or source text), up to its first '\0'; null for
  *     "?".
- * @param mode The kinds of chunk allowed: "b" binary, "t" text, "bt" both; null for both.
- * @return LUA_OK, LUA_ERRSYNTAX or LUA_ERRMEM. Raises only what a collection raises.
+ * @param mode The kinds of chunk allowed: "b" binary, "t" text, "bt" both; null for both. A 'B' in place of the 'b'
+ *     ("B", "Bt") allows a binary chunk in a fixed buffer: the reader's first block must hold the whole chunk (else
+ *     "truncated fixed buffer"), aligned to 4 bytes, an Instruction's alignment, as a Lua string's bytes are (else
+ *     "misaligned fixed buffer"; Upstream: no such check), and those bytes must stay where they are, unchanged, until
+ *     everything the chunk creates has been collected (lua_close at the latest), since its code, line information and
+ *     long strings point into them instead of being copied. A buffer freed or changed sooner breaks memory safety, as
+ *     in C. With "B", a text chunk is refused unless mode also has 't'. A binary chunk, fixed or not, is trusted:
+ *     lundump.hsc's header says what the loader leaves unchecked, and when that is memory safe.
+ * @return LUA_OK, LUA_ERRSYNTAX (a malformed chunk, or a kind mode doesn't allow) or LUA_ERRMEM. Raises only what a
+ *     collection raises.
  */
 lua_load :: fn(
     L : ptr[mut lua_State],
@@ -1856,6 +1864,9 @@ lua_load :: fn(
  */
 /**
  * Writes the Lua function on top as a binary chunk through writer, without debug information when strip isn't 0.
+ * writer is given data with each block of the chunk, each of 1 byte or more, and then once more a null block of size
+ * 0, the dump's end (Upstream: some blocks in between may have 0 bytes; ldump.hsc's dumpVector). Each block is valid
+ * only during its call.
  *
  * @return 0, or the first non-zero result of writer, which stops the dump. Raises what writer raises.
  */

@@ -256,15 +256,15 @@ MASK0 :: fn(n : u32, p : u32) -> Instruction {
  */
 
 /**
- * Instruction i's opcode, its low 7 bits. A value past OP_EXTRAARG (85 to 127) is no opcode: upstream's code generator
- * and loader never make one, and LUAI_ASSERT checks it here.
+ * Instruction i's opcode, its low 7 bits. A value past OP_EXTRAARG (85 to 127) is no opcode: the code generator never
+ * makes one, a binary chunk may hold one (the loader doesn't check, as upstream's), and LUAI_ASSERT checks it here.
  */
 GET_OPCODE :: fn(i : Instruction) -> OpCode {
     op := (i >> POS_OP) & MASK1(SIZE_OP, 0)
     /*
      * Upstream: no check; a cast of 85 to 127 to OpCode is an enum value with no name, which the port asserts against
-     * under LUAI_ASSERT. lundump must reject such an opcode when loading a binary chunk (L6), since this assert is off
-     * in a build without LUAI_ASSERT.
+     * under LUAI_ASSERT. lundump accepts such an opcode in a binary chunk, as upstream's does (its header's list of
+     * what the loader leaves unchecked); without LUAI_ASSERT luaV_execute's switch then runs no case for it.
      */
     lua_assert(op < cast[u32](NUM_OPCODES))
     return cast[OpCode](op)

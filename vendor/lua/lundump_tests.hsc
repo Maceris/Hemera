@@ -9,18 +9,28 @@ import testing from "std:testing"
  * build's luac (testdata/luac/<name>.luac, and <name>.s.luac with -s, made by
  * D:\Documents\Programming\lua\build\jumptable\luac.exe from the same <name>.lua: the format follows the target's
  * sizes, which 64-bit Windows and Linux share), C-made chunks loading and running, round trips through string.dump
- * and load, malformed chunks giving upstream's messages (C lua.exe's output for the same snippets), and fixed buffers.
+ * and load, malformed chunks giving upstream's messages (C lua.exe's output for the same snippets), fixed buffers, the
+ * writer's blocks, and loads with each allocation failing in turn.
+ *
+ * Not here: chunks the loader accepts, as upstream's does, that the VM stops later (lundump.hsc's header), such as an
+ * integer where GETFIELD needs a short string constant (tsvalue's lua_assert), SETLIST on a register holding an
+ * integer (hvalue's), opcode 127 (GET_OPCODE's) and numparams far above maxstacksize (s2v's `// Bounds:` check): each
+ * ends the program, and the package can't run a child process to see which check stops it.
  */
 
 /** Room for the largest dump of the corpus (bigk.luac, 8.5 KB), with some to spare. */
 DUMP_BYTES :: 16384
 
-/** What a dump wrote: its bytes, how many calls the writer had, and whether it was told the dump ended. */
+/**
+ * What a dump wrote: its bytes, how many calls the writer had, how many of them had a block of 0 bytes (the end's
+ * included), and whether it was told the dump ended.
+ */
 DumpCapture :: struct {
-    bytes : u8[DUMP_BYTES],
-    count : usize,
-    calls : i32,
-    ended : bool,
+    bytes        : u8[DUMP_BYTES],
+    count        : usize,
+    calls        : i32,
+    empty_blocks : i32,
+    ended        : bool,
 }
 
 /**
@@ -30,6 +40,9 @@ DumpCapture :: struct {
 capture_dump :: fn(L : ptr[mut lua_State], p : rawptr, sz : usize, ud : rawptr) -> Result[i32, Thrown] {
     c := cast[ptr[mut DumpCapture]](ud)
     c.calls += 1
+    if sz == 0 {
+        c.empty_blocks += 1
+    }
     if p == null {
         c.ended = true
         return .Ok(0)
@@ -48,6 +61,7 @@ capture_dump :: fn(L : ptr[mut lua_State], p : rawptr, sz : usize, ud : rawptr) 
 dump_into :: fn(L : ptr[mut lua_State], c : ptr[mut DumpCapture], strip : i32) -> i32 {
     c.count = 0
     c.calls = 0
+    c.empty_blocks = 0
     c.ended = false
     top := lua_gettop(L)
     status := test_ok(lua_dump(L, capture_dump, cast[rawptr](c), strip))
@@ -747,5 +761,245 @@ fixed_buffers_must_be_whole_and_aligned #test :: fn(t : ptr[mut testing.T]) -> t
     testing.expect_eq(t, top_message(L), "shifted: bad binary format (misaligned fixed buffer)", "the message")
     test_done(lua_settop(L, 0))
     testing.expect_eq(t, load_bytes(L, shifted, "=shifted", "b"), LUA_OK, "the same buffer, copied")
+    return .Ok
+}
+
+/** A string's bytes as writable: for a test's own heap copy only. */
+chunk_bytes_mut :: fn(s : string) -> mut u8[] {
+    return lua_view[u8](cast[rawptr](s.data), s.count)
+}
+
+/**
+ * A chunk loaded fixed ("B") dumps back as the bytes it was loaded from but for PF_FIXED in each function's flag byte
+ * (upstream's dumpFunction writes f->flag whole); loaded again copied ("b", which drops PF_FIXED), it dumps as luac's.
+ */
+fixed_chunks_dump_back_as_luacs_but_for_pf_fixed #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    whole :: strings.clone(text_of(#file_data("testdata/luac/bigk.luac"))) or_else abort_state("no memory")
+    defer strings.free_string(whole)
+    capture := new_capture()
+    defer free_capture(capture)
+    L := state_for_tests() or_return testing.require(t, false, "a state")
+    defer lua_close(L)
+    testing.require(t, load_bytes(L, whole, "=c", "B") == LUA_OK, "bigk.luac loads fixed")?
+    _ = test_ok(lua_gc(L, LUA_GCCOLLECT))
+    _ = dump_into(L, capture, 0)
+    redumped := dump_bytes_of(capture)
+    original := string_bytes(whole)
+    testing.require(t, redumped.count == original.count, "the same size")?
+    flags := 0
+    for i in 0..<original.count {
+        if i < redumped.count && redumped[i] != original[i] {
+            testing.expect_eq(t, redumped[i], original[i] | cast[u8](PF_FIXED), "only PF_FIXED differs")
+            flags += 1
+        }
+    }
+    testing.expect(t, flags > 0, "the flag bytes carry PF_FIXED")
+    again :: strings.clone(text_of(redumped)) or_else abort_state("no memory")
+    defer strings.free_string(again)
+    test_done(lua_settop(L, 0))
+    testing.require(t, load_bytes(L, again, "=c", "b") == LUA_OK, "the re-dump loads copied")?
+    _ = dump_into(L, capture, 0)
+    _ = expect_same_bytes(t, dump_bytes_of(capture), #file_data("testdata/luac/bigk.luac"), "dumped again")
+    return .Ok
+}
+
+/** PF_FIXED in a copied chunk's flag byte is dropped (upstream's mask), so its arrays are freed with it. */
+pf_fixed_from_a_copied_chunk_is_masked #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    original :: text_of(#file_data("testdata/luac/dump.luac"))
+    copy :: strings.clone(original) or_else abort_state("no memory")
+    defer strings.free_string(copy)
+    // header 40, upvalue count 41, linedefined 42, lastlinedefined 43, numparams 44, flag 45 (1-based)
+    flagged := chunk_bytes_mut(copy)
+    testing.require(t, flagged.count > 45, "the chunk")?
+    testing.require(t, (flagged[44] & cast[u8](PF_FIXED)) == 0, "luac's flag byte has no PF_FIXED")?
+    flagged[44] = flagged[44] | cast[u8](PF_FIXED)
+    L := state_for_tests() or_return testing.require(t, false, "a state")
+    defer lua_close(L)
+    testing.require(t, load_bytes(L, copy, "=c", "b") == LUA_OK, "the flagged chunk loads")?
+    p := getproto(s2v(L, L.top.p - 1))
+    testing.expect(t, (p.flag & PF_FIXED) == 0, "PF_FIXED is dropped")
+    return .Ok
+}
+
+/**
+ * A fixed long string whose '\0' (the byte after its contents in the chunk) isn't '\0': the port's strings are views,
+ * so conversions and the string library stop at its count. Upstream reads on to a '\0' in the buffer.
+ */
+fixed_long_string_without_its_zero #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    source :: "local s = '  1234567890123456789012345678901234567890123456789  ' return s + 0, #s, s:find('9  $')"
+    capture := new_capture()
+    defer free_capture(capture)
+    L := state_for_tests() or_return testing.require(t, false, "a state")
+    defer lua_close(L)
+    test_done(luaL_openlibs(L))
+    testing.require(t, load_bytes(L, source, "=s", "t") == LUA_OK, "the text loads")?
+    _ = dump_into(L, capture, 1)
+    test_done(lua_settop(L, 0))
+    dumped := dump_bytes_of(capture)
+    // the string's last bytes, "9  ", then its '\0'
+    at : usize = 0
+    for i in 0..<dumped.count - 3 {
+        if dumped[i] == '9' && dumped[i + 1] == ' ' && dumped[i + 2] == ' ' && dumped[i + 3] == 0 {
+            at = i + 3
+        }
+    }
+    testing.require(t, at > 0, "the string's '\\0' in the dump")?
+    chunk :: strings.clone(text_of(dumped)) or_else abort_state("no memory")
+    defer strings.free_string(chunk)
+    target := chunk_bytes_mut(chunk)
+    testing.require(t, at < target.count, "the '\\0' in the copy")?
+    target[at] = cast[u8](0x58)
+    testing.require(t, load_bytes(L, chunk, "=f", "B") == LUA_OK, "the chunk loads fixed")?
+    status := test_ok(lua_pcall(L, 0, 3, 0))
+    testing.expect_eq(t, status, LUA_OK, "it runs")
+    testing.expect_eq(t, test_ok(lua_tostring(L, 1)) or_else "", "1.2345678901234568e+48", "s + 0")
+    testing.expect_eq(t, test_ok(lua_tostring(L, 2)) or_else "", "53", "#s")
+    testing.expect_eq(t, test_ok(lua_tostring(L, 3)) or_else "", "51", "find")
+    return .Ok
+}
+
+/** Makes a main function with no code at all (sizecode 0), loads it, and string.dumps it (nocode's chunk). */
+NO_CODE_CHUNK : string :
+    \\local H = string.dump(function() end):sub(1, 40)
+    \\-- no upvalues; linedefined, lastlinedefined, numparams, flag 0, maxstacksize 2; sizecode 0, a byte of padding;
+    \\-- no constants, upvalues, protos, source, line information, locals or upvalue names
+    \\local chunk = H .. "\0" .. "\0\0\0\0\2" .. "\0\0" .. ("\0"):rep(9)
+    \\local g = assert(load(chunk, "=nocode", "b"))
+    \\local d = string.dump(g)
+    \\assert(load(d, "=again", "b"))
+    \\return chunk, g, d == chunk, #d
+
+/**
+ * A loaded function with no code dumps as upstream's release build dumps it, the bytes it was loaded from (57), and
+ * loads again; its assert build stops at dumpCode's lua_assert(f->code != NULL). Not called: its first fetch is past
+ * its code. Through lua_dump, the writer's only block of 0 bytes is the last, null one (Upstream: the code's NULL
+ * block of 0 bytes comes first, mid-dump).
+ */
+a_function_with_no_code_dumps_as_upstreams_release #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    capture := new_capture()
+    defer free_capture(capture)
+    L := state_for_tests() or_return testing.require(t, false, "a state")
+    defer lua_close(L)
+    test_done(luaL_openlibs(L))
+    status := run_chunk(L, NO_CODE_CHUNK, 4)
+    testing.require(t, status == LUA_OK, top_message(L))?
+    testing.expect(t, lua_toboolean(L, 3) != 0, "string.dump gives the chunk back")
+    testing.expect_eq(t, lua_tointeger(L, 4), 57, "its size")
+    chunk := test_ok(lua_tostring(L, 1)) or_else ""
+    test_done(lua_settop(L, 2))
+    testing.expect_eq(t, dump_into(L, capture, 0), 0, "lua_dump's status")
+    _ = expect_same_bytes(t, dump_bytes_of(capture), string_bytes(chunk), "lua_dump")
+    testing.expect_eq(t, capture.empty_blocks, 1, "one block of 0 bytes")
+    testing.expect(t, capture.ended, "the last, null")
+    return .Ok
+}
+
+/**
+ * The writer's blocks: none of 0 bytes but the last, null one, whole or stripped (Upstream: a stripped dump gives one
+ * of 0 bytes for each function's line information, which the port doesn't write; ldump.hsc's dumpVector).
+ */
+dump_writer_blocks_of_zero_bytes #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    source :: strings.clone(text_of(#file_data("testdata/luac/closures.lua"))) or_else abort_state("no memory")
+    defer strings.free_string(source)
+    capture := new_capture()
+    defer free_capture(capture)
+    L := state_for_tests() or_return testing.require(t, false, "a state")
+    defer lua_close(L)
+    testing.require(t, load_bytes(L, source, "@closures.lua", "t") == LUA_OK, "the text loads")?
+    for strip in 0..<2 {
+        testing.expect_eq(t, dump_into(L, capture, cast[i32](strip)), 0, "lua_dump's status")
+        testing.expect_eq(t, capture.empty_blocks, 1, "one block of 0 bytes")
+        testing.expect(t, capture.ended, "the last, null")
+        testing.expect(t, capture.calls > 10, "many blocks")
+    }
+    _ = expect_same_bytes(t, dump_bytes_of(capture), #file_data("testdata/luac/closures.s.luac"), "stripped")
+    return .Ok
+}
+
+/**
+ * memfuzz.lua's sweep over global `chunk`, luac's (with -s when global `strip` is true): loads it with T.alloccount(n)
+ * letting only n allocations succeed, for n from 0 up to the first load that works, raising unless each failed load
+ * gives "not enough memory"; then loads 12 copies with one byte changed past the header, each under 31 limits, raising
+ * unless each load gives the function, "not enough memory", or the error its load without a limit gives. Returns the
+ * count of loads that failed for memory and whether the load that worked dumps back as the chunk (string.dump with
+ * `strip`: a stripped chunk dumped whole has its upvalues' names, null, upstream's too).
+ *
+ * Upstream: memfuzz.lua sets the limit around pcall(load, ...), so pcall's own call, unprotected, can fail for memory
+ * (a CallInfo or the stack growing, after the collection freed spare ones); here the limit is set inside the pcall.
+ */
+ALLOC_SWEEP_CHUNK : string :
+    \\local function limited(n, d)
+    \\  T.alloccount(n)
+    \\  local g, msg = load(d, "=m", "b")
+    \\  T.alloccount()
+    \\  return g, msg
+    \\end
+    \\local function try(n, d)
+    \\  collectgarbage()
+    \\  local ok, g, msg = pcall(limited, n, d)
+    \\  T.alloccount()
+    \\  if ok and g then return g end
+    \\  return nil, ok and msg or g
+    \\end
+    \\local d = chunk
+    \\local n = 0
+    \\while true do
+    \\  local g, e = try(n, d)
+    \\  if g then break end
+    \\  if e ~= "not enough memory" then error("at " .. n .. ": " .. tostring(e)) end
+    \\  n = n + 1
+    \\end
+    \\local same = string.dump(load(d, "=m", "b"), strip) == d
+    \\for m = 1, 12 do
+    \\  local p = 42 + (m * 37) % (#d - 41)
+    \\  local md = d:sub(1, p - 1) .. string.char((m * 91) % 256) .. d:sub(p + 1)
+    \\  local clean = select(2, load(md, "=m", "b"))
+    \\  for k = 0, 30 do
+    \\    local g, e = try(k, md)
+    \\    if not g and e ~= "not enough memory" and e ~= clean then
+    \\      error("mutation " .. m .. " at " .. k .. ": " .. tostring(e) .. " vs " .. tostring(clean))
+    \\    end
+    \\  end
+    \\end
+    \\return n, same
+
+/** Runs ALLOC_SWEEP_CHUNK over chunk, named name, in a state on the debug allocator with T, and checks its results. */
+expect_alloc_sweep :: fn(
+    t : ptr[mut testing.T],
+    chunk : u8[],
+    stripped : bool,
+    name : string,
+    location := #caller_location
+) {
+    L := t_state() or_else {
+        testing.fail(t, "a state", location)
+        return void
+    }
+    defer lua_close(L)
+    bytes := text_of(chunk)
+    _ = test_ok(lua_pushlstring(L, bytes, bytes.count))
+    test_done(lua_setglobal(L, "chunk"))
+    lua_pushboolean(L, if stripped { 1 } else { 0 })
+    test_done(lua_setglobal(L, "strip"))
+    status := run_chunk(L, ALLOC_SWEEP_CHUNK, 2)
+    if status != LUA_OK {
+        testing.expect_eq(t, top_message(L), "", name, location)
+        return void
+    }
+    testing.expect_gt(t, lua_tointeger(L, 1), 10, name, location)
+    testing.expect(t, lua_toboolean(L, 2) != 0, name, location)
+}
+
+/**
+ * memfuzz.lua's sweep (ALLOC_SWEEP_CHUNK) over chunks with long and short strings, nested functions, and debug
+ * information or none: every allocation the loader makes may fail, and each failure gives "not enough memory" (the
+ * loader leaves nothing half made for the collector, and the debug allocator's checks hold, checkfinalmem at the close
+ * included), as upstream's ltests build does.
+ */
+alloccount_sweep_over_an_undump #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    expect_alloc_sweep(t, #file_data("testdata/luac/bigk.luac"), false, "bigk.luac")
+    expect_alloc_sweep(t, #file_data("testdata/luac/closures.luac"), false, "closures.luac")
+    expect_alloc_sweep(t, #file_data("testdata/luac/dump.luac"), false, "dump.luac")
+    expect_alloc_sweep(t, #file_data("testdata/luac/dump.s.luac"), true, "dump.s.luac")
     return .Ok
 }

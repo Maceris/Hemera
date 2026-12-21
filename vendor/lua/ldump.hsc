@@ -41,7 +41,11 @@ dumpVector :: fn[T](D : ptr[mut DumpState], v : T[], n : usize) -> Result[void, 
         abort_state("dumpVector: n past the view")
     }
     if n == 0 {
-        // Upstream: dumpBlock with size 0 (a null block only from dumpDebug's test); nothing to write either way
+        /*
+         * Upstream: dumpBlock with size 0, so the writer gets a block of 0 bytes: a stripped dump's line information
+         * (lineinfo's address), and a loaded function with no code (NULL, which the writer takes for the dump's end).
+         * Here the writer isn't called: its only block of 0 bytes is the last, null one, which ends the dump.
+         */
         return .Ok
     }
     return dumpBlock(D, cast[rawptr](v.data), n * size_of(T))
@@ -221,7 +225,11 @@ dumpString :: fn(D : ptr[mut DumpState], ts #escaping : ptr[mut TString]?) -> Re
 dumpCode :: fn(D : ptr[mut DumpState], f : ptr[Proto]) -> Result[void, Thrown] {
     dumpInt(D, f.sizecode)?
     dumpAlign(D, cast[u32](size_of(Instruction)))?
-    lua_assert(f.code.count > 0)
+    /*
+     * Upstream: lua_assert(f->code != NULL), which a chunk loaded (copied) with no code fails, since its code is a
+     * vector of 0, NULL; upstream's release build dumps it all the same. The view needs no such check (dumpVector
+     * checks sizecode against its count), so there's none, and the port dumps it in every build.
+     */
     return dumpVector(D, f.code, cast[usize](cast[u32](f.sizecode)))
 }
 
@@ -371,7 +379,8 @@ dumpHeader :: fn(D : ptr[mut DumpState]) -> Result[void, Thrown] {
  */
 /**
  * Writes function f as a binary chunk through w, which is given data with each block and is called last with a null
- * block of size 0. Pushes a table (the strings saved so far) that the caller pops: lua_dump restores the top.
+ * block of size 0; every other block has 1 byte or more (Upstream: some have 0, see dumpVector). Pushes a table (the
+ * strings saved so far) that the caller pops: lua_dump restores the top.
  *
  * @param strip Not 0 to leave out the debug information (source, lines, locals' and upvalues' names).
  * @return 0, or the first non-zero result of w, after which nothing more is written. Raises what w raises, or a
