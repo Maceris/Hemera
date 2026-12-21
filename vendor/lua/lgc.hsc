@@ -287,9 +287,17 @@ luaC_checkGC :: fn(L : ptr[mut lua_State]) -> Result[void, Thrown] {
     return .Ok
 }
 
+/*
+ * Upstream: the two barriers' tests carry no l_unlikely. In C, luaC_barrier_ and luaC_barrierback_ live in lgc.c, so
+ * lvm.c only calls them; here LLVM inlines them into luaV_execute, and their bodies on a path it guesses warm made it
+ * keep pc on the stack (a store and a reload every instruction: fannkuch 1.39x C -> 1.77x). The hint restores
+ * upstream's shape, the barrier's work out of the hot path (fannkuch 1.43x).
+ */
+
 /** The barrier for a black object p made to point to object o (luaC_objbarrier). */
 luaC_objbarrier :: fn(L : ptr[mut lua_State], p : ptr[mut GCObject], o : ptr[mut GCObject]) {
-    if isblack(p) && iswhite(o) {
+    if intrinsics.unlikely(isblack(p) && iswhite(o)) {
+        // Upstream: no l_unlikely (see above)
         luaC_barrier_(L, p, o)
     }
 }
@@ -303,7 +311,8 @@ luaC_barrier :: fn(L : ptr[mut lua_State], p : ptr[mut GCObject], v : ptr[TValue
 
 /** The backward barrier for a black object p made to point to object o (luaC_objbarrierback). */
 luaC_objbarrierback :: fn(L : ptr[mut lua_State], p : ptr[mut GCObject], o : ptr[mut GCObject]) {
-    if isblack(p) && iswhite(o) {
+    if intrinsics.unlikely(isblack(p) && iswhite(o)) {
+        // Upstream: no l_unlikely (see luaC_objbarrier)
         luaC_barrierback_(L, p)
     }
 }
