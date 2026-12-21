@@ -388,6 +388,18 @@ cf_write :: fn(f : ptr[mut CFile], bytes : string) -> usize {
     if f.rpos < f.rend {
         cf_dropread(f)
     }
+    if f.kind == .Stdout || f.kind == .Stderr {
+        /*
+         * Upstream: stdout is one FILE that print's lua_writestring writes to as well. Here print writes through the
+         * state's write function, so stdout's bytes go there at once, not through a buffer of their own, keeping C's
+         * order: the write function's buffer (process_write's, line by line) is the stream's, and mode None flushes it
+         * after each write (cf_rawwrite).
+         */
+        if cf_rawwrite(f, bytes) != 0 {
+            return 0
+        }
+        return bytes.count
+    }
     if f.mode == .None || bytes.count >= f.buf.count {
         if cf_flush(f) != 0 {
             return 0

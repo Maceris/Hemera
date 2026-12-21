@@ -81,16 +81,88 @@ os_rename :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
  */
 // Upstream: a lua_CFunction; its type is that function type's
 os_tmpname :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
-    match os.make_temporary_file("lua") {
-        case Ok(made) => {
-            os.close(made.file) // Upstream: lua_tmpnam's close(e)
-            defer runtime.free_array(string_bytes(made.path))
-            _ = lua.lua_pushstring(L, made.path)?
-            return .Ok(1)
-        }
-        case Error(_) => {}
+    buff : u8[LUA_TMPNAMBUFSIZE]
+    n := lua_tmpnam(buff[..])
+    if n == 0 {
+        return lua.luaL_error(L, "unable to generate a unique filename")
     }
-    return lua.luaL_error(L, "unable to generate a unique filename")
+    _ = lua.lua_pushlstring(L, string_of(&buff[0], n), n)?
+    return .Ok(1)
+}
+
+/** Room for lua_tmpnam's name: the temporary folder's path, then "/lua_XXXXXX". */
+// Upstream: 32, for "/tmp/lua_XXXXXX"; Windows' temporary folder is longer
+LUA_TMPNAMBUFSIZE :: 512
+
+/** mkstemp's letters for a template's X's. */
+TMPNAM_LETTERS :: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+
+/**
+ * lua_tmpnam as upstream's POSIX one: a file made with mkstemp's "/tmp/lua_XXXXXX" template (made new, so it's never
+ * another's, and closed), its name in buff.
+ *
+ * Upstream: on Windows, C's tmpnam; here Windows' temporary folder (std:os's temporary_directory) with the same
+ * "lua_XXXXXX" name, so the name has upstream's shape everywhere (no '-', which lua.c's -l would cut at).
+ *
+ * @return How many bytes of buff the name takes; 0 when no file could be made.
+ */
+lua_tmpnam :: fn(buff : mut u8[]) -> usize {
+    folder := "/tmp"
+    owned := false
+    #if OS == .Windows {
+        match os.temporary_directory() {
+            case Ok(found) => {
+                folder = found
+                owned = true
+            }
+            case Error(_) => return 0
+        }
+    }
+    defer {
+        if owned {
+            runtime.free_array(string_bytes(folder))
+        }
+    }
+    prefix :: "/lua_"
+    n := folder.count + prefix.count + 6
+    if n > buff.count || buff.count == 0 {
+        return 0
+    }
+    for ch, i in string_bytes(folder) {
+        if i < buff.count {
+            buff[i] = ch
+        }
+    }
+    for ch, i in string_bytes(prefix) {
+        if folder.count + i < buff.count {
+            buff[folder.count + i] = ch
+        }
+    }
+    for try in 0..<100 {
+        random : u8[6]
+        context.random.fill(context.random.data, random[..])
+        for byte, i in random {
+            at := folder.count + prefix.count + i
+            if at < buff.count {
+                letter := cast[usize](byte) % TMPNAM_LETTERS.count
+                if letter < TMPNAM_LETTERS.count {
+                    buff[at] = cast[u8](TMPNAM_LETTERS[letter])
+                }
+            }
+        }
+        match os.open(string_of(&buff[0], n), .CREATE_NEW) {
+            case Ok(file) => {
+                os.close(file) // Upstream: lua_tmpnam's close(e)
+                return n
+            }
+            case Error(error) => {
+                if error != .AlreadyExists {
+                    return 0
+                }
+            }
+        }
+    }
+    return 0
 }
 
 /** os.getenv(varname): the variable's value, or nil when it isn't set. */

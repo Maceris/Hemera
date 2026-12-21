@@ -246,3 +246,20 @@ io_defaults_and_tmpfile #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
         + "and through io.stdout\n"
     return expect_base_snippet(t, folder.path, code, expected, oslibs = true)
 }
+
+/**
+ * io.stdout and print are one stream, as C's stdout is to both: their writes come out in the order made, in every
+ * buffering mode, and io.stderr's likewise with the error output (C lua.exe gives the same).
+ */
+io_stdout_keeps_order_with_print #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    folder := make_base_folder(t)?
+    defer remove_base_folder(folder)
+    code : string :
+        \\io.write("a") print("b") io.write("c")
+        \\io.stdout:setvbuf("full") io.write("d") print("e") io.stdout:write("f\n")
+        \\io.stdout:setvbuf("no") io.write("g") print("h") io.write("i\n")
+        \\io.stdout:setvbuf("line") io.stderr:write("j") io.stdout:write("k\n")
+        \\local name = os.tmpname() print(name:match("[/\\]lua_%w%w%w%w%w%w$") ~= nil, os.remove(name))
+    expected :: "ab\ncde\nf\ngh\ni\njk\ntrue\ttrue\n"
+    return expect_base_snippet(t, folder.path, code, expected, oslibs = true)
+}
