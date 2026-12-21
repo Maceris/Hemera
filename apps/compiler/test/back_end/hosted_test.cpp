@@ -2275,6 +2275,74 @@ TEST(Hosted, LeavesOutProvenDivisionChecks)
 	EXPECT_NE(unproven.find("unreachable"), std::string::npos) << unproven;
 }
 
+// A function's definition in IR, from its name to its closing brace: its signature's line, not a call's.
+static std::string ir_function(const std::string& ir, std::string_view name) {
+	const std::string symbol = std::format("@{}(", name);
+	size_t start = ir.find(symbol);
+	while (start != std::string::npos && ir.compare(ir.rfind('\n', start) + 1, 7, "define ") != 0) {
+		start = ir.find(symbol, start + 1);
+	}
+	if (start == std::string::npos) {
+		return std::string();
+	}
+	start = ir.rfind('\n', start) + 1;
+	const size_t end = ir.find("\n}", start);
+	return end == std::string::npos ? std::string() : ir.substr(start, end - start);
+}
+
+// A scenario's unoptimized IR, from hemera -O0 -S and more arguments, in a folder of the test's own, named name.
+static std::string unoptimized_ir(std::string_view name, std::string_view scenario_name, std::string_view more = "") {
+	const std::filesystem::path output = std::filesystem::path(HEMERA_TEST_OUTPUT_DIR) / name / scenario_name;
+	const CompilerRun run = run_compiler(name, std::format("-O0 -S {} -o \"{}\" \"{}\"", more, output.string(),
+		std::filesystem::canonical(scenario(scenario_name)).string()));
+	EXPECT_EQ(run.exit_code, 0) << run.error;
+	return read_file(std::format("{}.ll", output.string()));
+}
+
+/*
+ * docs/calling_convention.md, Large Values: Results and optionals of 16 bytes or less built, returned, unwrapped,
+ * matched, compared, nested, made by generics and as constants. In the IR, each is carried as pieces of 8 bytes, the
+ * last smaller, a pointer's piece a ptr and a double's a double, never a tag and an array of bytes, which LLVM split
+ * into one value a byte and returned through memory.
+ */
+TEST(Hosted, CarriesSmallUnionsInPieces)
+{
+	run_hosted("unions_in_registers", hemera::TargetStackCheck::Off, 0, "", false, false, false, {}, true);
+	const std::string ir = unoptimized_ir("unions_in_registers_ir", "unions_in_registers", "--test");
+	const std::vector<std::pair<std::string_view, std::string_view>> returns{
+		{ "pick_ptr", "<{ i64, ptr }>" },
+		{ "pick_int", "<{ i64, i64 }>" },
+		{ "pick_float", "<{ i64, double }>" },
+		{ "pick_pair", "<{ i64, i32 }>" },
+		{ "maybe_int", "<{ i64, i64 }>" },
+		{ "maybe_byte", "<{ i16 }>" },
+		{ "maybe_u32", "<{ i64 }>" },
+	};
+	for (const auto& [name, type] : returns) {
+		const std::string body = ir_function(ir, std::format("unions_in_registers.{}", name));
+		ASSERT_FALSE(body.empty()) << name;
+		const std::string signature = body.substr(0, body.find('\n'));
+		EXPECT_NE(signature.find(std::format("{} @unions_in_registers.{}(", type, name)), std::string::npos) << signature;
+		EXPECT_EQ(body.find(" x i8]"), std::string::npos) << body;
+	}
+}
+
+/*
+ * docs/calling_convention.md, Large Values: a #caller_location the caller fills in is passed as the address of a
+ * constant, not built in the caller's frame, so the small checked helper calling the function that takes it has no
+ * slot for it, and a call costs one instruction more than one without it.
+ */
+TEST(Hosted, PassesLocationsAsConstants)
+{
+	run_hosted("inlined_checks", hemera::TargetStackCheck::Off, 42);
+	const std::string ir = unoptimized_ir("inlined_checks_ir", "inlined_checks");
+	const std::string body = ir_function(ir, "inlined_checks.slot_of");
+	ASSERT_FALSE(body.empty());
+	EXPECT_NE(body.find("@location."), std::string::npos) << body;
+	EXPECT_EQ(body.find("alloca <{ <{ i64, ptr }>, <{ i64, ptr }>"), std::string::npos) << body;
+	EXPECT_EQ(body.find("insertvalue"), std::string::npos) << body;
+}
+
 // Text's lines, without their line ends.
 static std::vector<std::string> lines_of(const std::string& text) {
 	std::vector<std::string> lines;

@@ -11,7 +11,7 @@ Every function keeps a base pointer, so the chain of saved base pointers always 
 
 ### Version
 
-This convention is `hemera-abi-v1`. Anything that separately compiled code or tools depend on gets a new version
+This convention is `hemera-abi-v2`. Anything that separately compiled code or tools depend on gets a new version
 when it changes: register use, frame layout, carrier block and fiber offsets, the fiber resume loop
 (`FiberResumeState`, `.loop_return`), stack segment layout, and the layout of `RegisterFrame` for
 [entry functions](#entry-functions). Within a version, those are stable, so debuggers and
@@ -68,7 +68,14 @@ they are created, including on fibers, so it's through plain pointers:
   writes its results there and returns nothing. Several results count together: if they come to more than 16 bytes,
   they're written as a struct of them, in order.
 * **Parameters.** The caller makes a copy in its own frame and passes a pointer to it, and the callee uses that copy as
-  its parameter, so nothing it does to it changes the caller's value.
+  its parameter, so nothing it does to it changes the caller's value. A parameter can't be changed, so where the value
+  is known when compiling, the copy can be read-only: a `runtime.SourceCodeLocation` from `#caller_location` or
+  `#source_location` is passed as the address of a constant, one for each place, which costs the call one instruction.
+
+A union of 16 bytes or less, a tagged one like a `Result[rawptr, E]` or an `int?` or a `#union` struct, is two
+registers' worth like any other value: it's passed as its bytes in 8-byte pieces, the tag in the first one's low bytes
+and each variant's values where its layout puts them ([types.md](types.md)), so a `Result[rawptr, E]` comes back in two
+registers, the tag's and the pointer's.
 
 That's Hemera's own convention. A function with a `#calling_convention`, like `.c`, follows that convention instead,
 and `#foreign` functions take and give values as the platform's C convention does: scalars that fit a register, and

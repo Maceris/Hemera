@@ -199,6 +199,8 @@ namespace hemera {
 		std::set<std::string> symbols;
 		std::vector<Declaration*> pending;
 		std::map<std::string, LLVM::GlobalOp> strings;
+		/// Each source location passed by pointer (location_address), by its file, function, line and column.
+		std::map<std::tuple<std::string, std::string, uint32_t, uint32_t>, LLVM::GlobalOp> locations;
 		/// <summary>
 		/// Each type's descriptor, the base/compiler TypeInfo a type value points to.
 		/// </summary>
@@ -500,12 +502,36 @@ namespace hemera {
 		return packed(generator, { usize_type(generator), pointer_type(generator) });
 	}
 
+	/*
+	 * The pieces a union's value of size bytes is carried in, as LLVM holds it, each an offset and a width in bytes: 8
+	 * bytes each, end to end, a register's worth, and where fewer are left, the widest power of two that fits. Wider
+	 * than the union's alignment is fine: only the value is in pieces, and memory is read and written as its layout says.
+	 */
+	static std::vector<std::pair<size_t, size_t>> piece_layout(size_t size) {
+		std::vector<std::pair<size_t, size_t>> pieces;
+		for (size_t at = 0; at < size;) {
+			size_t width = 8;
+			while (width > size - at) {
+				width /= 2;
+			}
+			pieces.emplace_back(at, width);
+			at += width;
+		}
+		return pieces;
+	}
+
 	// A struct's members at their offsets, with padding between them and at the end.
 	static mlir::Type struct_type(Generator& generator, TypeInfoStruct const* type) {
 		std::vector<mlir::Type> elements;
 		std::vector<int64_t> indexes;
 		if (type->is_union) {
-			elements.push_back(bytes_type(generator, type->size));
+			/*
+			 * Its members overlap, so none has an element: its bytes as integer pieces (piece_layout), not an array of
+			 * bytes, which LLVM copies a byte at a time
+			 */
+			for (const auto& [at, width] : piece_layout(type->size)) {
+				elements.push_back(integer_type(generator, width));
+			}
 			indexes.assign(type->members.size(), -1);
 		}
 		else {
@@ -525,6 +551,48 @@ namespace hemera {
 		generator.member_elements[type] = indexes;
 		return packed(generator, elements);
 	}
+
+	/*
+	 * A tagged union's bytes as LLVM holds its value: pieces of 8 bytes, end to end (piece_layout), the tag in the first
+	 * one's low bytes. Not a tag and an array of bytes, which LLVM splits into a value for each byte, so that a 16-byte
+	 * Result went back through memory a byte at a time; two pieces fit two registers (docs/calling_convention.md, Large
+	 * Values). A piece that each variant either leaves alone or fills with one pointer, or one float or integer as wide
+	 * as the piece, is that type, so a Result[rawptr, E]'s pointer stays a pointer; any other piece is an integer. Its
+	 * layout is the union's own (lay_out_union); this is only how its value is carried.
+	 */
+	static std::vector<mlir::Type> union_pieces(Generator& generator, TypeInfoUnion const* type) {
+		std::vector<mlir::Type> pieces;
+		for (const auto& [at, piece] : piece_layout(type->size)) {
+			mlir::Type integer = integer_type(generator, piece);
+			// The first piece holds the tag
+			mlir::Type chosen = at == 0 ? integer : mlir::Type();
+			bool mixed = at == 0;
+			for (const UnionVariant& variant : type->variants) {
+				for (size_t i = 0; i < variant.types.size() && i < variant.offsets.size() && !mixed; ++i) {
+					const size_t start = variant.offsets[i];
+					const size_t end = start + variant.types[i]->size;
+					if (end <= at || start >= at + piece) {
+						continue;
+					}
+					mlir::Type held = start == at && end == at + piece ? llvm_type(generator, variant.types[i]) : mlir::Type();
+					const bool scalar = held && (mlir::isa<LLVM::LLVMPointerType>(held)
+						|| ((mlir::isa<mlir::IntegerType>(held) || mlir::isa<mlir::FloatType>(held)) && held.getIntOrFloatBitWidth() == piece * 8));
+					if (!scalar || (chosen && chosen != held)) {
+						mixed = true;
+					}
+					chosen = held;
+				}
+			}
+			pieces.push_back(mixed || !chosen ? integer : chosen);
+		}
+		return pieces;
+	}
+
+	/*
+	 * A tagged union's value of only a tag, the rest zero, as union_pieces carries it: a constant, so it works in a
+	 * global's initializer too.
+	 */
+	static mlir::Value union_of_tag(Generator& generator, TypeInfo const* type, int64_t tag);
 
 	static mlir::Type llvm_type(Generator& generator, TypeInfo const* type) {
 		if (type == nullptr) {
@@ -609,14 +677,7 @@ namespace hemera {
 			result = relative != nullptr ? integer_type(generator, relative->size) : pointer_type(generator);
 		}
 		else if (TypeInfoVariant::UNION == variant) {
-			// The tag, then the bytes every variant's values share
-			auto union_type = static_cast<TypeInfoUnion const*>(type);
-			const size_t tag = union_type->tag_type->size;
-			std::vector<mlir::Type> elements{ integer_type(generator, tag) };
-			if (type->size > tag) {
-				elements.push_back(bytes_type(generator, type->size - tag));
-			}
-			result = packed(generator, elements);
+			result = packed(generator, union_pieces(generator, static_cast<TypeInfoUnion const*>(type)));
 		}
 		else {
 			result = LLVM::LLVMVoidType::get(generator.context);
@@ -969,6 +1030,12 @@ namespace hemera {
 
 	static mlir::Value insert(Generator& generator, mlir::Value whole, mlir::Value part, llvm::ArrayRef<int64_t> path) {
 		return LLVM::InsertValueOp::create(generator.builder, generator.loc, whole, part, path);
+	}
+
+	static mlir::Value union_of_tag(Generator& generator, TypeInfo const* type, int64_t tag) {
+		mlir::Type whole = llvm_type(generator, type);
+		mlir::Type first = mlir::cast<LLVM::LLVMStructType>(whole).getBody()[0];
+		return insert(generator, zero_of(generator, whole), constant_int(generator, first, tag), { 0 });
 	}
 
 	// The types of an LLVM struct's or array's elements.
@@ -1858,7 +1925,8 @@ namespace hemera {
 	constexpr std::string_view MORESTACK_SYMBOL = "hemera.morestack";
 	// base/runtime/libraries.hsc's LIBRARY_MAGIC ("HEMERAI2") and LIBRARY_CONVENTION, which a record must match
 	constexpr uint64_t LIBRARY_MAGIC = 0x32494152454d4548ULL;
-	constexpr uint64_t LIBRARY_CONVENTION = 1;
+	// 2: small tagged unions in registers, and #caller_location by pointer to a constant
+	constexpr uint64_t LIBRARY_CONVENTION = 2;
 
 	// A member's offset in one of base/runtime's structs.
 	static bool runtime_offset(Generator& generator, std::string_view type_name, std::string_view member, size_t& offset);
@@ -3548,11 +3616,11 @@ namespace hemera {
 			}
 			return convert(generator, values[0], value_types[0], union_type->variants[some].types[0]);
 		}
-		mlir::Value tag = constant_int(generator, llvm_type(generator, union_type->tag_type), static_cast<int64_t>(variant));
 		if (values.empty()) {
 			// Only the tag, which works in a constant too
-			return insert(generator, zero_of(generator, llvm_type(generator, type)), tag, { 0 });
+			return union_of_tag(generator, type, static_cast<int64_t>(variant));
 		}
+		mlir::Value tag = constant_int(generator, llvm_type(generator, union_type->tag_type), static_cast<int64_t>(variant));
 		if (!in_function(generator)) {
 			/*
 			 * A constant has no memory to build it in: a packed struct laid out like this variant
@@ -4285,16 +4353,23 @@ namespace hemera {
 		return read_unsigned(at, 8) == 0 || refuse(std::format("a value of type {}", to_string(type)));
 	}
 
-	// A constant array of i8, of bytes.
-	static mlir::Value constant_bytes(Generator& generator, const uint8_t* bytes, size_t count) {
-		std::vector<mlir::Value> elements;
-		mlir::Type byte = integer_type(generator, 1);
-		for (size_t i = 0; i < count; ++i) {
-			elements.push_back(constant_int(generator, byte, static_cast<int64_t>(static_cast<int8_t>(bytes[i]))));
+	static mlir::Value constant_number(Generator& generator, mlir::Type type, const uint8_t* bytes, size_t size);
+
+	/*
+	 * A union's value, a tagged one or a #union struct, of llvm, its pieces (piece_layout), each read from its bytes at
+	 * bytes; a pointer's null, as capture_pointed makes sure it is.
+	 */
+	static mlir::Value pieces_from_bytes(Generator& generator, mlir::Type llvm, TypeInfo const* type, const uint8_t* bytes) {
+		mlir::Value result = zero_of(generator, llvm);
+		const std::vector<mlir::Type> types = element_types(llvm);
+		const std::vector<std::pair<size_t, size_t>> pieces = piece_layout(type->size);
+		for (size_t i = 0; i < types.size() && i < pieces.size(); ++i) {
+			if (!mlir::isa<LLVM::LLVMPointerType>(types[i])) {
+				result = insert(generator, result, constant_number(generator, types[i], bytes + pieces[i].first, pieces[i].second),
+					{ static_cast<int64_t>(i) });
+			}
 		}
-		mlir::Type array = bytes_type(generator, count);
-		mlir::Value dense = dense_integer_array(generator, array, byte, elements);
-		return dense ? dense : zero_of(generator, array);
+		return result;
 	}
 
 	static mlir::Value constant_number(Generator& generator, mlir::Type type, const uint8_t* bytes, size_t size) {
@@ -4377,7 +4452,7 @@ namespace hemera {
 		if (TypeInfoVariant::STRUCT == variant) {
 			auto structure = static_cast<TypeInfoStruct const*>(type);
 			if (structure->is_union) {
-				return insert(generator, zero_of(generator, llvm), constant_bytes(generator, at, type->size), { 0 });
+				return pieces_from_bytes(generator, llvm, type, at);
 			}
 			mlir::Value result = zero_of(generator, llvm);
 			const std::vector<int64_t> elements = generator.member_elements[structure];
@@ -4433,13 +4508,7 @@ namespace hemera {
 			return make_view(generator, constant_number(generator, usize_type(generator), at, 8), data);
 		}
 		if (TypeInfoVariant::UNION == variant && !static_cast<TypeInfoUnion const*>(type)->null_is_none) {
-			auto union_type = static_cast<TypeInfoUnion const*>(type);
-			const size_t tag = union_type->tag_type->size;
-			mlir::Value result = insert(generator, zero_of(generator, llvm), constant_number(generator, integer_type(generator, tag), at, tag), { 0 });
-			if (type->size > tag) {
-				result = insert(generator, result, constant_bytes(generator, at + tag, type->size - tag), { 1 });
-			}
-			return result;
+			return pieces_from_bytes(generator, llvm, type, at);
 		}
 		// Pointers, functions, types, anys and optional pointers, which capture_pointed made sure are null
 		return zero_of(generator, llvm);
@@ -5786,12 +5855,12 @@ namespace hemera {
 		return result;
 	}
 
-	// #caller_location: where the call is (runtime.SourceCodeLocation).
-	static mlir::Value caller_location(Generator& generator, TypeInfo* type, const ast::Node* call) {
+	// A runtime.SourceCodeLocation of type, as a value: file is a path as current_file gives it.
+	static mlir::Value location_value(Generator& generator, TypeInfo* type, const std::string& file, const std::string& function,
+		uint32_t line, uint32_t column) {
+
 		mlir::Value result = zero_of(generator, llvm_type(generator, type));
 		auto structure = static_cast<TypeInfoStruct const*>(base(type));
-		const std::string file = current_file(generator);
-		const std::string function = generator.state->declaration != nullptr ? text_of(generator.state->declaration->name) : std::string();
 		for (const StructMember& member : structure->members) {
 			size_t offset = 0;
 			TypeInfo* member_type = nullptr;
@@ -5806,14 +5875,65 @@ namespace hemera {
 				part = string_value(generator, function, member.member_type);
 			}
 			else if (name == "line" || name == "column") {
-				part = constant_int(generator, llvm_type(generator, member.member_type),
-					static_cast<int64_t>(name == "line" ? call->value.line_number : call->value.column_number));
+				part = constant_int(generator, llvm_type(generator, member.member_type), static_cast<int64_t>(name == "line" ? line : column));
 			}
 			if (part) {
 				result = LLVM::InsertValueOp::create(generator.builder, generator.loc, result, part, path);
 			}
 		}
 		return result;
+	}
+
+	// The name of the function code is being generated in, for a location: empty outside one.
+	static std::string location_function(Generator& generator) {
+		return generator.state != nullptr && generator.state->declaration != nullptr ? text_of(generator.state->declaration->name)
+			: std::string();
+	}
+
+	// #caller_location: where the call is (runtime.SourceCodeLocation).
+	static mlir::Value caller_location(Generator& generator, TypeInfo* type, const ast::Node* call) {
+		return location_value(generator, type, current_file(generator), location_function(generator),
+			static_cast<uint32_t>(call->value.line_number), static_cast<uint32_t>(call->value.column_number));
+	}
+
+	/*
+	 * #caller_location or #source_location where a parameter too large for registers takes it (parameter_by_pointer):
+	 * the address of a read-only global holding it, one for each place, rather than a copy built in the caller's frame,
+	 * which a parameter can't be changed through. Passing it is then one instruction, so a small function that passes
+	 * its caller's location on a path that ends the program, like an assert, costs LLVM's inliner little more than the
+	 * call (docs/calling_convention.md, Large Values).
+	 */
+	static mlir::Value location_address(Generator& generator, TypeInfo* type, const ast::Node* call) {
+		const std::string file = current_file(generator);
+		const std::string function = location_function(generator);
+		const uint32_t line = static_cast<uint32_t>(call->value.line_number);
+		const uint32_t column = static_cast<uint32_t>(call->value.column_number);
+		auto key = std::make_tuple(file, function, line, column);
+		auto found = generator.locations.find(key);
+		LLVM::GlobalOp global;
+		if (found != generator.locations.end()) {
+			global = found->second;
+		}
+		else {
+			mlir::OpBuilder::InsertionGuard guard(generator.builder);
+			generator.builder.setInsertionPointToEnd(generator.module.getBody());
+			global = LLVM::GlobalOp::create(generator.builder, generator.loc, llvm_type(generator, type), true, LLVM::Linkage::Private,
+				std::format("location.{}", generator.locations.size()), mlir::Attribute(), std::max<size_t>(type->alignment, 1));
+			generator.builder.setInsertionPointToStart(generator.builder.createBlock(&global.getInitializerRegion()));
+			FunctionState* outer = generator.state;
+			generator.state = nullptr;
+			mlir::Value initial = location_value(generator, type, file, function, line, column);
+			generator.state = outer;
+			LLVM::ReturnOp::create(generator.builder, generator.loc, initial);
+			generator.locations.emplace(std::move(key), global);
+		}
+		return LLVM::AddressOfOp::create(generator.builder, generator.loc, global);
+	}
+
+	// Whether node is #caller_location or #source_location, which location_address can pass.
+	static bool is_location_directive(const ast::Node* node) {
+		return node != nullptr && ast::NodeType::DIRECTIVE == node->node_type
+			&& (is_text(node->value.value, "#caller_location") || is_text(node->value.value, "#source_location"));
 	}
 
 	/*
@@ -5836,10 +5956,15 @@ namespace hemera {
 		}
 		mlir::Value handler = LLVM::LoadOp::create(b, l, pointer_type(generator), offset_address(generator, generator.state->context, offset));
 		std::vector<mlir::Value> operands{ handler, generator.state->context };
-		const mlir::Value parts[] = { caller_location(generator, function->input[0].type, where),
-			string_value(generator, message, function->input[1].type) };
+		const bool location_by_pointer = parameter_by_pointer(function, function->input[0]);
+		const mlir::Value parts[] = { location_by_pointer ? location_address(generator, function->input[0].type, where)
+			: caller_location(generator, function->input[0].type, where), string_value(generator, message, function->input[1].type) };
 		for (size_t i = 0; i < 2; ++i) {
 			const FunctionInput& input = function->input[i];
+			if (i == 0 && location_by_pointer) {
+				operands.push_back(parts[i]);
+				continue;
+			}
 			if (parameter_by_pointer(function, input)) {
 				mlir::Value slot = make_slot(generator, input.type);
 				store(generator, parts[i], slot);
@@ -5908,18 +6033,25 @@ namespace hemera {
 		return std::nullopt;
 	}
 
+	/*
+	 * The default a call that leaves out the parameter at index uses: the type's, or the function's own; null if it has
+	 * none.
+	 */
+	static ast::Node* default_node(Declaration* callee, const FunctionInput& input, size_t index) {
+		if (input.default_value != nullptr) {
+			return input.default_value;
+		}
+		const std::vector<ParameterNode> parameters = parameter_nodes(callee);
+		return index < parameters.size() ? parameters[index].default_value : nullptr;
+	}
+
 	static mlir::Value emit_default(Generator& generator, Declaration* callee, const FunctionInput& input, size_t index, TypeInfo* type,
 		ast::Node* call) {
 		if (std::optional<mlir::Value> bound = compile_time_argument(generator, callee, input, type)) {
 			return *bound;
 		}
-		ast::Node* node = input.default_value;
-		InternedString package = input.default_package;
-		if (node == nullptr) {
-			const std::vector<ParameterNode> parameters = parameter_nodes(callee);
-			node = index < parameters.size() ? parameters[index].default_value : nullptr;
-			package = nullptr;
-		}
+		ast::Node* node = default_node(callee, input, index);
+		InternedString package = input.default_value != nullptr ? input.default_package : nullptr;
 		if (package == nullptr && callee != nullptr) {
 			package = (callee->generic != nullptr ? callee->generic : callee)->package_path;
 		}
@@ -6053,6 +6185,10 @@ namespace hemera {
 	}
 
 	static mlir::Value argument_copy(Generator& generator, const CallArgument& argument, TypeInfo* type) {
+		// #source_location as an argument: the address of a constant holding it (location_address)
+		if (!argument.has_value && is_location_directive(argument.node)) {
+			return location_address(generator, type, argument.node);
+		}
 		return argument_copy(generator, argument.has_value ? argument.given : emit_expression(generator, argument.node, type), type);
 	}
 
@@ -8916,8 +9052,17 @@ namespace hemera {
 				}
 			}
 			if (by_pointer && named_node != nullptr) {
-				arguments.push_back(argument_copy(generator, emit_expression(generator, named_node, input.type), input.type));
+				arguments.push_back(is_location_directive(named_node) ? location_address(generator, input.type, named_node)
+					: argument_copy(generator, emit_expression(generator, named_node, input.type), input.type));
 				continue;
+			}
+			// A location the caller fills in, passed as the address of a constant (location_address)
+			if (by_pointer && named_node == nullptr) {
+				const ast::Node* fallback = default_node(called, input, i);
+				if (fallback != nullptr && ast::NodeType::DIRECTIVE == fallback->node_type && is_text(fallback->value.value, "#caller_location")) {
+					arguments.push_back(location_address(generator, input.type, paren));
+					continue;
+				}
 			}
 			mlir::Value given = named_node != nullptr ? emit_as(generator, named_node, input.type)
 				: emit_default(generator, called, input, i, input.type, paren);
@@ -10338,9 +10483,17 @@ namespace hemera {
 		if (TypeInfoVariant::STRUCT == variant) {
 			auto structure = static_cast<TypeInfoStruct const*>(type);
 			if (structure->is_union) {
-				for (size_t k = 0; k < type->size; ++k) {
-					bytes[at + k] = LLVM::ExtractValueOp::create(generator.builder, generator.loc, value,
-						llvm::ArrayRef<int64_t>{ 0, static_cast<int64_t>(k) });
+				// Each of its integer pieces' bytes (piece_layout)
+				const std::vector<std::pair<size_t, size_t>> pieces = piece_layout(type->size);
+				for (size_t i = 0; i < pieces.size(); ++i) {
+					const auto [offset, width] = pieces[i];
+					mlir::Value piece = extract(generator, value, static_cast<int64_t>(i));
+					for (size_t k = 0; k < width; ++k) {
+						mlir::Value shifted = k == 0 ? piece : static_cast<mlir::Value>(LLVM::LShrOp::create(generator.builder, generator.loc,
+							piece, constant_int(generator, piece.getType(), static_cast<int64_t>(8 * k))));
+						bytes[at + offset + k] = width == 1 ? shifted
+							: static_cast<mlir::Value>(LLVM::TruncOp::create(generator.builder, generator.loc, integer_type(generator, 1), shifted));
+					}
 				}
 				return true;
 			}
@@ -10404,10 +10557,26 @@ namespace hemera {
 				}
 			}
 		}
+		// Each integer piece (piece_layout) put together from its bytes, the first the lowest
 		mlir::Value result = zero_of(generator, llvm_type(generator, type));
-		for (size_t k = 0; k < bytes.size(); ++k) {
-			if (bytes[k] != nullptr) {
-				result = insert(generator, result, bytes[k], { 0, static_cast<int64_t>(k) });
+		const std::vector<std::pair<size_t, size_t>> pieces = piece_layout(type->size);
+		for (size_t i = 0; i < pieces.size(); ++i) {
+			const auto [offset, width] = pieces[i];
+			mlir::Type piece_type = integer_type(generator, width);
+			mlir::Value piece;
+			for (size_t k = 0; k < width; ++k) {
+				mlir::Value byte = bytes[offset + k];
+				if (byte == nullptr) {
+					continue;
+				}
+				mlir::Value part = width == 1 ? byte : static_cast<mlir::Value>(LLVM::ZExtOp::create(generator.builder, generator.loc, piece_type, byte));
+				if (k > 0) {
+					part = LLVM::ShlOp::create(generator.builder, generator.loc, part, constant_int(generator, piece_type, static_cast<int64_t>(8 * k)));
+				}
+				piece = piece ? static_cast<mlir::Value>(LLVM::OrOp::create(generator.builder, generator.loc, piece, part)) : part;
+			}
+			if (piece) {
+				result = insert(generator, result, piece, { static_cast<int64_t>(i) });
 			}
 		}
 		return value(result, type);

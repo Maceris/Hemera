@@ -13,7 +13,7 @@ import intrinsics from "base:intrinsics"
  */
 
 /** The calling convention's version, which a library and the programs calling it must share. */
-LIBRARY_CONVENTION : u64 : 1
+LIBRARY_CONVENTION : u64 : 2
 /** "HEMERAI2", the start of every interface record. */
 LIBRARY_MAGIC : u64 : 0x3249_4152_454d_4548
 
