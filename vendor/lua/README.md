@@ -5,8 +5,9 @@ C API and standard libraries, translated from upstream's C file by file, with no
 as closely as Hemera allows, so later releases can be brought over hunk by hunk, and so upstream's test suite tests it.
 This file says which release it matches, how to bring later ones over, and the rules for writing the port.
 
-Status: being started. The skeleton, every upstream function as a stub, comes first; files are ported in milestones
-after it.
+Status: complete. Every upstream file is ported (`ltests.c` included), with the standalone interpreter, the os and io
+libraries, and `lua_host`, a Hemera-styled layer for hosts. Upstream's whole suite passes in both its modes, as do the
+port's unit tests in the default build, the test build and a Debug (`-d`) build.
 
 ## Where the Port Is
 
@@ -31,6 +32,8 @@ a marked line, take the release's form.
 | `types.hsc` | `lua` | The core types every file uses: `lobject.h`'s `TValue`, `GCObject`, `TString`, `Table`, `Proto`, the closures and `UpVal`, `lstate.h`'s `lua_State`, `global_State` and `CallInfo`, and `llimits.h`'s |
 | `luaconf.hsc` | `lua` | `luaconf.h`'s choices (below) |
 | `port.hsc` | `lua` | The port's own helpers: `not_ported`, `LUAI_ASSERT`, `LUA_TESTS` |
+| `lverify.hsc` | `lua` | None: the port's verifier of binary chunks (Binary Chunks, below) |
+| `*_tests.hsc` | `lua` | None: the port's unit tests, by the file they test |
 | `ltests.hsc`, `ltests_testc.hsc` | `lua` | `ltests.c` and `ltests.h`: the test build's lock checks, debug allocator, heap checker and T library (below) |
 | `package_info.hsc` | `lua` | The release followed |
 | `os_lib` | `lua_os`, imported from `vendor:lua/os_lib` | `loslib.c`, part of `liolib.c`, and the file loaders of `lauxlib.c`, at the Os tier |
@@ -108,6 +111,75 @@ raises "cannot close self when non-yieldable". This is upstream's fix for 5.5.1 
 The public C API keeps this shape: a `lua_*`/`luaL_*` function that can raise returns `Result[..., Thrown]`, where
 upstream would call the panic function outside a protected call. `// Upstream: errors return to the host instead of
 panicking`.
+
+## What Differs From C Lua
+
+The port runs upstream's code and passes upstream's suite. Where it differs, it's for one of three reasons: Hemera has
+no C to lean on, a host should be safe from the scripts it runs, or a host needs something C Lua leaves to the
+embedder. Each change is marked `// Upstream` where it's made.
+
+* **Errors come back to the host** (Errors and Yields, above): a raise outside any protected call is a `Result` the
+  host must handle, never a call of the panic function and an `abort`.
+* **No C.** There are no C modules: `package.loadlib` and the C searchers say "dynamic libraries not enabled", as a
+  C Lua built without `LUA_USE_DLOPEN` does. `lua_newstate` takes a Hemera allocator and a seed; `luaL_newstate`'s
+  seed hashes an address but no time (the package has no clock). The decimal point is always `'.'` and strings compare
+  byte by byte (no C locale). Numbers are written by Hemera's formatter (its `g` exact as C's printf), `%a` by the
+  port's own writer, and output ends lines in `"\n"` on every platform.
+* **The package does no I/O.** Output, `debug.debug`'s input and `require`'s file searches go through host functions
+  (`lua_setwritef`, `lua_setreadf`, `lua_setpackagef`); `os_lib` installs the process's own, with the os and io
+  libraries.
+* **Broken invariants end the program instead of corrupting memory.** Hemera proves every index in bounds; where it
+  can't see upstream's invariant, a `// Bounds:` check ends the program if the invariant is ever broken, where C would
+  read or write out of bounds. Stack slots are indexes, so a reallocated stack leaves none dangling.
+* **Binary chunks are verified as they load** (Binary Chunks, below), and the VM checks the type of each register
+  whose type only run time knows, so a hand-made chunk can't reach memory C Lua would let it.
+* **`lua_setlocal` never writes a C function's slots** (Writing the Code, below).
+* **Budgets and memory caps** (Memory and Budgets, below): `lua_setbudget` and `lua_setmemlimit` are additions, and
+  the library's long loops charge the budget.
+* **`LUA_EXTRASPACE`** is a pointer's size in every build: the test build keeps its lock beside it (The Test Build).
+* **Dispatch is a `switch`** (C Lua's `LUA_USE_JUMPTABLE` 0): Hemera has no computed goto.
+
+Speed: on the benchmarks, the port takes 1.1 to 1.6 times C Lua's time (the switch C Lua is built with, both without
+assertions), and less on coroutine-heavy code. Writing floats is the slow spot: Hemera's float formatting takes
+microseconds a number (`tostring` of a float, `string.format('%g')`), so float-heavy output runs several times slower
+than C's.
+
+## Memory and Budgets
+
+Two limits a host sets on a state, which every thread of it shares; neither is upstream's.
+
+* **The memory cap**, `lua_setmemlimit(L, bytes)` (0 for none): every byte the state holds, counted as `lua_memusage`
+  counts them, `luaL_Buffer`'s boxes included. Past it an allocation runs an emergency collection, then fails with
+  `LUA_ERRMEM` ("not enough memory"), which `pcall` catches.
+* **The budget**, `lua_setbudget(L, steps)` (`LUA_NOBUDGET` for none), read back with `lua_getbudget`: the steps code
+  may still take, a step being about one instruction's time. Charged are each instruction of a thread with a count
+  hook, a step per `LUAI_BUDGETBYTES` (8) bytes allocated, and the library's long loops, which charge their work as
+  they go: a pattern's items and a plain find's bytes, `table.sort`'s comparisons, the elements `table.move`,
+  `insert`, `remove`, `concat` and `unpack` go through, and the pieces the string library writes one at a time
+  (`string.rep`'s copies, `byte` and `char`'s values, `format`'s bytes and conversions, `pack` and `unpack`'s options,
+  `gsub`'s positions and replacements, `utf8.char`'s arguments), each priced by its measured time. Once it's spent,
+  "budget exceeded" is raised before each instruction and at each library check, and no `pcall` catches it; a host's
+  own `lua_pcall`, `lua_resume` and `lua_closethread` still give their status.
+
+`lua_host` builds its budgets on these: a run that's out of budget yields where it can, and the script goes on at
+its next run (`host/budget.hsc`).
+
+## Binary Chunks
+
+`load` and `string.dump` work as upstream's, with upstream's format, so the dumps are `luac`'s byte for byte. Each
+function a binary chunk holds is checked as it loads by `lverify.hsc` (upstream's `luai_verifycode` hook, empty in C):
+every operand in its range, every jump inside the code, the instruction pairs the VM assumes (a test and its jump, an
+arithmetic opcode and its `MMBIN`), and a return at the end. A chunk `luac` made always passes; a hand-made one passes
+only where it reads as one `luac` could have made, as far as memory is concerned. Its header says what's checked and
+what isn't. `lua_host` still loads binary chunks only for trusted callers (`load_binary`).
+
+## lua_host
+
+`host` (package `lua_host`, imported from `vendor:lua/host`) is the layer a Hemera program uses to run Lua without the
+C API's stack: an owned `Vm` over a state, `Ref`s that pin Lua values and must be released, `Value`s that carry
+nil, booleans, numbers, copied strings and refs across, scripts that wait in memory on tokens and tags under a
+budget, a sandboxed `_ENV` granting only what the host chooses, reflection conversion of Hemera values, and handles
+for host objects. It's built only on the C API's public functions. `host/package_info.hsc` lists its API by part.
 
 ## Writing the Code
 
@@ -195,7 +267,9 @@ panicking`.
   Stacks are upstream's size, with no slack: a suspended coroutine costs what it does in C (plan.md 2.3).
 * **A change in behavior has a comment starting `// Upstream`**, saying what upstream does and why this doesn't.
 * **A check that's only there for the bounds checks has a comment starting `// Bounds:`**, saying what it can't
-  prove without it.
+  prove without it, and so does one guarding memory reached around the prover (a view made over a raw block, the
+  array part's pointer arithmetic). Before adding one, try the form Hemera proves: a loop over a view's elements
+  (`for &o in f.k`) rather than over a count kept beside it, or the view's own count rather than its size field.
 * **A workaround for a problem in Hemera itself has a comment starting `// Hemera:`**, with a minimal program showing
   it, so it can go when Hemera is fixed.
 * **A function not ported yet has the body `not_ported("lvm.c's luaV_concat")`**, which ends the program saying so.
@@ -205,7 +279,45 @@ panicking`.
 ## luaconf.h
 
 The port fixes `luaconf.h`'s choices: `lua_Integer` is `i64`, `lua_Number` is `f64`, `LUAI_MAXCCALLS` 200,
-`LUA_IDSIZE` 60, `LUAI_MAXSTACK` 1000000, `LUA_COMPAT_GLOBAL` on (upstream's default, which the suite expects: `global` isn't reserved) and every other `LUA_COMPAT_*` off, the decimal point always `'.'`.
+`LUA_IDSIZE` 60, `LUAI_MAXSTACK` 1000000, `LUA_COMPAT_GLOBAL` on (upstream's default, which the suite expects:
+`global` isn't reserved) and every other `LUA_COMPAT_*` off, the decimal point always `'.'`, and `LUA_EXTRASPACE` a
+pointer's size.
+
+## Building and Testing
+
+From `vendor/lua`, with the `hemera` on the PATH:
+
+```
+hemera --check --test .                         check the package and its unit tests, building nothing
+hemera --test . -o unit.exe && unit.exe         the unit tests
+hemera tools/lua -o lua.exe                     the standalone interpreter
+```
+
+`os_lib` and `host` are built and tested the same way from their own folders. Settings, each `--setting=NAME=VALUE`
+and each a package constant in `port.hsc`:
+
+| Setting | What it does |
+| --- | --- |
+| `lua_assert=off` | Drops `lua_assert` and `api_check` (`LUAI_ASSERT`, on by default): for releases and benchmarks. The `// Bounds:` checks stay |
+| `lua_tests=on` | The test build (below): `ltests.h`'s lock checks, debug allocator and smaller limits, and the T library |
+| `lua_hardmemtests=on`, `lua_hardstacktests=on` | The stress builds (below) |
+
+A Debug build (`-d`) carries symbols, so a trace names its functions, and passes the same tests as the Release one,
+the suite included, slower (all.lua in full mode takes about 9 s against 5 s). Routine runs use Release.
+
+Upstream's suite runs from its driver, `test_suite`, which runs all.lua and each of its files alone, in basic mode (the
+default build, `_U` set) and full mode (the test build, with the T library), and checks each passes:
+
+```
+hemera --setting=lua_tests=on tools/lua -o lua_tests.exe
+cd test_suite
+hemera --test --test-tags=lua_suite . -o suite.exe
+HEMERA_LUA_INTERPRETER=<full path>/lua.exe HEMERA_LUA_TEST_INTERPRETER=<full path>/lua_tests.exe suite.exe
+```
+
+Without the two variables the driver builds the interpreters itself. The tag `lua_suite_heavy` adds heavy.lua and
+verybig.lua's heavy parts (minutes, and much memory); main.lua, which needs a Unix shell, and files.lua's Unix parts run
+on a Linux machine (`test_suite/linux_vm.hsc`, `HEMERA_LUA_LINUX_INTERPRETER` and `HEMERA_LUA_LINUX_TEST_INTERPRETER`).
 
 ## The Test Build
 
@@ -331,6 +443,11 @@ frames' times (minimum, median, 99th percentile, maximum, mean); the target is u
 ```
 hemera tools/bench/ui -o lua_ui_bench.exe && lua_ui_bench.exe [FRAMES]
 ```
+
+## Fuzzing
+
+`tools/fuzz` holds the differential fuzzer, which runs random programs on the port and on C Lua and compares what
+they do; its section here is still to be written.
 
 ## Licenses
 
