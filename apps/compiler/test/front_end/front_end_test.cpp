@@ -1037,6 +1037,8 @@ TEST(FrontEnd, ReportsBodyErrors)
 		// A call through a function value writes what a function named as one does, or anything when one comes from a cast
 		{ "bounds_value_call_writes", hemera::ErrorCode::E4031 },
 		{ "bounds_value_from_cast", hemera::ErrorCode::E4031 },
+		{ "bounds_value_from_struct_cast", hemera::ErrorCode::E4031 },
+		{ "bounds_value_from_array_cast", hemera::ErrorCode::E4031 },
 		// A foreign function without #writes_nothing may write anything
 		{ "bounds_foreign_writes", hemera::ErrorCode::E4031 },
 		/*
@@ -1224,6 +1226,30 @@ TEST(FrontEnd, KeepsBoundsBesideGenericsAndCountingAllocators)
 	FrontEndFixture fixture;
 
 	std::vector<hemera::ErrorCode> errors = process_package(fixture, scenario("bounds_beside_generics_ok"));
+
+	EXPECT_TRUE(errors.empty()) << codes(errors);
+}
+
+// docs/types.md, What a Call Keeps: a cast of what has a function already makes no new one
+TEST(FrontEnd, KeepsBoundsPastAnUnwrappedFunction)
+{
+	hemera::disable_reporting_printing();
+	StringCacheGuard string_cache;
+	FrontEndFixture fixture;
+
+	std::vector<hemera::ErrorCode> errors = process_package(fixture, scenario("bounds_value_unwrapped_ok"));
+
+	EXPECT_TRUE(errors.empty()) << codes(errors);
+}
+
+// A dynamic array made as they're made has an allocator the program has, which doesn't write what it isn't given.
+TEST(FrontEnd, KeepsBoundsPastAnArraysAllocator)
+{
+	hemera::disable_reporting_printing();
+	StringCacheGuard string_cache;
+	FrontEndFixture fixture;
+
+	std::vector<hemera::ErrorCode> errors = process_package(fixture, scenario("bounds_value_array_ok"));
 
 	EXPECT_TRUE(errors.empty()) << codes(errors);
 }
@@ -1928,6 +1954,28 @@ TEST(FrontEnd, AllowsAndDeniesWarnings)
 		FrontEndFixture fixture;
 		EXPECT_EQ(process_package(fixture, main, fake_std, { "hemera:*" }, { "*" }), Errors{});
 		EXPECT_EQ(*hemera::warning_list(), Warnings{});
+	}
+}
+
+// #allow hides a warning in its own declaration, in a function too, and nowhere else; one that isn't a pattern is an error
+TEST(FrontEnd, AllowsWarningsInADeclaration)
+{
+	hemera::disable_reporting_printing();
+	StringCacheGuard string_cache;
+	{
+		FrontEndFixture fixture;
+		hemera::ReportScope scope;
+		hemera::set_report_scope(&scope);
+		std::vector<hemera::ErrorCode> errors = process_package(fixture, scenario("allow_directive"), {}, {}, { "*" });
+		hemera::set_report_scope(nullptr);
+		EXPECT_EQ(errors, std::vector<hemera::ErrorCode>{ hemera::ErrorCode::E4045 }) << codes(errors) << scope.output;
+		EXPECT_NE(scope.output.find("allow_directive.hsc(20,"), std::string::npos) << scope.output;
+	}
+	{
+		FrontEndFixture fixture;
+		std::vector<hemera::ErrorCode> errors = process_package(fixture, scenario("bad_allow_directive"));
+		EXPECT_EQ(errors, (std::vector<hemera::ErrorCode>{ hemera::ErrorCode::E4046, hemera::ErrorCode::E4046,
+			hemera::ErrorCode::E4046 })) << codes(errors);
 	}
 }
 

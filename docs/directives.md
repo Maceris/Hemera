@@ -371,8 +371,9 @@ multi_byte_to_wide_char #foreign(KERNEL32) #link_name("MultiByteToWideChar") : f
     apart: its bytes are in integer registers.
 * A Hemera `.c` function, with a context or without, takes and gives structs by value the same way when C calls it, as
   a callback does.
-* A struct by value is an error for now (E5002) among a `#variadic_after` function's parameters, in a call
-  through a `.c` function value, and when it holds anything else, like a `string`, a view or a vector.
+* A call through a `.c` function value passes and gives them the same way, as a call by name does.
+* A struct by value is an error for now (E5002) among a `#variadic_after` function's parameters, and when it holds
+  anything else, like a `string`, a view or a vector.
 * A variadic C function is declared with `#variadic_after`, below.
 * One the bounds proof can trust to write no memory the program holds values in is marked `#writes_nothing`, below.
 
@@ -432,6 +433,21 @@ HeapAlloc #foreign(KERNEL32) #writes_nothing : fn(heap : rawptr, flags : u32, si
   the proof can't see as narrowly as they are, like a wrapper of a system call that maps pages: the call is an intrinsic
   given integers, which may write anything, as `read` would into the buffer it's given an address of.
 * It's only for functions (E4014).
+
+### `#allow`
+
+`#allow("hemera:W2001", ...)` after a declaration's name hides those warnings in the declaration: from the line its name is
+on to its last, whoever reports them. Each is a pattern as `--allow` takes them
+([compilation.md](compilation.md#allowing-and-denying-warnings)): a warning's `prefix:code`, `prefix:*` or `*`.
+
+```
+// Latin and Cyrillic in one name, on purpose
+total_итог #allow("hemera:W2001") :: 1
+```
+
+* It's for a package's declarations: one in a function is part of the function's, whose name takes it.
+* A warning reported elsewhere, like where the name is used, isn't hidden.
+* Its arguments are read as they're written, so they're string literals; anything else, or none, is an error (E4046).
 
 ### `#no_inline`
 

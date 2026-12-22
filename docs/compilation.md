@@ -284,6 +284,9 @@ prefix, or `*` for every warning.
   warnings wherever they're located in the package, whoever reports them: `ALLOWED_WARNINGS ::
   string.["hemera:W2001"]`. It's read as it's written, so it's an array of string literals (E4046 otherwise).
 
+* **A declaration:** `#allow("hemera:W2001")` after its name, with one pattern or several, allows those warnings from its
+  name to its end ([directives.md](directives.md#allow)).
+
 ```
 // package_info.hsc of a package written in Serbian, which mixes Latin and Cyrillic on purpose
 
@@ -292,7 +295,7 @@ package srpski
 ALLOWED_WARNINGS :: string.["hemera:W2001"]
 ```
 
-A warning a package allows is hidden even when the build denies it, as is a build's allowed one. Only the packages
+A warning a package or a declaration allows is hidden even when the build denies it, as is a build's allowed one. Only the packages
 being built show their warnings: those in base, std and vendor are hidden, unless the root package is one of theirs.
 A denied warning is reported as an error with its own code, like `error hemera:W2001: ...`.
 
@@ -602,7 +605,6 @@ its packages' records and any constants the build names, is done beside other ta
 are the same (see Deterministic Output), and what it reports, its errors and warnings and `--time-phases`'s lines, is
 printed in one piece and in the order the targets were registered, once it and every target before it are done.
 A target's errors stop only it: the others are still built, and the build fails. Steps run once every target is done.
-Sharing parsed files between targets is planned.
 
 `--targets=a,b` builds only the targets with those names, by `BuildOptions.name`, as an editor does to check just the
 ones a saved file is in. The build's steps don't run then, as they'd want every target. A name the build has no

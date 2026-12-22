@@ -93,6 +93,14 @@ namespace hemera {
 		std::vector<std::string> denied;
 		// Each package's folder, with / throughout, and the patterns its ALLOWED_WARNINGS allows in it
 		std::vector<std::pair<std::string, std::vector<std::string>>> package_allowed;
+		// Each declaration with #allow: its file, with / throughout, its first line and its last, and its patterns
+		struct AllowedLines {
+			std::string file;
+			uint32_t first = 0;
+			uint32_t last = 0;
+			std::vector<std::string> patterns;
+		};
+		std::vector<AllowedLines> lines_allowed;
 		// Folders whose warnings aren't shown, the built-in packages', but for shown_folder, the root package's
 		std::vector<std::string> quiet_folders;
 		std::string shown_folder;
@@ -145,6 +153,9 @@ namespace hemera {
 
 	// A package's own ALLOWED_WARNINGS, for warnings in its folder.
 	void allow_warnings_in_package(std::string folder, std::vector<std::string> patterns);
+
+	// A declaration's own #allow, for warnings in its file from its first line to its last, both included.
+	void allow_warnings_in_lines(std::string_view file, uint32_t first, uint32_t last, std::vector<std::string> patterns);
 
 	// Reports the warnings held since start_warning_rules, as the rules decide, and stops holding them.
 	void release_warnings();

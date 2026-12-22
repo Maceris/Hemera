@@ -218,6 +218,15 @@ namespace hemera {
 		/// </summary>
 		std::map<Declaration*, LLVM::LLVMFuncOp> entry_bodies;
 		/// <summary>
+		/// Each #foreign function with a struct by value's shim, called as C calls the function: what its value is.
+		/// What functions holds is what Hemera code calls by name, which lowers the structs first.
+		/// </summary>
+		std::map<Declaration*, LLVM::LLVMFuncOp> foreign_by_value_shims;
+		/// <summary>
+		/// What lowers the structs of a call through a function value of C's convention, by the function's type.
+		/// </summary>
+		std::map<TypeInfo const*, LLVM::LLVMFuncOp> by_value_calls;
+		/// <summary>
 		/// The table x86_64.entry_points made for each entry function, by its symbol.
 		/// </summary>
 		std::map<std::string, LLVM::GlobalOp> entry_tables;
@@ -3134,24 +3143,35 @@ namespace hemera {
 		return LLVM::LLVMFunctionType::get(result, parameters);
 	}
 
-	// Marks a function of the lowered type's parameters as C's convention has them: where its result is written, and copies on the stack.
-	static void mark_lowered_parameters(Generator& generator, LLVM::LLVMFuncOp lowered, TypeInfoFunction const* type,
-		const ForeignSignature& signature) {
+	/*
+	 * What the lowered type's parameters are marked with, as C's convention has them, where its result is written and
+	 * copies on the stack: mark is given each one's position, and an attribute's name and value.
+	 */
+	static void mark_lowered(Generator& generator, TypeInfoFunction const* type, const ForeignSignature& signature,
+		const std::function<void(unsigned, llvm::StringRef, mlir::Attribute)>& mark) {
 
 		unsigned position = 0;
 		if (CPassing::INDIRECT == signature.output.passing) {
-			lowered.setArgAttr(position++, LLVM::LLVMDialect::getStructRetAttrName(),
-				mlir::TypeAttr::get(llvm_type(generator, type->output[0].type)));
+			mark(position++, LLVM::LLVMDialect::getStructRetAttrName(), mlir::TypeAttr::get(llvm_type(generator, type->output[0].type)));
 		}
 		for (size_t i = 0; i < type->input.size(); ++i) {
 			const CValue& value = signature.inputs[i];
 			if (CPassing::STACK == value.passing) {
-				lowered.setArgAttr(position, LLVM::LLVMDialect::getByValAttrName(), mlir::TypeAttr::get(llvm_type(generator, type->input[i].type)));
-				lowered.setArgAttr(position, LLVM::LLVMDialect::getAlignAttrName(),
+				mark(position, LLVM::LLVMDialect::getByValAttrName(), mlir::TypeAttr::get(llvm_type(generator, type->input[i].type)));
+				mark(position, LLVM::LLVMDialect::getAlignAttrName(),
 					generator.builder.getI64IntegerAttr(static_cast<int64_t>(std::max<size_t>(type->input[i].type->alignment, 8))));
 			}
 			position += CPassing::PIECES == value.passing ? static_cast<unsigned>(value.pieces.size()) : 1;
 		}
+	}
+
+	// Marks a function of the lowered type's parameters (mark_lowered).
+	static void mark_lowered_parameters(Generator& generator, LLVM::LLVMFuncOp lowered, TypeInfoFunction const* type,
+		const ForeignSignature& signature) {
+
+		mark_lowered(generator, type, signature, [&](unsigned position, llvm::StringRef name, mlir::Attribute mark) {
+			lowered.setArgAttr(position, name, mark);
+		});
 	}
 
 	// Room on the stack for a struct, rounded up to whole 8-byte pieces, so a last piece doesn't go past it.
@@ -3260,7 +3280,8 @@ namespace hemera {
 	/*
 	 * The function Hemera code calls for a #foreign function with a struct by value, of the function's own type: it
 	 * lowers each struct as signature says, calls the shim, and raises the result back into a struct. Inlined into
-	 * each call, so the copies are in the caller's frame.
+	 * each call, so the copies are in the caller's frame. With no shim, null, it's for calls through function values: it
+	 * takes the address to call first.
 	 */
 	static LLVM::LLVMFuncOp foreign_by_value_call(Generator& generator, const std::string& name, TypeInfoFunction const* type,
 		const ForeignSignature& signature, LLVM::LLVMFuncOp shim) {
@@ -3269,7 +3290,14 @@ namespace hemera {
 		const mlir::Location l = generator.loc;
 		mlir::OpBuilder::InsertionGuard guard(b);
 		b.setInsertionPointToEnd(generator.module.getBody());
-		auto function = LLVM::LLVMFuncOp::create(b, l, name, function_type(generator, type, false), LLVM::Linkage::Internal);
+		LLVM::LLVMFunctionType own_type = function_type(generator, type, false);
+		const unsigned first = shim ? 0 : 1;
+		if (!shim) {
+			std::vector<mlir::Type> parameters{ pointer_type(generator) };
+			parameters.insert(parameters.end(), own_type.getParams().begin(), own_type.getParams().end());
+			own_type = LLVM::LLVMFunctionType::get(own_type.getReturnType(), parameters);
+		}
+		auto function = LLVM::LLVMFuncOp::create(b, l, name, own_type, LLVM::Linkage::Internal);
 		function.setCConv(LLVM::cconv::CConv::C);
 		function.setPassthroughAttr(b.getArrayAttr({ b.getStringAttr("alwaysinline") }));
 		mlir::Block* body = function.addEntryBlock(b);
@@ -3284,7 +3312,7 @@ namespace hemera {
 		}
 		for (size_t i = 0; i < type->input.size(); ++i) {
 			const CValue& value = signature.inputs[i];
-			mlir::Value argument = body->getArgument(static_cast<unsigned>(i));
+			mlir::Value argument = body->getArgument(static_cast<unsigned>(i) + first);
 			if (CPassing::DIRECT == value.passing) {
 				operands.push_back(argument);
 				continue;
@@ -3300,7 +3328,22 @@ namespace hemera {
 				operands.push_back(copy);
 			}
 		}
-		auto call = LLVM::CallOp::create(b, l, shim, operands);
+		LLVM::CallOp call;
+		if (shim) {
+			call = LLVM::CallOp::create(b, l, shim, operands);
+		}
+		else {
+			// What a function of the type would be marked with, on the call, as there's no function to have it
+			std::vector<mlir::Attribute> marks(operands.size(), b.getDictionaryAttr({}));
+			mark_lowered(generator, type, signature, [&](unsigned position, llvm::StringRef attribute, mlir::Attribute mark) {
+				mlir::NamedAttrList marked(llvm::cast<mlir::DictionaryAttr>(marks[position]));
+				marked.set(attribute, mark);
+				marks[position] = marked.getDictionary(generator.context);
+			});
+			operands.insert(operands.begin(), body->getArgument(0));
+			call = LLVM::CallOp::create(b, l, lowered_foreign_type(generator, type, signature), operands);
+			call.setArgAttrsAttr(b.getArrayAttr(marks));
+		}
 		call.setCConv(LLVM::cconv::CConv::C);
 		if (type->output.empty()) {
 			LLVM::ReturnOp::create(b, l, mlir::ValueRange{});
@@ -3357,13 +3400,39 @@ namespace hemera {
 	}
 
 	/*
+	 * The assembly of a shim whose stack arguments are copied as a whole, stack_slots of 8 bytes, from above its frame to
+	 * its callee's: for symbol, or for function values when it's empty.
+	 */
+	static std::string foreign_slots_shim(Generator& generator, const std::string& shim, const std::string& symbol,
+		const ForeignOffsets& offsets, size_t stack_slots) {
+
+		const bool aarch64 = ArchType::aarch64 == generator.options->architecture;
+		const bool riscv = ArchType::riscv64 == generator.options->architecture;
+		const bool windows = OSType::Win32 == generator.options->os || OSType::UEFI == generator.options->os;
+		const int64_t shadow = windows && !aarch64 ? 32 : 0;
+		std::vector<std::pair<int64_t, int64_t>> stack_arguments;
+		for (size_t i = 0; i < stack_slots; ++i) {
+			const int64_t slot = static_cast<int64_t>(i) * 8;
+			// RISC-V's frame pointer is the stack pointer at the shim's entry
+			stack_arguments.emplace_back(riscv ? slot : aarch64 ? 32 + slot : 16 + shadow + slot, shadow + slot);
+		}
+		const bool cfi = control_flow_integrity(*generator.options);
+		return aarch64 ? foreign_shim_assembly_aarch64(shim, symbol, offsets, stack_arguments, cfi)
+			: riscv ? foreign_shim_assembly_riscv64(shim, symbol, offsets, stack_arguments, cfi)
+			: foreign_shim_assembly(shim, symbol, offsets, stack_arguments, windows, cfi);
+	}
+
+	/*
 	 * The shim a call through a function value of C's convention goes through (docs/calling_convention.md, Calls to
 	 * Foreign Code), as a call to a #foreign function does: the same, but calling the function the call left in the
 	 * carrier block's foreign_target. Its stack arguments are copied by their count alone, so there's one shim for each
-	 * count, which every signature with that many shares. Its address, or null when it can't be made.
+	 * count, which every signature with that many shares. Its address, or null when it can't be made. by_value says how a
+	 * type with structs by value passes them, null for one without.
 	 */
-	static mlir::Value indirect_foreign_shim(Generator& generator, TypeInfoFunction const* type, const ast::Node* where) {
-		if (!foreign_fits(generator, type)) {
+	static mlir::Value indirect_foreign_shim(Generator& generator, TypeInfoFunction const* type, const ForeignSignature* by_value,
+		const ast::Node* where) {
+
+		if (by_value == nullptr && !foreign_fits(generator, type)) {
 			unsupported(generator, where, "a call through a C function value can only pass values that fit a register, on x86-64, "
 				"AArch64 and RISC-V, so far");
 			return mlir::Value();
@@ -3373,12 +3442,14 @@ namespace hemera {
 			unsupported(generator, where, "base/runtime's carrier block isn't what the compiler expects");
 			return mlir::Value();
 		}
-		const size_t stack = ArchType::aarch64 == generator.options->architecture ? foreign_stack_arguments_aarch64(type, -1, false).size()
+		const size_t stack = by_value != nullptr ? by_value->stack_slots
+			: ArchType::aarch64 == generator.options->architecture ? foreign_stack_arguments_aarch64(type, -1, false).size()
 			: ArchType::riscv64 == generator.options->architecture ? foreign_stack_arguments_riscv64(type, -1).size()
 			: foreign_stack_arguments(type, OSType::Win32 == generator.options->os || OSType::UEFI == generator.options->os).size();
 		const std::string shim = std::format("hemera.foreign_indirect.{}", stack);
 		if (!generator.module.lookupSymbol<LLVM::LLVMFuncOp>(shim)) {
-			generator.module_assembly.push_back(foreign_shim_for(generator, shim, std::string(), offsets, type));
+			generator.module_assembly.push_back(by_value != nullptr ? foreign_slots_shim(generator, shim, std::string(), offsets, stack)
+				: foreign_shim_for(generator, shim, std::string(), offsets, type));
 		}
 		// Declared without a type of its own, since each call gives it the one it's called with
 		LLVM::LLVMFuncOp function = assembly_function(generator, shim, no_arguments(generator));
@@ -3400,27 +3471,14 @@ namespace hemera {
 				unsupported(generator, declaration->node, "base/runtime's carrier block isn't what the compiler expects");
 			}
 			else {
-				// The stack arguments as a whole, slot by slot, from above the shim's frame to its callee's
-				const bool aarch64 = ArchType::aarch64 == generator.options->architecture;
-				const bool riscv = ArchType::riscv64 == generator.options->architecture;
-				const bool windows = OSType::Win32 == generator.options->os || OSType::UEFI == generator.options->os;
-				const int64_t shadow = windows && !aarch64 ? 32 : 0;
-				std::vector<std::pair<int64_t, int64_t>> stack_arguments;
-				for (size_t i = 0; i < signature.stack_slots; ++i) {
-					const int64_t slot = static_cast<int64_t>(i) * 8;
-					// RISC-V's frame pointer is the stack pointer at the shim's entry
-					stack_arguments.emplace_back(riscv ? slot : aarch64 ? 32 + slot : 16 + shadow + slot, shadow + slot);
-				}
-				const std::string symbol = text_of(declaration->link_name);
-				const bool cfi = control_flow_integrity(*generator.options);
-				generator.module_assembly.push_back(aarch64 ? foreign_shim_assembly_aarch64(shim, symbol, offsets, stack_arguments, cfi)
-					: riscv ? foreign_shim_assembly_riscv64(shim, symbol, offsets, stack_arguments, cfi)
-					: foreign_shim_assembly(shim, symbol, offsets, stack_arguments, windows, cfi));
+				generator.module_assembly.push_back(foreign_slots_shim(generator, shim, text_of(declaration->link_name), offsets,
+					signature.stack_slots));
 			}
 		}
 		LLVM::LLVMFuncOp lowered = assembly_function(generator, shim, lowered_foreign_type(generator, type, signature));
 		lowered.setCConv(LLVM::cconv::CConv::C);
 		mark_lowered_parameters(generator, lowered, type, signature);
+		generator.foreign_by_value_shims[declaration] = lowered;
 		LLVM::LLVMFuncOp function = foreign_by_value_call(generator, shim + ".call", type, signature, lowered);
 		generator.functions[declaration] = function;
 		return function;
@@ -3770,6 +3828,17 @@ namespace hemera {
 		generator.pending.push_back(declaration);
 		return function;
 	}
+	/*
+	 * A function as a value: its address, what a call through it, or foreign code given it, calls. A #foreign function
+	 * with a struct by value's is its shim, called as C calls it, not what Hemera code calls by name.
+	 */
+	static mlir::Value function_value(Generator& generator, Declaration* declaration) {
+		LLVM::LLVMFuncOp function = function_for(generator, declaration);
+		auto shim = generator.foreign_by_value_shims.find(declaration);
+		return LLVM::AddressOfOp::create(generator.builder, generator.loc,
+			shim != generator.foreign_by_value_shims.end() ? shim->second : function);
+	}
+
 
 	// A string's bytes as a global, the same one for the same text.
 	static mlir::Value string_bytes(Generator& generator, const std::string& text) {
@@ -5371,7 +5440,7 @@ namespace hemera {
 			if (state.checked != nullptr && generic_constant != state.checked->generic_constants.end()) {
 				const ConstantValue& constant = generic_constant->second;
 				if (ConstantValue::Kind::FUNCTION == constant.kind && constant.function != nullptr) {
-					return value(LLVM::AddressOfOp::create(generator.builder, generator.loc, function_for(generator, constant.function)),
+					return value(function_value(generator, constant.function),
 						found->type);
 				}
 				const int64_t number = ConstantValue::Kind::BOOLEAN == constant.kind ? (constant.boolean ? 1 : 0)
@@ -5423,8 +5492,7 @@ namespace hemera {
 				// Only called, never a value, since it's instructions rather than a function
 				return result;
 			}
-			LLVM::LLVMFuncOp function = function_for(generator, declaration);
-			return value(LLVM::AddressOfOp::create(generator.builder, generator.loc, function), declaration->value_type);
+			return value(function_value(generator, declaration), declaration->value_type);
 		}
 		if (DeclarationKind::VALUE == declaration->kind && declaration->value_type != nullptr && ValueKind::VALUE == found->kind) {
 			if (!in_function(generator)) {
@@ -6388,7 +6456,7 @@ namespace hemera {
 					if (name->value.value != nullptr && *name->value.value == *input.name && index < callee->generic_values.size()) {
 						const ConstantValue& constant = callee->generic_values[index];
 						if (ConstantValue::Kind::FUNCTION == constant.kind && constant.function != nullptr) {
-							return LLVM::AddressOfOp::create(generator.builder, generator.loc, function_for(generator, constant.function));
+							return function_value(generator, constant.function);
 						}
 						if (ConstantValue::Kind::INTEGER != constant.kind && ConstantValue::Kind::BOOLEAN != constant.kind
 							&& ConstantValue::Kind::ENUM_MEMBER != constant.kind) {
@@ -9477,9 +9545,20 @@ namespace hemera {
 		 */
 		mlir::Value indirect_shim;
 		mlir::Value carrier;
+		// One with structs by value lowers them first, as C passes them, through a function of its own for its type
+		ForeignSignature by_value_signature;
+		const bool by_value = !by_name && text_of(function->calling_convention) == "c" && has_struct_by_value(function);
+		if (by_value) {
+			const std::string why = foreign_signature(generator, function, by_value_signature);
+			if (!why.empty()) {
+				unsupported(generator, paren, why);
+				TypeInfo* gives = function->output.empty() ? nullptr : function->output[0].type;
+				return gives != nullptr ? value(zero_of(generator, llvm_type(generator, gives)), gives) : Emitted{};
+			}
+		}
 		if (!by_name && text_of(function->calling_convention) == "c" && !takes_context(generator, function, nullptr)
 			&& generator.state->context) {
-			indirect_shim = indirect_foreign_shim(generator, function, paren);
+			indirect_shim = indirect_foreign_shim(generator, function, by_value ? &by_value_signature : nullptr, paren);
 			size_t foreign_target = 0;
 			if (indirect_shim && runtime_offset(generator, "CarrierBlock", "foreign_target", foreign_target)) {
 				carrier = assembly(generator, pointer_type(generator), {}, carrier_to_operand(generator), "=r,~{memory}");
@@ -9504,6 +9583,17 @@ namespace hemera {
 			}
 			call = LLVM::CallOp::create(generator.builder, generator.loc, target, arguments);
 		}
+		else if (by_value) {
+			LLVM::LLVMFuncOp& lowers = generator.by_value_calls[function];
+			if (!lowers) {
+				lowers = foreign_by_value_call(generator, std::format("hemera.by_value_call.{}", generator.by_value_calls.size()),
+					function, by_value_signature, nullptr);
+			}
+			std::vector<mlir::Value> operands{ indirect_shim ? indirect_shim : value_of(generator, callee) };
+			operands.insert(operands.end(), arguments.begin(), arguments.end());
+			call = LLVM::CallOp::create(generator.builder, generator.loc, lowers, operands);
+			call.setCConv(LLVM::cconv::CConv::C);
+		}
 		else if (indirect_shim) {
 			// Through the shim, which calls what's in foreign_target, with the arguments where the function takes them
 			std::vector<mlir::Value> operands{ indirect_shim };
@@ -9512,10 +9602,6 @@ namespace hemera {
 			call.setCConv(LLVM::cconv::CConv::C);
 		}
 		else {
-			// One of C's convention takes a struct by value as C does, which only a call by name lowers
-			if (text_of(function->calling_convention) == "c" && has_struct_by_value(function)) {
-				unsupported(generator, paren, "a call through a C function value can only pass values that fit a register, so far");
-			}
 			// Through a function value: its pointer first
 			std::vector<mlir::Value> operands{ value_of(generator, callee) };
 			operands.insert(operands.end(), arguments.begin(), arguments.end());
@@ -9596,8 +9682,7 @@ namespace hemera {
 				// A generic function named with its arguments and not called, like release_in_place[T]: that instance
 				if (ValueKind::GENERIC_FUNCTION == current.kind && ValueKind::VALUE == found->kind && found->declaration != nullptr
 					&& DeclarationKind::FUNCTION == found->declaration->kind) {
-					LLVM::LLVMFuncOp function = function_for(generator, found->declaration);
-					current = value(LLVM::AddressOfOp::create(generator.builder, generator.loc, function), found->declaration->value_type);
+					current = value(function_value(generator, found->declaration), found->declaration->value_type);
 				}
 				else if (ValueKind::GENERIC_FUNCTION != current.kind && arguments.size() == 2) {
 					current = emit_matrix_element(generator, current, arguments);
@@ -10775,7 +10860,7 @@ namespace hemera {
 		if (StructMember::Default::DECLARATION == member.default_kind && member.default_declaration != nullptr) {
 			Declaration* declaration = member.default_declaration;
 			if (DeclarationKind::FUNCTION == declaration->kind) {
-				return LLVM::AddressOfOp::create(generator.builder, generator.loc, function_for(generator, declaration));
+				return function_value(generator, declaration);
 			}
 			FunctionState default_state;
 			default_state.declaration = generator.state != nullptr ? generator.state->declaration : nullptr;

@@ -919,6 +919,51 @@ namespace hemera {
 		}
 	}
 
+	// The last line of a node or anything in it, for one that starts at line.
+	static uint32_t last_line_of(const ast::Node* node, uint32_t line) {
+		line = std::max(line, node->value.line_number);
+		for (const ast::Node* child : node->children) {
+			line = last_line_of(child, line);
+		}
+		return line;
+	}
+
+	/*
+	 * The declarations in node with #allow after a name, like total #allow("hemera:W2001") :: 1 (docs/directives.md): the
+	 * warnings not shown in each. Its arguments are read as written, so they're string literals (E4046).
+	 */
+	static void read_allowed_lines(const ast::Node* node, const std::string& file_path) {
+		if (ast::NodeType::DEFINITION == node->node_type && !node->children.empty()) {
+			// Several names can't have directives, only one
+			const ast::Node* name = node->children[0];
+			for (const ast::Node* directive : name->children) {
+				if (directive->value.value == nullptr || *directive->value.value != "#allow") {
+					continue;
+				}
+				std::vector<std::string> patterns;
+				bool wrong = false;
+				for (const ast::Node* argument : directive->children) {
+					if (ast::NodeType::PAREN_GROUP == argument->node_type) {
+						continue;
+					}
+					const bool text = ast::NodeType::LITERAL == argument->node_type && TokenType::LITERAL_STRING == argument->value.type;
+					patterns.push_back(text ? ast::string_value(argument) : std::string());
+					wrong = wrong || !is_warning_pattern(patterns.back());
+				}
+				if (wrong || patterns.empty()) {
+					report_error(ErrorCode::E4046, file_path, directive->value.line_number, directive->value.column_number,
+						"#allow lists the warnings not shown in the declaration, as string literals written prefix:code, like "
+						"\"hemera:W2001\", prefix:* or *");
+					continue;
+				}
+				allow_warnings_in_lines(file_path, name->value.line_number, last_line_of(node, name->value.line_number), std::move(patterns));
+			}
+		}
+		for (const ast::Node* child : node->children) {
+			read_allowed_lines(child, file_path);
+		}
+	}
+
 	// Lexes and parses a file's text, checks its package name, and processes its top-level nodes.
 	static void parse_and_process(WorkThreadData& executor, const FileLocation& location,
 		PackageInfo* package_info, FileInfo* file_info, std::istream& file, const std::string& file_path) {
@@ -931,6 +976,12 @@ namespace hemera {
 		file_info->ast_root = hemera::parser::file(file_path, file_info->tokens,
 			executor.program_info->node_alloc, &executor.program_info->quotes, true);
 		read_allowed_warnings(location, file_info->ast_root, file_path);
+		// Few files have any, and looking for them goes through the whole tree
+		if (std::any_of(file_info->tokens.begin(), file_info->tokens.end(), [](const Token& token) {
+			return TokenType::DIRECTIVE == token.type && token.value != nullptr && *token.value == "#allow";
+		})) {
+			read_allowed_lines(file_info->ast_root, file_path);
+		}
 
 		// The names it uses, which is all that's read of its tokens after this; then the tokens go
 		std::unordered_set<InternedString> seen;

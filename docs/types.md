@@ -611,7 +611,8 @@ of its type anywhere in the program, rather than called where it's named, like `
 a `Handler` that only `widen` is ever given as forgets only what `widen` may write. It writes anything when a value of
 its type may come from outside what's checked:
 
-* a cast makes one, from a `rawptr` or another type;
+* a cast makes one, or a struct, array or union with one in it, from a `rawptr` or another type, unless what's cast has
+  one of that type in the same place, as `bit_cast[Visit](found)` of a `Visit?` does;
 * a function without a checked body, a foreign one or one of the compiler's, gives one, or is given a pointer through
   which it may store one, like a struct of callbacks it fills in; an intrinsic only gives what its result holds in
   place, like a `bit_cast`'s. A generic's instance for a constrained generic's own type parameters, like

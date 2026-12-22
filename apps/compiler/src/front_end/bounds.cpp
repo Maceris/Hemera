@@ -5835,7 +5835,19 @@ namespace hemera {
 			std::unordered_set<const void*> seen;
 			std::unordered_set<TypeInfo const*> types_seen;
 			std::unordered_set<TypeInfo const*> reached;
+			// Every struct named Allocator that's used, and whether a dynamic array, which holds runtime's, is made of anything
+			std::unordered_set<TypeInfo const*> allocators;
+			bool makes_arrays = false;
 		};
+
+		// A dynamic array, or runtime's struct for one, which holds the same.
+		bool holds_allocator(TypeInfo const* type) {
+			type = base(type);
+			if (is_variant(type, TypeInfoVariant::ARRAY)) {
+				return ArrayType::DYNAMIC == static_cast<TypeInfoArray const*>(type)->array_type;
+			}
+			return is_variant(type, TypeInfoVariant::STRUCT) && is_text(static_cast<TypeInfoStruct const*>(type)->name, "ResizableArray");
+		}
 
 		// Whether a checked node is a function named as a value, like heap_function in Allocator.{heap_function, null}.
 		bool names_function(const CheckedNode* node) {
@@ -5885,6 +5897,96 @@ namespace hemera {
 					for (TypeInfo* held : each.types) {
 						open_reached(values, held, through_pointers);
 					}
+				}
+			}
+		}
+
+		/*
+		 * A function type's value held in place in a value: where, and whether it's the only thing that may be there. A
+		 * dynamic array's, its allocator's, which its type doesn't say, has no type and the array's place.
+		 */
+		struct HeldFunction {
+			size_t offset;
+			TypeInfo const* type;
+			bool certain;
+		};
+
+		/*
+		 * Every function a type's values hold in place, not through pointers. One in a #union, or in a tagged union with
+		 * another variant that has values, isn't certain: something else may be there. An optional's other variant has none.
+		 */
+		void held_functions(TypeInfo const* type, size_t offset, bool certain, std::vector<HeldFunction>& held) {
+			type = base(type);
+			if (type == nullptr) {
+				return;
+			}
+			const TypeInfoVariant variant = type->variant;
+			if (holds_allocator(type)) {
+				held.push_back({ offset, nullptr, certain });
+			}
+			else if (TypeInfoVariant::FUNCTION == variant) {
+				held.push_back({ offset, type, certain });
+			}
+			else if (TypeInfoVariant::ARRAY == variant) {
+				auto array = static_cast<TypeInfoArray const*>(type);
+				if (ArrayType::STATIC != array->array_type || array->element_type == nullptr) {
+					return;
+				}
+				std::vector<HeldFunction> element;
+				held_functions(array->element_type, 0, certain, element);
+				for (size_t i = 0; i < array->count && !element.empty(); ++i) {
+					for (const HeldFunction& each : element) {
+						held.push_back({ offset + i * array->element_type->size + each.offset, each.type, each.certain });
+					}
+				}
+			}
+			else if (TypeInfoVariant::STRUCT == variant) {
+				auto structure = static_cast<TypeInfoStruct const*>(type);
+				for (const StructMember& member : structure->members) {
+					held_functions(member.member_type, offset + member.offset, certain && !structure->is_union, held);
+				}
+			}
+			else if (TypeInfoVariant::UNION == variant) {
+				auto tagged = static_cast<TypeInfoUnion const*>(type);
+				const bool only = std::ranges::count_if(tagged->variants, [](const UnionVariant& each) { return !each.types.empty(); }) == 1;
+				for (const UnionVariant& each : tagged->variants) {
+					for (size_t i = 0; i < each.types.size(); ++i) {
+						held_functions(each.types[i], offset + (i < each.offsets.size() ? each.offsets[i] : 0), certain && only, held);
+					}
+				}
+			}
+		}
+
+		/*
+		 * A cast: each function in what it makes comes from outside, unless what it's from has one of that type in the same
+		 * place, which was made there. So bit_cast[Visit](found), of a Visit? checked to be one, makes nothing new.
+		 */
+		void open_cast(FunctionValues& values, TypeInfo const* from, TypeInfo const* made) {
+			std::vector<HeldFunction> after;
+			held_functions(made, 0, true, after);
+			if (after.empty()) {
+				return;
+			}
+			std::vector<HeldFunction> before;
+			held_functions(from, 0, true, before);
+			auto identity = [](const HeldFunction& each) { return each.type != nullptr ? identity_of(each.type) : std::string(); };
+			std::map<size_t, std::string> kept;
+			for (const HeldFunction& each : before) {
+				if (each.certain) {
+					kept[each.offset] = identity(each);
+				}
+			}
+			for (const HeldFunction& each : after) {
+				auto iter = kept.find(each.offset);
+				if (iter != kept.end() && iter->second == identity(each)) {
+					continue;
+				}
+				if (each.type != nullptr) {
+					open_reached(values, each.type);
+				}
+				else {
+					// Opened once every use of an allocator is seen
+					values.makes_arrays = true;
 				}
 			}
 		}
@@ -6056,6 +6158,10 @@ namespace hemera {
 				}
 				collect_declaration(values, found->declaration, bodies);
 				collect_defaults(values, found->type, bodies);
+				TypeInfo const* type = base(found->type);
+				if (is_variant(type, TypeInfoVariant::STRUCT) && is_text(static_cast<TypeInfoStruct const*>(type)->name, "Allocator")) {
+					values.allocators.insert(type);
+				}
 			};
 			const CheckedNode* head = found_of(checked.heads, node);
 			if (ast::NodeType::IDENTIFIER == node->node_type && head != nullptr && !node->children.empty()) {
@@ -6088,14 +6194,14 @@ namespace hemera {
 				return;
 			}
 			else if (ast::NodeType::CAST == node->node_type) {
-				// A cast to a function type, from anything but one of that type, makes a value of it from outside
+				// A cast to a type that holds a function, from one that doesn't hold it there, makes a value of it from outside
 				const bool automatic = TokenType::KEYWORD_AUTO_CAST == node->value.type || TokenType::SYM_LPAREN == node->value.type;
 				const size_t value_index = automatic ? 0 : 1;
 				const CheckedNode* target = head != nullptr ? head : found_of(checked.nodes, node);
 				const CheckedNode* from = node->children.size() > value_index ? found_of(checked.nodes, node->children[value_index]) : nullptr;
-				const std::string made = target != nullptr ? function_identity(target->type) : std::string();
-				if (!made.empty() && (from == nullptr || function_identity(from->type) != made)) {
-					open_reached(values, target->type);
+				// null has none
+				if (target != nullptr && (from == nullptr || ValueKind::NULL_VALUE != from->kind)) {
+					open_cast(values, from != nullptr ? from->type : nullptr, target->type);
 				}
 				note(head, false);
 				note(found_of(checked.nodes, node), false);
@@ -6130,6 +6236,11 @@ namespace hemera {
 		for (const StackCheck& function : functions) {
 			if (!function.failed && function.checked != nullptr) {
 				collect_values(values, *function.checked, function.body, summaries.bodies);
+			}
+		}
+		if (values.makes_arrays) {
+			for (TypeInfo const* allocator : values.allocators) {
+				open_reached(values, allocator);
 			}
 		}
 		// Functions that give back a pointer they're given, which a local defined as a call to one is (find_pointers)

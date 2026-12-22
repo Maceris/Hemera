@@ -118,3 +118,19 @@ double hs_everything(Point p, Double4 d, Long3 l, Vec3 v, Bytes3 b, Int3 i, Doub
     return (double)hs_point(p) + hs_double4(d) + (double)hs_long3(l) + hs_vec3(v) + (double)hs_bytes3(b)
         + (double)hs_int3(i) + hs_double2(e) + (double)n + f;
 }
+
+/* Its own functions' addresses, for calls through them */
+void* hs_address(int which) {
+    switch (which) {
+    case 0: return (void*)hs_point;
+    case 1: return (void*)hs_make_point;
+    case 2: return (void*)hs_make_double4;
+    case 3: return (void*)hs_integers_spill;
+    case 4: return (void*)hs_floats_spill;
+    case 5: return (void*)hs_add_long3;
+    case 6: return (void*)hs_everything;
+    case 7: return (void*)hs_make_vec2;
+    case 8: return (void*)hs_add_vec3;
+    default: return 0;
+    }
+}

@@ -544,6 +544,7 @@ namespace hemera {
 		rules.allowed = std::move(allowed);
 		rules.denied = std::move(denied);
 		rules.package_allowed.clear();
+		rules.lines_allowed.clear();
 		rules.quiet_folders.clear();
 		for (const std::string& folder : quiet_folders) {
 			rules.quiet_folders.push_back(with_slashes(folder));
@@ -560,6 +561,12 @@ namespace hemera {
 		rules.package_allowed.emplace_back(with_slashes(folder), std::move(patterns));
 	}
 
+	void allow_warnings_in_lines(std::string_view file, uint32_t first, uint32_t last, std::vector<std::string> patterns) {
+		WarningRules& rules = warning_rules();
+		std::lock_guard<std::mutex> lock(rules.mutex);
+		rules.lines_allowed.push_back({ with_slashes(file), first, last, std::move(patterns) });
+	}
+
 	enum class WarningFate {
 		SHOWN,
 		HIDDEN,
@@ -567,14 +574,19 @@ namespace hemera {
 	};
 
 	/*
-	 * What becomes of a warning: hidden if its package allows it, if it's in a built-in package that isn't the one being
+	 * What becomes of a warning: hidden if its package or the declaration it's in allows it, if it's in a built-in package that isn't the one being
 	 * built, or if the build allows it; otherwise an error if the build denies it, or shown.
 	 */
-	static WarningFate fate_of(WarningRules& rules, std::string_view coded, std::string_view file) {
+	static WarningFate fate_of(WarningRules& rules, std::string_view coded, std::string_view file, uint32_t line) {
 		const std::string path = with_slashes(file);
 		const std::string folder = path.substr(0, path.rfind('/') == std::string::npos ? 0 : path.rfind('/'));
 		for (const auto& [package, patterns] : rules.package_allowed) {
 			if (package == folder && matches(patterns, coded)) {
+				return WarningFate::HIDDEN;
+			}
+		}
+		for (const WarningRules::AllowedLines& each : rules.lines_allowed) {
+			if (line >= each.first && line <= each.last && each.file == path && matches(each.patterns, coded)) {
 				return WarningFate::HIDDEN;
 			}
 		}
@@ -596,7 +608,7 @@ namespace hemera {
 		WarningFate fate;
 		{
 			std::lock_guard<std::mutex> lock(rules.mutex);
-			fate = fate_of(rules, warning.coded, warning.file);
+			fate = fate_of(rules, warning.coded, warning.file, warning.line);
 		}
 		if (WarningFate::HIDDEN == fate) {
 			return;

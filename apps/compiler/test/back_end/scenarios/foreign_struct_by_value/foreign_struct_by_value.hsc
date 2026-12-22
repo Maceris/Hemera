@@ -301,6 +301,117 @@ hs_everything #foreign(STRUCTS) : fn(
     f : f32
 ) -> f64 : ---
 
+hs_address #foreign(STRUCTS) : fn(which : i32) -> rawptr : ---
+
+PointValue :: alias fn(p : Point) -> Point #calling_convention(.c)
+Vec3Value :: alias fn(a : Vec3, b : Vec3) -> Vec3 #calling_convention(.c) #no_context
+MakePoint :: alias fn(x : i32, y : i32) -> Point #calling_convention(.c) #no_context
+MakeDouble4 :: alias fn(x : f64) -> Double4 #calling_convention(.c) #no_context
+MakeVec2 :: alias fn(x : f32) -> Vec2 #calling_convention(.c) #no_context
+TakePoint :: alias fn(p : Point) -> i64 #calling_convention(.c) #no_context
+AddLong3 :: alias fn(a : Long3, b : Long3, k : i64) -> Long3 #calling_convention(.c) #no_context
+TakeIntegers :: alias fn(
+    a : i64,
+    b : i64,
+    c : i64,
+    d : i64,
+    e : i64,
+    f : i64,
+    g : i64,
+    s : Int3,
+    h : i64,
+    m : Mixed,
+    p : Point
+) -> i64 #calling_convention(.c) #no_context
+TakeFloats :: alias fn(a : Double4, b : Double4, c : Double2, d : f64, e : Vec2, f : f32) -> f64 #calling_convention(.c)
+    #no_context
+TakeEverything :: alias fn(
+    p : Point,
+    d : Double4,
+    l : Long3,
+    v : Vec3,
+    b : Bytes3,
+    i : Int3,
+    e : Double2,
+    n : i64,
+    f : f32
+) -> f64 #calling_convention(.c) #no_context
+
+/** From a function without a context, which has no carrier: it calls the value itself. */
+added_bare #calling_convention(.c) #no_context :: fn(value : Vec3Value, a : Vec3) -> Vec3 {
+    return value(a, a)
+}
+
+/** Calls through function values, C's own and Hemera's; 0, or which went wrong. */
+calls_through_values :: fn() -> int {
+    if cast[TakePoint](hs_address(0))(Point.{x = 7, y = 8}) != 7008 {
+        return 80
+    }
+    made :: cast[MakePoint](hs_address(1))(3, 4)
+    if made.x != 3 || made.y != 4 {
+        return 81
+    }
+    // Written where the caller says, on every system
+    four :: cast[MakeDouble4](hs_address(2))(1.5)
+    by_name :: hs_make_double4(1.5)
+    if four.x != by_name.x || four.y != by_name.y || four.z != by_name.z || four.w != by_name.w || four.x == four.w {
+        return 82
+    }
+    // Past the registers, onto the stack
+    s :: Int3.{a = 1, b = 2, c = 3}
+    m :: Mixed.{a = 3, b = 0.5}
+    p :: Point.{x = 2, y = 1}
+    integers :: cast[TakeIntegers](hs_address(3))(1, 2, 3, 4, 5, 6, 7, s, 8, m, p)
+    if integers != hs_integers_spill(1, 2, 3, 4, 5, 6, 7, s, 8, m, p) || integers < 100000 {
+        return 83
+    }
+    a :: Double4.{x = 1, y = 2, z = 3, w = 4}
+    b :: Double4.{x = 5, y = 6, z = 7, w = 8}
+    c :: Double2.{x = 1, y = 2}
+    e :: Vec2.{x = 3, y = 4}
+    floats :: cast[TakeFloats](hs_address(4))(a, b, c, 0.5, e, 0.25)
+    if floats != hs_floats_spill(a, b, c, 0.5, e, 0.25) || floats < 12000.0 {
+        return 84
+    }
+    sum :: cast[AddLong3](hs_address(5))(Long3.{a = 1, b = 2, c = 3}, Long3.{a = 10, b = 20, c = 30}, 100)
+    sum_by_name :: hs_add_long3(Long3.{a = 1, b = 2, c = 3}, Long3.{a = 10, b = 20, c = 30}, 100)
+    if sum.a != sum_by_name.a || sum.b != sum_by_name.b || sum.c != sum_by_name.c || sum.c <= 30 {
+        return 85
+    }
+    l :: Long3.{a = 1, b = 2, c = 3}
+    v :: Vec3.{x = 1, y = 2, z = 3}
+    bytes :: Bytes3.{a = 1, b = 2, c = 3}
+    everything :: cast[TakeEverything](hs_address(6))(p, a, l, v, bytes, s, c, 5, 0.5)
+    if everything != hs_everything(p, a, l, v, bytes, s, c, 5, 0.5) || everything < 30000.0 {
+        return 86
+    }
+    two :: cast[MakeVec2](hs_address(7))(2.5)
+    two_by_name :: hs_make_vec2(2.5)
+    if two.x != two_by_name.x || two.y != two_by_name.y || two.x == 0.0 {
+        return 87
+    }
+    // Hemera's, with a context and without, and from a function without one
+    point_value : PointValue = give_point
+    turned :: point_value(Point.{x = 1, y = 2})
+    if turned.x != 2 || turned.y != 2 {
+        return 88
+    }
+    vec3_value : Vec3Value = give_vec3
+    by_value :: vec3_value(v, v)
+    vec3_by_name :: give_vec3(v, v)
+    if by_value.x != vec3_by_name.x || by_value.y != vec3_by_name.y || by_value.z != vec3_by_name.z || by_value.x == 0.0 {
+        return 89
+    }
+    bare :: added_bare(cast[Vec3Value](hs_address(8)), v)
+    bare_by_name :: hs_add_vec3(v, v)
+    if bare.x != bare_by_name.x || bare.y != bare_by_name.y || bare.z != bare_by_name.z || bare.x == 0.0 {
+        return 90
+    }
+    // A foreign function itself as a value, called here
+    foreign_value : TakePoint = hs_point
+    return if foreign_value(p) == 2001 { 0 } else { 91 }
+}
+
 main :: fn() -> int {
     // Taken
     if hs_point(Point.{x = 12, y = -3}) != 11997 {
@@ -500,6 +611,10 @@ main :: fn() -> int {
     }
     if hs_call_small(give_small) != 26.0 {
         return 73
+    }
+    through_values :: calls_through_values()
+    if through_values != 0 {
+        return through_values
     }
     // By name from Hemera, it's a call like any other
     turned :: give_point(Point.{x = 1, y = 2})
