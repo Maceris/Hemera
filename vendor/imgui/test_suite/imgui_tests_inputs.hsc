@@ -1,6 +1,7 @@
 package imgui_test_suite
 
 import testing from "std:testing"
+import imgui_test_driver as driver from "vendor:imgui/test_driver"
 import imgui from ".."
 
 /*
@@ -931,17 +932,17 @@ inputs_owner_basic_1_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outc
     item_check(ctx, "Steal ImGuiKey_Home")
 
     im_check_eq(ctx, imgui.test_key_owner(g, .Home, imgui.ImGuiKeyOwner_NoOwner), false)?
-    im_check_eq(ctx, imgui.test_key_owner(g, .Home, get_id(ctx, "hello1")), true)?
-    im_check_eq(ctx, imgui.test_key_owner(g, .End, get_id(ctx, "hello1")), true)?
+    im_check_eq(ctx, imgui.test_key_owner(g, .Home, driver.get_id(ctx, "hello1")), true)?
+    im_check_eq(ctx, imgui.test_key_owner(g, .End, driver.get_id(ctx, "hello1")), true)?
     im_check_eq(ctx, imgui.get_key_owner_data(g, .End).owner_curr, imgui.ImGuiKeyOwner_NoOwner)?
     key_press(ctx, key(.End))
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "Button Down"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "Button Down"))?
     key_press(ctx, key(.Home))
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "Button Down"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "Button Down"))?
 
     item_uncheck(ctx, "Steal ImGuiKey_Home")
     key_press(ctx, key(.Home))
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "Button Up"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "Button Up"))?
     return .Ok
 }
 
@@ -1313,7 +1314,7 @@ inputs_owner_activeid_using_all_keys_test :: fn(ctx : ptr[mut ImGuiTestContext])
     test_generic_vars_clear(vars)
     mouse_down(ctx)
     yield(ctx)
-    im_check_eq(ctx, imgui.get_active_id(g), get_id(ctx, "behavior"))?
+    im_check_eq(ctx, imgui.get_active_id(g), driver.get_id(ctx, "behavior"))?
     // Caught by behavior
     key_press(ctx, key(.W))
     im_check_eq(ctx, vars.int_array[0], 0)?
@@ -1902,14 +1903,14 @@ inputs_routing_1_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome 
     item_click(ctx, "InputTextB")
     _ = input_routing_vars_test_is_routing_only(ctx, vars, alpha_to_idx(0x42))
     _ = input_routing_vars_test_is_pressed_only(ctx, vars, -1)
-    input_state := imgui.get_input_text_state(g, get_id(ctx, "InputTextB"))
+    input_state := imgui.get_input_text_state(g, driver.get_id(ctx, "InputTextB"))
     match input_state {
         case Some(state) => im_check(ctx, imgui.input_text_state_has_selection(state) == false)?
         case None => im_check(ctx, false)?
     }
     key_press(ctx, imgui.ImGuiMod_Ctrl | key(.A))
     _ = input_routing_vars_test_is_pressed_only(ctx, vars, alpha_to_idx(0x42))
-    input_state = imgui.get_input_text_state(g, get_id(ctx, "InputTextB"))
+    input_state = imgui.get_input_text_state(g, driver.get_id(ctx, "InputTextB"))
     match input_state {
         case Some(state) => im_check(ctx, imgui.input_text_state_has_selection(state) == true)?
         case None => im_check(ctx, false)?
@@ -2091,7 +2092,7 @@ inputs_routing_over_active_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testin
     key_press(ctx, imgui.ImGuiMod_Ctrl | key(.A))
     im_check_eq(ctx, vars.pressed_count[4], 1)?
     mouse_down(ctx, .Left)
-    im_check_eq(ctx, imgui.get_active_id(g), get_id(ctx, "Button"))?
+    im_check_eq(ctx, imgui.get_active_id(g), driver.get_id(ctx, "Button"))?
     key_press(ctx, imgui.ImGuiMod_Ctrl | key(.C))
     im_check_eq(ctx, vars.pressed_count[3], 2)?
     key_press(ctx, imgui.ImGuiMod_Ctrl | key(.A))
@@ -2102,7 +2103,7 @@ inputs_routing_over_active_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testin
     vars.pressed_count[3] = 0
     vars.pressed_count[4] = 0
     item_click(ctx, "InputText")
-    im_check_eq(ctx, imgui.get_active_id(g), get_id(ctx, "InputText"))?
+    im_check_eq(ctx, imgui.get_active_id(g), driver.get_id(ctx, "InputText"))?
     // uses ImGuiInputFlags_RouteGlobal
     key_press(ctx, imgui.ImGuiMod_Ctrl | key(.C))
     im_check_eq(ctx, vars.pressed_count[3], 0)?
@@ -2117,7 +2118,7 @@ inputs_routing_over_active_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testin
      */
     set_ref(ctx, "Test Window")
     item_click(ctx, "InputText 1")
-    im_check_eq(ctx, imgui.get_active_id(g), get_id(ctx, "InputText 1"))?
+    im_check_eq(ctx, imgui.get_active_id(g), driver.get_id(ctx, "InputText 1"))?
     // uses ImGuiInputFlags_RouteFocused | ImGuiInputFlags_RouteOverActive
     key_press(ctx, imgui.ImGuiMod_Ctrl | key(.Z))
     key_press(ctx, imgui.ImGuiMod_Ctrl | key(.Y))
@@ -2127,7 +2128,7 @@ inputs_routing_over_active_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testin
     child :: window_info(ctx, "//Test Window/Child").window or_return im_check(ctx, false)
     set_ref_window(ctx, child)
     item_click(ctx, "InputText 2")
-    im_check_eq(ctx, imgui.get_active_id(g), get_id(ctx, "InputText 2"))?
+    im_check_eq(ctx, imgui.get_active_id(g), driver.get_id(ctx, "InputText 2"))?
     // uses ImGuiInputFlags_RouteFocused | ImGuiInputFlags_RouteOverActive
     key_press(ctx, imgui.ImGuiMod_Ctrl | key(.Z))
     key_press(ctx, imgui.ImGuiMod_Ctrl | key(.Y))

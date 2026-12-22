@@ -1,6 +1,7 @@
 package imgui_test_suite
 
 import testing from "std:testing"
+import imgui_test_driver as driver from "vendor:imgui/test_driver"
 import imgui from ".."
 
 /*
@@ -960,7 +961,7 @@ test_docking_over_test :: fn(ctx : ptr[mut ImGuiTestContext], variant : i32) -> 
     else {
         dock_id :: ctx.generic_vars.dock_id
         dock_node :: imgui.dock_builder_get_node(ctx.ui_context, dock_id) or_return im_check(ctx, false)
-        dock_into_id(ctx, get_id(ctx, "Dock Window"), dock_node.id)
+        dock_into_id(ctx, driver.get_id(ctx, "Dock Window"), dock_node.id)
         im_check(ctx, dock_window.dock_node != null)?
         im_check(ctx, window_is_undocked_or_standalone(test_window))?
         im_check(ctx, !window_is_undocked_or_standalone(dock_window))?
@@ -1044,7 +1045,7 @@ docking_tab_order_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome
 
         // All into a dockspace
         if step == 1 {
-            dock_into_id(ctx, get_id(ctx, "AAA"), vars.dock_space_id)
+            dock_into_id(ctx, driver.get_id(ctx, "AAA"), vars.dock_space_id)
         }
 
         // All into a split node of Test Window
@@ -1172,7 +1173,7 @@ docking_tab_order_preserve_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testin
     tab_1 :: tab_bar_tab_at(tab_bar, 1) or_return im_check(ctx, false)
     item_drag_with_delta(ctx, "CCC/#TAB", f32.[tab_1.offset + tab_1.width, 0.0])
     im_check(ctx, window_ccc.dock_node != null)?
-    dock_into_id(ctx, dock_node_id_of(window_ccc.dock_node), get_id(ctx, "AAA"))
+    dock_into_id(ctx, dock_node_id_of(window_ccc.dock_node), driver.get_id(ctx, "AAA"))
     im_check(ctx, tab_bar_compare_order(ctx, dock_node_tab_bar_of(window_bbb.dock_node), "BBB", "AAA", "DDD", "CCC"))?
     return .Ok
 }
@@ -1204,7 +1205,7 @@ docking_tab_focus_restore_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing
 
         // All into a dockspace
         if step == 1 {
-            dock_into_id(ctx, get_id(ctx, "AAA"), vars.dock_space_id)
+            dock_into_id(ctx, driver.get_id(ctx, "AAA"), vars.dock_space_id)
         }
 
         // All into a split node of Test Window
@@ -1524,7 +1525,7 @@ docking_dockspace_keep_alive_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> test
     vars :: get_vars[DockspaceKeepAliveVars](ctx)
     window1 :: get_window_by_ref(ctx, "Window A") or_return im_check(ctx, false)
     window2 :: get_window_by_ref(ctx, "Window B") or_return im_check(ctx, false)
-    dock_id :: get_id(ctx, "Window A/A2")
+    dock_id :: driver.get_id(ctx, "Window A/A2")
 
     if ctx.ui_context.io.config_docking_always_tab_bar {
         log_info(ctx, "Cannot run test with io.ConfigDockingAlwaysTabBar == true")
@@ -1536,7 +1537,7 @@ docking_dockspace_keep_alive_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> test
     dock_clear(ctx, "Window B", "Window A")
     window_collapse(ctx, "Window A", false)
     window_collapse(ctx, "Window B", false)
-    dock_into_id(ctx, get_id(ctx, "Window B"), dock_id)
+    dock_into_id(ctx, driver.get_id(ctx, "Window B"), dock_id)
     // "Window A" is not docked
     im_check(ctx, window_is_undocked_or_standalone(window1))?
     // "Window B" was docked into a dockspace
@@ -1719,10 +1720,10 @@ docking_dockspace_passthru_padding_test :: fn(ctx : ptr[mut ImGuiTestContext]) -
     im_check_eq(ctx, cast[f32](host.hit_test_hole_size[0]), viewport.size.x)?
     im_check_eq(ctx, cast[f32](host.hit_test_hole_size[1]), viewport.size.y)?
 
-    dock_into_id(ctx, get_id(ctx, "Left"), vars.dock_id, .Left, true)
-    dock_into_id(ctx, get_id(ctx, "Up"), vars.dock_id, .Up, true)
-    dock_into_id(ctx, get_id(ctx, "Right"), vars.dock_id, .Right, true)
-    dock_into_id(ctx, get_id(ctx, "Down"), vars.dock_id, .Down, true)
+    dock_into_id(ctx, driver.get_id(ctx, "Left"), vars.dock_id, .Left, true)
+    dock_into_id(ctx, driver.get_id(ctx, "Up"), vars.dock_id, .Up, true)
+    dock_into_id(ctx, driver.get_id(ctx, "Right"), vars.dock_id, .Right, true)
+    dock_into_id(ctx, driver.get_id(ctx, "Down"), vars.dock_id, .Down, true)
     yield(ctx)
 
     // Dockspace with windows docked around it reduces central hole by their size + some padding.
@@ -1757,7 +1758,7 @@ docking_preserve_docking_info_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> tes
     window1 :: get_window_by_ref(ctx, "AAA") or_return im_check(ctx, false)
     window2 :: get_window_by_ref(ctx, "BBB") or_return im_check(ctx, false)
     dock_clear(ctx, "AAA", "BBB", "CCC")
-    dock_into_id(ctx, get_id(ctx, "AAA"), vars.dock_space_id, .Left)
+    dock_into_id(ctx, driver.get_id(ctx, "AAA"), vars.dock_space_id, .Left)
     dock_into(ctx, "BBB", "AAA")
     vars.show_window[0] = false
     yield(ctx, 3)
@@ -1862,7 +1863,7 @@ docking_focus_from_host_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.O
     root_dock :: last_focused_window.root_window_dock_tree or_return im_check(ctx, false)
     host_node :: root_dock.dock_node_as_host or_return im_check(ctx, false)
     storage : u8[96]
-    splitter_id :: get_id(
+    splitter_id :: driver.get_id(
         ctx,
         format_into(storage, "%/$$%/##Splitter", imgui.window_name(root_dock), cast[i32](host_node.id))
     )
@@ -1900,7 +1901,7 @@ docking_focus_from_host_nav_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testi
         window.nav_last_ids[1] = 0
     }
     im_check(ctx, g.nav_window == get_window_by_ref(ctx, windows[2]))?
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "//CCC/Button 1"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "//CCC/Button 1"))?
 
     key_press(ctx, imgui.ImGuiMod_Alt)
     key_press(ctx, key(.LeftArrow))
@@ -1908,7 +1909,7 @@ docking_focus_from_host_nav_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testi
     key_press(ctx, key(.Space))
     im_check(ctx, g.nav_window == get_window_by_ref(ctx, windows[0]))?
     // Test that NavInit has been performed on the newly appearing window
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "//AAA/Button 1"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "//AAA/Button 1"))?
     return .Ok
 }
 
@@ -1960,8 +1961,8 @@ docking_focus_nodes_1_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Out
     vars :: &ctx.generic_vars
     window_resize(ctx, "Test Window", f32.[600.0, 600.0])
     dock_clear(ctx, "A", "B", "C")
-    dock_into_id(ctx, get_id(ctx, "A"), vars.dock_id, .Left, true)
-    dock_into_id(ctx, get_id(ctx, "B"), vars.dock_id, .Down, true)
+    dock_into_id(ctx, driver.get_id(ctx, "A"), vars.dock_id, .Left, true)
+    dock_into_id(ctx, driver.get_id(ctx, "B"), vars.dock_id, .Down, true)
     dock_into(ctx, "C", "B")
     window :: get_window_by_ref(ctx, "A") or_return im_check(ctx, false)
     window_child :: window_info(ctx, "Test Window/InjectedChild").window or_return im_check(ctx, false)
@@ -2323,7 +2324,7 @@ docking_undock_from_dockspace_size #test :: fn(t : ptr[mut testing.T]) -> testin
 docking_undock_from_dockspace_size_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     g :: ctx.ui_context
     if is_first_test_frame(ctx) {
-        dockspace_id :: get_id(ctx, "//Test Window/dockspace")
+        dockspace_id :: driver.get_id(ctx, "//Test Window/dockspace")
         imgui.dock_builder_remove_node(g, dockspace_id)
         _ = imgui.dock_builder_add_node(g, dockspace_id, imgui.ImGuiDockNodeFlags_DockSpace)
         imgui.dock_builder_dock_window(g, "AAA", dockspace_id)
@@ -2334,7 +2335,7 @@ docking_undock_from_dockspace_size_gui :: fn(ctx : ptr[mut ImGuiTestContext]) ->
 
 docking_undock_from_dockspace_size_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     g :: ctx.ui_context
-    dockspace_id :: get_id(ctx, "//Test Window/dockspace")
+    dockspace_id :: driver.get_id(ctx, "//Test Window/dockspace")
 
     window_a :: imgui.find_window_by_name(g, "AAA") or_return im_check(ctx, false)
     window_b :: imgui.find_window_by_name(g, "BBB") or_return im_check(ctx, false)
@@ -3111,7 +3112,7 @@ docking_dockspace_tab_amend_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testi
     g :: ctx.ui_context
     vars :: get_vars[DockspaceTabButtonVars](ctx)
     window_demo :: get_window_by_ref(ctx, "Dear ImGui Demo") or_return im_check(ctx, false)
-    dock_into_id(ctx, get_id(ctx, "Dear ImGui Demo"), vars.dock_id)
+    dock_into_id(ctx, driver.get_id(ctx, "Dear ImGui Demo"), vars.dock_id)
     im_check(ctx, focus_order_last(g) == window_demo)?
 
     /*

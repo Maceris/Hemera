@@ -1,0 +1,9 @@
+/- kdl-version 2
+// Read by the compiler, as release builds read markup
+menu "Main" width=640 {
+    button "Play" on-click=start
+    button "Quit" key=(key)escape {
+        icon 0xE8BB
+    }
+    /- button "Debug"
+}

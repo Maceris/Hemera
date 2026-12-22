@@ -40,7 +40,8 @@ Update these and this table together whenever a sync lands, so the next one know
 | `examples/window` | `imgui_window` | The same, in a window, shown with std/window's `present`, its input through the window backend, with the demo window beside it |
 | `examples/vulkan` | `imgui_vulkan` | `examples/example_win32_vulkan/main.cpp`: the demo and upstream's example windows in a std/window window, drawn by the Vulkan backend through the `h_*` swap chain helpers, its input through the window backend; built by `backends/vulkan/build` (`--targets=example`), with the validation layer in a debug build |
 | `demo` | `imgui_demo`, imported from `vendor:imgui/demo` | `imgui_demo.cpp`, a file to each section (`demo_window_widgets_basic.hsc`): `show_demo_window(g, &state, &open)`, its statics in the caller's `DemoState` (Upstream's Statics); its package doc says what's ported |
-| `test_suite` | `imgui_test_suite` | The test engine's `imgui_test_suite`, a file to each of its files (`imgui_tests_core.hsc`), over a driver of the port's own (`context*.hsc`, `suite_helpers.hsc`), with the suite's `LICENSE.txt` |
+| `test_suite` | `imgui_test_suite` | The test engine's `imgui_test_suite`, a file to each of its files (`imgui_tests_core.hsc`), over `test_driver`; `suite_app.hsc` is the suite app's windows, `suite_helpers.hsc` what its tests share, with the suite's `LICENSE.txt` |
+| `test_driver` | `imgui_test_driver`, imported from `vendor:imgui/test_driver` | The port's own driver for tests of Dear ImGui programs, which the suite and any other package's tests run on; its mock viewports' `LICENSE.txt` |
 | `tools` | | Scripts for the skeleton and for syncs (below) |
 | `LICENSE.txt` | | Upstream's MIT license, which the port is under too |
 
@@ -390,15 +391,15 @@ Hemera idioms that come up translating upstream's C++:
 with its GUI and test functions, and starts with `needs(t, ...)?` until the sections it uses are ported. Run it with
 `hemera --test test_suite` here; a run passes, and its skipped count is what's left.
 
-The engine those tests run on isn't MIT, so the driver is the port's own: `context.hsc` runs tests,
-`context_items.hsc` and `context_input.hsc` act on windows, items and input, and `suite_helpers.hsc` holds what tests
-share. It has the `ImGuiTestContext` methods the tests call, snake case, the context first (`ctx->ItemClick("OK")` is
+The engine those tests run on isn't MIT, so the driver is the port's own, a package any tests can import,
+`test_driver`: `context.hsc` runs tests, and `context_items.hsc`, `context_input.hsc` and `context_tables.hsc` act on
+windows, items, input and tables. A test over an application's own windows gives them as `ImGuiTest.app`. It has the `ImGuiTestContext` methods the tests call, snake case, the context first (`ctx->ItemClick("OK")` is
 `item_click(ctx, "OK")`, and `ctx->ItemClick(id)` is `item_click_id(ctx, id)`). A test drives the frames itself, so
 there are no coroutines: `yield`
 renders the open frame, starts the next and runs the GUI function. Items are found through upstream's test engine
 hooks, which are function values in the context (`g.test_engine_hooks`), called where upstream's
 `IMGUI_TEST_ENGINE_ITEM_ADD`, `_ITEM_INFO` and `_LOG` are; a null hook is skipped. The driver's own tests are in
-`test_suite/driver_tests.hsc`. A test with `ImGuiTestFlags_RequireViewports` runs with viewports enabled over mock
+`test_driver/driver_tests.hsc`. A test with `ImGuiTestFlags_RequireViewports` runs with viewports enabled over mock
 platform windows (`driver_viewports.hsc`, its API at its top), as upstream's suite runs its viewport tests with
 `-viewport-mock`.
 
@@ -451,11 +452,11 @@ upstream file it's from and the license it's under.
 | `stb_textedit.hsc` | `imstb_textedit.h`: stb_textedit.h, Copyright (c) 2017 Sean Barrett, as Dear ImGui modified it | MIT or public domain | Upstream's license block, kept at the end of the file |
 | `stb_rect_pack.hsc` | `imstb_rectpack.h`: stb_rect_pack.h, Copyright (c) 2017 Sean Barrett, as Dear ImGui modified it | MIT or public domain | Upstream's license block, kept at the end of the file |
 | The default fonts' data | `fonts/ProggyClean.ttf`: ProggyClean, Copyright (c) 2004, 2005 Tristan Grimmer; `fonts/ProggyForever-Regular-minimal.ttf`: ProggyForever, Copyright (c) 2026 Disco Hello, Copyright (c) 2019, 2023 Tristan Grimmer; both decoded from the arrays in `imgui_draw.cpp` | MIT | `fonts/LICENSE.txt`, and upstream's comments, kept above each font's constant in `draw_default_font_data.hsc` |
-| `test_suite` | `imgui_test_suite`, Copyright (c) 2018-2026 Omar Cornut; its mock viewports (`driver_viewports.hsc`) from the test engine's `shared/imgui_app.cpp`, by the same author under the same license | MIT | `test_suite/LICENSE.txt`, a copy of the suite's own (`shared/LICENSE.txt` is the same text) |
+| `test_suite` | `imgui_test_suite`, Copyright (c) 2018-2026 Omar Cornut; and `test_driver`'s mock viewports (`driver_viewports.hsc`), from the test engine's `shared/imgui_app.cpp`, by the same author under the same license | MIT | `LICENSE.txt` in each, a copy of the suite's own (`shared/LICENSE.txt` is the same text) |
 
 Not used, and not copied, translated or paraphrased: the test engine itself (`imgui_test_engine/`, under the Dear
 ImGui Test Engine License), implot, the rest of `shared/imgui_app`, and the suite's NotoSans (OFL) and Roboto (Apache
-2.0) fonts. `test_suite`'s driver is the port's own, written from what the suite's tests ask of it, but for its mock
+2.0) fonts. `test_driver` is the port's own, written from what the suite's tests ask of it, but for its mock
 viewports, ported from `shared/imgui_app.cpp` (MIT).
 
 ## The Vulkan Backend

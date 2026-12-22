@@ -497,6 +497,16 @@ TEST(Hosted, EncodesBase64HexAndJson)
 	run_hosted("encoding", hemera::TargetStackCheck::Off, 0, "", false, false, false, {}, true);
 }
 
+/*
+ * std/encoding/kdl: every one of the KDL project's test cases, at run time and at compile time, where each node, argument
+ * and property is, each error and where, exact numbers, nesting limits, each allocation failing in turn, and properties
+ * of any text at all
+ */
+TEST(Hosted, ReadsAndWritesKdl)
+{
+	run_hosted("kdl", hemera::TargetStackCheck::Off, 0, "", false, false, false, {}, true);
+}
+
 // std/hashing: FNV-1a and wyhash against their published and reference values, and hash_combine
 TEST(Hosted, HashesWithFnvAndWyhash)
 {

@@ -3,6 +3,7 @@ package imgui_test_suite
 import runtime from "base:runtime"
 import strings from "std:strings"
 import testing from "std:testing"
+import imgui_test_driver as driver from "vendor:imgui/test_driver"
 import imgui from ".."
 
 /*
@@ -199,10 +200,10 @@ widgets_inputtext_basic_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.O
         vars.bool_1 = false
         item_click(ctx, "InputText")
         key_chars_replace(ctx, "Hello")
-        im_check(ctx, imgui.get_active_id(g) == get_id(ctx, "InputText"))?
+        im_check(ctx, imgui.get_active_id(g) == driver.get_id(ctx, "InputText"))?
         // Should not add text, should not validate
         key_press(ctx, key(.Space))
-        im_check(ctx, imgui.get_active_id(g) == get_id(ctx, "InputText"))?
+        im_check(ctx, imgui.get_active_id(g) == driver.get_id(ctx, "InputText"))?
         im_check_str_eq(ctx, c_string(vars.str_1), "Hello")?
     }
     return .Ok
@@ -485,7 +486,7 @@ widgets_inputtext_undo_selection_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> 
     imgui.set_clipboard_text(g, "\u{e9}\u{3a9}")
     key_press(ctx, imgui.ImGuiMod_Ctrl | key(.V))
 
-    state :: imgui.get_input_text_state(g, get_id(ctx, "Field")) or_return im_check(ctx, false)
+    state :: imgui.get_input_text_state(g, driver.get_id(ctx, "Field")) or_return im_check(ctx, false)
     im_check_str_eq(ctx, c_string(ctx.generic_vars.str_1), "A\u{e9}\u{3a9}")?
     for reverse in 0..<2 {
         key_press(ctx, key(if reverse != 0 { .End } else { .Home }))
@@ -562,7 +563,7 @@ widgets_inputtext_text_ownership_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> 
 
     // Test ImGuiInputTextState::ReloadUserBufXXX functions (#2890)
     buffer_set(vars.str_1, "OverwrittenAgain")
-    input_state :: imgui.get_input_text_state(g, get_id(ctx, "##InputText")) or_return im_check(ctx, false)
+    input_state :: imgui.get_input_text_state(g, driver.get_id(ctx, "##InputText")) or_return im_check(ctx, false)
     imgui.input_text_state_reload_user_buf_and_select_all(input_state)
     yield(ctx)
     im_check_str_eq(ctx, c_string(vars.str_1), "OverwrittenAgain")?
@@ -649,7 +650,7 @@ widgets_inputtext_id_conflict_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> tes
     set_ref(ctx, "Test Window")
     item_hold_for_frames(ctx, "Hello", 100)
     item_click(ctx, "Hello")
-    state := imgui.get_input_text_state(g, get_id(ctx, "Hello")) or_return im_check(ctx, false)
+    state := imgui.get_input_text_state(g, driver.get_id(ctx, "Hello")) or_return im_check(ctx, false)
     im_check(ctx, state.stb.single_line == 1)?
 
     // Toggling from InputInt() to BeginCombo() (#6304)
@@ -664,7 +665,7 @@ widgets_inputtext_id_conflict_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> tes
     vars.step = 2
     yield(ctx)
     item_click(ctx, "Hello")
-    state = imgui.get_input_text_state(g, get_id(ctx, "Hello")) or_return im_check(ctx, false)
+    state = imgui.get_input_text_state(g, driver.get_id(ctx, "Hello")) or_return im_check(ctx, false)
     im_check(ctx, state.stb.single_line == 0)?
     return .Ok
 }
@@ -735,7 +736,7 @@ widgets_inputtext_esc_revert_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> test
     vars :: &ctx.generic_vars
     use_ctrl_shortcuts(ctx)
     for step in 0..<4 {
-        log_debug(ctx, "STEP %", step)
+        driver.log_debug(ctx, "STEP %", step)
         initial_value :: if (step & 1) == 0 { "" } else { "initial" }
         vars.use_mixed_value = (step & 2) != 0
         if vars.use_mixed_value {
@@ -806,7 +807,7 @@ widgets_inputtext_esc_clear_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testi
     im_check_eq(ctx, vars.status.ret_value, 1)?
     im_check_eq(ctx, vars.status.deactivated, 0)?
     im_check_str_eq(ctx, c_string(vars.str_1), "")?
-    im_check_eq(ctx, g.active_id, get_id(ctx, "InputText"))?
+    im_check_eq(ctx, g.active_id, driver.get_id(ctx, "InputText"))?
     test_generic_item_status_clear(&vars.status)
 
     // Second ESC deactivate item
@@ -865,7 +866,7 @@ widgets_inputtext_cursor_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.O
     height :: cast[f32](vars.line_count) * 0.5 * imgui.get_font_size(g)
     _ = imgui.begin(g, "Test Window", flags = NO_SAVED | imgui.ImGuiWindowFlags_AlwaysAutoResize)
     _ = input_text_multiline_str(g, "Field", &vars.str, f32.[300, height], imgui.ImGuiInputTextFlags_EnterReturnsTrue)
-    match imgui.get_input_text_state(g, get_id(ctx, "//Test Window/Field")) {
+    match imgui.get_input_text_state(g, driver.get_id(ctx, "//Test Window/Field")) {
         case Some(state) => imgui.text(g, "Stb Cursor: %", state.stb.cursor)
         case None => {}
     }
@@ -900,7 +901,7 @@ widgets_inputtext_cursor_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.
 
     item_input(ctx, "Field")
 
-    state :: imgui.get_input_text_state(g, get_id(ctx, "Field")) or_return im_check(ctx, false)
+    state :: imgui.get_input_text_state(g, driver.get_id(ctx, "Field")) or_return im_check(ctx, false)
     stb :: state.stb
     im_check_eq(ctx, state.line_count, vars.line_count)?
     // vars.Cursor = stb.cursor;
@@ -1146,7 +1147,7 @@ widgets_inputtext_cursor_prevnext_words_gui :: fn(ctx : ptr[mut ImGuiTestContext
     _ = imgui.begin(g, "Test Window", flags = NO_SAVED | imgui.ImGuiWindowFlags_AlwaysAutoResize)
     _ = input_text_multiline_str(g, "Field", &vars.str)
     cursor_pos := -1
-    match imgui.get_input_text_state(g, get_id(ctx, "//Test Window/Field")) {
+    match imgui.get_input_text_state(g, driver.get_id(ctx, "//Test Window/Field")) {
         case Some(state) => cursor_pos = imgui.input_text_state_get_cursor_pos(state)
         case None => {}
     }
@@ -1167,7 +1168,7 @@ inputtext_key_press_and_debug_print :: fn(
     text :: test_str_c_str(str)
     cursor :: min(cast[usize](max(imgui.input_text_state_get_cursor_pos(state), 0)), text.count)
     // Only valid when using ASCII only.
-    log_debug(ctx, "\"%|%\"", strings.slice(text, 0, cursor), strings.slice(text, cursor, text.count))
+    driver.log_debug(ctx, "\"%|%\"", strings.slice(text, 0, cursor), strings.slice(text, cursor, text.count))
 }
 
 widgets_inputtext_cursor_prevnext_words_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
@@ -1175,7 +1176,7 @@ widgets_inputtext_cursor_prevnext_words_test :: fn(ctx : ptr[mut ImGuiTestContex
     vars :: get_vars[InputTextCursorVars](ctx)
     set_ref(ctx, "Test Window")
     item_click(ctx, "Field")
-    state :: imgui.get_input_text_state(g, get_id(ctx, "//Test Window/Field")) or_return im_check(ctx, false)
+    state :: imgui.get_input_text_state(g, driver.get_id(ctx, "//Test Window/Field")) or_return im_check(ctx, false)
     str :: &vars.str
 
     /*
@@ -1211,7 +1212,7 @@ widgets_inputtext_cursor_prevnext_words_test :: fn(ctx : ptr[mut ImGuiTestContex
         is_osx :: g.io.config_mac_osx_behaviors
         chord_word_prev :: (if is_osx { imgui.ImGuiMod_Alt } else { imgui.ImGuiMod_Ctrl }) | key(.LeftArrow)
         chord_word_next :: (if is_osx { imgui.ImGuiMod_Alt } else { imgui.ImGuiMod_Ctrl }) | key(.RightArrow)
-        log_info(ctx, "Testing with io.ConfigMacOSXBehaviors = %", is_osx)
+        driver.log_info(ctx, "Testing with io.ConfigMacOSXBehaviors = %", is_osx)
 
         // [SET 1]
         key_chars_replace(ctx, "Hello world. Foo.bar!!!")
@@ -1432,7 +1433,7 @@ widgets_inputtext_password_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing
     vars :: get_vars[InputTextCursorVars](ctx)
     _ = imgui.begin(g, "Test Window", flags = NO_SAVED | imgui.ImGuiWindowFlags_AlwaysAutoResize)
     _ = input_text_str(g, "Password", &vars.password, imgui.ImGuiInputTextFlags_Password)
-    match imgui.get_input_text_state(g, get_id(ctx, "//Test Window/Password")) {
+    match imgui.get_input_text_state(g, driver.get_id(ctx, "//Test Window/Password")) {
         case Some(state) => imgui.text(g, "Stb Cursor: %", state.stb.cursor)
         case None => {}
     }
@@ -1447,7 +1448,7 @@ widgets_inputtext_password_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testin
     item_click(ctx, "Password")
     key_chars_append_enter(ctx, "Totally not Password123")
     item_double_click(ctx, "Password")
-    state :: imgui.get_input_text_state(g, get_id(ctx, "Password")) or_return im_check(ctx, false)
+    state :: imgui.get_input_text_state(g, driver.get_id(ctx, "Password")) or_return im_check(ctx, false)
     // Verify flags are persistent (#5724)
     im_check(ctx, (state.flags & imgui.ImGuiInputTextFlags_Password) != 0)?
     stb :: state.stb
@@ -1486,7 +1487,7 @@ widgets_inputtext_scrolling_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testin
     height :: 5 * imgui.get_font_size(g)
     _ = imgui.begin(g, "Test Window", flags = NO_SAVED | imgui.ImGuiWindowFlags_AlwaysAutoResize)
     _ = input_text_multiline_str(g, "Field", &vars.str, f32.[300, height], imgui.ImGuiInputTextFlags_EnterReturnsTrue)
-    match imgui.get_input_text_state(g, get_id(ctx, "//Test Window/Field")) {
+    match imgui.get_input_text_state(g, driver.get_id(ctx, "//Test Window/Field")) {
         case Some(state) => imgui.text(g, "CursorPos: %", imgui.input_text_state_get_cursor_pos(state))
         case None => {}
     }
@@ -1512,7 +1513,7 @@ widgets_inputtext_scrolling_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testi
     selection_len :: cast[i32]("Line 9\n".count)
 
     for n in 0..<3 {
-        state :: imgui.get_input_text_state(g, get_id(ctx, "Field")) or_return im_check(ctx, false)
+        state :: imgui.get_input_text_state(g, driver.get_id(ctx, "Field")) or_return im_check(ctx, false)
         im_check(ctx, imgui.input_text_state_has_selection(state))?
         im_check(ctx, abs(state.stb.select_end - state.stb.select_start) == selection_len)?
         im_check(ctx, state.stb.select_end == state.stb.cursor)?
@@ -1525,7 +1526,7 @@ widgets_inputtext_scrolling_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testi
         }
     }
 
-    state :: imgui.get_input_text_state(g, get_id(ctx, "Field")) or_return im_check(ctx, false)
+    state :: imgui.get_input_text_state(g, driver.get_id(ctx, "Field")) or_return im_check(ctx, false)
     im_check(ctx, child_window.scroll.y == 0.0)?
     key_press(ctx, key(.RightArrow))
     im_check_eq(ctx, state.stb.cursor, state.text_len)?
@@ -1871,7 +1872,7 @@ widgets_inputtext_callback_replace_test :: fn(ctx : ptr[mut ImGuiTestContext]) -
     set_ref(ctx, "Test Window")
     item_input(ctx, "Hello")
     state :: &ctx.ui_context.input_text_state
-    im_check(ctx, state.id == get_id(ctx, "Hello"))?
+    im_check(ctx, state.id == driver.get_id(ctx, "Hello"))?
     key_chars_append(ctx, "ab")
     im_check(ctx, state.text_len == 2)?
 
@@ -2065,7 +2066,7 @@ widgets_inputtext_callback_resize3_test :: fn(ctx : ptr[mut ImGuiTestContext]) -
     imgui.set_clipboard_text(g, "abcdefghijklmnop")
     key_press(ctx, imgui.ImGuiMod_Ctrl | key(.V))
     // ctx->KeyChars("abcdefghijklmnop");
-    state :: imgui.get_input_text_state(g, get_id(ctx, "Field1")) or_return im_check(ctx, false)
+    state :: imgui.get_input_text_state(g, driver.get_id(ctx, "Field1")) or_return im_check(ctx, false)
     im_check_eq(ctx, state.text_a.count, 16 + 1)?
     key_press(ctx, key(.Tab))
     im_check_ge(ctx, state.text_a.count, 20 + 1)?
@@ -2253,14 +2254,14 @@ widgets_inputtext_nav_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Out
     set_ref(ctx, "Test Window")
     item_click(ctx, "##Field")
     key_press(ctx, key(.LeftArrow))
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "##Field"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "##Field"))?
     key_press(ctx, key(.RightArrow))
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "##Field"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "##Field"))?
     key_press(ctx, key(.UpArrow))
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "U"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "U"))?
     key_press(ctx, key(.DownArrow))
     key_press(ctx, key(.DownArrow))
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "D"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "D"))?
     return .Ok
 }
 
@@ -2647,7 +2648,7 @@ widgets_inputtext_multiline_status_test :: fn(ctx : ptr[mut ImGuiTestContext]) -
     set_ref(ctx, "Test Window")
     im_check(ctx, vars.bool_1 == false)?
     item_click(ctx, "Field")
-    input_id :: get_id(ctx, "Field")
+    input_id :: driver.get_id(ctx, "Field")
     im_check_eq(ctx, g.active_id, input_id)?
     im_check(ctx, vars.status.active == 1)?
     key_chars_replace(ctx, "1\n2\n3\n4\n5\n6\n\u{7}\n8\n9\n10\n11\n12\n13\n14\n15\n")
@@ -2700,7 +2701,7 @@ widgets_inputtext_multiline_refocus_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -
 widgets_inputtext_multiline_refocus_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     g :: ctx.ui_context
     set_ref(ctx, "Test Window")
-    input_id :: get_id(ctx, "Field")
+    input_id :: driver.get_id(ctx, "Field")
     item_click(ctx, "Field")
     im_check_eq(ctx, g.active_id, input_id)?
     key_chars(ctx, "Hello")
@@ -2741,7 +2742,7 @@ widgets_inputtext_multiline_enter_test :: fn(ctx : ptr[mut ImGuiTestContext]) ->
     vars :: &ctx.generic_vars
     use_ctrl_shortcuts(ctx)
     set_ref(ctx, "Test Window")
-    input_id :: get_id(ctx, "Field")
+    input_id :: driver.get_id(ctx, "Field")
     item_click(ctx, "Above")
     key_press(ctx, key(.DownArrow))
     im_check_eq(ctx, g.active_id, 0)?
@@ -2806,7 +2807,7 @@ widgets_inputtext_multiline_tab_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> t
     g :: ctx.ui_context
     vars :: &ctx.generic_vars
     set_ref(ctx, "Test Window")
-    input_id :: get_id(ctx, "Field")
+    input_id :: driver.get_id(ctx, "Field")
 
     // ImGuiInputTextFlags_None
     vars.bool_1 = false
@@ -2818,7 +2819,7 @@ widgets_inputtext_multiline_tab_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> t
     im_check_eq(ctx, g.active_id, input_id)?
     im_check_eq(ctx, g.nav_id, input_id)?
     key_press(ctx, key(.Tab))
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "Below"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "Below"))?
     im_check_eq(ctx, g.active_id, 0)?
 
     // ImGuiInputTextFlags_None
@@ -2831,7 +2832,7 @@ widgets_inputtext_multiline_tab_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> t
     // NOT activated
     im_check_eq(ctx, g.active_id, 0)?
     key_press(ctx, key(.Tab))
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "Below"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "Below"))?
     im_check_eq(ctx, g.active_id, 0)?
     return .Ok
 }
@@ -2901,7 +2902,7 @@ widgets_inputtext_multiline_linecount_test :: fn(ctx : ptr[mut ImGuiTestContext]
     set_ref(ctx, "Test Window")
     item_click(ctx, "Field")
     key_press(ctx, key(.Escape))
-    state :: imgui.get_input_text_state(g, get_id(ctx, "Field")) or_return im_check(ctx, false)
+    state :: imgui.get_input_text_state(g, driver.get_id(ctx, "Field")) or_return im_check(ctx, false)
     window :: vars.window or_return im_check(ctx, false)
     padding_y :: imgui.get_style(g).frame_padding.y * 2.0
 
@@ -3145,7 +3146,7 @@ widgets_inputtext_deactivate_apply_test :: fn(ctx : ptr[mut ImGuiTestContext]) -
         vars.use_live_edit = (step_variants & 1) != 0
         vars.use_mixed_value = (step_variants & 2) != 0
         for step in 0..<3 {
-            log_info(
+            driver.log_info(
                 ctx,
                 "STEP %, LiveEdit %, MixedMode %",
                 step,
@@ -3291,7 +3292,7 @@ widgets_inputtext_wordwrap_1_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> test
      *   Bbbbbb Bbbbbb BBBBBB      // 18..40
      * Ccccccc Cccccccc CCCCCCCC   // 41..66
      */
-    state :: imgui.get_input_text_state(g, get_id(ctx, "Field")) or_return im_check(ctx, false)
+    state :: imgui.get_input_text_state(g, driver.get_id(ctx, "Field")) or_return im_check(ctx, false)
     im_check_eq(ctx, imgui.input_text_state_get_cursor_pos(state), 67)?
     key_press(ctx, key(.Home))
     im_check_eq(ctx, imgui.input_text_state_get_cursor_pos(state), 67)?

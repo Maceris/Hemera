@@ -6,6 +6,7 @@ import strings from "std:strings"
 import testing from "std:testing"
 import text_buffer from "std:text_buffer"
 import unicode from "std:unicode"
+import imgui_test_driver as driver from "vendor:imgui/test_driver"
 import imgui from ".."
 
 /*
@@ -584,7 +585,7 @@ window_size_scrollbar_2_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.O
     for is_child in children {
         for axis in axes {
             for content_mode in 0..<5 {
-                log_info(ctx, "Child %, axis %, content mode %", is_child, axis, content_mode)
+                driver.log_info(ctx, "Child %, axis %, content mode %", is_child, axis, content_mode)
                 a :: axis_index(axis)
                 b :: axis_index(other_axis(axis))
                 vars.is_child = is_child
@@ -876,7 +877,7 @@ window_size_constraints_2_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing
     for aspect_ratio in aspect_ratios {
         for test_data in test_datas {
             for sign in signs {
-                log_debug(
+                driver.log_debug(
                     ctx,
                     "## Ratio %{.1}, grip/border (%{.1},%{.1}), direction %",
                     aspect_ratio,
@@ -1191,7 +1192,7 @@ window_size_with_pos_pivot_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testin
                         continue
                     }
                     pivot :: test_case.pivot
-                    log_debug(
+                    driver.log_debug(
                         ctx,
                         "## Pivot (%{.2},%{.2}), handle (%{.1},%{.1}), square %, direction %",
                         pivot.x,
@@ -1294,7 +1295,7 @@ window_size_with_pos_pivot_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testin
         if pivot_handle_is_pinned(test_data, pivot) {
             continue
         }
-        log_debug(
+        driver.log_debug(
             ctx,
             "## Pivot (%{.2},%{.2}), handle (%{.1},%{.1}), fractional %, constraint %",
             pivot.x,
@@ -1658,7 +1659,7 @@ window_size_auto_with_manual_resize_test :: fn(ctx : ptr[mut ImGuiTestContext]) 
         vars.auto_axis = auto_axis
         vars.explicit_handles = true
         for handle in 0..<8 {
-            log_info(ctx, "Auto axis %, handle %", auto_axis, handle)
+            driver.log_info(ctx, "Auto axis %, handle %", auto_axis, handle)
             vars.content_size = f32.[120, 80]
             imgui.set_window_pos_window(g, window, f32.[300, 200], .None)
             imgui.set_window_size_window(g, window, f32.[300, 300], .None)
@@ -1767,16 +1768,37 @@ window_size_auto_uncollapse_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testi
     ctx.op_flags |= ImGuiTestOpFlags_NoAutoUncollapse
     set_ref(ctx, "Test Window")
     window_collapse(ctx, "", false)
-    log_debug(ctx, "Size % %, SizeFull % %", window.size.x, window.size.y, window.size_full.x, window.size_full.y)
+    driver.log_debug(
+        ctx,
+        "Size % %, SizeFull % %",
+        window.size.x,
+        window.size.y,
+        window.size_full.x,
+        window.size_full.y
+    )
     im_check_eq(ctx, window.size, window.size_full)?
     size_full_when_uncollapsed :: window.size_full
     window_collapse(ctx, "", true)
-    log_debug(ctx, "Size % %, SizeFull % %", window.size.x, window.size.y, window.size_full.x, window.size_full.y)
+    driver.log_debug(
+        ctx,
+        "Size % %, SizeFull % %",
+        window.size.x,
+        window.size.y,
+        window.size_full.x,
+        window.size_full.y
+    )
     size_collapsed :: window.size
     im_check_gt(ctx, size_full_when_uncollapsed.y, size_collapsed.y)?
     im_check_eq(ctx, size_full_when_uncollapsed, window.size_full)?
     window_collapse(ctx, "", false)
-    log_debug(ctx, "Size % %, SizeFull % %", window.size.x, window.size.y, window.size_full.x, window.size_full.y)
+    driver.log_debug(
+        ctx,
+        "Size % %, SizeFull % %",
+        window.size.x,
+        window.size.y,
+        window.size_full.x,
+        window.size_full.y
+    )
     // The window should have restored to full size
     im_check(ctx, window.size.y == size_full_when_uncollapsed.y)?
     yield(ctx)
@@ -1991,25 +2013,25 @@ window_focus_1_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
 
 window_focus_1_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     g :: ctx.ui_context
-    im_check_eq(ctx, nav_window_id(g), get_id(ctx, "//BBBB"))?
+    im_check_eq(ctx, nav_window_id(g), driver.get_id(ctx, "//BBBB"))?
     yield_until_frame(ctx, 19)
-    im_check_eq(ctx, nav_window_id(g), get_id(ctx, "//BBBB"))?
+    im_check_eq(ctx, nav_window_id(g), driver.get_id(ctx, "//BBBB"))?
     yield_until_frame(ctx, 20)
-    im_check_eq(ctx, nav_window_id(g), get_id(ctx, "//DDDD"))?
+    im_check_eq(ctx, nav_window_id(g), driver.get_id(ctx, "//DDDD"))?
     yield_until_frame(ctx, 30)
     window_focus(ctx, "//CCCC")
-    im_check_eq(ctx, nav_window_id(g), get_id(ctx, "//CCCC"))?
+    im_check_eq(ctx, nav_window_id(g), driver.get_id(ctx, "//CCCC"))?
     yield_until_frame(ctx, 40)
-    im_check_eq(ctx, nav_window_id(g), get_id(ctx, "//CCCC"))?
+    im_check_eq(ctx, nav_window_id(g), driver.get_id(ctx, "//CCCC"))?
 
     // When docked, it should NOT takes 1 extra frame to lose focus (fixed 2019/03/28)
     yield_until_frame(ctx, 41)
-    im_check_eq(ctx, nav_window_id(g), get_id(ctx, "//BBBB"))?
+    im_check_eq(ctx, nav_window_id(g), driver.get_id(ctx, "//BBBB"))?
 
     yield_until_frame(ctx, 49)
-    im_check_eq(ctx, nav_window_id(g), get_id(ctx, "//BBBB"))?
+    im_check_eq(ctx, nav_window_id(g), driver.get_id(ctx, "//BBBB"))?
     yield(ctx)
-    im_check_eq(ctx, nav_window_id(g), get_id(ctx, "//DDDD"))?
+    im_check_eq(ctx, nav_window_id(g), driver.get_id(ctx, "//DDDD"))?
     return .Ok
 }
 
@@ -2104,11 +2126,11 @@ window_popup_focus2_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outco
     g :: ctx.ui_context
     set_ref(ctx, "Stacked Modal Popups")
     item_click(ctx, "Open Modal Popup 1")
-    im_check_eq(ctx, nav_window_id(g), get_id(ctx, "//Popup1"))?
+    im_check_eq(ctx, nav_window_id(g), driver.get_id(ctx, "//Popup1"))?
     im_check_eq(ctx, g.open_popup_stack.count, 1)?
     set_ref(ctx, "Popup1")
     item_click(ctx, "Open Modal Popup 2")
-    im_check_eq(ctx, nav_window_id(g), get_id(ctx, "//Popup2"))?
+    im_check_eq(ctx, nav_window_id(g), driver.get_id(ctx, "//Popup2"))?
     im_check_eq(ctx, g.open_popup_stack.count, 2)?
     nav_window :: g.nav_window or_return im_check(ctx, false)
     mouse_set_viewport(ctx, nav_window)
@@ -2116,7 +2138,7 @@ window_popup_focus2_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outco
     mouse_move_to_pos(ctx, imgui.rect_get_center(&rect))
     mouse_click(ctx, .Left)
     im_check_eq(ctx, g.open_popup_stack.count, 1)?
-    im_check_eq(ctx, nav_window_id(g), get_id(ctx, "//Popup1"))?
+    im_check_eq(ctx, nav_window_id(g), driver.get_id(ctx, "//Popup1"))?
     return .Ok
 }
 
@@ -2661,7 +2683,7 @@ window_popup_menu_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome
     g :: ctx.ui_context
     for variant in 0..<2 {
         vars.use_modal = variant == 1
-        log_debug(ctx, "Testing with %", if vars.use_modal { "modal" } else { "popup" })
+        driver.log_debug(ctx, "Testing with %", if vars.use_modal { "modal" } else { "popup" })
         item_click(ctx, "//Test Window/Open Menu Popup")
         found :: if vars.use_modal {
             get_window_by_ref(ctx, "//Menu Popup")
@@ -3456,7 +3478,7 @@ window_popup_reopen_with_mouse_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> te
          * 2. Open via a modal via button.
          */
         yield(ctx)
-        log_debug(ctx, "Variant %", variant)
+        driver.log_debug(ctx, "Variant %", variant)
         mouse_move(ctx, if variant == 0 { "Open Popup" } else { "Open Modal" })
         test_window :: g.hovered_window or_return im_check(ctx, false)
         mouse_click(ctx, .Right)
@@ -4116,7 +4138,7 @@ window_child_resize_relative_mode_test :: fn(ctx : ptr[mut ImGuiTestContext]) ->
             if handle != 7 && handle / 2 != cast[i32](axis) {
                 continue
             }
-            log_debug(ctx, "Handle %, scrolling axis %", handle, axis)
+            driver.log_debug(ctx, "Handle %, scrolling axis %", handle, axis)
             // Enable both axes for the setup resize.
             vars.handle = 7
             yield(ctx)
@@ -4212,9 +4234,9 @@ window_scroll_001_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome
     im_check(ctx, window.content_size.y > 0.0)?
     scroll_y :: window.scroll.y
     scroll_max_y :: window.scroll_max.y
-    log_debug(ctx, "scroll_y = %", scroll_y)
-    log_debug(ctx, "scroll_max_y = %", scroll_max_y)
-    log_debug(ctx, "window->SizeContents.y = %", window.content_size.y)
+    driver.log_debug(ctx, "scroll_y = %", scroll_y)
+    driver.log_debug(ctx, "scroll_max_y = %", scroll_max_y)
+    driver.log_debug(ctx, "window->SizeContents.y = %", window.content_size.y)
 
     im_check_no_ret(ctx, scroll_y > 0.0)
     im_check_no_ret(ctx, scroll_y == scroll_max_y)
@@ -4403,7 +4425,7 @@ window_scroll_latency_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Out
     vars :: get_vars[WindowScrollLatencyTestVars](ctx)
 
     for test_step in 1..=7 {
-        log_debug(ctx, "Sub test %/7", test_step)
+        driver.log_debug(ctx, "Sub test %/7", test_step)
 
         // Reset the window's scroll
         vars.test_step = 1
@@ -5097,7 +5119,7 @@ window_scroll_wheel_lock_2_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testin
          *   increase.
          */
         mouse_wheel_y(ctx, -0.05)
-        log_debug(ctx, "WheelingWindowReleaseTimer = %{.3} after wheeling", g.wheeling_window_release_timer)
+        driver.log_debug(ctx, "WheelingWindowReleaseTimer = %{.3} after wheeling", g.wheeling_window_release_timer)
         sleep_no_skip(ctx, 0.05, 0.05)
         yield(ctx)
     }
@@ -5484,7 +5506,7 @@ window_size_with_nav_handles_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> test
                                 || cast[i32](square) != test_data.square) {
                             continue
                         }
-                        log_debug(
+                        driver.log_debug(
                             ctx,
                             "## Mask 0x%{02X}, anchor %, square %, axis %, direction %",
                             test_data.mask,
@@ -5731,7 +5753,7 @@ window_appearing_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome 
     // FIXME-TESTS: Test using a viewport window.
     variant_names :: string.["", "Window", "WindowSetSize", "WindowAutoSize", "Tooltip", "Popup"]
     for variant in cast[u32](WindowAppearingState.Hidden) + 1..<cast[u32](WindowAppearingState.ShowMax_) {
-        log_debug(ctx, "Test variant: %", variant_names[variant])
+        driver.log_debug(ctx, "Test variant: %", variant_names[variant])
         vars.state = cast[WindowAppearingState](variant)
         vars.show_frame = -1
         vars.appearing_frame = -1
@@ -5809,22 +5831,22 @@ window_title_context_menu_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing
     popup_close_all(ctx)
 
     // Close button of undocked window
-    item_click_id(ctx, get_id(ctx, "#CLOSE"), .Right)
+    item_click_id(ctx, driver.get_id(ctx, "#CLOSE"), .Right)
     im_check(ctx, g.nav_window != null)?
     im_check_eq(ctx, nav_window_id(g), popup_window_id)?
 
     // Collapse button of undocked window
-    item_click_id(ctx, get_id(ctx, "#COLLAPSE"), .Right)
+    item_click_id(ctx, driver.get_id(ctx, "#COLLAPSE"), .Right)
     im_check(ctx, g.nav_window != null)?
     im_check_eq(ctx, nav_window_id(g), popup_window_id)?
 
     // Context menu with Keyboard Shift+F10 (#8803)
-    nav_move_to_id(ctx, get_id(ctx, "#CLOSE"))
+    nav_move_to_id(ctx, driver.get_id(ctx, "#CLOSE"))
     key_press(ctx, imgui.ImGuiMod_Shift | key(.F10))
     im_check(ctx, g.nav_window != null)?
     im_check_eq(ctx, nav_window_id(g), popup_window_id)?
 
-    nav_move_to_id(ctx, get_id(ctx, "#COLLAPSE"))
+    nav_move_to_id(ctx, driver.get_id(ctx, "#COLLAPSE"))
     key_press(ctx, imgui.ImGuiMod_Shift | key(.F10))
     im_check(ctx, g.nav_window != null)?
     im_check_eq(ctx, nav_window_id(g), popup_window_id)?
@@ -5839,7 +5861,7 @@ window_title_context_menu_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing
     popup_close_all(ctx)
 
     // Collapse button of docked window tab
-    item_click_id(ctx, get_id(ctx, "#CLOSE"), .Right)
+    item_click_id(ctx, driver.get_id(ctx, "#CLOSE"), .Right)
     im_check(ctx, g.nav_window != null)?
     im_check_eq(ctx, nav_window_id(g), popup_window_id)?
     popup_close_all(ctx)
@@ -6018,7 +6040,7 @@ layout_baseline_and_cursormax_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> test
 
     for item_type_name, item_type in item_type_names {
         for n in 0..<5 {
-            log_debug(ctx, "Test '%' variant %", item_type_name, n)
+            driver.log_debug(ctx, "Test '%' variant %", item_type_name, n)
 
             // Emit button with varying baseline
             y = window.dc.cursor_pos.y
@@ -7495,13 +7517,13 @@ drawlist_vtxoffset_basic_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.O
 
     start_vtxbuffer_size :: cast[i32](draw_list.vtx_buffer.count)
     start_cmdbuffer_size :: cast[i32](draw_list.cmd_buffer.count)
-    log_debug(ctx, "VtxBuffer.Size = %, CmdBuffer.Size = %", start_vtxbuffer_size, start_cmdbuffer_size)
+    driver.log_debug(ctx, "VtxBuffer.Size = %, CmdBuffer.Size = %", start_vtxbuffer_size, start_cmdbuffer_size)
 
     // fill up vertex buffer with rectangles
     rect_count :: (65536 - start_vtxbuffer_size - 1) / 4
     expected_threshold :: rect_count * 4 + start_vtxbuffer_size
-    log_debug(ctx, "rect_count = %", rect_count)
-    log_debug(ctx, "expected_threshold = %", expected_threshold)
+    driver.log_debug(ctx, "rect_count = %", rect_count)
+    driver.log_debug(ctx, "expected_threshold = %", expected_threshold)
 
     p_min :: imgui.get_cursor_screen_pos(g)
     p_max :: p_min + f32.[50, 50]
@@ -7566,13 +7588,13 @@ drawlist_vtxoffset_splitter_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testin
 
     start_vtxbuffer_size :: cast[i32](draw_list.vtx_buffer.count)
     start_cmdbuffer_size :: cast[i32](draw_list.cmd_buffer.count)
-    log_debug(ctx, "VtxBuffer.Size = %, CmdBuffer.Size = %", start_vtxbuffer_size, start_cmdbuffer_size)
+    driver.log_debug(ctx, "VtxBuffer.Size = %, CmdBuffer.Size = %", start_vtxbuffer_size, start_cmdbuffer_size)
 
     // Fill up vertex buffer with rectangles
     rect_count :: (65536 - start_vtxbuffer_size - 1) / 4
     expected_threshold :: rect_count * 4 + start_vtxbuffer_size
-    log_debug(ctx, "rect_count = %", rect_count)
-    log_debug(ctx, "expected_threshold = %", expected_threshold)
+    driver.log_debug(ctx, "rect_count = %", rect_count)
+    driver.log_debug(ctx, "expected_threshold = %", expected_threshold)
 
     p_min :: imgui.get_cursor_screen_pos(g)
     p_max :: p_min + f32.[50, 50]
@@ -7701,11 +7723,11 @@ drawlist_vtxoffset_splitter_draw_call_explosion_gui :: fn(ctx : ptr[mut ImGuiTes
 
     start_vtxbuffer_size :: cast[i32](draw_list.vtx_buffer.count)
     start_cmdbuffer_size :: cast[i32](draw_list.cmd_buffer.count)
-    log_debug(ctx, "VtxBuffer.Size = %, CmdBuffer.Size = %", start_vtxbuffer_size, start_cmdbuffer_size)
+    driver.log_debug(ctx, "VtxBuffer.Size = %, CmdBuffer.Size = %", start_vtxbuffer_size, start_cmdbuffer_size)
 
     // Fill up vertex buffer with rectangles
     rect_count :: (65536 - start_vtxbuffer_size - 1) / 4
-    log_debug(ctx, "rect_count = %", rect_count)
+    driver.log_debug(ctx, "rect_count = %", rect_count)
 
     /*
      * Expected number of draw calls after interleaving channels with VtxOffset == 0 and != 0
@@ -8226,7 +8248,7 @@ misc_gc_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
 }
 
 misc_gc_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
-    log_debug(ctx, "Check normal state")
+    driver.log_debug(ctx, "Check normal state")
     for i in 0..<3 {
         storage : u8[16]
         window :: get_window_by_ref(ctx, misc_gc_window_name(storage, cast[i32](i))) or_return im_check(ctx, false)
@@ -8237,7 +8259,7 @@ misc_gc_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     ctx.ui_context.io.config_memory_compact_timer = 0.0
     // Give time to perform GC
     yield(ctx, 3)
-    log_debug(ctx, "Check GC-ed state")
+    driver.log_debug(ctx, "Check GC-ed state")
     for i in 0..<3 {
         storage : u8[16]
         window :: get_window_by_ref(ctx, misc_gc_window_name(storage, cast[i32](i))) or_return im_check(ctx, false)
@@ -8678,7 +8700,7 @@ misc_clipper_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
                 vars.force_display_start = 15
                 vars.force_display_end = 15 + extra_forced_items
             }
-            log_info(
+            driver.log_info(
                 ctx,
                 "STEP %-%, Table=%, TableFreezeRows=%, ClipperManualItemHeight=% UnknownItemsCount=%",
                 clipper_step,
@@ -8911,7 +8933,7 @@ misc_clipper_single_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcom
     _ = imgui.begin(g, "Test Window", flags = imgui.ImGuiWindowFlags_NoTitleBar | NO_SAVED)
     section :: i32.[5, 1, 5, 0, 2]
     for item_count, section_n in section {
-        log_debug(ctx, "item_count = %", item_count)
+        driver.log_debug(ctx, "item_count = %", item_count)
         imgui.text(g, "Begin")
 
         start_y :: imgui.get_cursor_screen_pos(g).y
@@ -9037,7 +9059,7 @@ misc_clipper_floating_point_precision_test :: fn(ctx : ptr[mut ImGuiTestContext]
     vars :: &ctx.generic_vars
     set_ref(ctx, "Test Window")
     for step in 0..<4 {
-        log_info(ctx, "STEP %", step)
+        driver.log_info(ctx, "STEP %", step)
         vars.step = cast[i32](step)
         yield(ctx)
         scroll_to_top(ctx, "")
@@ -9678,7 +9700,7 @@ misc_text_filter_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
 
 /** misc_text_filter's SetFilter: a filter's text, parsed (SetFilter() is after the port's version). */
 misc_text_filter_set :: fn(ctx : ptr[mut ImGuiTestContext], filter : ptr[mut imgui.ImGuiTextFilter], value : string) {
-    log_info(ctx, "filter = %\n", value)
+    driver.log_info(ctx, "filter = %\n", value)
     imgui.im_strncpy(filter.input_buf, value, filter.input_buf.count)
     imgui.text_filter_build(filter)
 }
@@ -10531,7 +10553,7 @@ demo_cov_002_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     // FIXME-TESTS: May be reworked into e.g. ItemReadValue() (need the right name for this)
     {
         item_input(ctx, "##TabBar/Primitives/Size")
-        im_check_eq(ctx, g.active_id, get_id(ctx, "##TabBar/Primitives/Size"))?
+        im_check_eq(ctx, g.active_id, driver.get_id(ctx, "##TabBar/Primitives/Size"))?
         key_press(ctx, imgui.ImGuiMod_Ctrl | key(.A))
         key_press(ctx, imgui.ImGuiMod_Ctrl | key(.C))
         key_press(ctx, key(.Enter))
@@ -10792,7 +10814,7 @@ demo_cov_color_picker_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Out
         storage : u8[32]
         selectable := text_buffer.make(storage)
         text_buffer.append_format(&selectable, "$$%/##selectable", picker_type)
-        mouse_move_id(ctx, get_id(ctx, text_buffer.as_string(&selectable)))
+        mouse_move_id(ctx, driver.get_id(ctx, text_buffer.as_string(&selectable)))
         mouse_click(ctx, .Left)
 
         // Interact with picker
@@ -10889,18 +10911,18 @@ demo_cov_metrics_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome 
             filter.max_depth = 3
             filter.max_item_count_per_depth = DEMO_COV_METRICS_COUNTS_OPEN[0..<DEMO_COV_METRICS_COUNTS_OPEN.count]
             filter.require_all_status_flags = imgui.ImGuiItemStatusFlags_Openable
-            if item.id == get_id(ctx, "Windows")
-                || item.id == get_id(ctx, "Viewport")
-                || item.id == get_id(ctx, "Viewports") {
+            if item.id == driver.get_id(ctx, "Windows")
+                || item.id == driver.get_id(ctx, "Viewport")
+                || item.id == driver.get_id(ctx, "Viewports") {
                 filter.max_depth = 1
             }
-            else if item.id == get_id(ctx, "DrawLists") {
+            else if item.id == driver.get_id(ctx, "DrawLists") {
                 filter.max_depth = 1
             }
             _ = item_action_all_id(ctx, .Open, item.id, &filter)
         }
 
-        if item.id == get_id(ctx, "Windows") {
+        if item.id == driver.get_id(ctx, "Windows") {
             filter := ImGuiTestActionFilter.{}
             filter.require_all_status_flags = imgui.ImGuiItemStatusFlags_Openable
             filter.max_depth = 2
@@ -10911,7 +10933,7 @@ demo_cov_metrics_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome 
         }
 
         // Toggle all tools (to enable/disable them, then restore their initial state)
-        if item.id == get_id(ctx, "Tools") {
+        if item.id == driver.get_id(ctx, "Tools") {
             for n in 0..<2 {
                 // To exercise "Show Tables Rects" among others
                 window_focus(ctx, "//Dear ImGui Demo")
@@ -10968,7 +10990,7 @@ demo_cov_metrics_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome 
         }
 
         // Open fonts/glyphs
-        if item.id == get_id(ctx, "Fonts") {
+        if item.id == driver.get_id(ctx, "Fonts") {
             filter := ImGuiTestActionFilter.{}
             filter.require_all_status_flags = imgui.ImGuiItemStatusFlags_Openable
             filter.max_depth = 4
@@ -10978,7 +11000,7 @@ demo_cov_metrics_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome 
         }
 
         // FIXME-TESTS: in docking branch this is under Viewports
-        if item.id == get_id(ctx, "DrawLists") {
+        if item.id == driver.get_id(ctx, "DrawLists") {
             filter := ImGuiTestActionFilter.{}
             filter.max_depth = 2
             filter.max_item_count_per_depth = DEMO_COV_METRICS_COUNTS_DRAW_LISTS[0..<DEMO_COV_METRICS_COUNTS_DRAW_LISTS.count]
@@ -11041,7 +11063,7 @@ testengine_noerror_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcom
     item_click(ctx, "Button1")
     im_check(ctx, vars.int_1 == 1)?
     _ = window_info(ctx, "Non existing window 123456789", ImGuiTestOpFlags_NoError)
-    _ = window_info_id(ctx, get_id(ctx, "Non existing window ABC"), ImGuiTestOpFlags_NoError)
+    _ = window_info_id(ctx, driver.get_id(ctx, "Non existing window ABC"), ImGuiTestOpFlags_NoError)
     return .Ok
 }
 
@@ -11232,10 +11254,10 @@ testengine_ref_from_guifunc_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testin
     _ = imgui.begin(g, "Test Window", null, NO_SAVED)
     set_ref(ctx, "Test Window")
     _ = imgui.button(g, "Hello", f32.[0, 0])
-    im_check_eq(ctx, imgui.get_item_id(g), get_id(ctx, "Hello"))?
+    im_check_eq(ctx, imgui.get_item_id(g), driver.get_id(ctx, "Hello"))?
     set_ref(ctx, "Test Window/Wor")
     _ = imgui.button(g, "World", f32.[0, 0])
-    im_check_eq(ctx, imgui.get_item_id(g), get_id(ctx, "ld"))?
+    im_check_eq(ctx, imgui.get_item_id(g), driver.get_id(ctx, "ld"))?
     imgui.end(g)
     return .Ok
 }
@@ -11317,7 +11339,7 @@ testengine_ref_wildcard_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.O
      * Labels containing a slash: "\/" inhibits the path separator.
      */
     set_ref(ctx, "Test Window")
-    im_check_eq(ctx, item_info(ctx, "**/Hello\\/World").id, get_id(ctx, "Hello\\/World"))?
+    im_check_eq(ctx, item_info(ctx, "**/Hello\\/World").id, driver.get_id(ctx, "Hello\\/World"))?
     item_click(ctx, "**/Hello\\/World")
     item_click(ctx, "**/node2\\/sub/Test1c")
 
@@ -11464,22 +11486,22 @@ testengine_ref_windowinfo_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing
     info := ImGuiTestItemInfo.{}
 
     // Query by ID (not very useful but supported)
-    log_info(ctx, "## Test querying by ID")
-    info = window_info_id(ctx, get_id(ctx, "//Test Window/"))
+    driver.log_info(ctx, "## Test querying by ID")
+    info = window_info_id(ctx, driver.get_id(ctx, "//Test Window/"))
     testengine_ref_windowinfo_check_found(ctx, info, vars.id_array[0])?
 
     info = window_info_id(ctx, vars.id_array[1])
     testengine_ref_windowinfo_check_found(ctx, info, vars.id_array[1])?
 
     // Ensure that non-windows and non-existing windows are not found
-    info = window_info_id(ctx, get_id(ctx, "//Test Window/Item"), ImGuiTestOpFlags_NoError)
+    info = window_info_id(ctx, driver.get_id(ctx, "//Test Window/Item"), ImGuiTestOpFlags_NoError)
     testengine_ref_windowinfo_check_missing(ctx, info)?
 
-    info = window_info_id(ctx, get_id(ctx, "//Non Existing Window/"), ImGuiTestOpFlags_NoError)
+    info = window_info_id(ctx, driver.get_id(ctx, "//Non Existing Window/"), ImGuiTestOpFlags_NoError)
     testengine_ref_windowinfo_check_missing(ctx, info)?
 
     // Query by path
-    log_info(ctx, "## Test querying by Path")
+    driver.log_info(ctx, "## Test querying by Path")
     info = window_info(ctx, "//Test Window")
     testengine_ref_windowinfo_check_found(ctx, info, vars.id_array[0])?
 
@@ -12148,9 +12170,9 @@ testengine_hash_002_paths_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.
     if is_first_gui_frame(ctx) {
         // Test "/" prefix in GuiFunc mode
         button_id :: imgui.get_item_id(g)
-        im_check_eq(ctx, get_id(ctx, "/Button"), button_id)?
-        im_check_eq(ctx, get_id(ctx, "//Test Window/Button"), button_id)?
-        im_check_ne(ctx, get_id(ctx, "Button"), button_id)?
+        im_check_eq(ctx, driver.get_id(ctx, "/Button"), button_id)?
+        im_check_eq(ctx, driver.get_id(ctx, "//Test Window/Button"), button_id)?
+        im_check_ne(ctx, driver.get_id(ctx, "Button"), button_id)?
     }
     imgui.end(g)
     return .Ok
@@ -12166,14 +12188,14 @@ testengine_hash_002_paths_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing
 
     // $FOCUSED meta-variable refers to current focused window.
     window_focus(ctx, "Hello, world!")
-    im_check_eq(ctx, get_id(ctx, "//$FOCUSED"), im_hash_decorated_path("Hello, world!", 0))?
-    im_check_eq(ctx, get_id(ctx, "//$FOCUSED/Foo"), im_hash_decorated_path("Hello, world!/Foo", 0))?
+    im_check_eq(ctx, driver.get_id(ctx, "//$FOCUSED"), im_hash_decorated_path("Hello, world!", 0))?
+    im_check_eq(ctx, driver.get_id(ctx, "//$FOCUSED/Foo"), im_hash_decorated_path("Hello, world!/Foo", 0))?
 
     // Test that SetRef() locks the window
     set_ref(ctx, "//$FOCUSED")
-    im_check_eq(ctx, get_id(ctx, ""), im_hash_decorated_path("Hello, world!", 0))?
+    im_check_eq(ctx, driver.get_id(ctx, ""), im_hash_decorated_path("Hello, world!", 0))?
     window_focus(ctx, "//Test Window")
-    im_check_eq(ctx, get_id(ctx, ""), im_hash_decorated_path("Hello, world!", 0))?
+    im_check_eq(ctx, driver.get_id(ctx, ""), im_hash_decorated_path("Hello, world!", 0))?
 
     // Test tracking of current ref id window.
     frame_number := g.frame_count
@@ -12213,9 +12235,9 @@ testengine_hash_002_paths_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing
     // "//" and "/" prefixes.
     set_ref(ctx, "//Hello, world!/float")
     // "//" resets seed id.
-    im_check_eq(ctx, get_id(ctx, "//Foo"), im_hash_decorated_path("Foo", 0))?
+    im_check_eq(ctx, driver.get_id(ctx, "//Foo"), im_hash_decorated_path("Foo", 0))?
     // "/" uses current window as a seed.
-    im_check_eq(ctx, get_id(ctx, "/Foo"), im_hash_decorated_path("Hello, world!/Foo", 0))?
+    im_check_eq(ctx, driver.get_id(ctx, "/Foo"), im_hash_decorated_path("Hello, world!/Foo", 0))?
 
     // SetRef() with child windows.
     child_window :: window_info(ctx, "//Test Window/Child").window or_return im_check(ctx, false)
@@ -12603,7 +12625,7 @@ capture_demo_documents_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Ou
     item_check(ctx, "**/Eggplant")
     item_check(ctx, "**/A Rather Long Title")
     item_click(ctx, "##tabs/Eggplant###doc1")
-    set_ref_id(ctx, get_id(ctx, "##tabs/Eggplant###doc1"))
+    set_ref_id(ctx, driver.get_id(ctx, "##tabs/Eggplant###doc1"))
     mouse_move(ctx, "**/Modify")
     sleep(ctx, 1.0)
     return .Ok
@@ -12671,7 +12693,7 @@ capture_readme_misc_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outco
         f32.[window_custom_rendering.pos.x + window_custom_rendering.size.x + pad, window_custom_rendering.pos.y + pad]
     )
 
-    log_debug(ctx, "Setup Console window...")
+    driver.log_debug(ctx, "Setup Console window...")
     set_ref(ctx, "Dear ImGui Demo")
     menu_check(ctx, "Examples/Console")
     set_ref(ctx, "Example: Console")
@@ -12686,7 +12708,7 @@ capture_readme_misc_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outco
     key_chars_append_enter(ctx, "ELP")
     key_chars_append_enter(ctx, "hello, imgui world!")
 
-    log_debug(ctx, "Setup Demo window...")
+    driver.log_debug(ctx, "Setup Demo window...")
     set_ref(ctx, "Dear ImGui Demo")
     window_resize(ctx, "", f32.[fh * 35, viewport_size.y - pad * 2.0])
     window_move(ctx, "", viewport_pos + f32.[viewport_size.x - pad, pad], f32.[1.0, 0.0])
@@ -12696,7 +12718,7 @@ capture_readme_misc_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outco
     item_open(ctx, "Groups")
     scroll_to_item_y(ctx, "Layout & Scrolling")
 
-    log_debug(ctx, "Capture screenshot...")
+    driver.log_debug(ctx, "Capture screenshot...")
     set_ref(ctx, "")
 
     /*

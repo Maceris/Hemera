@@ -1,6 +1,7 @@
 package imgui_test_suite
 
 import testing from "std:testing"
+import imgui_test_driver as driver from "vendor:imgui/test_driver"
 import imgui from ".."
 
 /*

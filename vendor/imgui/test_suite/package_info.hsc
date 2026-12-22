@@ -1,8 +1,7 @@
 /**
  * Dear ImGui's test suite (imgui_test_engine's imgui_test_suite, Omar Cornut, MIT, test_suite/LICENSE.txt), ported
- * test by test over a driver of the port's own: context.hsc and the three files it names. The test engine the suite
- * runs on upstream is under a license that isn't MIT, so nothing of it is copied or translated; the driver is written
- * from what the suite's tests ask of it, and from Dear ImGui's own test engine hooks (g.test_engine_hooks).
+ * test by test over the port's own driver, vendor:imgui/test_driver. The test engine the suite runs on upstream is
+ * under a license that isn't MIT, so nothing of it is copied or translated.
  *
  * Each suite test is a #test, run with hemera --test: it registers its GUI function and test function with
  * run_test, which drives frames of a context of its own. A test whose sections of the port aren't ported yet skips

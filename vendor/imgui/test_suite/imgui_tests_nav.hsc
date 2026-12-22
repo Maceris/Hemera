@@ -2,6 +2,7 @@ package imgui_test_suite
 
 import testing from "std:testing"
 import imgui_demo from "vendor:imgui/demo"
+import imgui_test_driver as driver from "vendor:imgui/test_driver"
 import imgui from ".."
 
 /*
@@ -91,7 +92,7 @@ nav_basic_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     item_check(ctx, "Demo Window")
 
     g :: ctx.ui_context
-    im_check(ctx, g.nav_window != null && nav_window_id(g) == get_id(ctx, "//Dear ImGui Demo"))?
+    im_check(ctx, g.nav_window != null && nav_window_id(g) == driver.get_id(ctx, "//Dear ImGui Demo"))?
     return .Ok
 }
 
@@ -146,43 +147,43 @@ nav_scoring_1_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     set_ref(ctx, "Test Window")
     item_click(ctx, "Window options")
     item_open(ctx, "Window options")
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "Window options"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "Window options"))?
     key_press(ctx, key(.DownArrow))
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "table/AAAA"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "table/AAAA"))?
     key_press(ctx, key(.DownArrow))
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "table/DDDD"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "table/DDDD"))?
     key_press(ctx, key(.UpArrow))
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "table/AAAA"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "table/AAAA"))?
     key_press(ctx, key(.RightArrow))
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "table/BBBB"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "table/BBBB"))?
     key_press(ctx, key(.DownArrow))
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "table/EEEE"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "table/EEEE"))?
     key_press(ctx, key(.RightArrow))
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "table/FFFF"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "table/FFFF"))?
     key_press(ctx, key(.RightArrow))
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "table/FFFF"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "table/FFFF"))?
     key_press(ctx, key(.UpArrow))
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "table/CCCC"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "table/CCCC"))?
 
     // Test recorded preferred scoring pos
     key_press(ctx, key(.UpArrow))
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "Window options"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "Window options"))?
     key_press(ctx, key(.DownArrow))
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "table/CCCC"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "table/CCCC"))?
     key_press(ctx, key(.LeftArrow))
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "table/BBBB"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "table/BBBB"))?
     key_press(ctx, key(.UpArrow))
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "Window options"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "Window options"))?
     key_press(ctx, key(.DownArrow))
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "table/BBBB"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "table/BBBB"))?
     key_press(ctx, key(.UpArrow))
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "Window options"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "Window options"))?
 
     // Failing move resets preferred pos on this axis
     key_press(ctx, key(.RightArrow))
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "Window options"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "Window options"))?
     key_press(ctx, key(.DownArrow))
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "table/AAAA"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "table/AAAA"))?
 
     // Test that preferred pos is saved/restored on focus change
     key_press(ctx, key(.RightArrow))
@@ -194,9 +195,9 @@ nav_scoring_1_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     item_close(ctx, "//Dear ImGui Demo/Help")
     // Ctrl+Tab
     key_press(ctx, g.config_nav_windowing_key_next)
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "Window options"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "Window options"))?
     key_press(ctx, key(.DownArrow))
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "table/BBBB"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "table/BBBB"))?
     return .Ok
 }
 
@@ -391,9 +392,9 @@ nav_menu_alt_key_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome 
         im_check(ctx, g.nav_layer == .Menu)?
         menu_item_1 :: if step == 3 { "#COLLAPSE" } else { "##MenuBar/File" }
         menu_item_2 :: if step == 3 { "#CLOSE" } else { "##MenuBar/Edit" }
-        im_check_eq(ctx, g.nav_id, get_id(ctx, menu_item_1))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, menu_item_1))?
         key_press(ctx, key(.RightArrow))
-        im_check_eq(ctx, g.nav_id, get_id(ctx, menu_item_2))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, menu_item_2))?
 
         key_press(ctx, imgui.ImGuiMod_Alt)
         im_check(ctx, g.nav_layer == .Main)?
@@ -401,7 +402,7 @@ nav_menu_alt_key_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome 
         im_check(ctx, g.nav_layer == .Main)?
         // Verify nav id is reset for menu layer
         key_press(ctx, imgui.ImGuiMod_Alt)
-        im_check_eq(ctx, g.nav_id, get_id(ctx, menu_item_1))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, menu_item_1))?
         key_press(ctx, imgui.ImGuiMod_Alt)
 
         // Test that toggling layer steals active id.
@@ -489,10 +490,10 @@ nav_menu_alt_key_disabled_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing
     g :: ctx.ui_context
     set_ref(ctx, "Test Window")
     item_input(ctx, "Input")
-    im_check_eq(ctx, imgui.get_active_id(g), get_id(ctx, "Input"))?
+    im_check_eq(ctx, imgui.get_active_id(g), driver.get_id(ctx, "Input"))?
     key_press(ctx, imgui.ImGuiMod_Alt)
     key_press(ctx, key(.LeftAlt))
-    im_check_eq(ctx, imgui.get_active_id(g), get_id(ctx, "Input"))?
+    im_check_eq(ctx, imgui.get_active_id(g), driver.get_id(ctx, "Input"))?
     return .Ok
 }
 
@@ -571,11 +572,11 @@ nav_menu_wraparound_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outco
     g :: ctx.ui_context
     set_ref(ctx, "Dear ImGui Demo")
     menu_click(ctx, "Menu")
-    im_check(ctx, g.nav_id == get_id(ctx, "//$FOCUSED/New"))?
+    im_check(ctx, g.nav_id == driver.get_id(ctx, "//$FOCUSED/New"))?
     key_press(ctx, key(.UpArrow))
-    im_check(ctx, g.nav_id == get_id(ctx, "//$FOCUSED/Quit"))?
+    im_check(ctx, g.nav_id == driver.get_id(ctx, "//$FOCUSED/Quit"))?
     key_press(ctx, key(.DownArrow))
-    im_check(ctx, g.nav_id == get_id(ctx, "//$FOCUSED/New"))?
+    im_check(ctx, g.nav_id == driver.get_id(ctx, "//$FOCUSED/New"))?
     return .Ok
 }
 
@@ -662,13 +663,13 @@ nav_menu_close_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
         set_ref(ctx, "Test Window")
         menu_click(ctx, "Menu/Submenu1")
         key_press(ctx, key(.RightArrow))
-        im_check(ctx, g.nav_id == get_id(ctx, "//###Menu_01/A"))?
+        im_check(ctx, g.nav_id == driver.get_id(ctx, "//###Menu_01/A"))?
         im_check(ctx, g.nav_cursor_visible == true)?
         key_press(ctx, key(.DownArrow))
-        im_check(ctx, g.nav_id == get_id(ctx, "//###Menu_01/B"))?
+        im_check(ctx, g.nav_id == driver.get_id(ctx, "//###Menu_01/B"))?
         key_press(ctx, key(.LeftArrow))
         // Ensure navigation doesn't get us to Submenu2 which is at same Y position as B
-        im_check(ctx, g.nav_id == get_id(ctx, "//###Menu_00/Submenu1"))?
+        im_check(ctx, g.nav_id == driver.get_id(ctx, "//###Menu_00/Submenu1"))?
 
         menu_click(ctx, "Menu/Submenu2")
         if variant == 0 {
@@ -681,14 +682,14 @@ nav_menu_close_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
         item_click(ctx, "Tabs/Tab 1")
         // Activate nav, navigate to next tab
         key_press(ctx, key(.RightArrow))
-        im_check(ctx, g.nav_id == get_id(ctx, "Tabs/Tab 2"))?
+        im_check(ctx, g.nav_id == driver.get_id(ctx, "Tabs/Tab 2"))?
         // Navigate to first tab, not closing menu
         key_press(ctx, key(.LeftArrow))
-        im_check(ctx, g.nav_id == get_id(ctx, "Tabs/Tab 1"))?
+        im_check(ctx, g.nav_id == driver.get_id(ctx, "Tabs/Tab 1"))?
         if variant == 1 {
             // Navigation fails, not closing menu
             key_press(ctx, key(.LeftArrow))
-            im_check(ctx, g.nav_id == get_id(ctx, "Tabs/Tab 1"))?
+            im_check(ctx, g.nav_id == driver.get_id(ctx, "Tabs/Tab 1"))?
             // Exit child window nav
             key_press(ctx, key(.Escape))
         }
@@ -723,10 +724,10 @@ nav_menu_close_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     // Right key maintains submenu open if menu item was clicked.
     key_press(ctx, key(.RightArrow))
     im_check_eq(ctx, g.open_popup_stack.count, 2)?
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "//$FOCUSED/A"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "//$FOCUSED/A"))?
     // Down key correctly moves to a second item in submenu.
     key_press(ctx, key(.DownArrow))
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "//$FOCUSED/B"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "//$FOCUSED/B"))?
 
     popup_close_all(ctx)
     menu_click(ctx, "Menu")
@@ -735,10 +736,10 @@ nav_menu_close_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     // Right key maintains submenu open if menu item was hovered.
     key_press(ctx, key(.LeftArrow))
     im_check_eq(ctx, g.open_popup_stack.count, 2)?
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "//$FOCUSED/A"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "//$FOCUSED/A"))?
     // Down key correctly moves to a second item in submenu.
     key_press(ctx, key(.DownArrow))
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "//$FOCUSED/B"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "//$FOCUSED/B"))?
     return .Ok
 }
 
@@ -802,13 +803,13 @@ nav_menu_menuset_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome 
     // FIXME: ItemClick() would open menu and take focus to sub-menu
     nav_move_to(ctx, "Menu1")
     key_press(ctx, key(.DownArrow))
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "Menu2"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "Menu2"))?
     key_press(ctx, key(.RightArrow))
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "//$FOCUSED/float1"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "//$FOCUSED/float1"))?
     key_press(ctx, key(.DownArrow))
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "//$FOCUSED/MenuItem2"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "//$FOCUSED/MenuItem2"))?
     key_press(ctx, key(.LeftArrow))
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "Menu2"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "Menu2"))?
     return .Ok
 }
 
@@ -1025,12 +1026,12 @@ nav_ctrl_tab_nav_id_restore_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testi
 
         // Focus Window 2, ensure nav id was changed, navigate to the button
         window_focus(ctx, "Window 2")
-        im_check_ne(ctx, get_id(ctx, win1_button_ref), g.nav_id)?
+        im_check_ne(ctx, driver.get_id(ctx, win1_button_ref), g.nav_id)?
         nav_move_to_id(ctx, win2_button_id)
 
         // Ctrl+Tab back to previous window, check if nav id was restored
         key_press(ctx, chord_ctrl_tab)
-        im_check_eq(ctx, get_id(ctx, win1_button_ref), g.nav_id)?
+        im_check_eq(ctx, driver.get_id(ctx, win1_button_ref), g.nav_id)?
 
         // Ctrl+Tab back to previous window, check if nav id was restored
         key_press(ctx, chord_ctrl_tab)
@@ -1134,7 +1135,7 @@ nav_ctrl_tab_takes_activeid_away_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> 
     set_ref(ctx, "Test window 1")
     item_input(ctx, "InputText")
     key_chars_append(ctx, "123")
-    im_check_eq(ctx, g.active_id, get_id(ctx, "InputText"))?
+    im_check_eq(ctx, g.active_id, driver.get_id(ctx, "InputText"))?
     key_press(ctx, chord_ctrl_tab)
     im_check_eq(ctx, g.active_id, cast[imgui.ImGuiID](0))?
     sleep(ctx, 1.0)
@@ -1303,7 +1304,10 @@ nav_activate_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
 
     _ = imgui.begin(g, "Test Window", null, NO_SAVED)
 
-    activate_target :: get_id(ctx, if vars.step == 0 { "//Test Window/Button" } else { "//Test Window/InputText" })
+    activate_target :: driver.get_id(
+        ctx,
+        if vars.step == 0 { "//Test Window/Button" } else { "//Test Window/InputText" }
+    )
 
     if imgui.button(g, "Activate Src 0") {
         imgui.activate_item_by_id(g, activate_target)
@@ -1345,15 +1349,15 @@ nav_activate_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     vars.step = 1
     yield(ctx)
     item_click(ctx, "Activate Src 0")
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "//Test Window/InputText"))?
-    im_check_eq(ctx, g.active_id, get_id(ctx, "//Test Window/InputText"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "//Test Window/InputText"))?
+    im_check_eq(ctx, g.active_id, driver.get_id(ctx, "//Test Window/InputText"))?
     // Wait for route
     yield(ctx)
     key_press(ctx, key(.Escape))
     im_check_eq(ctx, g.active_id, cast[imgui.ImGuiID](0))?
     item_click(ctx, "//Window 2/Activate Src 2")
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "//Test Window/InputText"))?
-    im_check_eq(ctx, g.active_id, get_id(ctx, "//Test Window/InputText"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "//Test Window/InputText"))?
+    im_check_eq(ctx, g.active_id, driver.get_id(ctx, "//Test Window/InputText"))?
     return .Ok
 }
 
@@ -1389,7 +1393,7 @@ nav_input_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
 
     // Cross/Activate to apply + release ActiveId
     nav_key_input(ctx)
-    im_check(ctx, g.active_id == get_id(ctx, "//Test Window/InputText"))?
+    im_check(ctx, g.active_id == driver.get_id(ctx, "//Test Window/InputText"))?
     key_chars_replace_enter(ctx, "0")
     im_check_str_eq(ctx, c_string(vars.str_1[0..<vars.str_1.count]), "0")?
     nav_key_input(ctx)
@@ -1485,20 +1489,20 @@ nav_focus_restore_on_missing_window_test :: fn(ctx : ptr[mut ImGuiTestContext]) 
         nav_move_to(ctx, "Window 2/Button 2")
 
         window_focus(ctx, "Window 1")
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "Window 1/Button 1"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "Window 1/Button 1"))?
 
         window_focus(ctx, "Window 2")
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "Window 2/Button 2"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "Window 2/Button 2"))?
 
         ctx.generic_vars.bool_1 = false
         yield(ctx, 2)
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "Window 1/Button 1"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "Window 1/Button 1"))?
     }
 
     // Test entering child window and leaving it.
     window_focus(ctx, "Window 1")
     nav_move_to(ctx, "Window 1/Child")
-    im_check(ctx, g.nav_id == get_id(ctx, "Window 1/Child"))?
+    im_check(ctx, g.nav_id == driver.get_id(ctx, "Window 1/Child"))?
     im_check(ctx, (nav_window_flags(g) & imgui.ImGuiWindowFlags_ChildWindow) == 0)?
 
     // Enter child window
@@ -1507,12 +1511,12 @@ nav_focus_restore_on_missing_window_test :: fn(ctx : ptr[mut ImGuiTestContext]) 
     // Manipulate something
     key_press(ctx, key(.DownArrow))
     // Can't easily include child window name in ID because the / gets inhibited...
-    im_check(ctx, g.nav_id == get_id(ctx, "//$FOCUSED/Button 4"))?
+    im_check(ctx, g.nav_id == driver.get_id(ctx, "//$FOCUSED/Button 4"))?
     nav_key_activate(ctx)
     // Leave child window
     key_press(ctx, key(.Escape))
     // Focus resumes last location before entering child window
-    im_check(ctx, g.nav_id == get_id(ctx, "Window 1/Child"))?
+    im_check(ctx, g.nav_id == driver.get_id(ctx, "Window 1/Child"))?
     return .Ok
 }
 
@@ -1562,7 +1566,7 @@ nav_focus_restore_menu_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Ou
         // Activate first item in the menu.
         nav_key_activate(ctx)
         // Verify NavId was restored to initial value.
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "Configuration"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "Configuration"))?
 
         /*
          * Test focus restoration to the item within a child window.
@@ -1587,7 +1591,7 @@ nav_focus_restore_menu_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Ou
         // Activate first item in the menu.
         nav_key_activate(ctx)
         // Verify NavId was restored to initial value.
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "$$1/1"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "$$1/1"))?
 
         set_ref(ctx, "Dear ImGui Demo")
         item_close(ctx, "Scrolling")
@@ -1619,7 +1623,7 @@ nav_focus_clear_on_void_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.O
     for mouse_button in 0..<2 {
         item_open(ctx, "Help")
         item_close(ctx, "Help")
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "Help"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "Help"))?
         im_check(ctx, g.nav_window == get_window_by_ref(ctx, ""))?
         // FIXME-TESTS: Should test for both cases.
         im_check(ctx, (g.io.config_flags & imgui.ImGuiConfigFlags_NavEnableKeyboard) != 0)?
@@ -1741,29 +1745,29 @@ nav_focus_scope_2_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome
     g :: ctx.ui_context
     set_ref(ctx, "Test Window")
     item_click(ctx, "0")
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "0"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "0"))?
     key_press(ctx, key(.Tab))
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "0"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "0"))?
 
     item_click(ctx, "1A")
     key_press(ctx, key(.Tab))
     // Highlight reappears after we mouse-click
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "1A"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "1A"))?
     key_press(ctx, key(.Tab))
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "1B"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "1B"))?
     key_press(ctx, key(.Tab))
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "1C"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "1C"))?
     key_press(ctx, key(.Tab))
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "1A"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "1A"))?
     key_press(ctx, key(.Tab) | imgui.ImGuiMod_Shift)
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "1C"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "1C"))?
 
     item_click(ctx, "2C")
     key_press(ctx, key(.Tab))
     // Highlight reappears after we mouse-click
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "2C"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "2C"))?
     key_press(ctx, key(.Tab))
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "2A"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "2A"))?
     return .Ok
 }
 
@@ -1841,10 +1845,10 @@ nav_focus_default_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome
         yield(ctx, 2)
         im_check(ctx, g.nav_layer == .Main)?
         if !vars.set_focus {
-            im_check_eq(ctx, g.nav_id, get_id(ctx, "Window/##1"))?
+            im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "Window/##1"))?
         }
         else {
-            im_check_eq(ctx, g.nav_id, get_id(ctx, "Window/##2"))?
+            im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "Window/##2"))?
         }
         input :: item_info(ctx, "Window/##2")
         im_check_eq(ctx, imgui.rect_contains_rect(&window.inner_clip_rect, input.rect_full), vars.set_focus)?
@@ -1983,34 +1987,34 @@ nav_flattened_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     window_resize(ctx, "//Test Window", f32.[0.0, 0.0])
 
     // Navigating in child
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "//Test Window/Button 1"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "//Test Window/Button 1"))?
     key_press(ctx, key(.DownArrow))
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "//Test Window/Button 2"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "//Test Window/Button 2"))?
     key_press(ctx, key(.RightArrow))
 
     // Parent -> Child
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "//$FOCUSED/Child 1 Button 2"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "//$FOCUSED/Child 1 Button 2"))?
     key_press(ctx, key(.UpArrow))
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "//$FOCUSED/Child 1 Button 1"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "//$FOCUSED/Child 1 Button 1"))?
 
     // Child -> Parent
     key_press(ctx, key(.LeftArrow))
     key_press(ctx, key(.DownArrow))
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "//Test Window/Button 2"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "//Test Window/Button 2"))?
 
     // Parent -> Child -> Child
     key_press(ctx, key(.RightArrow))
     key_press(ctx, key(.RightArrow))
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "//$FOCUSED/Child 2 Button 2"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "//$FOCUSED/Child 2 Button 2"))?
 
     // Child -> nested Child
     key_press(ctx, key(.RightArrow))
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "//$FOCUSED/Child 3B Button 2"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "//$FOCUSED/Child 3B Button 2"))?
 
     // Test focus loss + restore by clicking on resize grip
     window :: get_window_by_ref(ctx, "//Test Window") or_return im_check(ctx, false)
     item_click_id(ctx, imgui.get_window_resize_handle_id(window, 7))
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "//$FOCUSED/Child 3B Button 2"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "//$FOCUSED/Child 3B Button 2"))?
 
     // FIXME: test PageUp/PageDown on child
     return .Ok
@@ -2115,7 +2119,7 @@ nav_highlight_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     im_check(ctx, g.nav_cursor_visible == true)?
     im_check(ctx, g.nav_highlight_item_under_nav == true)?
     key_press(ctx, key(.UpArrow))
-    im_check(ctx, g.nav_id == get_id(ctx, "Help"))?
+    im_check(ctx, g.nav_id == driver.get_id(ctx, "Help"))?
     im_check(ctx, g.nav_cursor_visible == true)?
     im_check(ctx, g.nav_highlight_item_under_nav == true)?
     mouse_move(ctx, "Help")
@@ -2133,7 +2137,7 @@ nav_highlight_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     item_click(ctx, "Tabbing/2")
     im_check(ctx, g.nav_cursor_visible == false)?
     key_press(ctx, key(.Tab))
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "Tabbing/3"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "Tabbing/3"))?
     im_check(ctx, g.nav_cursor_visible == true)?
     return .Ok
 }
@@ -2187,13 +2191,13 @@ nav_appended_popup_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcom
     set_ref_window(ctx, nav_window)
 
     // Navigate to "c" item.
-    im_check_eq(ctx, imgui.get_focus_id(g), get_id(ctx, "a"))?
+    im_check_eq(ctx, imgui.get_focus_id(g), driver.get_id(ctx, "a"))?
     key_press(ctx, key(.DownArrow))
     key_press(ctx, key(.DownArrow))
-    im_check_eq(ctx, imgui.get_focus_id(g), get_id(ctx, "c"))?
+    im_check_eq(ctx, imgui.get_focus_id(g), driver.get_id(ctx, "c"))?
     key_press(ctx, key(.DownArrow))
     key_press(ctx, key(.DownArrow))
-    im_check_eq(ctx, imgui.get_focus_id(g), get_id(ctx, "a"))?
+    im_check_eq(ctx, imgui.get_focus_id(g), driver.get_id(ctx, "a"))?
     return .Ok
 }
 
@@ -2273,11 +2277,11 @@ nav_from_clipped_item_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Out
         key_press(ctx, key(if keyboard { imgui.ImGuiKey.DownArrow } else { imgui.ImGuiKey.GamepadDpadDown }))
         if keyboard {
             // Started Nav from Button 0,0 (Previous NavID)
-            im_check_eq(ctx, imgui.get_focus_id(ctx.ui_context), get_id(ctx, "Button 0,1"))?
+            im_check_eq(ctx, imgui.get_focus_id(ctx.ui_context), driver.get_id(ctx, "Button 0,1"))?
         }
         else {
             // Started Nav from Button 0,2 (Visible)
-            im_check_eq(ctx, imgui.get_focus_id(ctx.ui_context), get_id(ctx, "Button 0,3"))?
+            im_check_eq(ctx, imgui.get_focus_id(ctx.ui_context), driver.get_id(ctx, "Button 0,3"))?
         }
 
         // Move to opposite direction than previous operation in order to trigger scrolling focused item into view
@@ -2291,10 +2295,10 @@ nav_from_clipped_item_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Out
         scroll_to_top(ctx, "")
         key_press(ctx, key(if keyboard { imgui.ImGuiKey.UpArrow } else { imgui.ImGuiKey.GamepadDpadUp }))
         if keyboard {
-            im_check_eq(ctx, imgui.get_focus_id(ctx.ui_context), get_id(ctx, "Button 0,3"))?
+            im_check_eq(ctx, imgui.get_focus_id(ctx.ui_context), driver.get_id(ctx, "Button 0,3"))?
         }
         else {
-            im_check_eq(ctx, imgui.get_focus_id(ctx.ui_context), get_id(ctx, "Button 0,2"))?
+            im_check_eq(ctx, imgui.get_focus_id(ctx.ui_context), driver.get_id(ctx, "Button 0,2"))?
         }
 
         key_press(ctx, key(.DownArrow))
@@ -2306,10 +2310,10 @@ nav_from_clipped_item_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Out
         scroll_to_top(ctx, "")
         key_press(ctx, key(if keyboard { imgui.ImGuiKey.RightArrow } else { imgui.ImGuiKey.GamepadDpadRight }))
         if keyboard {
-            im_check_eq(ctx, imgui.get_focus_id(ctx.ui_context), get_id(ctx, "Button 1,0"))?
+            im_check_eq(ctx, imgui.get_focus_id(ctx.ui_context), driver.get_id(ctx, "Button 1,0"))?
         }
         else {
-            im_check_eq(ctx, imgui.get_focus_id(ctx.ui_context), get_id(ctx, "Button 3,0"))?
+            im_check_eq(ctx, imgui.get_focus_id(ctx.ui_context), driver.get_id(ctx, "Button 3,0"))?
         }
 
         key_press(ctx, key(.LeftArrow))
@@ -2321,10 +2325,10 @@ nav_from_clipped_item_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Out
         scroll_to_top(ctx, "")
         key_press(ctx, key(if keyboard { imgui.ImGuiKey.LeftArrow } else { imgui.ImGuiKey.GamepadDpadLeft }))
         if keyboard {
-            im_check_eq(ctx, imgui.get_focus_id(ctx.ui_context), get_id(ctx, "Button 3,0"))?
+            im_check_eq(ctx, imgui.get_focus_id(ctx.ui_context), driver.get_id(ctx, "Button 3,0"))?
         }
         else {
-            im_check_eq(ctx, imgui.get_focus_id(ctx.ui_context), get_id(ctx, "Button 2,0"))?
+            im_check_eq(ctx, imgui.get_focus_id(ctx.ui_context), driver.get_id(ctx, "Button 2,0"))?
         }
 
         key_press(ctx, key(if keyboard { imgui.ImGuiKey.RightArrow } else { imgui.ImGuiKey.GamepadDpadRight }))
@@ -2420,37 +2424,37 @@ nav_page_home_end_arrows_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.
 
         key_press(ctx, key(.PageDown))
         // Now focus changes to a last visible button.
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "OK 20"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "OK 20"))?
         // Window is not scrolled.
         im_check(ctx, window.scroll.y == 0.0)?
         key_press(ctx, key(.PageDown))
         // Focus item on the next "page".
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "OK 40"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "OK 40"))?
         im_check(ctx, window.scroll.y > 0.0)?
         // Focus last item.
         key_press(ctx, key(.End))
         im_check(ctx, window.scroll.y == window.scroll_max.y)?
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "OK 199"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "OK 199"))?
         key_press(ctx, key(.PageUp))
         // Focus first item visible in the last section.
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "OK 179"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "OK 179"))?
         // Window is not scrolled.
         im_check(ctx, window.scroll.y == window.scroll_max.y)?
         key_press(ctx, key(.PageUp))
         // Focus first item of previous "page".
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "OK 159"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "OK 159"))?
         // Window is not scrolled.
         im_check(ctx, 0 < window.scroll.y && window.scroll.y < window.scroll_max.y)?
         key_press(ctx, key(.RightArrow))
         im_check(ctx, window.scroll.x > 0.0)?
         // Focus first item in a second column, scrollbar moves.
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "OK B159"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "OK B159"))?
         key_press(ctx, key(.LeftArrow))
         // Focus first item in a second column, scrollbar moves.
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "OK 159"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "OK 159"))?
         key_press(ctx, key(.Home))
         // Focus very first item.
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "OK 0"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "OK 0"))?
         // Window is scrolled to the start.
         im_check_eq(ctx, window.scroll.y, 0.0)?
 
@@ -2461,20 +2465,20 @@ nav_page_home_end_arrows_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.
         key_press(ctx, key(.DownArrow))
         im_check(ctx, window.scroll.y == 0.0)?
         // Focus second item without moving scrollbar.
-        im_check(ctx, g.nav_id == get_id(ctx, "OK 1"))?
+        im_check(ctx, g.nav_id == driver.get_id(ctx, "OK 1"))?
         key_press(ctx, key(.UpArrow))
         im_check(ctx, window.scroll.y == 0.0)?
         // Focus first item without moving scrollbar.
-        im_check(ctx, g.nav_id == get_id(ctx, "OK 0"))?
+        im_check(ctx, g.nav_id == driver.get_id(ctx, "OK 0"))?
         im_check(ctx, window.scroll.x == 0.0)?
         key_press(ctx, key(.RightArrow))
         im_check(ctx, window.scroll.x > 0.0)?
         // Focus first item in a second column, scrollbar moves.
-        im_check(ctx, g.nav_id == get_id(ctx, "OK B0"))?
+        im_check(ctx, g.nav_id == driver.get_id(ctx, "OK B0"))?
         key_press(ctx, key(.LeftArrow))
         im_check_eq(ctx, window.scroll.x, 0.0)?
         // Focus first item in first column, scrollbar moves back.
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "OK 0"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "OK 0"))?
     }
     return .Ok
 }
@@ -2729,27 +2733,27 @@ nav_tabbing_basic_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome
 
             im_check_eq(ctx, g.active_id, cast[imgui.ImGuiID](0))?
             key_press(ctx, key(.Tab))
-            im_check_eq(ctx, g.active_id, get_id(ctx, "Item0"))?
+            im_check_eq(ctx, g.active_id, driver.get_id(ctx, "Item0"))?
             key_press(ctx, key(.Tab))
-            im_check_eq(ctx, g.active_id, get_id(ctx, "Item1"))?
+            im_check_eq(ctx, g.active_id, driver.get_id(ctx, "Item1"))?
             key_press(ctx, key(.Tab))
-            im_check_eq(ctx, g.active_id, get_id(ctx, "Item3"))?
+            im_check_eq(ctx, g.active_id, driver.get_id(ctx, "Item3"))?
             key_press(ctx, key(.Tab))
-            im_check_eq(ctx, g.active_id, get_id(ctx, "Item4"))?
+            im_check_eq(ctx, g.active_id, driver.get_id(ctx, "Item4"))?
 
             // Test wrapping
             key_press(ctx, key(.Tab))
-            im_check_eq(ctx, g.active_id, get_id(ctx, "Item0"))?
+            im_check_eq(ctx, g.active_id, driver.get_id(ctx, "Item0"))?
 
             // Test Shift+Tab
             key_press(ctx, imgui.ImGuiMod_Shift | key(.Tab))
-            im_check_eq(ctx, g.active_id, get_id(ctx, "Item4"))?
+            im_check_eq(ctx, g.active_id, driver.get_id(ctx, "Item4"))?
             key_press(ctx, imgui.ImGuiMod_Shift | key(.Tab))
-            im_check_eq(ctx, g.active_id, get_id(ctx, "Item3"))?
+            im_check_eq(ctx, g.active_id, driver.get_id(ctx, "Item3"))?
             key_press(ctx, imgui.ImGuiMod_Shift | key(.Tab))
-            im_check_eq(ctx, g.active_id, get_id(ctx, "Item1"))?
+            im_check_eq(ctx, g.active_id, driver.get_id(ctx, "Item1"))?
             key_press(ctx, imgui.ImGuiMod_Shift | key(.Tab))
-            im_check_eq(ctx, g.active_id, get_id(ctx, "Item0"))?
+            im_check_eq(ctx, g.active_id, driver.get_id(ctx, "Item0"))?
             key_press(ctx, key(.Escape))
 
             /*
@@ -2757,14 +2761,14 @@ nav_tabbing_basic_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome
              * <-- Activate with mouse
              */
             item_input(ctx, "Item2")
-            im_check_eq(ctx, g.active_id, get_id(ctx, "Item2"))?
+            im_check_eq(ctx, g.active_id, driver.get_id(ctx, "Item2"))?
             key_press(ctx, key(.Tab))
-            im_check_eq(ctx, g.active_id, get_id(ctx, "Item3"))?
+            im_check_eq(ctx, g.active_id, driver.get_id(ctx, "Item3"))?
             // <-- Activate with mouse
             item_input(ctx, "Item2")
-            im_check_eq(ctx, g.active_id, get_id(ctx, "Item2"))?
+            im_check_eq(ctx, g.active_id, driver.get_id(ctx, "Item2"))?
             key_press(ctx, imgui.ImGuiMod_Shift | key(.Tab))
-            im_check_eq(ctx, g.active_id, get_id(ctx, "Item1"))?
+            im_check_eq(ctx, g.active_id, driver.get_id(ctx, "Item1"))?
 
             // <-- Activate with mouse. This disable nav cursor.
             item_input(ctx, "Item0")
@@ -2834,13 +2838,13 @@ nav_tabbing_clipped_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outco
     storage : u8[32]
     for n in 0..<52 {
         key_press(ctx, key(.Tab))
-        im_check_eq(ctx, g.active_id, get_id(ctx, format_into(storage, "Input%", n % 50)))?
+        im_check_eq(ctx, g.active_id, driver.get_id(ctx, format_into(storage, "Input%", n % 50)))?
     }
     // Should be on 51
     for n in 0..<4 {
-        im_check_eq(ctx, g.active_id, get_id(ctx, format_into(storage, "Input%", (51 - n) % 50)))?
+        im_check_eq(ctx, g.active_id, driver.get_id(ctx, format_into(storage, "Input%", (51 - n) % 50)))?
         key_press(ctx, imgui.ImGuiMod_Shift | key(.Tab))
-        im_check_eq(ctx, g.active_id, get_id(ctx, format_into(storage, "Input%", (50 - n) % 50)))?
+        im_check_eq(ctx, g.active_id, driver.get_id(ctx, format_into(storage, "Input%", (50 - n) % 50)))?
     }
     return .Ok
 }
@@ -3057,7 +3061,7 @@ nav_focus_api_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     im_check(ctx, g.active_id == 0)?
     im_check(ctx, vars.status.activated == 0)?
     yield(ctx)
-    im_check_eq(ctx, g.active_id, get_id(ctx, "Text1"))?
+    im_check_eq(ctx, g.active_id, driver.get_id(ctx, "Text1"))?
     im_check(ctx, vars.status.activated == 1)?
 
     // Test that ActiveID gets cleared when not alive
@@ -3071,7 +3075,7 @@ nav_focus_api_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     im_check(ctx, g.active_id == 0)?
     im_check(ctx, vars.status.activated == 0)?
     yield(ctx)
-    im_check_eq(ctx, g.active_id, get_id(ctx, "Text2"))?
+    im_check_eq(ctx, g.active_id, driver.get_id(ctx, "Text2"))?
     im_check_eq(ctx, vars.status.activated, 1)?
 
     vars.step = 0
@@ -3084,7 +3088,7 @@ nav_focus_api_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     im_check(ctx, vars.status.active == 0)?
     item_click(ctx, "Focus")
     yield(ctx, 2)
-    im_check_eq(ctx, g.active_id, get_id(ctx, "TextMultiline1"))?
+    im_check_eq(ctx, g.active_id, driver.get_id(ctx, "TextMultiline1"))?
     im_check(ctx, vars.status.active == 1)?
 
     // Test that ActiveID gets cleared when not alive
@@ -3099,7 +3103,7 @@ nav_focus_api_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     im_check(ctx, vars.status.active == 0)?
     item_click(ctx, "Focus")
     yield(ctx, 2)
-    im_check_eq(ctx, g.active_id, get_id(ctx, "TextMultiline2"))?
+    im_check_eq(ctx, g.active_id, driver.get_id(ctx, "TextMultiline2"))?
     im_check_eq(ctx, vars.status.active, 1)?
 
     // Test non-wrapping of SetKeyboardFocusHere(0)
@@ -3117,20 +3121,20 @@ nav_focus_api_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     yield(ctx, 2)
     vars.step = 3
     yield(ctx, 2)
-    im_check_eq(ctx, g.active_id, get_id(ctx, "Text2"))?
+    im_check_eq(ctx, g.active_id, driver.get_id(ctx, "Text2"))?
 
     // Test accessing a sub-component
     vars.step = 0
     yield(ctx, 2)
     vars.step = 4
     yield(ctx, 2)
-    im_check_eq(ctx, g.active_id, get_id(ctx, "Float4/$$2"))?
+    im_check_eq(ctx, g.active_id, driver.get_id(ctx, "Float4/$$2"))?
 
     // Test focusing next item when it disappears (#432)
     vars.step = 5
     vars.bool_1 = true
     yield(ctx, 2)
-    im_check_eq(ctx, g.active_id, get_id(ctx, "Text1"))?
+    im_check_eq(ctx, g.active_id, driver.get_id(ctx, "Text1"))?
     im_check_eq(ctx, vars.status.activated, 0)?
     vars.bool_1 = false
     yield(ctx)
@@ -3142,7 +3146,7 @@ nav_focus_api_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     vars.step = 6
     vars.bool_1 = true
     yield(ctx, 2)
-    im_check_eq(ctx, g.active_id, get_id(ctx, "Text1"))?
+    im_check_eq(ctx, g.active_id, driver.get_id(ctx, "Text1"))?
     im_check_eq(ctx, vars.status.activated, 0)?
     vars.bool_1 = false
     yield(ctx)
@@ -3153,7 +3157,7 @@ nav_focus_api_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     // Test API focusing an item that has PushTabStop(false)
     vars.step = 7
     yield(ctx, 2)
-    im_check_eq(ctx, g.active_id, get_id(ctx, "Text1"))?
+    im_check_eq(ctx, g.active_id, driver.get_id(ctx, "Text1"))?
     im_check_eq(ctx, vars.status.activated, 1)?
 
     // While we are there verify that we can use the InputText() while repeatedly refocusing it (issue #4682)
@@ -3172,7 +3176,7 @@ nav_focus_api_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     vars.step = 8
     vars.bool_1 = true
     yield(ctx, 2)
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "Button1"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "Button1"))?
     im_check_eq(ctx, vars.status.activated, 0)?
     return .Ok
 }
@@ -3256,7 +3260,7 @@ nav_focus_api_clipped_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Out
     yield(ctx)
     im_check(ctx, g.active_id == 0)?
     yield(ctx)
-    im_check(ctx, g.active_id == get_id(ctx, "Text1"))?
+    im_check(ctx, g.active_id == driver.get_id(ctx, "Text1"))?
     im_check(ctx, vars.status[0].visible == 1)?
     im_check(ctx, vars.status[1].visible == 0)?
     im_check(ctx, vars.status[2].visible == 0)?
@@ -3264,14 +3268,14 @@ nav_focus_api_clipped_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Out
 
     vars.step = 2
     yield(ctx, 2)
-    im_check(ctx, g.active_id == get_id(ctx, "Text2"))?
+    im_check(ctx, g.active_id == driver.get_id(ctx, "Text2"))?
     im_check(ctx, vars.status[0].visible == 0)?
     im_check(ctx, vars.status[1].visible == 1)?
     im_check(ctx, vars.status[2].visible == 0)?
 
     vars.step = 3
     yield(ctx, 2)
-    im_check(ctx, g.active_id == get_id(ctx, "Text3"))?
+    im_check(ctx, g.active_id == driver.get_id(ctx, "Text3"))?
     im_check(ctx, vars.status[0].visible == 0)?
     im_check(ctx, vars.status[1].visible == 0)?
     im_check(ctx, vars.status[2].visible == 1)?
@@ -3280,7 +3284,7 @@ nav_focus_api_clipped_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Out
     yield(ctx)
     vars.step = 0
     yield(ctx)
-    im_check(ctx, g.active_id == get_id(ctx, "Text1"))?
+    im_check(ctx, g.active_id == driver.get_id(ctx, "Text1"))?
     im_check(ctx, vars.status[0].visible == 1)?
     im_check(ctx, vars.status[1].visible == 0)?
     im_check(ctx, vars.status[2].visible == 0)?
@@ -3343,13 +3347,13 @@ nav_focus_api_remote_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outco
 nav_focus_api_remote_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     g :: ctx.ui_context
     item_click(ctx, "//Test Window 1/Focus A")
-    im_check_eq(ctx, g.active_id, get_id(ctx, "//Test Window 1/Item A"))?
+    im_check_eq(ctx, g.active_id, driver.get_id(ctx, "//Test Window 1/Item A"))?
     item_click(ctx, "//Test Window 1/Focus B")
-    im_check_eq(ctx, g.active_id, get_id(ctx, "//Test Window 2/Item B"))?
+    im_check_eq(ctx, g.active_id, driver.get_id(ctx, "//Test Window 2/Item B"))?
     item_click(ctx, "//Test Window 2/Focus A")
-    im_check_eq(ctx, g.active_id, get_id(ctx, "//Test Window 1/Item A"))?
+    im_check_eq(ctx, g.active_id, driver.get_id(ctx, "//Test Window 1/Item A"))?
     item_click(ctx, "//Test Window 2/Focus B")
-    im_check_eq(ctx, g.active_id, get_id(ctx, "//Test Window 2/Item B"))?
+    im_check_eq(ctx, g.active_id, driver.get_id(ctx, "//Test Window 2/Item B"))?
     return .Ok
 }
 
@@ -3391,7 +3395,7 @@ nav_focus_api_on_window_void_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> test
     window_focus(ctx, "")
     mouse_move_to_pos(ctx, vars.pos)
     mouse_click(ctx)
-    im_check_eq(ctx, imgui.get_active_id(ctx.ui_context), get_id(ctx, "float"))?
+    im_check_eq(ctx, imgui.get_active_id(ctx.ui_context), driver.get_id(ctx, "float"))?
     return .Ok
 }
 
@@ -3494,64 +3498,64 @@ nav_wrapping_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
         vars.wrap_flags = imgui.ImGuiNavMoveFlags_None
         item_click(ctx, "0,0")
         key_press(ctx, key_right)
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "0,1"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "0,1"))?
         key_press(ctx, key_right)
         key_press(ctx, key_right)
-        im_check(ctx, g.nav_id == get_id(ctx, "0,3"))?
+        im_check(ctx, g.nav_id == driver.get_id(ctx, "0,3"))?
         key_press(ctx, key_right)
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "0,3"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "0,3"))?
         item_click(ctx, "3,1")
         key_press(ctx, key_right)
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "3,1"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "3,1"))?
         item_click(ctx, "2,2")
         key_press(ctx, key_down)
         /*
          * FIXME: 2023/05/15: It is debatable whether pressing down here should reach (3,1). The opposite (3,1) + Right
          * currently doesn't reach (2.2)
          */
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "3,1"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "3,1"))?
         key_press(ctx, key_up)
         // Restore preferred pos
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "2,2"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "2,2"))?
 
         vars.wrap_flags = imgui.ImGuiNavMoveFlags_WrapX
         item_click(ctx, "0,0")
         key_press(ctx, key_right)
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "0,1"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "0,1"))?
         key_press(ctx, key_right)
         key_press(ctx, key_right)
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "0,3"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "0,3"))?
         key_press(ctx, key_right)
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "1,0"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "1,0"))?
         // Mash to get to the end of list
         for n in 0..<50 {
             key_press(ctx, key_right)
         }
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "3,1"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "3,1"))?
         key_press(ctx, key_left)
         key_press(ctx, key_left)
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "2,3"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "2,3"))?
 
         vars.wrap_flags = imgui.ImGuiNavMoveFlags_LoopX
         item_click(ctx, "0,0")
         key_press(ctx, key_right)
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "0,1"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "0,1"))?
         key_press(ctx, key_right)
         key_press(ctx, key_right)
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "0,3"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "0,3"))?
         key_press(ctx, key_right)
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "0,0"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "0,0"))?
         key_press(ctx, key_left)
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "0,3"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "0,3"))?
         item_click(ctx, "3,0")
         key_press(ctx, key_right)
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "3,1"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "3,1"))?
         key_press(ctx, key_right)
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "3,0"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "3,0"))?
         key_press(ctx, key_left)
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "3,1"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "3,1"))?
         key_press(ctx, key_left)
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "3,0"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "3,0"))?
 
         /*
          * FIXME: LoopY/WrapY currently have some issues easy to see with AltLayout=false
@@ -3560,15 +3564,15 @@ nav_wrapping_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
         vars.wrap_flags = imgui.ImGuiNavMoveFlags_LoopY
         item_click(ctx, "0,0")
         key_press(ctx, key_right)
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "0,1"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "0,1"))?
         key_press(ctx, key_down)
         key_press(ctx, key_down)
         key_press(ctx, key_down)
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "3,1"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "3,1"))?
         key_press(ctx, key_down)
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "0,1"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "0,1"))?
         key_press(ctx, key_up)
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "3,1"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "3,1"))?
     }
 
     /*
@@ -3628,15 +3632,15 @@ nav_wrapping_clipped_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outc
         key_down :: key(if input_source == 0 { imgui.ImGuiKey.DownArrow } else { imgui.ImGuiKey.GamepadDpadDown })
 
         for n in 0..<52 {
-            im_check_eq(ctx, g.nav_id, get_id(ctx, format_into(storage, "Input%", n % 50)))?
+            im_check_eq(ctx, g.nav_id, driver.get_id(ctx, format_into(storage, "Input%", n % 50)))?
             key_press(ctx, key_down)
-            im_check_eq(ctx, g.nav_id, get_id(ctx, format_into(storage, "Input%", (n + 1) % 50)))?
+            im_check_eq(ctx, g.nav_id, driver.get_id(ctx, format_into(storage, "Input%", (n + 1) % 50)))?
         }
         // Should be on 51
         for n in 0..<4 {
-            im_check_eq(ctx, g.nav_id, get_id(ctx, format_into(storage, "Input%", (52 - n) % 50)))?
+            im_check_eq(ctx, g.nav_id, driver.get_id(ctx, format_into(storage, "Input%", (52 - n) % 50)))?
             key_press(ctx, key_up)
-            im_check_eq(ctx, g.nav_id, get_id(ctx, format_into(storage, "Input%", (51 - n) % 50)))?
+            im_check_eq(ctx, g.nav_id, driver.get_id(ctx, format_into(storage, "Input%", (51 - n) % 50)))?
         }
 
         nav_move_to(ctx, "Input0")
@@ -3722,17 +3726,17 @@ nav_columns_clip_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome 
             }
         }
         item_click(ctx, item_l)
-        im_check_eq(ctx, g.nav_id, get_id(ctx, item_l))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, item_l))?
         key_press(ctx, key(.RightArrow))
-        im_check_eq(ctx, g.nav_id, get_id(ctx, item_r))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, item_r))?
         // No-op
         key_press(ctx, key(.RightArrow))
-        im_check_eq(ctx, g.nav_id, get_id(ctx, item_r))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, item_r))?
         key_press(ctx, key(.LeftArrow))
-        im_check_eq(ctx, g.nav_id, get_id(ctx, item_l))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, item_l))?
         // No-op
         key_press(ctx, key(.LeftArrow))
-        im_check_eq(ctx, g.nav_id, get_id(ctx, item_l))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, item_l))?
     }
     return .Ok
 }

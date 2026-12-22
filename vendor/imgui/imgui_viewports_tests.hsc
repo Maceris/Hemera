@@ -6,7 +6,7 @@ import testing from "std:testing"
 
 /*
  * Tests of VIEWPORTS, PLATFORM WINDOWS with ImGuiConfigFlags_ViewportsEnable, upstream's behavior as the expectation.
- * Their platform backend is a mock of the test's own, as the suite's (test_suite/driver_viewports.hsc) is: platform
+ * Their platform backend is a mock of the test's own, as the suite's (test_driver/driver_viewports.hsc) is: platform
  * windows that are records in memory, on one 1920x1080 monitor, with the main viewport's window at (100, 100).
  */
 

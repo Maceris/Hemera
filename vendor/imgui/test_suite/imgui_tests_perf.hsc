@@ -4,6 +4,7 @@ import runtime from "base:runtime"
 import math from "std:math"
 import testing from "std:testing"
 import imgui_demo from "vendor:imgui/demo"
+import imgui_test_driver as driver from "vendor:imgui/test_driver"
 import imgui from ".."
 
 /*
@@ -260,7 +261,7 @@ perf_draw_prim_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     // Save old flags as some of these tests manipulate them
     old_flags :: draw_list.flags
     if is_first_test_frame(ctx) {
-        log_debug(ctx, "Drawing % primitives...", loop_count)
+        driver.log_debug(ctx, "Drawing % primitives...", loop_count)
     }
     match perf_arg_variant(ctx) {
         case DRAW_PRIM_FUNC_RECT_STROKE => {
@@ -578,7 +579,7 @@ perf_draw_prim_mixed_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outco
     // Save old flags as some of these tests manipulate them
     old_flags :: draw_list.flags
     if is_first_test_frame(ctx) {
-        log_debug(ctx, "Drawing % primitives...", loop_count)
+        driver.log_debug(ctx, "Drawing % primitives...", loop_count)
     }
     match perf_arg_variant(ctx) {
         case DRAW_PRIM_MIXED_FUNC_NO_DRAW => {
@@ -840,7 +841,7 @@ perf_draw_split_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     r :: cast[f32](cast[i32](min(bounds_size.x, bounds_size.y) * 0.8 * 0.5))
 
     if ctx.frame_count == 0 {
-        log_debug(ctx, "% primitives over % channels", loop_count, split_count)
+        driver.log_debug(ctx, "% primitives over % channels", loop_count, split_count)
     }
     if split_count != 1 {
         im_check_silent(ctx, (loop_count % split_count) == 0)
@@ -860,7 +861,7 @@ perf_draw_split_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
         }
     }
     if ctx.frame_count == 0 {
-        log_debug(ctx, "Vertices: %", draw_list.vtx_buffer.count)
+        driver.log_debug(ctx, "Vertices: %", draw_list.vtx_buffer.count)
     }
 
     imgui.end(g)
@@ -1104,7 +1105,7 @@ perf_tables_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     columns_count :: vars.columns_count
     rows_count :: vars.rows_count
     if is_first_gui_frame(ctx) {
-        log_debug(ctx, "% tables x % columns x % rows", tables_count, columns_count, rows_count)
+        driver.log_debug(ctx, "% tables x % columns x % rows", tables_count, columns_count, rows_count)
     }
     for n in 0..<tables_count {
         imgui.push_id_int(g, n)

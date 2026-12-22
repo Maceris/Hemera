@@ -49,6 +49,8 @@ TESTS = [
     ("strings", ["--test"], 0),
     ("math_numbers", ["--test"], 0),
     ("encoding", ["--test"], 0),
+    # Every one of the KDL project's test cases, and std/encoding/kdl's own
+    ("kdl", ["--test"], 0),
     ("maps", ["--test"], 0),
     ("code_values", ["--test"], 0),
     ("inserted_code", ["--test"], 0),

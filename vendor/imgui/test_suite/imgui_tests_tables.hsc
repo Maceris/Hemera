@@ -5,6 +5,7 @@ import strings from "std:strings"
 import testing from "std:testing"
 import text_buffer from "std:text_buffer"
 import imgui_demo from "vendor:imgui/demo"
+import imgui_test_driver as driver from "vendor:imgui/test_driver"
 import imgui from ".."
 
 /*
@@ -238,7 +239,7 @@ table_specs_vars_log_debug :: fn(vars : ptr[mut TableSpecsVars], ctx : ptr[mut I
         text_buffer.append_format(&buf, "\"%\", ", c_string(column_spec.label))
     }
     text_buffer.append_format(&buf, "}")
-    log_debug(ctx, "%", text_buffer.as_string(&buf))
+    driver.log_debug(ctx, "%", text_buffer.as_string(&buf))
 }
 
 /** TableSpecsVars::ShowTable(): the active specs' table, if it has columns; null if not shown. */
@@ -1011,7 +1012,7 @@ table_width_explicit_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outc
     g :: ctx.ui_context
     vars :: get_vars[TableTestingVars](ctx)
     set_ref(ctx, "Test window 1")
-    table :: imgui.table_find_by_id(g, get_id(ctx, "table1")) or_return im_check(ctx, false)
+    table :: imgui.table_find_by_id(g, driver.get_id(ctx, "table1")) or_return im_check(ctx, false)
 
     for n in 0..<2 {
         if n == 0 {
@@ -1021,21 +1022,21 @@ table_width_explicit_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outc
             vars.table_flags |= imgui.ImGuiTableFlags_Resizable
         }
         yield(ctx)
-        im_check_eq(ctx, table_column(ctx, table, 0).width_request, 150.0)?
+        im_check_eq(ctx, driver.table_column(ctx, table, 0).width_request, 150.0)?
         if (vars.table_flags & imgui.ImGuiTableFlags_Resizable) != 0 {
-            im_check_eq(ctx, table_column(ctx, table, 0).width_auto, 80.0)?
+            im_check_eq(ctx, driver.table_column(ctx, table, 0).width_auto, 80.0)?
         }
         else {
-            im_check_eq(ctx, table_column(ctx, table, 0).width_auto, 150.0)?
+            im_check_eq(ctx, driver.table_column(ctx, table, 0).width_auto, 150.0)?
         }
-        im_check_eq(ctx, table_column(ctx, table, 0).width_given, 150.0)?
-        im_check_eq(ctx, table_column(ctx, table, 1).width_auto, 90.0)?
-        im_check_eq(ctx, table_column(ctx, table, 1).width_given, 90.0)?
-        im_check_eq(ctx, table_column(ctx, table, 2).width_auto, 100.0)?
-        im_check_eq(ctx, table_column(ctx, table, 2).width_given, 100.0)?
-        im_check_eq(ctx, table_column(ctx, table, 3).width_auto, 110.0)?
-        im_check_eq(ctx, table_column(ctx, table, 3).width_given, 110.0)?
-        im_check_gt(ctx, table_column(ctx, table, 4).width_auto, 1.0)?
+        im_check_eq(ctx, driver.table_column(ctx, table, 0).width_given, 150.0)?
+        im_check_eq(ctx, driver.table_column(ctx, table, 1).width_auto, 90.0)?
+        im_check_eq(ctx, driver.table_column(ctx, table, 1).width_given, 90.0)?
+        im_check_eq(ctx, driver.table_column(ctx, table, 2).width_auto, 100.0)?
+        im_check_eq(ctx, driver.table_column(ctx, table, 2).width_given, 100.0)?
+        im_check_eq(ctx, driver.table_column(ctx, table, 3).width_auto, 110.0)?
+        im_check_eq(ctx, driver.table_column(ctx, table, 3).width_given, 110.0)?
+        im_check_gt(ctx, driver.table_column(ctx, table, 4).width_auto, 1.0)?
     }
 
     // Resize down, check for restored widths after clearing the _Resizable flag
@@ -1044,51 +1045,51 @@ table_width_explicit_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outc
     item_drag_with_delta_id(ctx, imgui.table_get_column_resize_id(table, 1, 0), f32.[-30.0, 0])
     item_drag_with_delta_id(ctx, imgui.table_get_column_resize_id(table, 2, 0), f32.[-40.0, 0])
     item_drag_with_delta_id(ctx, imgui.table_get_column_resize_id(table, 3, 0), f32.[-50.0, 0])
-    im_check_eq(ctx, table_column(ctx, table, 0).width_request, 150.0 - 20.0)? // Verify resizes
-    im_check_eq(ctx, table_column(ctx, table, 1).width_request, 90.0 - 30.0)?
-    im_check_eq(ctx, table_column(ctx, table, 2).width_request, 100.0 - 40.0)?
-    im_check_eq(ctx, table_column(ctx, table, 3).width_request, 110.0 - 50.0)?
+    im_check_eq(ctx, driver.table_column(ctx, table, 0).width_request, 150.0 - 20.0)? // Verify resizes
+    im_check_eq(ctx, driver.table_column(ctx, table, 1).width_request, 90.0 - 30.0)?
+    im_check_eq(ctx, driver.table_column(ctx, table, 2).width_request, 100.0 - 40.0)?
+    im_check_eq(ctx, driver.table_column(ctx, table, 3).width_request, 110.0 - 50.0)?
     vars.column_flags[3] = imgui.ImGuiTableColumnFlags_WidthFixed | imgui.ImGuiTableColumnFlags_NoResize
     yield(ctx)
-    im_check_eq_no_ret(ctx, table_column(ctx, table, 3).width_given, 110.0) // Auto: restore
+    im_check_eq_no_ret(ctx, driver.table_column(ctx, table, 3).width_given, 110.0) // Auto: restore
     vars.table_flags &= ~imgui.ImGuiTableFlags_Resizable
     yield(ctx)
-    im_check_eq_no_ret(ctx, table_column(ctx, table, 0).width_given, 150.0) // Explicit: restore
-    im_check_eq_no_ret(ctx, table_column(ctx, table, 1).width_given, 90.0) // Default: restore
+    im_check_eq_no_ret(ctx, driver.table_column(ctx, table, 0).width_given, 150.0) // Explicit: restore
+    im_check_eq_no_ret(ctx, driver.table_column(ctx, table, 1).width_given, 90.0) // Default: restore
     /*
      * IM_CHECK_EQ_NO_RET(table->Columns[2].WidthGiven, 70.0f - 40.0f);// Fixed: keep whatever width it had (would
      * allow e.g. explicit call to TableSetColumnWidth)
      */
-    im_check_eq_no_ret(ctx, table_column(ctx, table, 2).width_given, 100.0) // Fixed: restore
-    im_check_eq_no_ret(ctx, table_column(ctx, table, 3).width_given, 110.0) // Auto: restore
+    im_check_eq_no_ret(ctx, driver.table_column(ctx, table, 2).width_given, 100.0) // Fixed: restore
+    im_check_eq_no_ret(ctx, driver.table_column(ctx, table, 3).width_given, 110.0) // Auto: restore
 
     // Resize up, check for restored widths after clearing the _Resizable flag
     vars.table_flags |= imgui.ImGuiTableFlags_Resizable
     vars.column_flags[3] = imgui.ImGuiTableColumnFlags_WidthFixed
     yield(ctx)
     item_double_click_id(ctx, imgui.table_get_column_resize_id(table, 2, 0))
-    im_check_eq(ctx, table_column(ctx, table, 2).width_given, 100.0)? // Fixed: restore
+    im_check_eq(ctx, driver.table_column(ctx, table, 2).width_given, 100.0)? // Fixed: restore
     item_drag_with_delta_id(ctx, imgui.table_get_column_resize_id(table, 0, 0), f32.[20.0, 0])
     item_drag_with_delta_id(ctx, imgui.table_get_column_resize_id(table, 1, 0), f32.[30.0, 0])
     item_drag_with_delta_id(ctx, imgui.table_get_column_resize_id(table, 2, 0), f32.[40.0, 0])
     item_drag_with_delta_id(ctx, imgui.table_get_column_resize_id(table, 3, 0), f32.[50.0, 0])
-    im_check_eq(ctx, table_column(ctx, table, 0).width_request, 150.0 + 20.0)? // Verify resizes
-    im_check_eq(ctx, table_column(ctx, table, 1).width_request, 90.0 + 30.0)?
-    im_check_eq(ctx, table_column(ctx, table, 2).width_request, 100.0 + 40.0)?
-    im_check_eq(ctx, table_column(ctx, table, 3).width_request, 110.0 + 50.0)?
+    im_check_eq(ctx, driver.table_column(ctx, table, 0).width_request, 150.0 + 20.0)? // Verify resizes
+    im_check_eq(ctx, driver.table_column(ctx, table, 1).width_request, 90.0 + 30.0)?
+    im_check_eq(ctx, driver.table_column(ctx, table, 2).width_request, 100.0 + 40.0)?
+    im_check_eq(ctx, driver.table_column(ctx, table, 3).width_request, 110.0 + 50.0)?
     vars.column_flags[3] = imgui.ImGuiTableColumnFlags_WidthFixed | imgui.ImGuiTableColumnFlags_NoResize
     yield(ctx)
-    im_check_eq_no_ret(ctx, table_column(ctx, table, 3).width_given, 110.0) // Auto: restore
+    im_check_eq_no_ret(ctx, driver.table_column(ctx, table, 3).width_given, 110.0) // Auto: restore
     vars.table_flags &= ~imgui.ImGuiTableFlags_Resizable
     yield(ctx)
-    im_check_eq_no_ret(ctx, table_column(ctx, table, 0).width_given, 150.0) // Explicit: restore
-    im_check_eq_no_ret(ctx, table_column(ctx, table, 1).width_given, 90.0) // Default: restore
+    im_check_eq_no_ret(ctx, driver.table_column(ctx, table, 0).width_given, 150.0) // Explicit: restore
+    im_check_eq_no_ret(ctx, driver.table_column(ctx, table, 1).width_given, 90.0) // Default: restore
     /*
      * IM_CHECK_EQ_NO_RET(table->Columns[2].WidthGiven, 100.0f + 40.0f);// Fixed: keep whatever width it had (would
      * allow e.g. explicit call to TableSetColumnWidth)
      */
-    im_check_eq_no_ret(ctx, table_column(ctx, table, 2).width_given, 100.0) // Fixed: restore
-    im_check_eq_no_ret(ctx, table_column(ctx, table, 3).width_given, 110.0) // Auto: restore
+    im_check_eq_no_ret(ctx, driver.table_column(ctx, table, 2).width_given, 100.0) // Fixed: restore
+    im_check_eq_no_ret(ctx, driver.table_column(ctx, table, 3).width_given, 110.0) // Auto: restore
     return .Ok
 }
 
@@ -1137,7 +1138,7 @@ table_width_explicit_weight_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testi
     g :: ctx.ui_context
     vars :: get_vars[TableTestingVars](ctx)
     set_ref(ctx, "Test window 1")
-    table :: imgui.table_find_by_id(g, get_id(ctx, "table1")) or_return im_check(ctx, false)
+    table :: imgui.table_find_by_id(g, driver.get_id(ctx, "table1")) or_return im_check(ctx, false)
 
     for n in 0..<2 {
         if n == 0 {
@@ -1147,9 +1148,9 @@ table_width_explicit_weight_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testi
             vars.table_flags |= imgui.ImGuiTableFlags_Resizable
         }
         yield(ctx)
-        column_0 :: table_column(ctx, table, 0)
-        column_1 :: table_column(ctx, table, 1)
-        column_2 :: table_column(ctx, table, 2)
+        column_0 :: driver.table_column(ctx, table, 0)
+        column_1 :: driver.table_column(ctx, table, 1)
+        column_2 :: driver.table_column(ctx, table, 2)
         im_check_eq(ctx, column_0.stretch_weight, 1.0)?
         im_check_eq(ctx, column_1.stretch_weight, 2.0)?
         im_check_eq(ctx, column_2.stretch_weight, 3.0)?
@@ -1311,7 +1312,7 @@ table_width_keep_visible_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.O
     }
 
     // First test is duplicate of table_width_distrib
-    log_debug(ctx, "TEST CASE 0")
+    driver.log_debug(ctx, "TEST CASE 0")
     if imgui.begin_table(g, "table0", 2) {
         for row in 0..<2 {
             _ = imgui.table_next_column(g)
@@ -1344,7 +1345,7 @@ table_width_keep_visible_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.O
         table :: g.current_table or_return im_check(ctx, false)
         im_check_le_no_ret(
             ctx,
-            abs(table_column(ctx, table, 0).width_given - table_column(ctx, table, 1).width_given),
+            abs(driver.table_column(ctx, table, 0).width_given - driver.table_column(ctx, table, 1).width_given),
             1.0
         )
         imgui.end_table(g)
@@ -1361,7 +1362,7 @@ table_width_keep_visible_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.O
         storage : u8[16]
         // Total width smaller than sum of all columns width
         if imgui.begin_table(g, format_into(storage, "table%", test_n + 1), 4, flags, f32.[vars.width, 100]) {
-            log_debug(ctx, "TEST CASE %", test_n + 1)
+            driver.log_debug(ctx, "TEST CASE %", test_n + 1)
             imgui.table_setup_column(g, "One", imgui.ImGuiTableColumnFlags_WidthFixed, 200.0)
             imgui.table_setup_column(g, "Two", imgui.ImGuiTableColumnFlags_WidthFixed, 50.0)
             imgui.table_setup_column(g, "Three", imgui.ImGuiTableColumnFlags_WidthFixed, 70.0)
@@ -1370,14 +1371,14 @@ table_width_keep_visible_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.O
             table :: g.current_table or_return im_check(ctx, false)
             // Check that all allocated width are smaller than requested
             for n in 0..<cast[i32](4) {
-                column :: table_column(ctx, table, n)
+                column :: driver.table_column(ctx, table, n)
                 if (column.width_given < column.width_request) == false {
                     im_check_lt_no_ret(ctx, column.width_given, column.width_request)
                 }
             }
-            column_1 :: table_column(ctx, table, 1)
-            column_2 :: table_column(ctx, table, 2)
-            column_3 :: table_column(ctx, table, 3)
+            column_1 :: driver.table_column(ctx, table, 1)
+            column_2 :: driver.table_column(ctx, table, 2)
+            column_3 :: driver.table_column(ctx, table, 3)
             // Check that widths are equals for columns 1-3
             im_check_eq_no_ret(ctx, column_1.width_given, column_2.width_given)
             // But also that visible areas width will match for columns 1-3
@@ -1441,7 +1442,11 @@ table_width_same_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
             if !is_first_gui_frame(ctx) {
                 if test_n == 0 {
                     for n in 0..<cast[i32](4) {
-                        im_check_eq(ctx, table_column(ctx, table, n).width_given, imgui.calc_text_size(g, "AAAA").x)?
+                        im_check_eq(
+                            ctx,
+                            driver.table_column(ctx, table, n).width_given,
+                            imgui.calc_text_size(g, "AAAA").x
+                        )?
                     }
                 }
 
@@ -1449,23 +1454,32 @@ table_width_same_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
                     for n in 1..<cast[i32](4) {
                         im_check_le(
                             ctx,
-                            abs(table_column(ctx, table, 0).width_given - table_column(ctx, table, n).width_given),
+                            abs(
+                                driver.table_column(ctx, table, 0).width_given
+                                    - driver.table_column(ctx, table, n).width_given
+                            ),
                             1.0
                         )?
                     }
                 }
 
                 if test_n == 2 {
-                    im_check_eq(ctx, table_column(ctx, table, 0).width_given, imgui.calc_text_size(g, "AAA").x)?
-                    im_check_eq(ctx, table_column(ctx, table, 2).width_given, imgui.calc_text_size(g, "AAA").x)?
+                    im_check_eq(ctx, driver.table_column(ctx, table, 0).width_given, imgui.calc_text_size(g, "AAA").x)?
+                    im_check_eq(ctx, driver.table_column(ctx, table, 2).width_given, imgui.calc_text_size(g, "AAA").x)?
                     im_check_le(
                         ctx,
-                        abs(table_column(ctx, table, 0).width_given - table_column(ctx, table, 2).width_given),
+                        abs(
+                            driver.table_column(ctx, table, 0).width_given
+                                - driver.table_column(ctx, table, 2).width_given
+                        ),
                         1.0
                     )?
                     im_check_le(
                         ctx,
-                        abs(table_column(ctx, table, 1).width_given - table_column(ctx, table, 3).width_given),
+                        abs(
+                            driver.table_column(ctx, table, 1).width_given
+                                - driver.table_column(ctx, table, 3).width_given
+                        ),
                         1.0
                     )?
                 }
@@ -1580,70 +1594,74 @@ table_width_autofit_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outco
     // Test "Size All" on fixed columns
     {
         set_ref(ctx, "Test window 1")
-        table :: imgui.table_find_by_id(g, get_id(ctx, "table0")) or_return im_check(ctx, false)
-        im_check_eq(ctx, table_column(ctx, table, 3).width_given, 99.0)?
+        table :: imgui.table_find_by_id(g, driver.get_id(ctx, "table0")) or_return im_check(ctx, false)
+        im_check_eq(ctx, driver.table_column(ctx, table, 3).width_given, 99.0)?
         item_drag_with_delta_id(ctx, imgui.table_get_column_resize_id(table, 0, 0), f32.[50.0, 0])
         item_drag_with_delta_id(ctx, imgui.table_get_column_resize_id(table, 1, 0), f32.[-20.0, 0])
         item_drag_with_delta_id(ctx, imgui.table_get_column_resize_id(table, 2, 0), f32.[20.0, 0])
-        table_open_context_menu(ctx, "table0")
+        driver.table_open_context_menu(ctx, "table0")
         set_ref(ctx, "//$FOCUSED")
         item_click(ctx, "###SizeAll")
-        im_check_eq(ctx, table_column(ctx, table, 0).width_given, imgui.calc_text_size(g, "AA").x)?
-        im_check_eq(ctx, table_column(ctx, table, 1).width_given, imgui.calc_text_size(g, "AAAA").x)?
-        im_check_eq(ctx, table_column(ctx, table, 2).width_given, imgui.calc_text_size(g, "AAAAAA").x)?
+        im_check_eq(ctx, driver.table_column(ctx, table, 0).width_given, imgui.calc_text_size(g, "AA").x)?
+        im_check_eq(ctx, driver.table_column(ctx, table, 1).width_given, imgui.calc_text_size(g, "AAAA").x)?
+        im_check_eq(ctx, driver.table_column(ctx, table, 2).width_given, imgui.calc_text_size(g, "AAAAAA").x)?
         /*
          * IM_CHECK_EQ(table->Columns[3].WidthGiven, 99.0f); // SizeAll here is a best-fit size, not a revert to
          * default
          */
-        im_check_eq(ctx, table_column(ctx, table, 3).width_given, imgui.calc_text_size(g, "AAAAAAAA").x)?
+        im_check_eq(ctx, driver.table_column(ctx, table, 3).width_given, imgui.calc_text_size(g, "AAAAAAAA").x)?
 
         // Test double click
         item_drag_with_delta_id(ctx, imgui.table_get_column_resize_id(table, 0, 0), f32.[50.0, 0])
         mouse_double_click(ctx)
-        im_check_eq(ctx, table_column(ctx, table, 0).width_given, imgui.calc_text_size(g, "AA").x)?
+        im_check_eq(ctx, driver.table_column(ctx, table, 0).width_given, imgui.calc_text_size(g, "AA").x)?
     }
 
     // Test "Size One" and "Size All" on stretch columns
     {
         set_ref(ctx, "Test window 1")
-        table :: imgui.table_find_by_id(g, get_id(ctx, "table1")) or_return im_check(ctx, false)
-        im_check_le(ctx, abs(table_column(ctx, table, 0).width_given - table_column(ctx, table, 2).width_given), 1.0)?
-        im_check_eq(ctx, table_column(ctx, table, 3).width_given, 99.0)?
+        table :: imgui.table_find_by_id(g, driver.get_id(ctx, "table1")) or_return im_check(ctx, false)
+        im_check_le(
+            ctx,
+            abs(driver.table_column(ctx, table, 0).width_given - driver.table_column(ctx, table, 2).width_given),
+            1.0
+        )?
+        im_check_eq(ctx, driver.table_column(ctx, table, 3).width_given, 99.0)?
         item_drag_with_delta_id(ctx, imgui.table_get_column_resize_id(table, 0, 0), f32.[50.0, 0])
         item_drag_with_delta_id(ctx, imgui.table_get_column_resize_id(table, 1, 0), f32.[-20.0, 0])
 
         set_ref(ctx, "Test window 1")
-        table_open_context_menu(ctx, "table1", 0)
+        driver.table_open_context_menu(ctx, "table1", 0)
         set_ref(ctx, "//$FOCUSED")
         item_click(ctx, "###SizeOne")
-        im_check_eq(ctx, table_column(ctx, table, 0).width_given, imgui.calc_text_size(g, "AA").x)?
-        im_check_eq(ctx, table_column(ctx, table, 3).width_given, 99.0)?
+        im_check_eq(ctx, driver.table_column(ctx, table, 0).width_given, imgui.calc_text_size(g, "AA").x)?
+        im_check_eq(ctx, driver.table_column(ctx, table, 3).width_given, 99.0)?
 
         set_ref(ctx, "Test window 1")
-        table_open_context_menu(ctx, "table1", 1)
+        driver.table_open_context_menu(ctx, "table1", 1)
         set_ref(ctx, "//$FOCUSED")
         item_click(ctx, "###SizeOne")
-        im_check_eq(ctx, table_column(ctx, table, 1).width_given, imgui.calc_text_size(g, "AAAA").x)?
-        im_check_eq(ctx, table_column(ctx, table, 3).width_given, 99.0)?
+        im_check_eq(ctx, driver.table_column(ctx, table, 1).width_given, imgui.calc_text_size(g, "AAAA").x)?
+        im_check_eq(ctx, driver.table_column(ctx, table, 3).width_given, 99.0)?
 
         set_ref(ctx, "Test window 1")
-        table_open_context_menu(ctx, "table1", 2)
+        driver.table_open_context_menu(ctx, "table1", 2)
         set_ref(ctx, "//$FOCUSED")
         item_click(ctx, "###SizeOne")
-        im_check_eq(ctx, table_column(ctx, table, 2).width_given, imgui.calc_text_size(g, "AAAAAA").x)?
+        im_check_eq(ctx, driver.table_column(ctx, table, 2).width_given, imgui.calc_text_size(g, "AAAAAA").x)?
 
         set_ref(ctx, "Test window 1")
-        table_open_context_menu(ctx, "table1", 0)
+        driver.table_open_context_menu(ctx, "table1", 0)
         set_ref(ctx, "//$FOCUSED")
         item_click(ctx, "###SizeAll")
-        im_check_eq(ctx, table_column(ctx, table, 0).stretch_weight, 1.0)?
-        im_check_eq(ctx, table_column(ctx, table, 1).stretch_weight, 1.0)?
-        im_check_eq(ctx, table_column(ctx, table, 2).stretch_weight, 1.0)?
+        im_check_eq(ctx, driver.table_column(ctx, table, 0).stretch_weight, 1.0)?
+        im_check_eq(ctx, driver.table_column(ctx, table, 1).stretch_weight, 1.0)?
+        im_check_eq(ctx, driver.table_column(ctx, table, 2).stretch_weight, 1.0)?
         /*
          * IM_CHECK_EQ(table->Columns[3].WidthGiven, 99.0f); // FIXME: SizeAll mixed is a best-fit size, not a revert
          * to default
          */
-        im_check_eq(ctx, table_column(ctx, table, 3).width_given, imgui.calc_text_size(g, "AAAAAAAA").x)?
+        im_check_eq(ctx, driver.table_column(ctx, table, 3).width_given, imgui.calc_text_size(g, "AAAAAAAA").x)?
     }
 
     // Test auto-sizing a window containing a table with stretch columns with equal weights (#5276)
@@ -1658,13 +1676,13 @@ table_width_autofit_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outco
         yield(ctx)
         very_long_text :: "A very long text that may not fit."
         set_ref(ctx, "Test window 1")
-        table :: imgui.table_find_by_id(g, get_id(ctx, "table2")) or_return im_check(ctx, false)
+        table :: imgui.table_find_by_id(g, driver.get_id(ctx, "table2")) or_return im_check(ctx, false)
         window_resize(ctx, "", f32.[800, 200])
         // IM_CHECK_GT(table->Columns[1].WidthGiven, ImGui::CalcTextSize(very_long_text).x);
         window :: get_window_by_ref(ctx, "") or_return im_check(ctx, false)
         item_double_click_id(ctx, imgui.get_window_resize_handle_id(window, 7))
         // FIXME-TESTS: This will fail if host viewport is too small to host table
-        im_check_ge(ctx, table_column(ctx, table, 1).width_given, imgui.calc_text_size(g, very_long_text).x)?
+        im_check_ge(ctx, driver.table_column(ctx, table, 1).width_given, imgui.calc_text_size(g, very_long_text).x)?
     }
     return .Ok
 }
@@ -1815,17 +1833,17 @@ table_padding_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     vars :: &ctx.generic_vars
     set_ref(ctx, "Test window 1")
     window :: get_window_by_ref(ctx, "") or_return im_check(ctx, false)
-    table :: imgui.table_find_by_id(g, get_id(ctx, "table1")) or_return im_check(ctx, false)
+    table :: imgui.table_find_by_id(g, driver.get_id(ctx, "table1")) or_return im_check(ctx, false)
     for step in 0..<cast[i32](4) {
-        log_info(ctx, "STEP %", step)
+        driver.log_info(ctx, "STEP %", step)
         vars.step = step
         /*
          * previous step previously submitted, window contents width reflect old step, outer rect reflects old step,
          * reported ideal width reflects new step
          */
         yield(ctx)
-        column_0 :: table_column(ctx, table, 0)
-        column_1 :: table_column(ctx, table, 1)
+        column_0 :: driver.table_column(ctx, table, 0)
+        column_1 :: driver.table_column(ctx, table, 1)
         im_check_eq(ctx, column_0.content_max_x_unfrozen - column_0.work_min_x, 120.0)?
         im_check_eq(ctx, column_1.content_max_x_unfrozen - column_1.work_min_x, 150.0)?
         im_check_eq(ctx, table.columns_auto_fit_width, vars.width)?
@@ -1962,14 +1980,14 @@ table_sizing_policies_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Out
         vars.outer_size = f32.[if fixed_fill { -imgui.FLT_MIN } else { 0.0 }, 0.0]
         vars.step = 0
 
-        table1 :: imgui.table_find_by_id(g, get_id(ctx, "table1")) or_return im_check(ctx, false)
-        table2 :: imgui.table_find_by_id(g, get_id(ctx, "table2")) or_return im_check(ctx, false)
+        table1 :: imgui.table_find_by_id(g, driver.get_id(ctx, "table1")) or_return im_check(ctx, false)
+        table2 :: imgui.table_find_by_id(g, driver.get_id(ctx, "table2")) or_return im_check(ctx, false)
 
         for resize_n in 0..<2 {
             if test_is_error(ctx) {
                 break
             }
-            log_info(ctx, "Step % resize %", step_n, resize_n)
+            driver.log_info(ctx, "Step % resize %", step_n, resize_n)
 
             if resize_n == 1 {
                 vars.table_flags |= imgui.ImGuiTableFlags_Resizable
@@ -1987,47 +2005,82 @@ table_sizing_policies_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Out
 
             if sizing_policy == imgui.ImGuiTableFlags_SizingFixedFit
                 || sizing_policy == imgui.ImGuiTableFlags_SizingFixedSame {
-                im_check_eq(ctx, table_column(ctx, table1, 0).width_request, imgui.calc_text_size(g, "Oh dear").x)?
-                im_check_eq(ctx, table_column(ctx, table1, 1).width_request, imgui.calc_text_size(g, "Oh dear").x)?
-                im_check_eq(ctx, table_column(ctx, table1, 2).width_request, imgui.calc_text_size(g, "Oh dear").x)?
+                im_check_eq(
+                    ctx,
+                    driver.table_column(ctx, table1, 0).width_request,
+                    imgui.calc_text_size(g, "Oh dear").x
+                )?
+                im_check_eq(
+                    ctx,
+                    driver.table_column(ctx, table1, 1).width_request,
+                    imgui.calc_text_size(g, "Oh dear").x
+                )?
+                im_check_eq(
+                    ctx,
+                    driver.table_column(ctx, table1, 2).width_request,
+                    imgui.calc_text_size(g, "Oh dear").x
+                )?
             }
             if sizing_policy == imgui.ImGuiTableFlags_SizingFixedFit {
-                im_check_eq(ctx, table_column(ctx, table2, 0).width_request, imgui.calc_text_size(g, "AAA").x)?
-                im_check_eq(ctx, table_column(ctx, table2, 1).width_request, imgui.calc_text_size(g, "BBBBBB").x)?
-                im_check_eq(ctx, table_column(ctx, table2, 2).width_request, imgui.calc_text_size(g, "CCCCCCCC").x)?
+                im_check_eq(ctx, driver.table_column(ctx, table2, 0).width_request, imgui.calc_text_size(g, "AAA").x)?
+                im_check_eq(
+                    ctx,
+                    driver.table_column(ctx, table2, 1).width_request,
+                    imgui.calc_text_size(g, "BBBBBB").x
+                )?
+                im_check_eq(
+                    ctx,
+                    driver.table_column(ctx, table2, 2).width_request,
+                    imgui.calc_text_size(g, "CCCCCCCC").x
+                )?
             }
             if sizing_policy == imgui.ImGuiTableFlags_SizingFixedSame {
-                im_check_eq(ctx, table_column(ctx, table2, 0).width_request, imgui.calc_text_size(g, "CCCCCCCC").x)?
-                im_check_eq(ctx, table_column(ctx, table2, 1).width_request, imgui.calc_text_size(g, "CCCCCCCC").x)?
-                im_check_eq(ctx, table_column(ctx, table2, 2).width_request, imgui.calc_text_size(g, "CCCCCCCC").x)?
+                im_check_eq(
+                    ctx,
+                    driver.table_column(ctx, table2, 0).width_request,
+                    imgui.calc_text_size(g, "CCCCCCCC").x
+                )?
+                im_check_eq(
+                    ctx,
+                    driver.table_column(ctx, table2, 1).width_request,
+                    imgui.calc_text_size(g, "CCCCCCCC").x
+                )?
+                im_check_eq(
+                    ctx,
+                    driver.table_column(ctx, table2, 2).width_request,
+                    imgui.calc_text_size(g, "CCCCCCCC").x
+                )?
             }
             if sizing_policy == imgui.ImGuiTableFlags_SizingStretchSame
                 || sizing_policy == imgui.ImGuiTableFlags_SizingStretchProp {
-                im_check_eq(ctx, table_column(ctx, table1, 0).stretch_weight, 1.0)?
-                im_check_eq(ctx, table_column(ctx, table1, 1).stretch_weight, 1.0)?
-                im_check_eq(ctx, table_column(ctx, table1, 1).stretch_weight, 1.0)?
+                im_check_eq(ctx, driver.table_column(ctx, table1, 0).stretch_weight, 1.0)?
+                im_check_eq(ctx, driver.table_column(ctx, table1, 1).stretch_weight, 1.0)?
+                im_check_eq(ctx, driver.table_column(ctx, table1, 1).stretch_weight, 1.0)?
             }
             if sizing_policy == imgui.ImGuiTableFlags_SizingStretchSame {
-                im_check_eq(ctx, table_column(ctx, table2, 0).stretch_weight, 1.0)?
-                im_check_eq(ctx, table_column(ctx, table2, 1).stretch_weight, 1.0)?
-                im_check_eq(ctx, table_column(ctx, table2, 1).stretch_weight, 1.0)?
+                im_check_eq(ctx, driver.table_column(ctx, table2, 0).stretch_weight, 1.0)?
+                im_check_eq(ctx, driver.table_column(ctx, table2, 1).stretch_weight, 1.0)?
+                im_check_eq(ctx, driver.table_column(ctx, table2, 1).stretch_weight, 1.0)?
             }
             if sizing_policy == imgui.ImGuiTableFlags_SizingStretchProp {
                 im_check_float_near_eq(
                     ctx,
-                    table_column(ctx, table2, 1).stretch_weight / table_column(ctx, table2, 0).stretch_weight,
+                    driver.table_column(ctx, table2, 1).stretch_weight
+                        / driver.table_column(ctx, table2, 0).stretch_weight,
                     imgui.calc_text_size(g, "BBBBBB").x / imgui.calc_text_size(g, "AAA").x,
                     0.001
                 )?
                 im_check_float_near_eq(
                     ctx,
-                    table_column(ctx, table2, 2).stretch_weight / table_column(ctx, table2, 0).stretch_weight,
+                    driver.table_column(ctx, table2, 2).stretch_weight
+                        / driver.table_column(ctx, table2, 0).stretch_weight,
                     imgui.calc_text_size(g, "CCCCCCCC").x / imgui.calc_text_size(g, "AAA").x,
                     0.001
                 )?
                 im_check_float_near_eq(
                     ctx,
-                    table_column(ctx, table2, 2).stretch_weight / table_column(ctx, table2, 1).stretch_weight,
+                    driver.table_column(ctx, table2, 2).stretch_weight
+                        / driver.table_column(ctx, table2, 1).stretch_weight,
                     imgui.calc_text_size(g, "CCCCCCCC").x / imgui.calc_text_size(g, "BBBBBB").x,
                     0.001
                 )?
@@ -2037,8 +2090,8 @@ table_sizing_policies_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Out
         sleep(ctx, 0.5)
         vars.step = 1
         sleep(ctx, 0.5)
-        im_check_eq(ctx, table_column(ctx, table1, 1).width_request, vars.widths[0])?
-        im_check_eq(ctx, table_column(ctx, table2, 1).width_request, vars.widths[1])?
+        im_check_eq(ctx, driver.table_column(ctx, table1, 1).width_request, vars.widths[0])?
+        im_check_eq(ctx, driver.table_column(ctx, table2, 1).width_request, vars.widths[1])?
     }
     return .Ok
 }
@@ -2166,7 +2219,7 @@ table_column_or_null :: fn(
     if column_n < 0 {
         return null
     }
-    return table_column(ctx, table, column_n)
+    return driver.table_column(ctx, table, column_n)
 }
 
 /**
@@ -2177,7 +2230,7 @@ column_widths_at :: fn(ctx : ptr[mut ImGuiTestContext], values : ptr[mut f32[..]
     if n >= 0 && cast[usize](n) < values.count {
         return &values[cast[usize](n)]
     }
-    report(ctx, "a column's index past the widths saved", ImGuiTestOpFlags_None)
+    driver.report(ctx, "a column's index past the widths saved", ImGuiTestOpFlags_None)
     runtime.array_add(values, -1.0)
     return &values[values.count - 1]
 }
@@ -2189,12 +2242,12 @@ table_resizing_behaviors_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.
 
     set_ref(ctx, "Test window 1")
     // Columns: FFF, do not span entire width of the table
-    table := imgui.table_find_by_id(g, get_id(ctx, "table1")) or_return im_check(ctx, false)
+    table := imgui.table_find_by_id(g, driver.get_id(ctx, "table1")) or_return im_check(ctx, false)
     im_check_lt(ctx, table.columns_given_width + 1.0, table_inner_content_region_width(table))?
     runtime.array_resize(&initial_column_width, cast[usize](table.columns_count))
     column_n : i32 = 0
     loop {
-        col_curr :: table_column(ctx, table, column_n)
+        col_curr :: driver.table_column(ctx, table, column_n)
         col_prev :: table_column_or_null(ctx, table, cast[i32](col_curr.prev_enabled_column))
         col_next :: table_column_or_null(ctx, table, cast[i32](col_curr.next_enabled_column))
         width_curr :: col_curr.width_given
@@ -2227,7 +2280,7 @@ table_resizing_behaviors_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.
             case None => true
         })?
         im_check(ctx, table.columns_given_width == width_total + move_by)? // Empty space after last column shrinks
-        column_n = cast[i32](table_column(ctx, table, column_n).next_enabled_column)
+        column_n = cast[i32](driver.table_column(ctx, table, column_n).next_enabled_column)
     }
     while column_n >= 0
     // All columns span entire width of the table
@@ -2240,15 +2293,16 @@ table_resizing_behaviors_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.
         loop {
             im_check(
                 ctx,
-                table_column(ctx, table, column_n).width_given < column_widths_at(ctx, &initial_column_width, column_n)^
+                driver.table_column(ctx, table, column_n).width_given
+                    < column_widths_at(ctx, &initial_column_width, column_n)^
             )?
-            column_n = cast[i32](table_column(ctx, table, column_n).next_enabled_column)
+            column_n = cast[i32](driver.table_column(ctx, table, column_n).next_enabled_column)
         }
         while column_n >= 0
 
         // Fit right-most column
         column_n = cast[i32](table.right_most_enabled_column)
-        col_curr :: table_column(ctx, table, column_n)
+        col_curr :: driver.table_column(ctx, table, column_n)
 
         // Fit column.
         set_ref(ctx, "Test window 1")
@@ -2266,9 +2320,10 @@ table_resizing_behaviors_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.
             }
             im_check(
                 ctx,
-                table_column(ctx, table, column_n).width_given < column_widths_at(ctx, &initial_column_width, column_n)^
+                driver.table_column(ctx, table, column_n).width_given
+                    < column_widths_at(ctx, &initial_column_width, column_n)^
             )?
-            column_n = cast[i32](table_column(ctx, table, column_n).next_enabled_column)
+            column_n = cast[i32](driver.table_column(ctx, table, column_n).next_enabled_column)
         }
 
         // Test fitting rest of the columns
@@ -2282,17 +2337,17 @@ table_resizing_behaviors_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.
         loop {
             im_check(
                 ctx,
-                table_column(ctx, table, column_n).width_given
+                driver.table_column(ctx, table, column_n).width_given
                     == column_widths_at(ctx, &initial_column_width, column_n)^
             )?
-            column_n = cast[i32](table_column(ctx, table, column_n).next_enabled_column)
+            column_n = cast[i32](driver.table_column(ctx, table, column_n).next_enabled_column)
         }
         while column_n >= 0
     }
 
     set_ref(ctx, "Test window 1")
     // Columns: FFW, do span entire width of the table
-    table = imgui.table_find_by_id(g, get_id(ctx, "table2")) or_return im_check(ctx, false)
+    table = imgui.table_find_by_id(g, driver.get_id(ctx, "table2")) or_return im_check(ctx, false)
     im_check(ctx, table.columns_given_width == table_inner_content_region_width(table))?
 
     // Iterate visible columns and check existence of resize handles
@@ -2305,7 +2360,7 @@ table_resizing_behaviors_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.
         else {
             im_check(ctx, item_info_id(ctx, handle_id, ImGuiTestOpFlags_NoError).id != 0)? // FF
         }
-        column_n = cast[i32](table_column(ctx, table, column_n).next_enabled_column)
+        column_n = cast[i32](driver.table_column(ctx, table, column_n).next_enabled_column)
     }
     while column_n >= 0
     im_check(ctx, table.columns_given_width == table_inner_content_region_width(table))?
@@ -2561,7 +2616,7 @@ table_clipped_outer_query_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing
     vars :: get_vars[TableClippedOuterContainerQueryVars](ctx)
     set_ref(ctx, "Test Window")
     for step in 0..<3 {
-        log_info(ctx, "STEP %", step)
+        driver.log_info(ctx, "STEP %", step)
         vars.empty_inside = (step == 1)
         vars.multi_instances = (step == 2)
         /*
@@ -2819,7 +2874,7 @@ table_synced_1_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
             if instance_n == 0 {
                 // Save column widths of table during first iteration.
                 for c in 0..<col_count {
-                    column_widths[c] = table_column(ctx, table, cast[i32](c)).width_given
+                    column_widths[c] = driver.table_column(ctx, table, cast[i32](c)).width_given
                 }
                 first_instance_width = imgui.rect_get_width(&table.work_rect)
             }
@@ -2833,7 +2888,7 @@ table_synced_1_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
                     im_check_eq(
                         ctx,
                         first_instance_width / column_widths[c],
-                        table_width / table_column(ctx, table, cast[i32](c)).width_given
+                        table_width / driver.table_column(ctx, table, cast[i32](c)).width_given
                     )?
                 }
             }
@@ -2872,13 +2927,13 @@ table_synced_1_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
         if vars.differ_sizes {
             continue
         }
-        log_debug(ctx, "Multi-window: %{d}", vars.multi_window)
-        log_debug(ctx, "Side by side: %{d}", vars.side_by_side)
-        log_debug(ctx, "Differ sizes: %{d}", vars.differ_sizes)
+        driver.log_debug(ctx, "Multi-window: %{d}", vars.multi_window)
+        driver.log_debug(ctx, "Side by side: %{d}", vars.side_by_side)
+        driver.log_debug(ctx, "Differ sizes: %{d}", vars.differ_sizes)
         yield(ctx, 2)
         table :: imgui.table_find_by_id(
             ctx.ui_context,
-            get_id_seed(ctx, "table", if vars.multi_window { 123 } else { get_id(ctx, "//Test window - 0") })
+            get_id_seed(ctx, "table", if vars.multi_window { 123 } else { driver.get_id(ctx, "//Test window - 0") })
         )
             or_return im_check(ctx, false)
         for instance_no in 0..<cast[i32](2) {
@@ -2890,14 +2945,14 @@ table_synced_1_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
              * Changing direction ensures resize happens around the first third of the table and does not stick to
              * either side of the table across multiple test runs.
              */
-            direction : f32 = if (table.columns_given_width * 0.3) < table_column(ctx, table, 0).width_given {
+            direction : f32 = if (table.columns_given_width * 0.3) < driver.table_column(ctx, table, 0).width_given {
                 -1.0
             }
             else {
                 1.0
             }
             length : f32 = 30.0 + 10.0 * cast[f32](instance_no) // Different length for different table instances
-            column_width :: table_column(ctx, table, 0).width_given
+            column_width :: driver.table_column(ctx, table, 0).width_given
             item_drag_with_delta_id(
                 ctx,
                 imgui.table_get_column_resize_id(table, 0, instance_no),
@@ -2905,7 +2960,7 @@ table_synced_1_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
             )
             vars.retest = true // Retest again
             yield(ctx) // Render one more frame to retest column widths
-            im_check_eq(ctx, table_column(ctx, table, 0).width_given, column_width + length * direction)?
+            im_check_eq(ctx, driver.table_column(ctx, table, 0).width_given, column_width + length * direction)?
         }
 
         // Test references
@@ -3081,7 +3136,7 @@ table_synced_3_autofit_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Out
 table_synced_3_autofit_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     vars :: &ctx.generic_vars
     for step in 0..<cast[i32](2) {
-        log_info(ctx, "STEP %", step)
+        driver.log_info(ctx, "STEP %", step)
         vars.step = step
         vars.bool_1 = false // do_checks
         yield(ctx, 2)
@@ -3202,25 +3257,29 @@ table_settings_1_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
 
 /** table_settings_1's check_initial_settings: verify that settings were indeed reset. */
 table_settings_1_check_initial_settings :: fn(ctx : ptr[mut ImGuiTestContext], table : ptr[mut imgui.ImGuiTable]) {
-    im_check_eq_no_ret(ctx, table_column(ctx, table, 0).sort_order, 0)
-    im_check_eq_no_ret(ctx, table_column(ctx, table, 1).sort_order, -1)
-    im_check_eq_no_ret(ctx, table_column(ctx, table, 2).sort_order, -1)
-    im_check_eq_no_ret(ctx, table_column(ctx, table, 3).sort_order, -1)
-    im_check_eq_no_ret(ctx, column_sort_direction(table_column(ctx, table, 0)), imgui.ImGuiSortDirection.Ascending)
+    im_check_eq_no_ret(ctx, driver.table_column(ctx, table, 0).sort_order, 0)
+    im_check_eq_no_ret(ctx, driver.table_column(ctx, table, 1).sort_order, -1)
+    im_check_eq_no_ret(ctx, driver.table_column(ctx, table, 2).sort_order, -1)
+    im_check_eq_no_ret(ctx, driver.table_column(ctx, table, 3).sort_order, -1)
+    im_check_eq_no_ret(
+        ctx,
+        column_sort_direction(driver.table_column(ctx, table, 0)),
+        imgui.ImGuiSortDirection.Ascending
+    )
 
-    im_check_eq_no_ret(ctx, table_column(ctx, table, 0).is_enabled, true)
-    im_check_eq_no_ret(ctx, table_column(ctx, table, 1).is_enabled, false)
-    im_check_eq_no_ret(ctx, table_column(ctx, table, 2).is_enabled, true)
-    im_check_eq_no_ret(ctx, table_column(ctx, table, 3).is_enabled, true)
+    im_check_eq_no_ret(ctx, driver.table_column(ctx, table, 0).is_enabled, true)
+    im_check_eq_no_ret(ctx, driver.table_column(ctx, table, 1).is_enabled, false)
+    im_check_eq_no_ret(ctx, driver.table_column(ctx, table, 2).is_enabled, true)
+    im_check_eq_no_ret(ctx, driver.table_column(ctx, table, 3).is_enabled, true)
 
-    im_check_eq_no_ret(ctx, table_column(ctx, table, 0).display_order, 0)
-    im_check_eq_no_ret(ctx, table_column(ctx, table, 1).display_order, 1)
-    im_check_eq_no_ret(ctx, table_column(ctx, table, 2).display_order, 2)
-    im_check_eq_no_ret(ctx, table_column(ctx, table, 3).display_order, 3)
+    im_check_eq_no_ret(ctx, driver.table_column(ctx, table, 0).display_order, 0)
+    im_check_eq_no_ret(ctx, driver.table_column(ctx, table, 1).display_order, 1)
+    im_check_eq_no_ret(ctx, driver.table_column(ctx, table, 2).display_order, 2)
+    im_check_eq_no_ret(ctx, driver.table_column(ctx, table, 3).display_order, 3)
 
-    im_check_eq_no_ret(ctx, table_column(ctx, table, 2).width_request, 50.0)
-    im_check_eq_no_ret(ctx, table_column(ctx, table, 2).width_given, 50.0)
-    im_check_eq_no_ret(ctx, table_column(ctx, table, 3).stretch_weight, 1.0)
+    im_check_eq_no_ret(ctx, driver.table_column(ctx, table, 2).width_request, 50.0)
+    im_check_eq_no_ret(ctx, driver.table_column(ctx, table, 2).width_given, 50.0)
+    im_check_eq_no_ret(ctx, driver.table_column(ctx, table, 3).stretch_weight, 1.0)
 }
 
 /** table_settings_1's check_modified_settings. */
@@ -3233,14 +3292,14 @@ table_settings_1_check_modified_settings :: fn(
     col2_resized : bool,
     col3_resized : bool
 ) {
-    im_check_eq_no_ret(ctx, table_column(ctx, table, 0).sort_order, 0)
+    im_check_eq_no_ret(ctx, driver.table_column(ctx, table, 0).sort_order, 0)
     im_check_eq_no_ret(
         ctx,
-        column_sort_direction(table_column(ctx, table, 0)),
+        column_sort_direction(driver.table_column(ctx, table, 0)),
         if col0_sorted_desc { imgui.ImGuiSortDirection.Descending } else { imgui.ImGuiSortDirection.Ascending }
     )
-    im_check_eq_no_ret(ctx, table_column(ctx, table, 1).is_enabled, !col1_hidden) // Fixed an issue in #7934
-    im_check_eq_no_ret(ctx, cast[i32](table_column(ctx, table, 0).display_order), if col0_reordered {
+    im_check_eq_no_ret(ctx, driver.table_column(ctx, table, 1).is_enabled, !col1_hidden) // Fixed an issue in #7934
+    im_check_eq_no_ret(ctx, cast[i32](driver.table_column(ctx, table, 0).display_order), if col0_reordered {
         if col1_hidden {
             2
         }
@@ -3251,8 +3310,12 @@ table_settings_1_check_modified_settings :: fn(
     else {
         0
     })
-    im_check_eq_no_ret(ctx, cast[i32](table_column(ctx, table, 1).display_order), if col0_reordered { 0 } else { 1 })
-    im_check_eq_no_ret(ctx, cast[i32](table_column(ctx, table, 2).display_order), if col0_reordered {
+    im_check_eq_no_ret(
+        ctx,
+        cast[i32](driver.table_column(ctx, table, 1).display_order),
+        if col0_reordered { 0 } else { 1 }
+    )
+    im_check_eq_no_ret(ctx, cast[i32](driver.table_column(ctx, table, 2).display_order), if col0_reordered {
         if col1_hidden {
             1
         }
@@ -3263,9 +3326,9 @@ table_settings_1_check_modified_settings :: fn(
     else {
         2
     })
-    im_check_eq_no_ret(ctx, table_column(ctx, table, 2).width_request, if col2_resized { 60.0 } else { 50.0 })
-    im_check_eq_no_ret(ctx, table_column(ctx, table, 2).width_given, if col2_resized { 60.0 } else { 50.0 })
-    im_check_eq_no_ret(ctx, table_column(ctx, table, 3).stretch_weight, if col3_resized { 0.2 } else { 1.0 })
+    im_check_eq_no_ret(ctx, driver.table_column(ctx, table, 2).width_request, if col2_resized { 60.0 } else { 50.0 })
+    im_check_eq_no_ret(ctx, driver.table_column(ctx, table, 2).width_given, if col2_resized { 60.0 } else { 50.0 })
+    im_check_eq_no_ret(ctx, driver.table_column(ctx, table, 3).stretch_weight, if col3_resized { 0.2 } else { 1.0 })
 }
 
 table_settings_1_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
@@ -3275,7 +3338,7 @@ table_settings_1_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome 
     imgui.table_gc_compact_settings(g)
 
     set_ref(ctx, "Table Settings")
-    table_id :: get_id(ctx, "table1")
+    table_id :: driver.get_id(ctx, "table1")
     table := imgui.table_find_by_id(g, table_id) or_return im_check(ctx, false)
 
     // Ensure table settings do not leak in case of errors.
@@ -3301,7 +3364,7 @@ table_settings_1_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome 
         table_discard_instance_and_settings(g, table_id)
         yield(ctx) // Rebuild a table on next frame
 
-        log_info(
+        driver.log_info(
             ctx,
             "Permutation %: col0_sorted_desc:%{d} col1_hidden:%{d} col0_reordered:%{d} col2_resized:%{d} col3_resized:%{d}",
             mask,
@@ -3313,7 +3376,7 @@ table_settings_1_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome 
         )
 
         // Check initial settings
-        log_info(ctx, "1/4 Check initial settings")
+        driver.log_info(ctx, "1/4 Check initial settings")
         table = imgui.table_find_by_id(g, table_id) or_return im_check(ctx, false)
         table_settings_1_check_initial_settings(ctx, table)
 
@@ -3324,16 +3387,16 @@ table_settings_1_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome 
          */
         if col0_sorted_desc {
             // FIXME-TESTS: Later we should try to simulate inputs at user level
-            table_column(ctx, table, 0).sort_order = 0
-            table_column(ctx, table, 0).sort_direction = cast[u8](imgui.ImGuiSortDirection.Descending)
+            driver.table_column(ctx, table, 0).sort_order = 0
+            driver.table_column(ctx, table, 0).sort_direction = cast[u8](imgui.ImGuiSortDirection.Descending)
         }
 
         /*
          * FIXME-TESTS: Later we should try to simulate inputs at user level.. Cannot use TableSetColumnIsEnabled()
          * from pointer.
          */
-        table_column(ctx, table, 1).is_user_enabled_next_frame = !col1_hidden
-        table_column(ctx, table, 1).is_enabled = !col1_hidden
+        driver.table_column(ctx, table, 1).is_user_enabled_next_frame = !col1_hidden
+        driver.table_column(ctx, table, 1).is_enabled = !col1_hidden
         yield(ctx) // Must come into effect before reordering.
 
         if col0_reordered {
@@ -3344,19 +3407,19 @@ table_settings_1_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome 
 
         if col2_resized {
             // FIXME-TESTS: Later we should try to simulate inputs at user level
-            table_column(ctx, table, 2).width_request = 60
-            table_column(ctx, table, 2).auto_fit_queue = 0x00
+            driver.table_column(ctx, table, 2).width_request = 60
+            driver.table_column(ctx, table, 2).auto_fit_queue = 0x00
         }
 
         if col3_resized {
             // FIXME-TESTS: Later we should try to simulate inputs at user level
-            table_column(ctx, table, 3).stretch_weight = 0.2
-            table_column(ctx, table, 3).auto_fit_queue = 0x00
+            driver.table_column(ctx, table, 3).stretch_weight = 0.2
+            driver.table_column(ctx, table, 3).auto_fit_queue = 0x00
         }
 
         yield(ctx)
 
-        log_info(ctx, "2/4 Check modified settings")
+        driver.log_info(ctx, "2/4 Check modified settings")
         table_settings_1_check_modified_settings(
             ctx,
             table,
@@ -3383,7 +3446,7 @@ table_settings_1_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome 
         table = imgui.table_find_by_id(g, table_id) or_return im_check(ctx, false)
 
         // Verify that settings were indeed reset.
-        log_info(ctx, "3/4 Check initial settings (after clear)")
+        driver.log_info(ctx, "3/4 Check initial settings (after clear)")
         table_settings_1_check_initial_settings(ctx, table)
         if test_is_error(ctx) {
             break
@@ -3398,7 +3461,7 @@ table_settings_1_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome 
         yield(ctx) // One more frame, so _NoSavedSettings get saved.
 
         // Verify that table has settings that were saved.
-        log_info(ctx, "4/4 Check modified settings (after reload)")
+        driver.log_info(ctx, "4/4 Check modified settings (after reload)")
         table_settings_1_check_modified_settings(
             ctx,
             table,
@@ -3455,46 +3518,46 @@ table_settings_2_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
 table_settings_2_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     g :: ctx.ui_context
     set_ref(ctx, "Table Settings")
-    table_id :: get_id(ctx, "table1")
+    table_id :: driver.get_id(ctx, "table1")
 
     table_discard_instance_and_settings(g, table_id)
     yield(ctx)
     table := imgui.table_find_by_id(g, table_id) or_return im_check(ctx, false)
-    im_check_eq(ctx, table_column(ctx, table, 0).is_enabled, true)?
-    im_check_eq(ctx, table_column(ctx, table, 1).is_enabled, true)?
-    im_check_eq(ctx, table_column(ctx, table, 2).is_enabled, false)?
+    im_check_eq(ctx, driver.table_column(ctx, table, 0).is_enabled, true)?
+    im_check_eq(ctx, driver.table_column(ctx, table, 1).is_enabled, true)?
+    im_check_eq(ctx, driver.table_column(ctx, table, 2).is_enabled, false)?
     yield(ctx)
-    im_check_eq(ctx, table_column(ctx, table, 0).width_auto, 100.0)?
-    im_check_eq(ctx, table_column(ctx, table, 1).width_auto, 100.0)?
-    im_check_le(ctx, table_column(ctx, table, 2).width_request, 0.0)?
-    im_check_le(ctx, table_column(ctx, table, 2).width_auto, 0.0)?
-    table_column(ctx, table, 2).is_user_enabled_next_frame = true
+    im_check_eq(ctx, driver.table_column(ctx, table, 0).width_auto, 100.0)?
+    im_check_eq(ctx, driver.table_column(ctx, table, 1).width_auto, 100.0)?
+    im_check_le(ctx, driver.table_column(ctx, table, 2).width_request, 0.0)?
+    im_check_le(ctx, driver.table_column(ctx, table, 2).width_auto, 0.0)?
+    driver.table_column(ctx, table, 2).is_user_enabled_next_frame = true
     yield(ctx)
-    im_check_le(ctx, table_column(ctx, table, 2).width_auto, 0.0)?
+    im_check_le(ctx, driver.table_column(ctx, table, 2).width_auto, 0.0)?
     yield(ctx)
-    im_check_eq(ctx, table_column(ctx, table, 2).width_auto, 100.0)?
+    im_check_eq(ctx, driver.table_column(ctx, table, 2).width_auto, 100.0)?
 
     // Check that WidthAuto is preserved on Reset
     imgui.table_reset_settings(table)
     yield(ctx)
-    im_check_eq(ctx, table_column(ctx, table, 2).is_enabled, false)?
-    im_check_eq(ctx, table_column(ctx, table, 2).width_auto, 100.0)?
-    table_column(ctx, table, 2).is_user_enabled_next_frame = true
+    im_check_eq(ctx, driver.table_column(ctx, table, 2).is_enabled, false)?
+    im_check_eq(ctx, driver.table_column(ctx, table, 2).width_auto, 100.0)?
+    driver.table_column(ctx, table, 2).is_user_enabled_next_frame = true
     yield(ctx)
-    im_check_eq(ctx, table_column(ctx, table, 2).width_auto, 100.0)?
+    im_check_eq(ctx, driver.table_column(ctx, table, 2).width_auto, 100.0)?
 
     // Full discard: WidthAuto is lost but AutoFit should kick-in as soon as columns is re-enabled
     table_discard_instance_and_settings(g, table_id)
     yield(ctx, 10) // Make sure we are way past traces of auto-fitting
     table = imgui.table_find_by_id(g, table_id) or_return im_check(ctx, false)
-    im_check_eq(ctx, table_column(ctx, table, 2).is_enabled, false)?
-    im_check_lt(ctx, table_column(ctx, table, 2).width_request, 0.0)?
-    im_check_eq(ctx, table_column(ctx, table, 2).width_auto, 0.0)?
-    table_column(ctx, table, 2).is_user_enabled_next_frame = true
+    im_check_eq(ctx, driver.table_column(ctx, table, 2).is_enabled, false)?
+    im_check_lt(ctx, driver.table_column(ctx, table, 2).width_request, 0.0)?
+    im_check_eq(ctx, driver.table_column(ctx, table, 2).width_auto, 0.0)?
+    driver.table_column(ctx, table, 2).is_user_enabled_next_frame = true
     yield(ctx)
-    im_check_le(ctx, table_column(ctx, table, 2).width_auto, 0.0)?
+    im_check_le(ctx, driver.table_column(ctx, table, 2).width_auto, 0.0)?
     yield(ctx)
-    im_check_eq(ctx, table_column(ctx, table, 2).width_auto, 100.0)?
+    im_check_eq(ctx, driver.table_column(ctx, table, 2).width_auto, 100.0)?
     return .Ok
 }
 
@@ -3548,7 +3611,7 @@ table_settings_3_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
 table_settings_3_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     g :: ctx.ui_context
     vars :: get_vars[TableSettingsVars](ctx)
-    table_id :: get_id(ctx, "//Table Settings/table1")
+    table_id :: driver.get_id(ctx, "//Table Settings/table1")
     table_discard_instance_and_settings(g, table_id)
     im_check(ctx, imgui.table_find_by_id(g, table_id) == null)?
 
@@ -3630,7 +3693,7 @@ table_settings_4_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome 
     g :: ctx.ui_context
     vars :: get_vars[TableSpecsVars](ctx)
     set_ref(ctx, "Test Window")
-    table_id :: get_id(ctx, "Table1")
+    table_id :: driver.get_id(ctx, "Table1")
 
     /*
      * ImGuiContext& g = *GImGui;
@@ -3655,19 +3718,19 @@ table_settings_4_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome 
      * table recreated with the same ID; it is found again here, the same.
      */
     table = imgui.table_find_by_id(g, table_id) or_return im_check(ctx, false)
-    im_check_eq(ctx, table_column(ctx, table, 3).width_request, 55.0)?
-    im_check_eq(ctx, table_column(ctx, table, 3).is_user_enabled, true)?
+    im_check_eq(ctx, driver.table_column(ctx, table, 3).width_request, 55.0)?
+    im_check_eq(ctx, driver.table_column(ctx, table, 3).is_user_enabled, true)?
 
     table_resize_column_id_str(ctx, table_id, "DDD", 199.0)
     table_set_column_enabled_id(ctx, table_id, "DDD", false)
-    im_check_eq(ctx, table_column(ctx, table, 3).width_request, 199.0)?
-    im_check_eq(ctx, table_column(ctx, table, 3).is_user_enabled, false)?
+    im_check_eq(ctx, driver.table_column(ctx, table, 3).width_request, 199.0)?
+    im_check_eq(ctx, driver.table_column(ctx, table, 3).is_user_enabled, false)?
 
     // Data for column 3 is missing: should be reset.
     imgui.load_ini_settings_from_memory(g, ini_vector_text(&ini_data))
     yield(ctx, 2)
-    im_check_eq(ctx, table_column(ctx, table, 3).width_request, 55.0)?
-    im_check_eq(ctx, table_column(ctx, table, 3).is_user_enabled, true)?
+    im_check_eq(ctx, driver.table_column(ctx, table, 3).width_request, 55.0)?
+    im_check_eq(ctx, driver.table_column(ctx, table, 3).is_user_enabled, true)?
     return .Ok
 }
 
@@ -3721,22 +3784,22 @@ table_settings_5_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome 
     for n in 0..<TABLES_TO_GC {
         _ = format_into(vars.table_name, "Test %", n)
         yield(ctx, 2)
-        table_resize_column_id(ctx, get_id(ctx, c_string(vars.table_name)), 1, 109.0) // Mark dirty
-        table_resize_column_id(ctx, get_id(ctx, c_string(vars.table_name)), 1, 111.0)
+        table_resize_column_id(ctx, driver.get_id(ctx, c_string(vars.table_name)), 1, 109.0) // Mark dirty
+        table_resize_column_id(ctx, driver.get_id(ctx, c_string(vars.table_name)), 1, 111.0)
     }
     _ = imgui.save_ini_settings_to_memory(g)
     for n in 0..<TABLES_TO_GC {
         _ = format_into(vars.table_name, "Test %", n)
-        table_discard_settings(g, get_id(ctx, c_string(vars.table_name)))
+        table_discard_settings(g, driver.get_id(ctx, c_string(vars.table_name)))
     }
     // IM_SUSPEND_TESTFUNC();
 
     // Create a table that will stay
     buffer_set(vars.table_name, "table_settings_5")
-    table_discard_settings(g, get_id(ctx, c_string(vars.table_name)))
+    table_discard_settings(g, driver.get_id(ctx, c_string(vars.table_name)))
     yield(ctx, 2)
-    table_resize_column_id(ctx, get_id(ctx, c_string(vars.table_name)), 1, 109.0) // Mark dirty
-    table_resize_column_id(ctx, get_id(ctx, c_string(vars.table_name)), 1, 111.0)
+    table_resize_column_id(ctx, driver.get_id(ctx, c_string(vars.table_name)), 1, 109.0) // Mark dirty
+    table_resize_column_id(ctx, driver.get_id(ctx, c_string(vars.table_name)), 1, 111.0)
     yield(ctx)
     _ = imgui.save_ini_settings_to_memory(g)
     // IM_SUSPEND_TESTFUNC();
@@ -3750,8 +3813,8 @@ table_settings_5_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome 
     im_check_le(ctx, sz_after, sz_before - TABLES_TO_GC * 3 * cast[i32](size_of(imgui.ImGuiTableColumnSettings)))?
 
     // Mark our remaining table dirty again
-    table_resize_column_id(ctx, get_id(ctx, c_string(vars.table_name)), 1, 109.0) // Mark dirty
-    table_resize_column_id(ctx, get_id(ctx, c_string(vars.table_name)), 1, 111.0)
+    table_resize_column_id(ctx, driver.get_id(ctx, c_string(vars.table_name)), 1, 109.0) // Mark dirty
+    table_resize_column_id(ctx, driver.get_id(ctx, c_string(vars.table_name)), 1, 111.0)
     return .Ok
 }
 
@@ -3842,7 +3905,7 @@ table_topology_change_1_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.O
     g :: ctx.ui_context
     vars :: get_vars[TableSpecsVars](ctx)
     set_ref(ctx, "Test Window")
-    table_id :: get_id(ctx, "Table1")
+    table_id :: driver.get_id(ctx, "Table1")
 
     // GImGui->DebugLogFlags |= ImGuiDebugLogFlags_EventTable;
 
@@ -3856,7 +3919,7 @@ table_topology_change_1_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.O
          * Step 3: change specs while table is active, with ImGuiTableFlags_NoSavedSettings (preservation via runtime
          *   reconcile only)
          */
-        log_info(ctx, "STEP %", step)
+        driver.log_info(ctx, "STEP %", step)
         table_discard_instance_and_settings(g, table_id)
         use_settings :: (step != 3)
         for n in 0..<vars.specs.count {
@@ -3886,14 +3949,14 @@ table_topology_change_1_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.O
 
         // Resize "Two", sort by "Two", hide "Three"
         table_resize_column_id_str(ctx, table_id, "Two", 200.0)
-        im_check_eq(ctx, table_column(ctx, table, 1).width_request, 200.0)?
-        im_check_eq(ctx, table_column(ctx, table, 1).display_order, 1)?
-        im_check_ne(ctx, table_column(ctx, table, 1).sort_order, 0)?
+        im_check_eq(ctx, driver.table_column(ctx, table, 1).width_request, 200.0)?
+        im_check_eq(ctx, driver.table_column(ctx, table, 1).display_order, 1)?
+        im_check_ne(ctx, driver.table_column(ctx, table, 1).sort_order, 0)?
         im_check_eq(ctx, table_click_header_id(ctx, table_id, "Two"), imgui.ImGuiSortDirection.Ascending)?
-        im_check_eq(ctx, table_column(ctx, table, 1).sort_order, 0)?
-        im_check_eq(ctx, column_sort_direction(table_column(ctx, table, 1)), imgui.ImGuiSortDirection.Ascending)?
+        im_check_eq(ctx, driver.table_column(ctx, table, 1).sort_order, 0)?
+        im_check_eq(ctx, column_sort_direction(driver.table_column(ctx, table, 1)), imgui.ImGuiSortDirection.Ascending)?
         table_set_column_enabled_id(ctx, table_id, "Three", false)
-        im_check_eq(ctx, table_column(ctx, table, 2).is_user_enabled, false)?
+        im_check_eq(ctx, driver.table_column(ctx, table, 2).is_user_enabled, false)?
 
         table_topology_change_1_disturb(ctx, step, table_id, &ini_data)
 
@@ -3905,15 +3968,15 @@ table_topology_change_1_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.O
         table_specs_vars_log_debug(vars, ctx)
         yield(ctx, 2)
         table = imgui.table_find_by_id(g, table_id) or_return im_check_silent(ctx, false)
-        im_check_ne(ctx, table_column(ctx, table, 1).width_request, 200.0)?
-        im_check_eq(ctx, table_column(ctx, table, 1).display_order, 2)?
-        im_check_eq(ctx, table_column(ctx, table, 1).is_user_enabled, false)? // "Three" kept hidden state
-        im_check_eq(ctx, table_column(ctx, table, 2).width_request, 200.0)? // "Two" kept resize
-        im_check_eq(ctx, table_column(ctx, table, 2).display_order, 1)?
-        im_check_eq(ctx, table_column(ctx, table, 2).sort_order, 0)? // "Two" kept sort state
+        im_check_ne(ctx, driver.table_column(ctx, table, 1).width_request, 200.0)?
+        im_check_eq(ctx, driver.table_column(ctx, table, 1).display_order, 2)?
+        im_check_eq(ctx, driver.table_column(ctx, table, 1).is_user_enabled, false)? // "Three" kept hidden state
+        im_check_eq(ctx, driver.table_column(ctx, table, 2).width_request, 200.0)? // "Two" kept resize
+        im_check_eq(ctx, driver.table_column(ctx, table, 2).display_order, 1)?
+        im_check_eq(ctx, driver.table_column(ctx, table, 2).sort_order, 0)? // "Two" kept sort state
         im_check_eq(
             ctx,
-            cast[i32](column_sort_direction(table_column(ctx, table, 2))),
+            cast[i32](column_sort_direction(driver.table_column(ctx, table, 2))),
             cast[i32](imgui.ImGuiSortDirection.Ascending)
         )?
         table_topology_change_1_check_settings(ctx, table, use_settings, 3)?
@@ -3926,9 +3989,9 @@ table_topology_change_1_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.O
         table_specs_vars_log_debug(vars, ctx)
         yield(ctx, 2)
         table = imgui.table_find_by_id(g, table_id) or_return im_check_silent(ctx, false)
-        im_check_eq(ctx, table_column(ctx, table, 0).width_request, 200.0)?
-        im_check_eq(ctx, table_column(ctx, table, 0).display_order, 0)?
-        im_check_eq(ctx, table_column(ctx, table, 0).sort_order, 0)?
+        im_check_eq(ctx, driver.table_column(ctx, table, 0).width_request, 200.0)?
+        im_check_eq(ctx, driver.table_column(ctx, table, 0).display_order, 0)?
+        im_check_eq(ctx, driver.table_column(ctx, table, 0).sort_order, 0)?
         table_topology_change_1_check_settings(ctx, table, use_settings, 1)?
 
         table_topology_change_1_disturb(ctx, step, table_id, &ini_data)
@@ -3942,16 +4005,16 @@ table_topology_change_1_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.O
         table_specs_vars_log_debug(vars, ctx)
         yield(ctx, 2)
         table = imgui.table_find_by_id(g, table_id) or_return im_check_silent(ctx, false)
-        im_check_eq(ctx, table_column(ctx, table, 3).width_request, 200.0)?
-        im_check_eq(ctx, table_column(ctx, table, 3).display_order, 0)? // Order preserved!
-        im_check_eq(ctx, table_column(ctx, table, 3).sort_order, 0)?
-        im_check_eq(ctx, table_column(ctx, table, 0).is_user_enabled, true)? // New columns are visible
-        im_check_eq(ctx, table_column(ctx, table, 1).is_user_enabled, true)?
+        im_check_eq(ctx, driver.table_column(ctx, table, 3).width_request, 200.0)?
+        im_check_eq(ctx, driver.table_column(ctx, table, 3).display_order, 0)? // Order preserved!
+        im_check_eq(ctx, driver.table_column(ctx, table, 3).sort_order, 0)?
+        im_check_eq(ctx, driver.table_column(ctx, table, 0).is_user_enabled, true)? // New columns are visible
+        im_check_eq(ctx, driver.table_column(ctx, table, 1).is_user_enabled, true)?
         /*
          * Settings of "Three" were discarded when removed from submitted columns: hidden state is lost, this is the
          * same as a new column.
          */
-        im_check_eq(ctx, table_column(ctx, table, 2).is_user_enabled, true)?
+        im_check_eq(ctx, driver.table_column(ctx, table, 2).is_user_enabled, true)?
         table_topology_change_1_check_settings(ctx, table, use_settings, 4)?
 
         table_topology_change_1_disturb(ctx, step, table_id, &ini_data)
@@ -3965,16 +4028,16 @@ table_topology_change_1_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.O
         table_specs_vars_log_debug(vars, ctx)
         yield(ctx, 2)
         table = imgui.table_find_by_id(g, table_id) or_return im_check_silent(ctx, false)
-        im_check_eq(ctx, table_column(ctx, table, 3).width_request, 200.0)?
-        im_check_eq(ctx, table_column(ctx, table, 3).display_order, 0)? // Order preserved!
-        im_check_eq(ctx, table_column(ctx, table, 3).sort_order, 0)?
-        im_check_eq(ctx, table_column(ctx, table, 0).is_user_enabled, true)? // New columns are visible
-        im_check_eq(ctx, table_column(ctx, table, 1).is_user_enabled, true)?
+        im_check_eq(ctx, driver.table_column(ctx, table, 3).width_request, 200.0)?
+        im_check_eq(ctx, driver.table_column(ctx, table, 3).display_order, 0)? // Order preserved!
+        im_check_eq(ctx, driver.table_column(ctx, table, 3).sort_order, 0)?
+        im_check_eq(ctx, driver.table_column(ctx, table, 0).is_user_enabled, true)? // New columns are visible
+        im_check_eq(ctx, driver.table_column(ctx, table, 1).is_user_enabled, true)?
         /*
          * Settings of "Three" were discarded when removed from submitted columns: hidden state is lost, this is the
          * same as a new column.
          */
-        im_check_eq(ctx, table_column(ctx, table, 2).is_user_enabled, true)?
+        im_check_eq(ctx, driver.table_column(ctx, table, 2).is_user_enabled, true)?
 
         table_topology_change_1_disturb(ctx, step, table_id, &ini_data)
 
@@ -3989,9 +4052,9 @@ table_topology_change_1_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.O
         table_resize_column_id(ctx, table_id, 0, 100.0)
         table_resize_column_id(ctx, table_id, 1, 110.0)
         table_resize_column_id(ctx, table_id, 2, 120.0)
-        im_check_eq(ctx, table_column(ctx, table, 0).width_request, 100.0)?
-        im_check_eq(ctx, table_column(ctx, table, 1).width_request, 110.0)?
-        im_check_eq(ctx, table_column(ctx, table, 2).width_request, 120.0)?
+        im_check_eq(ctx, driver.table_column(ctx, table, 0).width_request, 100.0)?
+        im_check_eq(ctx, driver.table_column(ctx, table, 1).width_request, 110.0)?
+        im_check_eq(ctx, driver.table_column(ctx, table, 2).width_request, 120.0)?
         table_topology_change_1_disturb(ctx, step, table_id, &ini_data)
         table_specs_vars_clear(vars)
         table_specs_vars_add_column(vars, "A", 0, 66.0)
@@ -4001,10 +4064,10 @@ table_topology_change_1_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.O
         table_specs_vars_log_debug(vars, ctx)
         yield(ctx, 2)
         table = imgui.table_find_by_id(g, table_id) or_return im_check(ctx, false)
-        im_check_eq(ctx, table_column(ctx, table, 0).width_request, 100.0)?
-        im_check_eq(ctx, table_column(ctx, table, 1).width_request, 66.0)?
-        im_check_eq(ctx, table_column(ctx, table, 2).width_request, 110.0)?
-        im_check_eq(ctx, table_column(ctx, table, 3).width_request, 120.0)? // Pick first available by ID match
+        im_check_eq(ctx, driver.table_column(ctx, table, 0).width_request, 100.0)?
+        im_check_eq(ctx, driver.table_column(ctx, table, 1).width_request, 66.0)?
+        im_check_eq(ctx, driver.table_column(ctx, table, 2).width_request, 110.0)?
+        im_check_eq(ctx, driver.table_column(ctx, table, 3).width_request, 120.0)? // Pick first available by ID match
 
         /*
          * Restore with duplicates (alt)
@@ -4028,9 +4091,9 @@ table_topology_change_1_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.O
         table_specs_vars_add_column(vars, "y", 0, 68.0)
         yield(ctx, 2)
         table = imgui.table_find_by_id(g, table_id) or_return im_check(ctx, false)
-        im_check_eq(ctx, table_column(ctx, table, 0).width_request, 110.0)?
-        im_check_eq(ctx, table_column(ctx, table, 1).width_request, 100.0)? // Remaining
-        im_check_eq(ctx, table_column(ctx, table, 2).width_request, 120.0)? // Remaining
+        im_check_eq(ctx, driver.table_column(ctx, table, 0).width_request, 110.0)?
+        im_check_eq(ctx, driver.table_column(ctx, table, 1).width_request, 100.0)? // Remaining
+        im_check_eq(ctx, driver.table_column(ctx, table, 2).width_request, 120.0)? // Remaining
 
         table_topology_change_1_disturb(ctx, step, table_id, &ini_data)
 
@@ -4050,10 +4113,10 @@ table_topology_change_1_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.O
         table_topology_change_1_disturb(ctx, step, table_id, &ini_data)
         yield(ctx, 2)
         table = imgui.table_find_by_id(g, table_id) or_return im_check(ctx, false)
-        im_check_eq(ctx, table_column(ctx, table, 0).width_request, 70.0)?
-        im_check_eq(ctx, table_column(ctx, table, 1).width_request, 80.0)?
-        im_check_eq(ctx, table_column(ctx, table, 2).width_request, 90.0)?
-        im_check_eq(ctx, table_column(ctx, table, 3).width_request, 100.0)?
+        im_check_eq(ctx, driver.table_column(ctx, table, 0).width_request, 70.0)?
+        im_check_eq(ctx, driver.table_column(ctx, table, 1).width_request, 80.0)?
+        im_check_eq(ctx, driver.table_column(ctx, table, 2).width_request, 90.0)?
+        im_check_eq(ctx, driver.table_column(ctx, table, 3).width_request, 100.0)?
         // FIXME-TESTS: Is there something to detect?
 
         // Non-reorderable tables (#9570)
@@ -4069,7 +4132,7 @@ table_topology_change_1_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.O
             yield(ctx, 2)
             table = imgui.table_find_by_id(g, table_id) or_return im_check(ctx, false)
             for n in 0..<cast[i32](3) {
-                im_check_eq(ctx, cast[i32](table_column(ctx, table, n).display_order), n)?
+                im_check_eq(ctx, cast[i32](driver.table_column(ctx, table, n).display_order), n)?
             }
             if sub_step == 1 {
                 table_resize_column_id(ctx, table_id, 0, 70.0)
@@ -4085,7 +4148,7 @@ table_topology_change_1_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.O
             yield(ctx, 2)
             table = imgui.table_find_by_id(g, table_id) or_return im_check(ctx, false)
             for n in 0..<cast[i32](3) {
-                im_check_eq(ctx, cast[i32](table_column(ctx, table, n).display_order), n)?
+                im_check_eq(ctx, cast[i32](driver.table_column(ctx, table, n).display_order), n)?
             }
         }
     }
@@ -4212,7 +4275,7 @@ table_sorting_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     set_ref(ctx, "Test window")
 
     table_ref :: "table1"
-    table :: imgui.table_find_by_id(ctx.ui_context, get_id(ctx, table_ref)) or_return im_check(ctx, false)
+    table :: imgui.table_find_by_id(ctx.ui_context, driver.get_id(ctx, table_ref)) or_return im_check(ctx, false)
     vars :: get_vars[TableTestingVars](ctx)
     vars.table_flags = imgui.ImGuiTableFlags_Sortable | imgui.ImGuiTableFlags_SortMulti
     yield(ctx)
@@ -4220,7 +4283,7 @@ table_sorting_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     sort_specs : ptr[mut imgui.ImGuiTableSortSpecs]? = null
 
     // Table has no default sorting flags. Check for implicit default sorting.
-    sort_specs = table_get_sort_specs(ctx, table_ref)
+    sort_specs = driver.table_get_sort_specs(ctx, table_ref)
     specs := sort_specs or_return im_check(ctx, false)
     im_check_eq(ctx, specs.specs_count, 1)?
     im_check_eq(ctx, table_sort_spec(ctx, specs, 0).column_index, 0)?
@@ -4234,7 +4297,7 @@ table_sorting_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     im_check_eq(ctx, table_click_header(ctx, table_ref, "PreferSortAscending"), imgui.ImGuiSortDirection.Descending)?
 
     // Not holding shift does not perform multi-sort.
-    sort_specs = table_get_sort_specs(ctx, table_ref)
+    sort_specs = driver.table_get_sort_specs(ctx, table_ref)
     specs = sort_specs or_return im_check(ctx, false)
     im_check_eq(ctx, specs.specs_count, 1)?
 
@@ -4249,12 +4312,12 @@ table_sorting_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
         table_click_header(ctx, table_ref, "PreferSortDescending", imgui.ImGuiMod_Shift),
         imgui.ImGuiSortDirection.Ascending
     )?
-    sort_specs = table_get_sort_specs(ctx, table_ref)
+    sort_specs = driver.table_get_sort_specs(ctx, table_ref)
     im_check(ctx, sort_specs_count(sort_specs) == 2)?
 
     im_check_eq(ctx, table_click_header(ctx, table_ref, "NoSort", imgui.ImGuiMod_Shift), imgui.ImGuiSortDirection.None)?
     im_check_eq(ctx, table_click_header(ctx, table_ref, "NoSort", imgui.ImGuiMod_Shift), imgui.ImGuiSortDirection.None)?
-    sort_specs = table_get_sort_specs(ctx, table_ref)
+    sort_specs = driver.table_get_sort_specs(ctx, table_ref)
     im_check(ctx, sort_specs_count(sort_specs) == 2)?
 
     im_check_eq(
@@ -4277,25 +4340,25 @@ table_sorting_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
         table_click_header(ctx, table_ref, "NoSortDescending", imgui.ImGuiMod_Shift),
         imgui.ImGuiSortDirection.Ascending
     )?
-    sort_specs = table_get_sort_specs(ctx, table_ref)
+    sort_specs = driver.table_get_sort_specs(ctx, table_ref)
     im_check(ctx, sort_specs_count(sort_specs) == 4)?
 
     // Disable multi-sort and ensure there is only one sorted column left.
     vars.table_flags = imgui.ImGuiTableFlags_Sortable
     yield(ctx)
-    sort_specs = table_get_sort_specs(ctx, table_ref)
+    sort_specs = driver.table_get_sort_specs(ctx, table_ref)
     im_check(ctx, sort_specs_count(sort_specs) == 1)?
 
     // Disable sorting completely. Sort spec should not be returned.
     vars.table_flags = imgui.ImGuiTableFlags_None
     yield(ctx)
-    sort_specs = table_get_sort_specs(ctx, table_ref)
+    sort_specs = driver.table_get_sort_specs(ctx, table_ref)
     im_check(ctx, sort_specs == null)?
 
     // Test SortTristate mode
     vars.table_flags = imgui.ImGuiTableFlags_Sortable | imgui.ImGuiTableFlags_SortTristate
     yield(ctx)
-    sort_specs = table_get_sort_specs(ctx, table_ref)
+    sort_specs = driver.table_get_sort_specs(ctx, table_ref)
     /*
      * IM_CHECK(sort_specs == NULL); // We don't test for this because settings are preserved in columns so restored on
      * the _None -> _Sortable transition
@@ -4311,7 +4374,7 @@ table_sorting_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     yield(ctx)
 
     im_check_eq(ctx, table_click_header(ctx, table_ref, "PreferSortAscending"), imgui.ImGuiSortDirection.Ascending)?
-    sort_specs = table_get_sort_specs(ctx, table_ref)
+    sort_specs = driver.table_get_sort_specs(ctx, table_ref)
     im_check(ctx, sort_specs_count(sort_specs) == 1)?
 
     // Shift + triple-click to turn a second column back into non-sorting
@@ -4325,7 +4388,7 @@ table_sorting_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
         table_click_header(ctx, table_ref, "Default", imgui.ImGuiMod_Shift),
         imgui.ImGuiSortDirection.Descending
     )?
-    sort_specs = table_get_sort_specs(ctx, table_ref)
+    sort_specs = driver.table_get_sort_specs(ctx, table_ref)
     im_check(ctx, sort_specs_count(sort_specs) == 2)?
     specs = sort_specs or_return im_check(ctx, false)
     im_check(ctx, table_sort_spec(ctx, specs, 0).column_index == 1)?
@@ -4335,7 +4398,7 @@ table_sorting_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
         table_click_header(ctx, table_ref, "Default", imgui.ImGuiMod_Shift),
         imgui.ImGuiSortDirection.None
     )?
-    sort_specs = table_get_sort_specs(ctx, table_ref)
+    sort_specs = driver.table_get_sort_specs(ctx, table_ref)
     im_check(ctx, sort_specs_count(sort_specs) == 1)?
     specs = sort_specs or_return im_check(ctx, false)
     im_check(ctx, table_sort_spec(ctx, specs, 0).column_index == 1)?
@@ -4351,7 +4414,7 @@ table_sorting_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
         table_click_header(ctx, table_ref, "PreferSortAscending", imgui.ImGuiMod_Shift),
         imgui.ImGuiSortDirection.Descending
     )?
-    sort_specs = table_get_sort_specs(ctx, table_ref)
+    sort_specs = driver.table_get_sort_specs(ctx, table_ref)
     specs = sort_specs or_return im_check(ctx, false)
     im_check_eq(ctx, specs.specs_count, 2)?
     im_check_eq(ctx, table_sort_spec(ctx, specs, 0).column_index, 1)?
@@ -4361,7 +4424,7 @@ table_sorting_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
         table_click_header(ctx, table_ref, "PreferSortAscending", imgui.ImGuiMod_Shift),
         imgui.ImGuiSortDirection.None
     )?
-    sort_specs = table_get_sort_specs(ctx, table_ref)
+    sort_specs = driver.table_get_sort_specs(ctx, table_ref)
     specs = sort_specs or_return im_check(ctx, false)
     im_check_eq(ctx, specs.specs_count, 1)?
     im_check_eq(ctx, table_sort_spec(ctx, specs, 0).column_index, 0)?
@@ -4369,7 +4432,7 @@ table_sorting_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     // Test Tristate with per-column ImGuiTableColumnFlags_NoSortAscending / ImGuiTableColumnFlags_NoSortDescending
     vars.column_flags[0] = imgui.ImGuiTableColumnFlags_NoSortAscending
     yield(ctx)
-    sort_specs = table_get_sort_specs(ctx, table_ref)
+    sort_specs = driver.table_get_sort_specs(ctx, table_ref)
     specs = sort_specs or_return im_check(ctx, false)
     im_check_eq(ctx, table_sort_spec(ctx, specs, 0).column_index, 0)?
     im_check_eq(ctx, table_sort_spec(ctx, specs, 0).sort_direction, imgui.ImGuiSortDirection.Descending)?
@@ -4377,7 +4440,7 @@ table_sorting_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     im_check_eq(ctx, table_click_header(ctx, table_ref, "Default"), imgui.ImGuiSortDirection.Descending)?
     vars.column_flags[0] = imgui.ImGuiTableColumnFlags_NoSortDescending
     yield(ctx)
-    sort_specs = table_get_sort_specs(ctx, table_ref)
+    sort_specs = driver.table_get_sort_specs(ctx, table_ref)
     specs = sort_specs or_return im_check(ctx, false)
     im_check_eq(ctx, table_sort_spec(ctx, specs, 0).column_index, 0)?
     im_check_eq(ctx, table_sort_spec(ctx, specs, 0).sort_direction, imgui.ImGuiSortDirection.Ascending)?
@@ -4388,17 +4451,17 @@ table_sorting_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     vars.column_flags[0] = imgui.ImGuiTableColumnFlags_None
     im_check_eq(ctx, table_click_header(ctx, table_ref, "Default"), imgui.ImGuiSortDirection.Descending)?
     im_check_eq(ctx, table_click_header(ctx, table_ref, "Default"), imgui.ImGuiSortDirection.None)?
-    sort_specs = table_get_sort_specs(ctx, table_ref)
+    sort_specs = driver.table_get_sort_specs(ctx, table_ref)
     im_check(ctx, sort_specs_count(sort_specs) == 0)?
 
     // Disable SortTristate flag
     vars.table_flags &= ~imgui.ImGuiTableFlags_SortTristate
     yield(ctx)
-    sort_specs = table_get_sort_specs(ctx, table_ref)
+    sort_specs = driver.table_get_sort_specs(ctx, table_ref)
     im_check(ctx, sort_specs_count(sort_specs) == 1)?
 
     // Test updating sorting direction on column flag change.
-    col0 :: table_column(ctx, table, 0)
+    col0 :: driver.table_column(ctx, table, 0)
     vars.table_flags = imgui.ImGuiTableFlags_Sortable
     im_check(ctx, (col0.flags & imgui.ImGuiTableColumnFlags_NoSort) == 0)?
     vars.column_flags[0] = imgui.ImGuiTableColumnFlags_NoSortAscending | imgui.ImGuiTableColumnFlags_NoSortDescending
@@ -4483,7 +4546,7 @@ table_freezing_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
 
 table_freezing_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     set_ref(ctx, "Test Window")
-    table :: imgui.table_find_by_id(ctx.ui_context, get_id(ctx, "table1")) or_return im_check(ctx, false)
+    table :: imgui.table_find_by_id(ctx.ui_context, driver.get_id(ctx, "table1")) or_return im_check(ctx, false)
     outer_window :: table.outer_window or_return im_check(ctx, false)
     inner_window :: table.inner_window or_return im_check(ctx, false)
 
@@ -4507,9 +4570,9 @@ table_freezing_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     im_check(ctx, table.freeze_rows_count == 0)?
 
     // First five columns and rows are visible at the start.
-    column_0_width :: table_column(ctx, table, 0).width_given
+    column_0_width :: driver.table_column(ctx, table, 0).width_given
     for i in 0..<5 {
-        im_check_eq(ctx, table_column(ctx, table, cast[i32](i)).is_visible_x, true)?
+        im_check_eq(ctx, driver.table_column(ctx, table, cast[i32](i)).is_visible_x, true)?
         im_check_eq(ctx, ctx.generic_vars.bool_array[i], true)?
     }
 
@@ -4520,12 +4583,12 @@ table_freezing_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
 
     // First five columns and rows are no longer visible
     for i in 0..<5 {
-        im_check_eq(ctx, table_column(ctx, table, cast[i32](i)).is_visible_x, false)?
+        im_check_eq(ctx, driver.table_column(ctx, table, cast[i32](i)).is_visible_x, false)?
         im_check_eq(ctx, ctx.generic_vars.bool_array[i], false)?
     }
 
     // Check that clipped column 0 didn't resize down
-    im_check_eq(ctx, column_0_width, table_column(ctx, table, 0).width_given)?
+    im_check_eq(ctx, column_0_width, driver.table_column(ctx, table, 0).width_given)?
 
     // Test row freezing.
     for freeze_count in 1..=cast[i32](3) {
@@ -4556,11 +4619,11 @@ table_freezing_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
         im_check_eq(ctx, cast[i32](table.freeze_columns_request), freeze_count)?
         im_check_eq(ctx, cast[i32](table.freeze_columns_count), freeze_count)?
         yield(ctx)
-        im_check_eq(ctx, column_0_width, table_column(ctx, table, 0).width_given)?
+        im_check_eq(ctx, column_0_width, driver.table_column(ctx, table, 0).width_given)?
 
         // Test whether frozen columns are visible.
         for column_n in 0..<cast[i32](4) {
-            im_check_eq(ctx, table_column(ctx, table, column_n).is_visible_x, (column_n < freeze_count))?
+            im_check_eq(ctx, driver.table_column(ctx, table, column_n).is_visible_x, (column_n < freeze_count))?
         }
     }
     return .Ok
@@ -4628,7 +4691,7 @@ table_freezing_scroll_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Out
     g :: ctx.ui_context
 
     {
-        table :: imgui.table_find_by_id(g, get_id(ctx, "//Test Window/table1")) or_return im_check(ctx, false)
+        table :: imgui.table_find_by_id(g, driver.get_id(ctx, "//Test Window/table1")) or_return im_check(ctx, false)
         set_ref_id(ctx, table.id)
         inner_window :: table.inner_window or_return im_check(ctx, false)
         scroll_to_top_id(ctx, inner_window.id)
@@ -4637,48 +4700,48 @@ table_freezing_scroll_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Out
         item_click_id(ctx, header_a, .Left)
         im_check_eq(ctx, g.nav_id, table_get_header_id(ctx, table, "AAA"))?
         key_press(ctx, key(.DownArrow))
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "0"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "0"))?
         key_press(ctx, key(.DownArrow))
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "1"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "1"))?
         key_press(ctx, key(.DownArrow), 25)
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "26"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "26"))?
         table_freezing_scroll_check_is_fully_visible(ctx, item_info(ctx, "26"))
         table_freezing_scroll_check_is_fully_visible(ctx, item_info_id(ctx, header_a))
         key_press(ctx, key(.UpArrow), 20)
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "6"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "6"))?
         table_freezing_scroll_check_is_fully_visible(ctx, item_info(ctx, "6"))
         table_freezing_scroll_check_is_fully_visible(ctx, item_info_id(ctx, header_a))
         key_press(ctx, key(.UpArrow), 5)
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "1"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "1"))?
         table_freezing_scroll_check_is_fully_visible(ctx, item_info(ctx, "1"))
         table_freezing_scroll_check_is_fully_visible(ctx, item_info_id(ctx, header_a))
         key_press(ctx, key(.UpArrow))
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "0"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "0"))?
         table_freezing_scroll_check_is_fully_visible(ctx, item_info(ctx, "0"))
         table_freezing_scroll_check_is_fully_visible(ctx, item_info_id(ctx, header_a))
     }
     {
-        table :: imgui.table_find_by_id(g, get_id(ctx, "//Test Window/table2")) or_return im_check(ctx, false)
+        table :: imgui.table_find_by_id(g, driver.get_id(ctx, "//Test Window/table2")) or_return im_check(ctx, false)
         set_ref_id(ctx, table.id)
         inner_window :: table.inner_window or_return im_check(ctx, false)
         scroll_to_top_id(ctx, inner_window.id)
 
         item_click(ctx, "0,0")
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "0,0"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "0,0"))?
         key_press(ctx, key(.RightArrow))
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "0,1"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "0,1"))?
         key_press(ctx, key(.RightArrow))
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "0,2"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "0,2"))?
         key_press(ctx, key(.RightArrow), 25)
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "0,27"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "0,27"))?
         table_freezing_scroll_check_is_fully_visible(ctx, item_info(ctx, "0,27"))
         table_freezing_scroll_check_is_fully_visible(ctx, item_info(ctx, "0,0"))
         key_press(ctx, key(.LeftArrow), 20)
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "0,7"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "0,7"))?
         table_freezing_scroll_check_is_fully_visible(ctx, item_info(ctx, "0,7"))
         table_freezing_scroll_check_is_fully_visible(ctx, item_info(ctx, "0,0"))
         key_press(ctx, key(.LeftArrow), 5)
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "0,2"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "0,2"))?
         table_freezing_scroll_check_is_fully_visible(ctx, item_info(ctx, "0,2"))
         table_freezing_scroll_check_is_fully_visible(ctx, item_info(ctx, "0,0"))
     }
@@ -4726,12 +4789,12 @@ table_freezing_column_swap_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing
 
 table_freezing_column_swap_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     set_ref(ctx, "Test Window")
-    table :: imgui.table_find_by_id(ctx.ui_context, get_id(ctx, "table1")) or_return im_check(ctx, false)
+    table :: imgui.table_find_by_id(ctx.ui_context, driver.get_id(ctx, "table1")) or_return im_check(ctx, false)
 
     // Ensure default order is set initially.
     im_check(ctx, table.is_default_display_order)?
     for i in 0..<table.columns_count {
-        im_check_eq(ctx, table_display_order_to_index(ctx, table, i), i)?
+        im_check_eq(ctx, driver.table_display_order_to_index(ctx, table, i), i)?
     }
 
     /*
@@ -4740,16 +4803,16 @@ table_freezing_column_swap_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testin
      */
     item_drag_and_drop_id(ctx, table_get_header_id(ctx, table, "1"), table_get_header_id(ctx, table, "2"))
     item_drag_and_drop_id(ctx, table_get_header_id(ctx, table, "3"), table_get_header_id(ctx, table, "4"))
-    im_check_eq(ctx, table_display_order_to_index(ctx, table, 0), 1)?
-    im_check_eq(ctx, table_display_order_to_index(ctx, table, 1), 0)?
-    im_check_eq(ctx, table_display_order_to_index(ctx, table, 2), 3)?
-    im_check_eq(ctx, table_display_order_to_index(ctx, table, 3), 2)?
+    im_check_eq(ctx, driver.table_display_order_to_index(ctx, table, 0), 1)?
+    im_check_eq(ctx, driver.table_display_order_to_index(ctx, table, 1), 0)?
+    im_check_eq(ctx, driver.table_display_order_to_index(ctx, table, 2), 3)?
+    im_check_eq(ctx, driver.table_display_order_to_index(ctx, table, 3), 2)?
     ctx.generic_vars.int_1 = 2
     yield(ctx)
-    im_check_eq(ctx, table_display_order_to_index(ctx, table, 0), 1)?
-    im_check_eq(ctx, table_display_order_to_index(ctx, table, 1), 0)?
-    im_check_eq(ctx, table_display_order_to_index(ctx, table, 2), 3)?
-    im_check_eq(ctx, table_display_order_to_index(ctx, table, 3), 2)?
+    im_check_eq(ctx, driver.table_display_order_to_index(ctx, table, 0), 1)?
+    im_check_eq(ctx, driver.table_display_order_to_index(ctx, table, 1), 0)?
+    im_check_eq(ctx, driver.table_display_order_to_index(ctx, table, 2), 3)?
+    im_check_eq(ctx, driver.table_display_order_to_index(ctx, table, 3), 2)?
     return .Ok
 }
 
@@ -4781,12 +4844,12 @@ table_auto_resize_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome 
         table :: g.current_table or_return im_check(ctx, false)
         window :: g.current_window or_return im_check(ctx, false)
         if !is_first_gui_frame(ctx) {
-            im_check_eq(ctx, table_column(ctx, table, 0).width_auto, 50.0)?
-            im_check_eq(ctx, table_column(ctx, table, 0).width_request, 50.0)?
-            im_check_le(ctx, table_column(ctx, table, 0).width_given, 50.0)?
-            im_check_eq(ctx, table_column(ctx, table, 1).width_auto, 101.0)?
-            im_check_eq(ctx, table_column(ctx, table, 1).width_request, 101.0)?
-            im_check_le(ctx, table_column(ctx, table, 1).width_given, 101.0)?
+            im_check_eq(ctx, driver.table_column(ctx, table, 0).width_auto, 50.0)?
+            im_check_eq(ctx, driver.table_column(ctx, table, 0).width_request, 50.0)?
+            im_check_le(ctx, driver.table_column(ctx, table, 0).width_given, 50.0)?
+            im_check_eq(ctx, driver.table_column(ctx, table, 1).width_auto, 101.0)?
+            im_check_eq(ctx, driver.table_column(ctx, table, 1).width_request, 101.0)?
+            im_check_le(ctx, driver.table_column(ctx, table, 1).width_given, 101.0)?
         }
         if ctx.frame_count == 1 {
             im_check_eq(ctx, window.content_size.x, table.columns_auto_fit_width)?
@@ -4890,10 +4953,10 @@ table_reported_size_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outco
 
     set_ref(ctx, "Test Window")
     window :: get_window_by_ref(ctx, "") or_return im_check(ctx, false)
-    table :: imgui.table_find_by_id(g, get_id(ctx, "table1")) or_return im_check(ctx, false)
+    table :: imgui.table_find_by_id(g, driver.get_id(ctx, "table1")) or_return im_check(ctx, false)
 
     for step in 0..<cast[i32](4) {
-        log_info(ctx, "STEP %", step)
+        driver.log_info(ctx, "STEP %", step)
         vars.count = 5
         vars.step = step
         vars.window_flags = imgui.ImGuiWindowFlags_None
@@ -4904,7 +4967,7 @@ table_reported_size_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outco
         window_resize(ctx, "", f32.[20.0 * cast[f32](vars.count), 50])
 
         for column_step in 0..<3 {
-            log_info(ctx, "STEP % with % columns", step, vars.count)
+            driver.log_info(ctx, "STEP % with % columns", step, vars.count)
             vars.window_flags = imgui.ImGuiWindowFlags_AlwaysAutoResize
             yield(ctx)
 
@@ -4980,7 +5043,7 @@ table_reported_size_2_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outc
 
 table_reported_size_2_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     set_ref(ctx, "Test Window")
-    table :: imgui.table_find_by_id(ctx.ui_context, get_id(ctx, "table1")) or_return im_check(ctx, false)
+    table :: imgui.table_find_by_id(ctx.ui_context, driver.get_id(ctx, "table1")) or_return im_check(ctx, false)
     outer_window :: table.outer_window or_return im_check(ctx, false)
 
     // FIXME: Expose nicer helpers?
@@ -5065,7 +5128,7 @@ table_reported_size_outer_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.
     imgui.end(g)
     imgui.pop_style_var(g, 2)
 
-    table :: imgui.table_find_by_id(g, get_id(ctx, "//Test Window/table1")) or_return im_check(ctx, false)
+    table :: imgui.table_find_by_id(g, driver.get_id(ctx, "//Test Window/table1")) or_return im_check(ctx, false)
     outer_window :: table.outer_window or_return im_check(ctx, false)
     _ = imgui.begin(g, "Options")
 
@@ -5178,13 +5241,13 @@ table_reported_size_outer_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing
     vars :: get_vars[TableTestingVars](ctx)
 
     set_ref(ctx, "Test Window")
-    table :: imgui.table_find_by_id(g, get_id(ctx, "table1")) or_return im_check(ctx, false)
+    table :: imgui.table_find_by_id(g, driver.get_id(ctx, "table1")) or_return im_check(ctx, false)
     outer_window :: table.outer_window or_return im_check(ctx, false)
     imgui.get_style(g).window_min_size = f32.[10.0, 10.0] // Smaller than width=50 that we attempt to set below.
 
     // [1] Widths, Non-Scrolling
     {
-        log_info(ctx, "[1] Widths, Non-Scrolling")
+        driver.log_info(ctx, "[1] Widths, Non-Scrolling")
         vars.item_size = f32.[200.0, 100.0]
 
         // Use horizontal borders only to not interfere with widths
@@ -5261,7 +5324,7 @@ table_reported_size_outer_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing
      * (perhaps with a loop on Axis..)
      */
     {
-        log_info(ctx, "[2] Heights, Non-scrolling")
+        driver.log_info(ctx, "[2] Heights, Non-scrolling")
 
         // outer_size -FLT_MIN, button 200, window 300 -> layout 300, ideal 200
         vars.table_flags = imgui.ImGuiTableFlags_NoSavedSettings | imgui.ImGuiTableFlags_Borders
@@ -5338,10 +5401,10 @@ table_reported_size_outer_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing
     for step in 3..=cast[i32](5) {
         axis : imgui.ImGuiAxis = if step == 3 { .X } else { .Y }
         if axis == .X {
-            log_info(ctx, "[3] Width + Scrolling")
+            driver.log_info(ctx, "[3] Width + Scrolling")
         }
         else {
-            log_info(ctx, "[%] Height + Scrolling", step)
+            driver.log_info(ctx, "[%] Height + Scrolling", step)
         }
         a :: axis_index(axis)
         b :: axis_index(other_axis(axis))
@@ -5530,8 +5593,8 @@ table_reported_size_outer_clipped_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> 
                     imgui.end_table(g)
                 }
                 window :: imgui.get_current_window(g)
-                log_debug(ctx, "ContentSize.x = %", window.content_size.x)
-                log_debug(ctx, "IdealMaxOff.x = %", window.dc.ideal_max_pos.x - window.pos.x)
+                driver.log_debug(ctx, "ContentSize.x = %", window.content_size.x)
+                driver.log_debug(ctx, "IdealMaxOff.x = %", window.dc.ideal_max_pos.x - window.pos.x)
                 imgui.end_tab_item(g)
             }
             imgui.end_tab_bar(g)
@@ -5544,7 +5607,7 @@ table_reported_size_outer_clipped_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> 
 table_reported_size_outer_clipped_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     g :: ctx.ui_context
     if is_first_gui_frame(ctx) {
-        table_discard_instance_and_settings(g, get_id(ctx, "//Test Window/Tabs/Tab1/Table1"))
+        table_discard_instance_and_settings(g, driver.get_id(ctx, "//Test Window/Tabs/Tab1/Table1"))
         imgui.clear_window_settings(g, "Test Window")
     }
 
@@ -5615,7 +5678,7 @@ table_nav_layer_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
 
 table_nav_layer_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     set_ref(ctx, "Test Window")
-    table :: imgui.table_find_by_id(ctx.ui_context, get_id(ctx, "table1")) or_return im_check(ctx, false)
+    table :: imgui.table_find_by_id(ctx.ui_context, driver.get_id(ctx, "table1")) or_return im_check(ctx, false)
     inner_window :: table.inner_window or_return im_check(ctx, false)
 
     set_ref_window(ctx, inner_window)
@@ -5738,23 +5801,23 @@ table_varying_columns_count_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testi
     vars.window_flags = imgui.ImGuiWindowFlags_AlwaysAutoResize
     yield(ctx)
     set_ref(ctx, "Test Window")
-    table :: imgui.table_find_by_id(ctx.ui_context, get_id(ctx, "table1")) or_return im_check(ctx, false)
+    table :: imgui.table_find_by_id(ctx.ui_context, driver.get_id(ctx, "table1")) or_return im_check(ctx, false)
     column_count :: i32.[10, 15, 13, 18, 12, 20, 19]
     for count in column_count {
         vars.columns_count = count
         old_count :: table.columns_count
-        w0 :: if old_count >= 2 { table_column(ctx, table, 0).width_given } else { -1.0 }
-        w1 :: if old_count >= 2 { table_column(ctx, table, 1).width_given } else { -1.0 }
+        w0 :: if old_count >= 2 { driver.table_column(ctx, table, 0).width_given } else { -1.0 }
+        w1 :: if old_count >= 2 { driver.table_column(ctx, table, 1).width_given } else { -1.0 }
         yield(ctx)
         im_check_eq(ctx, table.columns_count, count)?
         if old_count >= 2 {
-            im_check_eq(ctx, w0, table_column(ctx, table, 0).width_given)?
-            im_check_eq(ctx, w1, table_column(ctx, table, 1).width_given)?
+            im_check_eq(ctx, w0, driver.table_column(ctx, table, 0).width_given)?
+            im_check_eq(ctx, w1, driver.table_column(ctx, table, 1).width_given)?
         }
         yield(ctx)
         if old_count >= 2 {
-            im_check_eq(ctx, w0, table_column(ctx, table, 0).width_given)?
-            im_check_eq(ctx, w1, table_column(ctx, table, 1).width_given)?
+            im_check_eq(ctx, w0, driver.table_column(ctx, table, 0).width_given)?
+            im_check_eq(ctx, w1, driver.table_column(ctx, table, 1).width_given)?
         }
     }
     return .Ok
@@ -5822,8 +5885,8 @@ table_cov_misc_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     vars :: get_vars[TableTestingVars](ctx)
 
     set_ref(ctx, "Test window 1")
-    table :: imgui.table_find_by_id(ctx.ui_context, get_id(ctx, "table1")) or_return im_check(ctx, false)
-    col0 :: table_column(ctx, table, 0)
+    table :: imgui.table_find_by_id(ctx.ui_context, driver.get_id(ctx, "table1")) or_return im_check(ctx, false)
+    col0 :: driver.table_column(ctx, table, 0)
     im_check_eq(ctx, col0.width_request, 100.0)?
     im_check_eq(ctx, col0.width_given, 100.0)?
 
@@ -5848,14 +5911,14 @@ table_cov_misc_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     im_check(ctx, (table.flags & imgui.ImGuiTableFlags_Resizable) == 0)?
 
     // Test column hiding.
-    table_set_column_enabled(ctx, "table1", "One", false)
+    driver.table_set_column_enabled(ctx, "table1", "One", false)
     /*
      * ctx->ItemClick(TableGetHeaderID(table, "One"), ImGuiMouseButton_Right);
      * ctx->SetRef("//$FOCUSED");
      * ctx->ItemUncheck("One");
      */
     im_check(ctx, col0.is_enabled == false)?
-    table_set_column_enabled(ctx, "table1", "One", true)
+    driver.table_set_column_enabled(ctx, "table1", "One", true)
     // ctx->ItemCheck("One");
     im_check(ctx, col0.is_enabled == true)?
     return .Ok
@@ -5905,12 +5968,12 @@ table_reorder_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
 
 table_reorder_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     set_ref(ctx, "Test window 1")
-    table :: imgui.table_find_by_id(ctx.ui_context, get_id(ctx, "table1")) or_return im_check(ctx, false)
+    table :: imgui.table_find_by_id(ctx.ui_context, driver.get_id(ctx, "table1")) or_return im_check(ctx, false)
 
     // Ensure default order is set initially.
     im_check(ctx, table.is_default_display_order)?
     for i in 0..<table.columns_count {
-        im_check_eq(ctx, table_display_order_to_index(ctx, table, i), i)?
+        im_check_eq(ctx, driver.table_display_order_to_index(ctx, table, i), i)?
     }
 
     // Swap two columns.
@@ -5918,10 +5981,10 @@ table_reorder_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
 
     // Verify new order.
     im_check(ctx, !table.is_default_display_order)?
-    im_check_eq(ctx, table_display_order_to_index(ctx, table, 0), 0)?
-    im_check_eq(ctx, table_display_order_to_index(ctx, table, 1), 2)?
-    im_check_eq(ctx, table_display_order_to_index(ctx, table, 2), 1)?
-    im_check_eq(ctx, table_display_order_to_index(ctx, table, 3), 3)?
+    im_check_eq(ctx, driver.table_display_order_to_index(ctx, table, 0), 0)?
+    im_check_eq(ctx, driver.table_display_order_to_index(ctx, table, 1), 2)?
+    im_check_eq(ctx, driver.table_display_order_to_index(ctx, table, 2), 1)?
+    im_check_eq(ctx, driver.table_display_order_to_index(ctx, table, 3), 3)?
 
     // Reset order using the ImGuiTableFlags_ContextMenuInBody location
     mouse_move_to_pos(ctx, imgui.rect_get_center(&table.inner_clip_rect))
@@ -5932,7 +5995,7 @@ table_reorder_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     // Verify default order.
     im_check(ctx, table.is_default_display_order)?
     for i in 0..<table.columns_count {
-        im_check_eq(ctx, table_display_order_to_index(ctx, table, i), i)?
+        im_check_eq(ctx, driver.table_display_order_to_index(ctx, table, i), i)?
     }
     return .Ok
 }
@@ -5986,7 +6049,7 @@ table_custom_header_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outco
     im_check(ctx, vars.status.ret_value == 0)?
     im_check(ctx, vars.status.hovered == 0)?
     im_check(ctx, vars.status.clicked == 0)?
-    item_click_id(ctx, get_id_seed(ctx, "##checkall", get_id(ctx, "table1")))
+    item_click_id(ctx, get_id_seed(ctx, "##checkall", driver.get_id(ctx, "table1")))
     im_check(ctx, vars.status.ret_value > 0)?
     im_check(ctx, vars.status.hovered > 0)?
     im_check(ctx, vars.status.clicked > 0)?
@@ -6039,7 +6102,7 @@ table_scroll_on_resize_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Out
 table_scroll_on_resize_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     set_ref(ctx, "Test window 1")
     window :: get_window_by_ref(ctx, "") or_return im_check(ctx, false)
-    table :: imgui.table_find_by_id(ctx.ui_context, get_id(ctx, "table1")) or_return im_check(ctx, false)
+    table :: imgui.table_find_by_id(ctx.ui_context, driver.get_id(ctx, "table1")) or_return im_check(ctx, false)
     resize_id :: imgui.table_get_column_resize_id(table, 0, 0)
 
     // Left to right, verify that column is still fully visible at the end of resize
@@ -6048,8 +6111,8 @@ table_scroll_on_resize_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Ou
     im_check(ctx, info.id != 0)?
     im_check(
         ctx,
-        window.clip_rect.min.x <= table_column(ctx, table, 0).clip_rect.min.x
-            && window.clip_rect.max.x >= table_column(ctx, table, 0).clip_rect.max.x
+        window.clip_rect.min.x <= driver.table_column(ctx, table, 0).clip_rect.min.x
+            && window.clip_rect.max.x >= driver.table_column(ctx, table, 0).clip_rect.max.x
     )?
 
     // Right to left, verify that column is still fully visible at the end of resize
@@ -6058,8 +6121,8 @@ table_scroll_on_resize_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Ou
     im_check(ctx, info.id != 0)?
     im_check(
         ctx,
-        window.clip_rect.min.x <= table_column(ctx, table, 0).clip_rect.min.x
-            && window.clip_rect.max.x >= table_column(ctx, table, 0).clip_rect.max.x
+        window.clip_rect.min.x <= driver.table_column(ctx, table, 0).clip_rect.min.x
+            && window.clip_rect.max.x >= driver.table_column(ctx, table, 0).clip_rect.max.x
     )?
     return .Ok
 }
@@ -6387,7 +6450,7 @@ table_hovered_column_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outc
     vars :: &ctx.generic_vars
 
     set_ref(ctx, "Test Window")
-    table :: imgui.table_find_by_id(ctx.ui_context, get_id(ctx, "table")) or_return im_check(ctx, false)
+    table :: imgui.table_find_by_id(ctx.ui_context, driver.get_id(ctx, "table")) or_return im_check(ctx, false)
 
     // FIXME-TESTS: tests could be on actual on public ImGui::TableGetHoveredColumn()
     mouse_move(ctx, "table/$$1/Col0")
@@ -6456,7 +6519,7 @@ table_hovered_row_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome 
 table_hovered_row_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     vars :: &ctx.generic_vars
     set_ref(ctx, "Test Window")
-    table :: imgui.table_find_by_id(ctx.ui_context, get_id(ctx, "table1")) or_return im_check(ctx, false)
+    table :: imgui.table_find_by_id(ctx.ui_context, driver.get_id(ctx, "table1")) or_return im_check(ctx, false)
     // table1/$$0/Column0 as TableHeadersRow() does a PushID(int)
     mouse_move_id(ctx, table_get_header_id(ctx, table, "Column0"))
     im_check_eq(ctx, vars.int_1, 0)?
@@ -6653,7 +6716,7 @@ old_column_clip_width :: fn(ctx : ptr[mut ImGuiTestContext], columns : ptr[imgui
     if n < columns.columns.count {
         return imgui.rect_get_width(&columns.columns[n].clip_rect)
     }
-    report(ctx, "columns->Columns[]: no column of that index", ImGuiTestOpFlags_None)
+    driver.report(ctx, "columns->Columns[]: no column of that index", ImGuiTestOpFlags_None)
     return 0.0
 }
 

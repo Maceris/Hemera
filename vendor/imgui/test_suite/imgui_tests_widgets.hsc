@@ -4,6 +4,7 @@ import runtime from "base:runtime"
 import strings from "std:strings"
 import testing from "std:testing"
 import imgui_demo from "vendor:imgui/demo"
+import imgui_test_driver as driver from "vendor:imgui/test_driver"
 import imgui from ".."
 
 /*
@@ -385,7 +386,7 @@ widgets_button_mouse_buttons_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> testi
         f32.[0, 0],
         imgui.ImGuiButtonFlags_MouseButtonRight | imgui.ImGuiButtonFlags_PressedOnRelease
     ) {
-        log_debug(ctx, "Pressed!")
+        driver.log_debug(ctx, "Pressed!")
         vars.button_press_count[5] += 1
     }
     for count, n in vars.button_press_count {
@@ -689,7 +690,7 @@ widgets_datatype_1_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcom
     for step in 0..<4 {
         vars.use_live_edit = (step & 1) == 0
         vars.use_mixed_value = (step & 2) != 0
-        log_info(ctx, "STEP %, UseLiveEdit=%, UseMixedValue=%", step, vars.use_live_edit, vars.use_mixed_value)
+        driver.log_info(ctx, "STEP %, UseLiveEdit=%, UseMixedValue=%", step, vars.use_live_edit, vars.use_mixed_value)
 
         for widget_type in 0..<2 {
             for data_type_n in 0..<imgui.ImGuiDataType_COUNT {
@@ -816,12 +817,12 @@ widgets_dragslider_as_input_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testi
 
     im_check_eq(ctx, vars.int_1, 0)?
     item_input(ctx, "Drag")
-    im_check_eq(ctx, ctx.ui_context.active_id, get_id(ctx, "Drag"))?
+    im_check_eq(ctx, ctx.ui_context.active_id, driver.get_id(ctx, "Drag"))?
     key_chars_append_enter(ctx, "123")
     im_check_eq(ctx, vars.int_1, 123)?
 
     item_input(ctx, "Color##Y")
-    im_check_eq(ctx, ctx.ui_context.active_id, get_id(ctx, "Color##Y"))?
+    im_check_eq(ctx, ctx.ui_context.active_id, driver.get_id(ctx, "Color##Y"))?
     key_chars_append(ctx, "123")
     key_press(ctx, key(.Tab))
     im_check_float_eq(ctx, vars.color_1.y, 123.0 / 255.0)?
@@ -978,7 +979,7 @@ widgets_dragslider_clamp_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.
 
         slider_min_max :: imgui.ImVec2.[f32.[0.0, 1.0], f32.[0.0, 0.0]]
         for range, j in slider_min_max {
-            log_info(ctx, "## Slider % with Flags = 0x%{08X}", j, vars.flags)
+            driver.log_info(ctx, "## Slider % with Flags = 0x%{08X}", j, vars.flags)
 
             vars.slider_value = 0.0
             vars.slider_min = range.x
@@ -1011,7 +1012,7 @@ widgets_dragslider_clamp_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.
 
         drag_min_max :: imgui.ImVec2.[f32.[0.0, 1.0], f32.[0.0, 0.0], f32.[-imgui.FLT_MAX, imgui.FLT_MAX]]
         for range, j in drag_min_max {
-            log_debug(ctx, "Drag % with flags = 0x%{08X}", j, vars.flags)
+            driver.log_debug(ctx, "Drag % with flags = 0x%{08X}", j, vars.flags)
 
             vars.drag_value = 0.0
             vars.drag_min = range.x
@@ -1070,7 +1071,7 @@ widgets_dragslider_clamp_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.
 
         scalar_min_max :: imgui.ImVec2.[f32.[-imgui.FLT_MAX, 1.0], f32.[0.0, imgui.FLT_MAX]]
         for range, j in scalar_min_max {
-            log_debug(ctx, "Scalar % with flags = 0x%{08X}", j, vars.flags)
+            driver.log_debug(ctx, "Scalar % with flags = 0x%{08X}", j, vars.flags)
 
             vars.scalar_value = 0.0
             // No harm in reusing DragMin/DragMax.
@@ -1661,7 +1662,7 @@ widgets_status_inputtext_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.
             continue
         }
 
-        log_info(
+        driver.log_info(
             ctx,
             "STEP %: is_enter_keep_active %, is_temp_apply_on_deactivate %, is_multiline %, is_mixedvalue %",
             step,
@@ -1983,7 +1984,7 @@ widgets_status_liveedit_off_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testi
     set_ref(ctx, "Test Window")
 
     item_click(ctx, "Buf")
-    state :: imgui.get_input_text_state(g, get_id(ctx, "Buf")) or_return im_check(ctx, false)
+    state :: imgui.get_input_text_state(g, driver.get_id(ctx, "Buf")) or_return im_check(ctx, false)
 
     for mixedvalue_step in 0..<2 {
         for step in 0..<7 {
@@ -2001,7 +2002,7 @@ widgets_status_liveedit_off_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testi
             }
             vars.step = cast[i32](step)
             vars.use_mixed_value = mixedvalue_step == 1
-            log_info(
+            driver.log_info(
                 ctx,
                 "STEP %: mixedvalue=%, is_numeric=%, is_dynamic_str=%, is_multiline=%, is_drag_slider=%",
                 step,
@@ -2015,7 +2016,7 @@ widgets_status_liveedit_off_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testi
 
             // Append text, validate
             test_generic_item_status_clear(status)
-            item_id :: if is_multi_components { get_id(ctx, "Buf/$$0") } else { get_id(ctx, "Buf") }
+            item_id :: if is_multi_components { driver.get_id(ctx, "Buf/$$0") } else { driver.get_id(ctx, "Buf") }
             item_input_id(ctx, item_id)
             if is_numeric {
                 key_chars(ctx, "123")
@@ -2240,7 +2241,7 @@ widgets_status_liveedit_off_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testi
                 key_chars_replace(ctx, "333")
                 // Ctrl+Click
                 item_input(ctx, "Step")
-                im_check_eq(ctx, g.active_id, get_id(ctx, "Step"))?
+                im_check_eq(ctx, g.active_id, driver.get_id(ctx, "Step"))?
             }
 
             key_press(ctx, key(.Escape))
@@ -2395,7 +2396,7 @@ widgets_status_deactivate_interrupted_test :: fn(ctx : ptr[mut ImGuiTestContext]
 
         substeps_count :: if step == 2 { 10 } else { 8 }
         for substep in 0..<substeps_count {
-            log_info(ctx, "STEP %,%", vars.step, substep)
+            driver.log_info(ctx, "STEP %,%", vars.step, substep)
             vars.str_1[0] = 0
             vars.color_1 = f32.[0, 0, 0, 0]
             yield(ctx, 3)
@@ -2514,8 +2515,8 @@ widgets_status_multicomponent_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> tes
     status :: &vars.status
 
     set_ref(ctx, "Test Window")
-    field_0 :: get_id(ctx, "Field/$$0")
-    field_1 :: get_id(ctx, "Field/$$1")
+    field_0 :: driver.get_id(ctx, "Field/$$0")
+    field_1 :: driver.get_id(ctx, "Field/$$1")
     // ImGuiID field_2 = ctx->GetID("Field/$$2"));
 
     for step_liveedit in 0..<2 {
@@ -3287,7 +3288,7 @@ widgets_inputscalar_formats_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testi
     widget_names :: string.["Drag", "Input", "Slider"]
     for widget_name, n in widget_names {
         i :: cast[i32](n)
-        log_debug(ctx, "Widget: %", widget_name)
+        driver.log_debug(ctx, "Widget: %", widget_name)
 
         vars.int_ = 0
         // Upstream's "%03X"
@@ -3520,7 +3521,7 @@ widgets_tabbar_order_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outc
     vars :: &ctx.generic_vars
     set_ref(ctx, "Test Window")
     // FIXME-TESTS: Helper function?
-    tab_bar :: imgui.pool_get_or_add_by_key(&g.tab_bars, get_id(ctx, "TabBar"))
+    tab_bar :: imgui.pool_get_or_add_by_key(&g.tab_bars, driver.get_id(ctx, "TabBar"))
     im_check(ctx, tab_bar.tabs.count == 0)?
 
     vars.bool_array[0] = true
@@ -3773,19 +3774,19 @@ widgets_tabbar_tabitem_leading_trailing_test :: fn(ctx : ptr[mut ImGuiTestContex
 
     // Test that "Leading" cannot be reordered over "Tab 0" and vice-versa
     item_drag_and_drop(ctx, "Leading", "Tab 0")
-    im_check_eq(ctx, tab_id_at(tab_bar, 0), get_id(ctx, "Leading"))?
-    im_check_eq(ctx, tab_id_at(tab_bar, 1), get_id(ctx, "Tab 0"))?
+    im_check_eq(ctx, tab_id_at(tab_bar, 0), driver.get_id(ctx, "Leading"))?
+    im_check_eq(ctx, tab_id_at(tab_bar, 1), driver.get_id(ctx, "Tab 0"))?
     item_drag_and_drop(ctx, "Tab 0", "Leading")
-    im_check_eq(ctx, tab_id_at(tab_bar, 0), get_id(ctx, "Leading"))?
-    im_check_eq(ctx, tab_id_at(tab_bar, 1), get_id(ctx, "Tab 0"))?
+    im_check_eq(ctx, tab_id_at(tab_bar, 0), driver.get_id(ctx, "Leading"))?
+    im_check_eq(ctx, tab_id_at(tab_bar, 1), driver.get_id(ctx, "Tab 0"))?
 
     // Test that "Trailing" cannot be reordered over "Tab 2" and vice-versa
     item_drag_and_drop(ctx, "Trailing", "Tab 2")
-    im_check_eq(ctx, tab_id_at(tab_bar, 4), get_id(ctx, "Trailing"))?
-    im_check_eq(ctx, tab_id_at(tab_bar, 3), get_id(ctx, "Tab 2"))?
+    im_check_eq(ctx, tab_id_at(tab_bar, 4), driver.get_id(ctx, "Trailing"))?
+    im_check_eq(ctx, tab_id_at(tab_bar, 3), driver.get_id(ctx, "Tab 2"))?
     item_drag_and_drop(ctx, "Tab 2", "Trailing")
-    im_check_eq(ctx, tab_id_at(tab_bar, 4), get_id(ctx, "Trailing"))?
-    im_check_eq(ctx, tab_id_at(tab_bar, 3), get_id(ctx, "Tab 2"))?
+    im_check_eq(ctx, tab_id_at(tab_bar, 4), driver.get_id(ctx, "Trailing"))?
+    im_check_eq(ctx, tab_id_at(tab_bar, 3), driver.get_id(ctx, "Tab 2"))?
 
     // Resize down
     vars.window_auto_resize = false
@@ -3875,20 +3876,20 @@ widgets_tabbar_reorder_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Ou
     tab_bar :: imgui.pool_get_by_key(&ctx.ui_context.tab_bars, vars.tab_bar_id) or_return im_check(ctx, false)
 
     item_drag_and_drop(ctx, "Tab 0", "Tab 1")
-    im_check_eq(ctx, tab_id_at(tab_bar, 0), get_id(ctx, "Tab 1"))?
-    im_check_eq(ctx, tab_id_at(tab_bar, 1), get_id(ctx, "Tab 0"))?
+    im_check_eq(ctx, tab_id_at(tab_bar, 0), driver.get_id(ctx, "Tab 1"))?
+    im_check_eq(ctx, tab_id_at(tab_bar, 1), driver.get_id(ctx, "Tab 0"))?
 
     item_drag_and_drop(ctx, "Tab 0", "Tab 1")
-    im_check_eq(ctx, tab_id_at(tab_bar, 0), get_id(ctx, "Tab 0"))?
-    im_check_eq(ctx, tab_id_at(tab_bar, 1), get_id(ctx, "Tab 1"))?
+    im_check_eq(ctx, tab_id_at(tab_bar, 0), driver.get_id(ctx, "Tab 0"))?
+    im_check_eq(ctx, tab_id_at(tab_bar, 1), driver.get_id(ctx, "Tab 1"))?
 
     // Tab 2 has NoReorder flag
     item_drag_and_drop(ctx, "Tab 0", "Tab 2")
     item_drag_and_drop(ctx, "Tab 0", "Tab 3")
     item_drag_and_drop(ctx, "Tab 3", "Tab 2")
-    im_check_eq(ctx, tab_id_at(tab_bar, 1), get_id(ctx, "Tab 0"))?
-    im_check_eq(ctx, tab_id_at(tab_bar, 2), get_id(ctx, "Tab 2"))?
-    im_check_eq(ctx, tab_id_at(tab_bar, 3), get_id(ctx, "Tab 3"))?
+    im_check_eq(ctx, tab_id_at(tab_bar, 1), driver.get_id(ctx, "Tab 0"))?
+    im_check_eq(ctx, tab_id_at(tab_bar, 2), driver.get_id(ctx, "Tab 2"))?
+    im_check_eq(ctx, tab_id_at(tab_bar, 3), driver.get_id(ctx, "Tab 3"))?
     return .Ok
 }
 
@@ -4456,7 +4457,7 @@ widgets_treenode_behaviors_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testin
         }
 
         {
-            log_info(ctx, "## ImGuiTreeNodeFlags_None, IsMultiSelect=%", vars.is_multi_select)
+            driver.log_info(ctx, "## ImGuiTreeNodeFlags_None, IsMultiSelect=%", vars.is_multi_select)
             vars.reset = true
             vars.tree_node_flags = imgui.ImGuiTreeNodeFlags_None
             yield(ctx)
@@ -4500,7 +4501,7 @@ widgets_treenode_behaviors_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testin
         }
 
         {
-            log_info(ctx, "## ImGuiTreeNodeFlags_OpenOnDoubleClick, IsMultiSelect=%", vars.is_multi_select)
+            driver.log_info(ctx, "## ImGuiTreeNodeFlags_OpenOnDoubleClick, IsMultiSelect=%", vars.is_multi_select)
             vars.reset = true
             vars.tree_node_flags = imgui.ImGuiTreeNodeFlags_OpenOnDoubleClick
             yield(ctx)
@@ -4549,7 +4550,7 @@ widgets_treenode_behaviors_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testin
         }
 
         {
-            log_info(ctx, "## ImGuiTreeNodeFlags_OpenOnArrow, IsMultiSelect=%", vars.is_multi_select)
+            driver.log_info(ctx, "## ImGuiTreeNodeFlags_OpenOnArrow, IsMultiSelect=%", vars.is_multi_select)
             vars.reset = true
             vars.tree_node_flags = imgui.ImGuiTreeNodeFlags_OpenOnArrow
             yield(ctx)
@@ -4592,7 +4593,7 @@ widgets_treenode_behaviors_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testin
         }
 
         {
-            log_info(
+            driver.log_info(
                 ctx,
                 "## ImGuiTreeNodeFlags_OpenOnArrow|ImGuiTreeNodeFlags_OpenOnDoubleClick, IsMultiSelect=%",
                 vars.is_multi_select
@@ -4941,7 +4942,7 @@ widgets_coloredit_preserve_hs_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> tes
      */
     for variant in 0..<2 {
         vars.step = cast[i32](variant)
-        log_debug(ctx, "Test variant: %", variant)
+        driver.log_debug(ctx, "Test variant: %", variant)
 
         // Set initial color
         item_click(ctx, "##picker/sv")
@@ -5223,7 +5224,7 @@ widgets_dragdrop_hold_to_open_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> tes
     // FIXME-TESTS: This can still fail if "Test Window" covers "Dear ImGui Demo"
 
     set_ref(ctx, "Test Window")
-    active_id :: get_id(ctx, "Drag")
+    active_id :: driver.get_id(ctx, "Drag")
     mouse_move(ctx, "Drag")
     sleep_standard(ctx)
     mouse_down(ctx)
@@ -5280,7 +5281,7 @@ overlapping_targets_render_button :: fn(
         if imgui.accept_drag_drop_payload(g, "_TEST_VALUE", imgui.ImGuiDragDropFlags_None) != null {
             vars.id = imgui.get_item_id(g)
             vars.count += 1
-            log_debug(ctx, "Dropped on \"%\"!", name)
+            driver.log_debug(ctx, "Dropped on \"%\"!", name)
         }
         imgui.end_drag_drop_target(g)
     }
@@ -5323,11 +5324,11 @@ widgets_dragdrop_overlapping_targets_test :: fn(ctx : ptr[mut ImGuiTestContext])
         vars.id = 0
         vars.count = 0
         item_drag_and_drop(ctx, "Drag", drop_target)
-        im_check(ctx, vars.id == get_id(ctx, drop_target))?
+        im_check(ctx, vars.id == driver.get_id(ctx, drop_target))?
         im_check(ctx, vars.count == 1)?
         // Check again. As per #6183 we used to have a bug with overlapping targets.
         yield(ctx, 2)
-        im_check(ctx, vars.id == get_id(ctx, drop_target))?
+        im_check(ctx, vars.id == driver.get_id(ctx, drop_target))?
         im_check(ctx, vars.count == 1)?
     }
     return .Ok
@@ -5641,7 +5642,7 @@ widgets_dragdrop_mouse_buttons_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> te
      */
     for button in buttons {
         vars.dropped = false
-        item_drag_and_drop_id(ctx, get_id(ctx, "Button"), get_id(ctx, "Drop Here"), button)
+        item_drag_and_drop_id(ctx, driver.get_id(ctx, "Button"), driver.get_id(ctx, "Drop Here"), button)
         im_check(ctx, vars.dropped)?
     }
     return .Ok
@@ -6200,12 +6201,12 @@ widgets_menu_hover_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcom
     nav_window :: g.nav_window or_return im_check(ctx, false)
     im_check(ctx, (nav_window.flags & imgui.ImGuiWindowFlags_ChildMenu) != 0)?
     mouse_move(ctx, "DDD", ImGuiTestOpFlags_NoFocusWindow)
-    im_check_eq(ctx, g.hovered_id_previous_frame, get_id(ctx, "DDD"))?
+    im_check_eq(ctx, g.hovered_id_previous_frame, driver.get_id(ctx, "DDD"))?
     im_check(ctx, (nav_window_flags(g) & imgui.ImGuiWindowFlags_ChildMenu) != 0)?
     mouse_move(ctx, "EEE", ImGuiTestOpFlags_NoFocusWindow)
-    im_check_eq(ctx, g.hovered_id_previous_frame, get_id(ctx, "EEE"))?
+    im_check_eq(ctx, g.hovered_id_previous_frame, driver.get_id(ctx, "EEE"))?
     mouse_move(ctx, "FFF", ImGuiTestOpFlags_NoFocusWindow)
-    im_check_eq(ctx, g.hovered_id_previous_frame, get_id(ctx, "FFF"))?
+    im_check_eq(ctx, g.hovered_id_previous_frame, driver.get_id(ctx, "FFF"))?
     yield(ctx)
     im_check(ctx, (nav_window_flags(g) & imgui.ImGuiWindowFlags_ChildMenu) == 0)?
     return .Ok
@@ -6558,7 +6559,7 @@ widgets_menu_mouse_hold_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.O
     ]
 
     for td, variant in test_data {
-        log_debug(ctx, "Variant: %", variant)
+        driver.log_debug(ctx, "Variant: %", variant)
         storage : u8[64]
         if td.open_button.count > 0 {
             item_click(ctx, format_into(storage, "//Test Window/%", td.open_button))
@@ -6567,7 +6568,7 @@ widgets_menu_mouse_hold_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.O
             window_focus(ctx, "//Test Window")
         }
         set_ref(ctx, "//$FOCUSED")
-        vars.query_vars_base_id = get_id(ctx, td.menu_base)
+        vars.query_vars_base_id = driver.get_id(ctx, td.menu_base)
         if td.menu_base.count > 0 {
             mouse_move(ctx, format_into(storage, "%/AAA", td.menu_base))
         }
@@ -6677,11 +6678,11 @@ widgets_menu_menusets_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Out
     mouse_down(ctx)
     yield(ctx)
     im_check_eq(ctx, g.open_popup_stack.count, 2)?
-    im_check_eq(ctx, g.active_id, get_id(ctx, "//$FOCUSED/Value"))?
+    im_check_eq(ctx, g.active_id, driver.get_id(ctx, "//$FOCUSED/Value"))?
     // Move back to "New" item
     mouse_move_to_pos(ctx, pos)
     im_check_eq(ctx, g.open_popup_stack.count, 2)?
-    im_check_eq(ctx, g.active_id, get_id(ctx, "//$FOCUSED/Value"))?
+    im_check_eq(ctx, g.active_id, driver.get_id(ctx, "//$FOCUSED/Value"))?
     return .Ok
 }
 
@@ -6767,11 +6768,11 @@ widgets_menu_append_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outco
     menu_click(ctx, "First Menu/Second Menu/AAA")
     // nav_move_to(ctx, "//$FOCUSED/AAA")
     yield(ctx, 2)
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "//$FOCUSED/AAA"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "//$FOCUSED/AAA"))?
     key_press(ctx, key(.RightArrow))
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "//$FOCUSED/BBB"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "//$FOCUSED/BBB"))?
     key_press(ctx, key(.LeftArrow))
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "//$FOCUSED/AAA"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "//$FOCUSED/AAA"))?
     return .Ok
 }
 
@@ -6984,13 +6985,13 @@ widgets_menu_mainmenubar_navigation_test :: fn(ctx : ptr[mut ImGuiTestContext]) 
 
     // Test basic key Navigation
     key_press(ctx, key(.DownArrow))
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "//$FOCUSED/Sub Menu 1"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "//$FOCUSED/Sub Menu 1"))?
     key_press(ctx, key(.RightArrow))
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "//$FOCUSED/Item 1"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "//$FOCUSED/Item 1"))?
     key_press(ctx, key(.LeftArrow))
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "//$FOCUSED/Sub Menu 1"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "//$FOCUSED/Sub Menu 1"))?
     key_press(ctx, key(.LeftArrow))
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "##MainMenuBar##MenuBar/Menu 1"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "##MainMenuBar##MenuBar/Menu 1"))?
 
     // FIXME-TESTS: Workaround so TestEngine can find again Menu 1
     mouse_move(ctx, "##MainMenuBar##MenuBar/Menu 2")
@@ -7002,20 +7003,20 @@ widgets_menu_mainmenubar_navigation_test :: fn(ctx : ptr[mut ImGuiTestContext]) 
     item_click(ctx, "##MainMenuBar##MenuBar/Menu 1")
     key_press(ctx, key(.DownArrow))
     key_press(ctx, key(.RightArrow))
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "//$FOCUSED/Item 1"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "//$FOCUSED/Item 1"))?
     key_press(ctx, key(.RightArrow))
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "##MainMenuBar##MenuBar/Menu 2"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "##MainMenuBar##MenuBar/Menu 2"))?
 
     key_press(ctx, key(.DownArrow))
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "//$FOCUSED/Sub Menu 2-1"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "//$FOCUSED/Sub Menu 2-1"))?
     key_press(ctx, key(.RightArrow))
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "//$FOCUSED/Item 2"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "//$FOCUSED/Item 2"))?
 
     key_press(ctx, key(.LeftArrow))
     key_press(ctx, key(.DownArrow))
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "//$FOCUSED/Sub Menu 2-2"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "//$FOCUSED/Sub Menu 2-2"))?
     key_press(ctx, key(.RightArrow))
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "//$FOCUSED/Item 3"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "//$FOCUSED/Item 3"))?
     return .Ok
 }
 
@@ -7089,7 +7090,7 @@ widgets_menu_mainmenubar_release_focus_test :: fn(ctx : ptr[mut ImGuiTestContext
     // FIXME-TESTS: It's pretty shitty we don't have a clear standard to use that yet
     set_ref(ctx, "##MainMenuBar")
     item_click(ctx, "##MenuBar/BUTTON")
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "##MenuBar/BUTTON"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "##MenuBar/BUTTON"))?
     im_check_eq(ctx, g.nav_layer, imgui.ImGuiNavLayer.Menu)?
     im_check_ne(ctx, g.nav_window, test_window)?
 
@@ -7322,7 +7323,7 @@ multiselect_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
 
     set_ref(ctx, "Test Window")
     for step in 0..<2 {
-        log_info(ctx, "STEP %", step)
+        driver.log_info(ctx, "STEP %", step)
         vars.multi_select_flags = if step == 0 {
             imgui.ImGuiMultiSelectFlags_SelectOnAuto
         }
@@ -7431,42 +7432,42 @@ multiselect_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
 
         // Test SHIFT+Arrow
         item_click(ctx, "Object 0002")
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "Object 0002"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "Object 0002"))?
         im_check_eq(ctx, selection.size, 1)?
         key_press(ctx, imgui.ImGuiMod_Shift | key(.DownArrow))
         key_press(ctx, imgui.ImGuiMod_Shift | key(.DownArrow))
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "Object 0004"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "Object 0004"))?
         im_check_eq(ctx, selection.size, 3)?
 
         // Test CTRL+Arrow
         key_press(ctx, imgui.ImGuiMod_Ctrl | key(.DownArrow))
         key_press(ctx, imgui.ImGuiMod_Ctrl | key(.DownArrow))
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "Object 0006"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "Object 0006"))?
         im_check_eq(ctx, selection.size, 3)?
 
         // Test SHIFT+Arrow after a gap
         key_press(ctx, imgui.ImGuiMod_Shift | key(.DownArrow))
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "Object 0007"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "Object 0007"))?
         im_check_eq(ctx, selection.size, 6)?
 
         // Test SHIFT+Arrow reducing selection
         key_press(ctx, imgui.ImGuiMod_Shift | key(.UpArrow))
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "Object 0006"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "Object 0006"))?
         im_check_eq(ctx, selection.size, 5)?
 
         // Test CTRL+Shift+Arrow moving or appending without reducing selection
         key_press(ctx, imgui.ImGuiMod_Ctrl | imgui.ImGuiMod_Shift | key(.UpArrow), 4)
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "Object 0002"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "Object 0002"))?
         im_check_eq(ctx, selection.size, 5)?
 
         // Test SHIFT+Arrow replacing selection
         key_press(ctx, imgui.ImGuiMod_Shift | key(.UpArrow))
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "Object 0001"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "Object 0001"))?
         im_check_eq(ctx, selection.size, 2)?
 
         // Test Arrow replacing selection
         key_press(ctx, key(.DownArrow))
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "Object 0002"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "Object 0002"))?
         im_check_eq(ctx, selection.size, 1)?
         im_check_eq(ctx, example_selection_contains(selection, 2), true)?
 
@@ -7509,16 +7510,16 @@ multiselect_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
 
         // Test Home/End
         key_press(ctx, key(.Home))
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "Object 0000"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "Object 0000"))?
         im_check_eq(ctx, selection.size, 1)?
         im_check_eq(ctx, example_selection_contains(selection, 0), true)?
         key_press(ctx, key(.End))
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "Object 0099"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "Object 0099"))?
         im_check_eq(ctx, selection.size, 1)?
         // Would break if clipped by viewport
         im_check_eq(ctx, example_selection_contains(selection, 99), true)?
         key_press(ctx, imgui.ImGuiMod_Ctrl | key(.Home))
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "Object 0000"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "Object 0000"))?
         im_check_eq(ctx, selection.size, 1)?
         im_check_eq(ctx, example_selection_contains(selection, 99), true)?
         key_press(ctx, key(.Home))
@@ -7529,7 +7530,7 @@ multiselect_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
         im_check_eq(ctx, selection.size, 1)?
         im_check_eq(ctx, example_selection_contains(selection, 0), true)?
         key_press(ctx, imgui.ImGuiMod_Shift | key(.End))
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "Object 0099"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "Object 0099"))?
         im_check_eq(ctx, selection.size, 100)?
 
         /*
@@ -7541,7 +7542,7 @@ multiselect_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
         window_resize(ctx, "", f32.[0.0, imgui.get_text_line_height_with_spacing(g) * 50.0])
         key_press(ctx, key(.Home))
         key_press(ctx, key(.DownArrow), 2)
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "Object 0002"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "Object 0002"))?
         mouse_move_id(ctx, g.nav_id)
         /*
          * We want to scroll but ensure we don't lose focus, so let's inject a mouse wheel instead of using
@@ -7552,7 +7553,7 @@ multiselect_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
         }
         im_check(ctx, (item_info(ctx, "Object 0002").status_flags & imgui.ImGuiItemStatusFlags_Visible) == 0)?
         key_press(ctx, key(.DownArrow))
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "Object 0003"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "Object 0003"))?
         im_check(ctx, (item_info(ctx, "Object 0003").status_flags & imgui.ImGuiItemStatusFlags_Visible) != 0)?
 
         /*
@@ -7571,7 +7572,7 @@ multiselect_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
         im_check_gt(ctx, page_worth, 1)?
         key_press(ctx, key(.Home))
         key_press(ctx, key(.DownArrow), 2)
-        im_check_eq(ctx, g.nav_id, get_id(ctx, "Object 0002"))?
+        im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "Object 0002"))?
         scroll_to_bottom(ctx, "")
         yield(ctx)
         im_check(ctx, (item_info(ctx, "Object 0002").status_flags & imgui.ImGuiItemStatusFlags_Visible) == 0)?
@@ -8230,7 +8231,7 @@ widgets_multiselect_checkboxes_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> te
         // Test that pressing arrow updates RangeSrc
         key_press(ctx, key(.DownArrow), 5)
         // 0x20
-        im_check_eq(ctx, imgui.get_focus_id(g), get_id(ctx, "Item 5"))?
+        im_check_eq(ctx, imgui.get_focus_id(g), driver.get_id(ctx, "Item 5"))?
         key_press(ctx, imgui.ImGuiMod_Shift | key(.DownArrow))
         im_check_eq(ctx, vars.mask, cast[u64](0x01 | 0x02 | 0x04 | 0x08))?
 
@@ -8318,7 +8319,7 @@ widgets_multiselect_boxselect_1_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> t
 
     set_ref_window(ctx, child_window)
     scroll_to_top(ctx, "")
-    ms_storage :: imgui.get_multi_select_state(g, get_id(ctx, "")) or_return im_check(ctx, false)
+    ms_storage :: imgui.get_multi_select_state(g, driver.get_id(ctx, "")) or_return im_check(ctx, false)
     im_check_eq(ctx, ms_storage.last_selection_size, 0)?
     // g.debug_log_flags |= ImGuiDebugLogFlags_OutputToTestEngine
     item_click(ctx, "$$7")
@@ -8349,7 +8350,7 @@ widgets_multiselect_boxselect_1_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> t
     im_check_eq(ctx, ms_storage.last_selection_size, 2 * 5)?
 
     // Verify that first selected item was turned into NavId
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "$$2"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "$$2"))?
 
     // Exercise box-select scroll (in a very basic way)
     im_check_eq(ctx, child_window.scroll.y, 0.0)?
@@ -8384,7 +8385,7 @@ widgets_multiselect_boxselect_1_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> t
         }
     }
     count_per_line :: (right_most_idx - left_most_idx) + 1
-    log_debug(ctx, "count: %, visible: %, per_line: %", item_count, last_visible, count_per_line)
+    driver.log_debug(ctx, "count: %, visible: %, per_line: %", item_count, last_visible, count_per_line)
     /*
      * count_per_line :: 16
      * log_debug(ctx, "count: %, visible: %, per_line: %", item_count, last_visible, count_per_line)
@@ -8397,7 +8398,7 @@ widgets_multiselect_boxselect_1_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> t
      * in.
      */
     for off in 0..<31 {
-        log_debug(ctx, "With off %\n", cast[f32](off))
+        driver.log_debug(ctx, "With off %\n", cast[f32](off))
         // if off == 4 { capture_begin_video(ctx) }
         key_press(ctx, key(.Escape))
         im_check_eq(ctx, ms_storage.last_selection_size, 0)?
@@ -8406,7 +8407,7 @@ widgets_multiselect_boxselect_1_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> t
         mouse_move(ctx, format_into(storage, "$$%", 114), ImGuiTestOpFlags_NoScroll | ImGuiTestOpFlags_MoveToEdgeU)
         mouse_move_to_pos(ctx, imgui.get_mouse_pos(g) + f32.[0.0, cast[f32](off)])
         mouse_down(ctx, .Left)
-        im_check_eq(ctx, g.active_id, get_id(ctx, format_into(storage, "$$%", 114)))?
+        im_check_eq(ctx, g.active_id, driver.get_id(ctx, format_into(storage, "$$%", 114)))?
         // 118 is last_visible - count_per_line * 2 + 7
         mouse_move(ctx, format_into(storage, "$$%", 118), ImGuiTestOpFlags_NoScroll | ImGuiTestOpFlags_MoveToEdgeU)
         mouse_move_to_pos(ctx, imgui.get_mouse_pos(g) + f32.[0.0, cast[f32](off)])
@@ -8526,7 +8527,7 @@ find_first_and_last_selected :: fn(
 widgets_multiselect_boxselect_2_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     g :: ctx.ui_context
     vars :: get_vars[BoxSelectTestVars](ctx)
-    table :: imgui.table_find_by_id(g, get_id(ctx, "Test Window/table1")) or_return im_check(ctx, false)
+    table :: imgui.table_find_by_id(g, driver.get_id(ctx, "Test Window/table1")) or_return im_check(ctx, false)
 
     for step in 0..<4 {
         vars.multi_select_flags = imgui.ImGuiMultiSelectFlags_BoxSelect1d
@@ -8538,7 +8539,7 @@ widgets_multiselect_boxselect_2_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> t
             vars.table_flags & ~imgui.ImGuiTableFlags_BordersOuter
         }
         vars.frozen_headers = (step & 2) != 0
-        log_info(ctx, "Step %", step)
+        driver.log_info(ctx, "Step %", step)
         yield(ctx)
 
         set_ref_id(ctx, table.id)
@@ -8557,7 +8558,7 @@ widgets_multiselect_boxselect_2_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> t
         im_check(ctx, last_selected > 1)?
         // Check no selection gap (#7970)
         im_check_eq(ctx, vars.selection.size, last_selected - first_selected + 1)?
-        log_debug(ctx, "first_selected = %, last_selected = %", first_selected, last_selected)
+        driver.log_debug(ctx, "first_selected = %, last_selected = %", first_selected, last_selected)
 
         /*
          * Scroll back up to unselect
@@ -8959,7 +8960,7 @@ widgets_typingselect_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outc
     // At this point, TypingSelectFindResult() was called, set_keyboard_focus_here() but we don't have our result yet.
     yield(ctx)
     // At this point, the nav request succeeded and NavId == "Bamboo Shoots" (Item 4)
-    im_check_eq(ctx, g.nav_id, get_id(ctx, typing_select_get_item_name(4)))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, typing_select_get_item_name(4)))?
     im_check_eq(ctx, cast[i32](g.nav_last_valid_selection_user_data), 4)?
     im_check(ctx, selection_is_only(selection, 4))? // "Bamboo Shoots"
 
@@ -9152,7 +9153,7 @@ widgets_selectable_span_all_table_gui :: fn(ctx : ptr[mut ImGuiTestContext]) -> 
 widgets_selectable_span_all_table_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome {
     vars :: &ctx.generic_vars
     set_ref(ctx, "Test Window")
-    table :: imgui.table_find_by_id(ctx.ui_context, get_id(ctx, "table")) or_return im_check(ctx, false)
+    table :: imgui.table_find_by_id(ctx.ui_context, driver.get_id(ctx, "table")) or_return im_check(ctx, false)
 
     for i in 0..<2 {
         mouse_move(ctx, "table/C1", ImGuiTestOpFlags_NoCheckHoveredId) // Button itself won't be hovered, Selectable will!
@@ -9207,7 +9208,7 @@ widgets_selectable_input_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.
     key_chars(ctx, "Hello!")
     key_press(ctx, key(.Enter))
     im_check_str_eq(ctx, c_string(vars.str_1[..]), "Hello!")?
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "obj1"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "obj1"))?
     return .Ok
 }
 
@@ -9342,7 +9343,7 @@ widgets_slider_ranges_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Out
                 len0 :: imgui.data_type_format_string(buf0[..], data_type, &v.cur, data_type_info.print_fmt)
                 len1 :: imgui.data_type_format_string(buf1[..], data_type, &v.min, data_type_info.print_fmt)
                 len2 :: imgui.data_type_format_string(buf2[..], data_type, &v.max, data_type_info.print_fmt)
-                log_info(
+                driver.log_info(
                     ctx,
                     "## DataType: %, Inverted: %, cur = %, min = %, max = %",
                     data_type_info.name,
@@ -9471,7 +9472,7 @@ widgets_slider_nav_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcom
     item_nav_activate(ctx, "Slider 1")
     im_check_eq(ctx, vars.float_1, 0.0)?
     im_check_eq(ctx, vars.int_1, 0)?
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "Slider 1"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "Slider 1"))?
 
     /*
      * FIXME-TESTS: the step/slow value are technically not exposed and bounds to change. Perhaps this test should only
@@ -9489,7 +9490,7 @@ widgets_slider_nav_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcom
 
     key_press(ctx, key(.DownArrow))
     key_press(ctx, key(.Space))
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "Slider 2"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "Slider 2"))?
 
     slider_int_step : i32 : 1
     slider_int_step_slow : i32 : 1
@@ -9503,7 +9504,7 @@ widgets_slider_nav_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcom
     im_check_eq(ctx, vars.int_1, slider_int_value + slider_int_step - slider_int_step_slow)?
 
     key_press(ctx, key(.UpArrow))
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "Slider 1"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "Slider 1"))?
     return .Ok
 }
 
@@ -9721,19 +9722,19 @@ widgets_popup_positioning_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing
 
     for variant in 0..<2 {
         button_name :: if variant == 1 { "Popup" } else { "Tooltip" }
-        log_info(ctx, "VARIANT: %", button_name)
+        driver.log_info(ctx, "VARIANT: %", button_name)
         item_click(ctx, button_name) // Force tooltip creation so we can grab the pointer
         found_tooltip :: if variant == 1 { g.nav_window } else { get_window_by_ref(ctx, "//##Tooltip_00") }
         tooltip :: found_tooltip or_return im_check(ctx, false)
 
         for test_case, case_n in test_cases {
-            log_info(ctx, "TEST CASE %", case_n)
+            driver.log_info(ctx, "TEST CASE %", case_n)
             vars.size = f32.[50, 50]
             window_move(ctx, "", test_case.pos, test_case.pivot)
             item_click(ctx, button_name)
 
             // Check default tooltip location
-            im_check_eq(ctx, g.hovered_id_previous_frame, get_id(ctx, button_name))?
+            im_check_eq(ctx, g.hovered_id_previous_frame, driver.get_id(ctx, button_name))?
             im_check_eq(ctx, tooltip.auto_pos_last_direction, test_case.dir_small)?
 
             /*
@@ -9768,7 +9769,7 @@ widgets_popup_positioning_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing
                 im_check(ctx, tooltip.auto_pos_last_direction == test_case.dir_big_v)?
             }
 
-            im_check_eq(ctx, g.hovered_id_previous_frame, get_id(ctx, button_name))?
+            im_check_eq(ctx, g.hovered_id_previous_frame, driver.get_id(ctx, button_name))?
         }
     }
     return .Ok
@@ -9952,9 +9953,9 @@ widgets_disabled_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome 
 
     // Navigating over a disabled item.
     item_click(ctx, "Enabled A")
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "Enabled A"))?
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "Enabled A"))?
     key_press(ctx, key(.DownArrow))
-    im_check_eq(ctx, g.nav_id, get_id(ctx, "Enabled B"))? // Make sure we have skipped disabled items.
+    im_check_eq(ctx, g.nav_id, driver.get_id(ctx, "Enabled B"))? // Make sure we have skipped disabled items.
     key_press(ctx, key(.Escape))
 
     // Clicking a disabled item.
@@ -9967,7 +9968,7 @@ widgets_disabled_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome 
         im_check(ctx, state.activated[i] == false)? // Was not clicked because button is disabled.
         im_check(ctx, state.hovered[i] == false)? // Wont report as being hovered because button is disabled.
         im_check(ctx, state.hovered_disabled[i] == true)? // IsItemHovered with ImGuiHoveredFlags_AllowWhenDisabled.
-        im_check(ctx, g.hovered_id == get_id(ctx, name))? // Will set HoveredId even when disabled.
+        im_check(ctx, g.hovered_id == driver.get_id(ctx, name))? // Will set HoveredId even when disabled.
     }
 
     // Verify that clicking on a disabled item takes focus
@@ -9992,7 +9993,7 @@ widgets_disabled_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome 
         vars.widgets_disabled = false
         mouse_move(ctx, name)
         mouse_down(ctx)
-        im_check(ctx, g.active_id == get_id(ctx, name))? // Enabled item is active.
+        im_check(ctx, g.active_id == driver.get_id(ctx, name))? // Enabled item is active.
         vars.widgets_disabled = true
         yield(ctx)
         im_check(ctx, g.active_id == 0)? // Disabling item while it is active deactivates it.
@@ -10120,14 +10121,14 @@ widgets_disabled_2_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcom
     set_ref(ctx, "Test Window")
     for i in 0..<5 {
         name :: BEGIN_DISABLED_NAMES[i]
-        log_debug(ctx, "Button %", name)
+        driver.log_debug(ctx, "Button %", name)
         test_generic_item_status_clear(&vars.button_info[i].status)
         item_click(ctx, name)
         info := vars.button_info[i]
         im_check(ctx, info.status.ret_value == 0)? // No clicks
         im_check(ctx, info.status.clicked == 0)?
         im_check_gt(ctx, info.status.hovered_allow_disabled, 0)?
-        im_check(ctx, g.hovered_id == get_id(ctx, name))? // HoveredId is set
+        im_check(ctx, g.hovered_id == driver.get_id(ctx, name))? // HoveredId is set
         im_check(ctx, info.flags_begin == info.flags_end)? // Flags and Alpha match between Begin/End calls
         im_check(ctx, info.alpha_begin == info.alpha_end)?
         mouse_down(ctx, .Left)
@@ -10384,7 +10385,7 @@ widgets_splitter_test :: fn(ctx : ptr[mut ImGuiTestContext]) -> testing.Outcome 
     child1 :: window_info(ctx, "Child 1").window or_return im_check(ctx, false)
     child2 :: window_info(ctx, "Child 2").window or_return im_check(ctx, false)
     for axis in 0..<2 {
-        log_debug(ctx, "Axis: ImGuiAxis_%", if axis == 1 { "Y" } else { "X" })
+        driver.log_debug(ctx, "Axis: ImGuiAxis_%", if axis == 1 { "Y" } else { "X" })
         vars.step = cast[i32](axis)
         vars.window_size = f32.[100, 100]
         yield(ctx)
