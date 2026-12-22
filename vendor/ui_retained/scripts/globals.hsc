@@ -149,14 +149,26 @@ bind_actions_step :: fn(L : ptr[mut lua.lua_State], data : rawptr) -> Result[voi
     return .Ok
 }
 
+/** call_ui_action for a call that was held, once it's let go. */
+call_let_go :: fn(L : ptr[mut lua.lua_State], status : i32, ctx : lua.lua_KContext) -> Result[i32, lua.Thrown] {
+    return run_ui_action(L, false)
+}
+
+/** The function behind every action. */
+call_ui_action :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
+    return run_ui_action(L, true)
+}
+
 /**
- * The function behind every action: runs it with the table it's given as its parameters, each that isn't in it as its
- * default.
+ * Run the action behind the function L's in: runs it with the table it's given as its parameters, each that isn't in it
+ * as its default.
  *
+ * @param L The function's.
+ * @param may_hold Whether to ask the UI if the script's to stop first (holds_call).
  * @return What the action gives, if anything. Raises for parameters that aren't the action's, one that can't run now,
  *     and one that fails, with why.
  */
-call_ui_action :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
+run_ui_action :: fn(L : ptr[mut lua.lua_State], may_hold : bool) -> Result[i32, lua.Thrown] {
     scripts :: scripts_of(L)?
     actions :: scripts.ui.actions or_return lua.luaL_error(L, "the UI has no actions")
     index :: lua.lua_tointegerx(L, lua.lua_upvalueindex(1), null)
@@ -167,6 +179,9 @@ call_ui_action :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
     action := actions.list[cast[usize](index)]
     if lua.lua_gettop(L) > 1 || (lua.lua_type(L, 1) != lua.LUA_TTABLE && !lua.lua_isnoneornil(L, 1)) {
         return lua.luaL_error(L, "%s takes one table of parameters: %s{name = value}", action.name, action.name)
+    }
+    if may_hold && holds_call(scripts, L, &action)? {
+        return lua_host.stop_in_call(L, call_let_go)
     }
     if !ui_retained.is_enabled(actions, cast[u32](index)) {
         return lua.luaL_error(L, "%s can't run now", action.name)

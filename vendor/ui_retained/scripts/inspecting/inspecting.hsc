@@ -77,7 +77,12 @@ list_scripts :: fn(user : rawptr, inspector : ptr[mut inspecting.Inspector], int
         state :: match each.state {
             case .Starting => "starts"
             case .Ready => "runs"
-            case .Stopped => inspecting.say(inspector, "stopped at line %", each.line)
+            case .Stopped => if each.action.count > 0 {
+                inspecting.say(inspector, "held before %, at line %", each.action, each.line)
+            }
+            else {
+                inspecting.say(inspector, "stopped at line %", each.line)
+            }
             case .Waiting => say_wait(inspector, each)
             case .Stopping => "ends"
         }

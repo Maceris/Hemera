@@ -85,6 +85,8 @@ Run :: struct {
     /** The source and line it's stopped at; the line's 0 when it isn't. */
     stopped_source : string,
     stopped_line : u32,
+    /** The action it's stopped before running, when that's why (debugging.hsc); empty otherwise. */
+    stopped_action : string,
 }
 
 /** A node's script, as markup gives it: remembered while the node's there, though the script may have ended. */
@@ -504,6 +506,7 @@ end_run :: fn(scripts : ptr[mut Scripts], index : u32, error : string = "") {
         generation = 1
     }
     ui_retained.free_text(over.stopped_source)
+    ui_retained.free_text(over.stopped_action)
     over^ = Run.{generation = generation}
 }
 
@@ -750,6 +753,8 @@ Listed :: struct {
     /** The source it's stopped in, and the line it's about to run; the line's 0 when it isn't. */
     source : string,
     line : u32,
+    /** The action it's held before running, in that line; empty when it's stopped at the line itself. */
+    action : string,
 }
 
 /** Add every script to into, for a tool to show; the caller frees the array. */
@@ -777,6 +782,7 @@ list :: fn(scripts : ptr[mut Scripts], into : ptr[mut Listed[..]]) {
             each.state = .Stopped
             each.source = run.stopped_source
             each.line = run.stopped_line
+            each.action = run.stopped_action
         }
         else {
             match lua_host.script_awaited_token(vm, run.id) {

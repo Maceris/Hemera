@@ -78,7 +78,7 @@ surface "ui_retained-inspector" class=panel layer=front x=end y=start width=440 
     }
 
     column id=actions width=grow height=grow gap=6 visible="tab == 'Actions'" {
-        label "Checked ones are held as an event's about to run them." class=muted width=grow
+        label "Checked ones are held when an event or a script is about to run them." class=muted width=grow
         scroll id=list class=well width=grow height=grow gap=4 {
             for action in=actions key="action.name" {
                 column id=action width=grow gap=0 {
@@ -95,12 +95,15 @@ surface "ui_retained-inspector" class=panel layer=front x=end y=start width=440 
         scroll id=running class=well width=grow height="35%" gap=2 visible=has_scripts {
             label "None are running." class=muted visible="scripts.count == 0"
             for script in=scripts key="script.key" {
-                row id=script width=grow gap=6 align-y=center {
-                    button "{script.name}: {script.state}" id=name class="{script.selected ? 'row-on' : 'row'}" on-click="select_script(key: script.key)"
-                    spacer height=fit
-                    button "Go on" id=go visible="script.stopped" on-click="resume(key: script.key, step: false)"
-                    button Step id=step visible="script.stopped" on-click="resume(key: script.key, step: true)"
-                    button End id=end on-click="end_script(key: script.key)"
+                column id=script width=grow gap=0 {
+                    row width=grow gap=6 align-y=center {
+                        button "{script.name}" id=name class="{script.selected ? 'row-on' : 'row'}" on-click="select_script(key: script.key)"
+                        spacer height=fit
+                        button "Go on" id=go visible="script.stopped" on-click="resume(key: script.key, step: false)"
+                        button Step id=step visible="script.stopped" on-click="resume(key: script.key, step: true)"
+                        button End id=end on-click="end_script(key: script.key)"
+                    }
+                    label "{script.state}" class=muted width=grow
                 }
             }
         }

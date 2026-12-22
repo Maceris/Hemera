@@ -327,7 +327,9 @@ Ui :: struct {
     watchers : Watcher[..],
     /** Asked whether to hold an event's action; null for a UI that isn't being debugged. */
     hold : HoldFn?,
-    /** Given to hold. */
+    /** Asked whether to hold an action a script's about to run; null for none. */
+    hold_call : HoldCallFn?,
+    /** Given to hold and hold_call. */
     hold_user : rawptr,
     /**
      * Whether its windows are kept over every other's but ImGui's popups, for a tool over a program's own UI. Its frame

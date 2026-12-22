@@ -2,6 +2,8 @@ package ui_retained_scripts
 
 import runtime from "base:runtime"
 import strings from "std:strings"
+import text_buffer from "std:text_buffer"
+import lua from "vendor:lua"
 import lua_host from "vendor:lua/host"
 import ui_retained from "vendor:ui_retained"
 
@@ -9,6 +11,9 @@ import ui_retained from "vendor:ui_retained"
  * Stopping scripts at a line, for a debugger, like the inspector: the rest of the program, and the other scripts, go on
  * meanwhile, and what the script has can be seen (locals_of). What it's waiting for isn't given up, but a script can
  * only be stopped while it runs, so not while it waits.
+ *
+ * One that's about to run an action the UI holds (Ui.hold_call) is stopped there too, unless it's where it can't be,
+ * like in a coroutine it made: the action runs then.
  */
 
 /** A line scripts stop at before running it. */
@@ -54,7 +59,7 @@ has_breakpoint :: fn(scripts : ptr[Scripts], source : string, line : u32) -> boo
 }
 
 /**
- * Let a stopped script go on, from the line it's at, in the next update.
+ * Let a stopped script go on, from where it is, in the next update: the action it's held before runs then.
  *
  * @param scripts The scripts.
  * @param script The script; nothing happens if it isn't stopped.
@@ -67,6 +72,8 @@ resume :: fn(scripts : ptr[mut Scripts], script : Script, step : bool = false) {
     }
     run :: run_at(scripts, index)
     run.stopped_line = 0
+    ui_retained.free_text(run.stopped_action)
+    run.stopped_action = ""
     run.step = step
     lua_host.continue_script(vm_in(scripts), run.id)
 }
@@ -111,6 +118,39 @@ stops_at :: fn(app : rawptr, id : lua_host.ScriptId, chunk : string, line : i32)
     run.stopped_source = ui_retained.copy_text(chunk)
     run.stopped_line = at
     return true
+}
+
+/**
+ * Whether the script that's calling an action is to stop before it runs, by the UI's hold_call: where it is is kept.
+ */
+holds_call :: fn(
+    scripts : ptr[mut Scripts],
+    L : ptr[mut lua.lua_State],
+    action : ptr[ui_retained.Action]
+) -> Result[bool, lua.Thrown] {
+    hold :: scripts.ui.hold_call or_return .Ok(false)
+    if !lua_host.can_stop(L) {
+        return .Ok(false)
+    }
+    id :: lua_host.running_script(vm_in(scripts)) or_return .Ok(false)
+    index :: run_of_id(scripts, id)
+    if index == NO_RUN {
+        return .Ok(false)
+    }
+    storage : u8[64]
+    chunk := text_buffer.make(storage[..])
+    line :: lua_host.calling_line(L, &chunk)?
+    if line <= 0 || !hold(scripts.ui.hold_user, scripts.ui, action, run_at(scripts, index).name) {
+        return .Ok(false)
+    }
+    run :: run_at(scripts, index)
+    run.step = false
+    ui_retained.free_text(run.stopped_source)
+    ui_retained.free_text(run.stopped_action)
+    run.stopped_source = ui_retained.copy_text(text_buffer.as_string(&chunk))
+    run.stopped_action = ui_retained.copy_text(action.name)
+    run.stopped_line = cast[u32](line)
+    return .Ok(true)
 }
 
 /** Free the breakpoints. */

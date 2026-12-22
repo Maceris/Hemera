@@ -7,7 +7,8 @@ import lua from "vendor:lua"
 
 /*
  * Stopping scripts at a line, for a debugger: the host is asked at each line a script gets to, and one it stops there
- * is out of the ready queue, everything it has as it was, until continue_script.
+ * is out of the ready queue, everything it has as it was, until continue_script. A host function can stop the script
+ * that called it too (stop_in_call).
  */
 
 /**
@@ -39,12 +40,54 @@ set_line_hook :: fn(vm : ptr[mut Vm], run : LineFn?) {
     vm.host.lines.run = run
 }
 
+/** Whether a script can be stopped at what L runs now: not in a coroutine it made, or in table.sort's comparison. */
+can_stop :: fn(L : ptr[mut lua.lua_State]) -> bool {
+    host :: host_of(L)
+    return host.scripts.running != 0 && host.budget.yielder == L && lua.lua_isyieldable(L) != 0
+}
+
+/**
+ * Stop the script that called a host function, before it does anything: a host function returns this. When the script's
+ * let go on, by continue_script, then is called with the arguments the function was, and gives what it would have.
+ *
+ * @param L The function's.
+ * @param then What's left to do.
+ * @return Always an error, which the host takes as stopping: raised as one of the script's own unless can_stop.
+ */
+stop_in_call :: fn(L : ptr[mut lua.lua_State], then : lua.lua_KFunction) -> Result[i32, lua.Thrown] {
+    host_of(L).lines.stopped = can_stop(L)
+    return lua.lua_yieldk(L, 0, 0, then)
+}
+
+/**
+ * Where the script that called a host function is: the innermost of its own functions.
+ *
+ * @param L The function's.
+ * @param chunk Where the name its text was loaded with is written, as LineFn is given it.
+ * @return The line, from 1; 0 if no function of a script's called it.
+ */
+calling_line :: fn(L : ptr[mut lua.lua_State], chunk : ptr[mut text_buffer.TextBuffer]) -> Result[i32, lua.Thrown] {
+    ar := lua.lua_Debug.{}
+    level : i32 = 1
+    loop {
+        if lua.lua_getstack(L, level, &ar) == 0 {
+            return .Ok(0)
+        }
+        _ = lua.lua_getinfo(L, "Sl", &ar)?
+        if ar.currentline > 0 {
+            text_buffer.append(chunk, short_name(&ar))
+            return .Ok(ar.currentline)
+        }
+        level += 1
+    }
+}
+
 /** A line's hook: whether to stop the script whose thread L is, here. */
 stops_at_line :: fn(L : ptr[mut lua.lua_State], ar : ptr[mut lua.lua_Debug]) -> Result[bool, lua.Thrown] {
     host :: host_of(L)
     run :: host.lines.run or_return .Ok(false)
     state :: &host.scripts
-    if state.running == 0 || host.budget.yielder != L || lua.lua_isyieldable(L) == 0 {
+    if !can_stop(L) {
         return .Ok(false)
     }
     _ = lua.lua_getinfo(L, "Sl", ar)?
@@ -68,13 +111,13 @@ short_name :: fn(ar : ptr[lua.lua_Debug]) -> string {
     return string_of_bytes(bytes)
 }
 
-/** Whether a script is stopped at a line (Step.Stopped). */
+/** Whether a script is stopped, at a line or in a call (Step.Stopped). */
 is_stopped :: fn(vm : ptr[mut Vm], id : ScriptId) -> bool {
     status :: script_status(vm, id) or_return false
     return status == .Stopped
 }
 
-/** Let a script stopped at a line go on, from that line, when it's run; nothing if it isn't stopped. */
+/** Let a stopped script go on, from where it is, when it's run; nothing if it isn't stopped. */
 continue_script :: fn(vm : ptr[mut Vm], id : ScriptId) {
     if is_stopped(vm, id) {
         make_ready(&vm.host.scripts, id.index, 0)
@@ -102,8 +145,23 @@ locals_of :: fn(vm : ptr[mut Vm], id : ScriptId, into : ptr[mut LocalVariable[..
     record :: find_record(&vm.host.scripts, id) or_return void
     thread :: thread_of(record)
     ar := lua.lua_Debug.{}
-    if lua.lua_getstack(thread, 0, &ar) == 0 {
-        return void
+    // Stopped in a call, the innermost are the host's and Lua's own functions
+    level : i32 = 0
+    loop {
+        if lua.lua_getstack(thread, level, &ar) == 0 {
+            return void
+        }
+        match lua.lua_getinfo(thread, "l", &ar) {
+            case Ok => {}
+            case Error(thrown) => {
+                lua.Thrown_release(thrown)
+                return void
+            }
+        }
+        if ar.currentline > 0 {
+            break
+        }
+        level += 1
     }
     match lua.lua_checkstack(thread, 1) {
         case Ok(room) => if room == 0 {

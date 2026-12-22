@@ -645,8 +645,8 @@ submit_input :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext], index : u3
         f32.[made.spec.padding_x or_else look.padding_x, made.spec.padding_y or_else look.padding_y]
     )
     imgui.push_style_var_float(g, .FrameBorderSize, 0)
-    // The box is drawn already, as the look has it
-    for colour in imgui.ImGuiCol.[.FrameBg, .FrameBgHovered, .FrameBgActive] {
+    // The box is drawn already, as the look has it, and how it shows it's focused
+    for colour in imgui.ImGuiCol.[.FrameBg, .FrameBgHovered, .FrameBgActive, .NavCursor] {
         imgui.push_style_color(g, colour, f32.[0, 0, 0, 0])
     }
     imgui.push_style_color(g, .Text, imgui.color_convert_u32_to_float4(look.text))
@@ -669,7 +669,7 @@ submit_input :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext], index : u3
     entered :: imgui.is_item_deactivated(g)
         && (imgui.is_key_pressed(g, .Enter, false) || imgui.is_key_pressed(g, .KeypadEnter, false))
     imgui.end_disabled(g)
-    imgui.pop_style_color(g, 4)
+    imgui.pop_style_color(g, 5)
     imgui.pop_style_var(g, 2)
     imgui.pop_font(g)
     handle :: handle_of(ui, index)

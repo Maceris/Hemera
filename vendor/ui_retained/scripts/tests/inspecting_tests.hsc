@@ -33,6 +33,14 @@ INSPECTED_SCRIPT ::
     \\    shop.say{text = "bye"}
     \\end
 
+HELD_CALLS ::
+    \\function through()
+    \\    pcall(shop.say, {text = "through"})
+    \\end
+    \\function inside()
+    \\    coroutine.wrap(function() shop.say{text = "inside"} end)()
+    \\end
+
 INSPECTOR_TREE :: pictures.Picture.{name = "inspector_tree", png = #file_data("references/inspector_tree.png")}
 INSPECTOR_SCRIPTS :: pictures.Picture.{name = "inspector_scripts", png = #file_data("references/inspector_scripts.png")}
 INSPECTOR_HELD :: pictures.Picture.{name = "inspector_held", png = #file_data("references/inspector_held.png")}
@@ -286,6 +294,64 @@ stops_scripts_steps :: fn(ctx : ptr[mut driver.ImGuiTestContext]) -> testing.Out
     driver.yield(ctx, 2)
     testing.expect_eq(t, view.scripts.count, 0, "one that's stopped can be ended")
     return .Ok
+}
+
+holds_calls_steps :: fn(ctx : ptr[mut driver.ImGuiTestContext]) -> testing.Outcome {
+    used := inspect(ctx, "ui_retained-inspector//Scripts")
+    t :: &ctx.t
+    app :: used.app
+    view :: &used.inspector.view
+    inspecting.set_breakpoint(used.inspector, "shop.say", true)
+    auto.click(&used.steps, "shop/greet")?
+    auto.wait_count(&used.over, "ui_retained-inspector//step", 1)?
+    testing.expect_eq(t, app.shop.said, "", "it hasn't run")
+    testing.expect_eq(t, fact(view.locals, "who"), "\"Ada\"", "the script's locals")
+    if testing.expect_eq(t, view.scripts.count, 1, "one script") && view.scripts.count > 0 {
+        row :: view.scripts[0]
+        testing.expect_eq(t, row.state, "held before shop.say, at line 3", "where it is, and why")
+        testing.expect_eq(t, row.source, "shop.lua", "and in what")
+    }
+    // The next call's another, held in turn, though the first ran with what it was given
+    auto.click(&used.over, "ui_retained-inspector//running//go")?
+    driver.yield(ctx, 3)
+    testing.expect_eq(t, app.shop.said, "Ada", "let go, it runs, once")
+    if testing.expect_eq(t, view.scripts.count, 1, "and goes on") && view.scripts.count > 0 {
+        row :: view.scripts[0]
+        testing.expect_eq(t, row.state, "held before shop.say, at line 4", "to the next")
+    }
+    // A step runs the call and stops at a line, if there's one left
+    auto.click(&used.over, "ui_retained-inspector//step")?
+    driver.yield(ctx, 3)
+    testing.expect_eq(t, app.shop.said, "Ada bye", "it ran")
+    testing.expect_eq(t, view.scripts.count, 1, "stopped at the function's end")
+    auto.click(&used.over, "ui_retained-inspector//running//go")?
+    driver.yield(ctx, 3)
+    testing.expect_eq(t, view.scripts.count, 0, "it's ended")
+    // One called through Lua's own function, one where it can't stop, which runs, and one that's ended while it's held
+    testing.expect(t, scripts.set_source(its(app), "calls.lua", HELD_CALLS), "the script compiles")
+    _ = scripts.start(its(app), "calls.lua#through")
+    driver.yield(ctx, 3)
+    testing.expect_eq(t, app.shop.said, "Ada bye", "held in pcall")
+    if testing.expect_eq(t, view.scripts.count, 1, "held") && view.scripts.count > 0 {
+        row :: view.scripts[0]
+        testing.expect_eq(t, row.state, "held before shop.say, at line 2", "at the script's own line")
+    }
+    auto.click(&used.over, "ui_retained-inspector//end")?
+    driver.yield(ctx, 3)
+    testing.expect_eq(t, app.shop.said, "Ada bye", "ended, it never runs")
+    _ = scripts.start(its(app), "calls.lua#inside")
+    driver.yield(ctx, 3)
+    testing.expect_eq(t, app.shop.said, "Ada bye inside", "one in a coroutine of the script's runs")
+    // Without a tool to let it go, nothing's held
+    scripts_inspecting.disconnect(used.inspector)
+    auto.click(&used.steps, "shop/greet")?
+    driver.yield(ctx, 3)
+    testing.expect_eq(t, app.shop.said, "Ada bye inside Ada bye", "nothing's held")
+    return .Ok
+}
+
+inspector_holds_scripts_calls #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    return drive(t, holds_calls_steps)
 }
 
 inspector_stops_scripts #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {

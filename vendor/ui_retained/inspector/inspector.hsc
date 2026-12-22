@@ -217,7 +217,8 @@ FILES :: ui_retained_markup.EmbeddedFile.[
 /**
  * Make an inspector of a UI, closed.
  *
- * It takes the UI's hold (Ui.hold), so there's to be one at a time; the program's watchers and Actions.ran are left.
+ * It takes the UI's holds (Ui.hold and hold_call), so there's to be one at a time; the program's watchers and
+ * Actions.ran are left.
  *
  * @param target The UI, with its actions set; it must outlive the inspector.
  * @param options How it is.
@@ -240,6 +241,7 @@ make :: fn(target #escaping : ptr[mut ui_retained.Ui], options : Options = Optio
     ui_retained.add_tool(target, &made.ui)
     ui_retained.watch_events(target, note_event, made)
     target.hold = hold_event
+    target.hold_call = hold_call
     target.hold_user = made
     match target.actions {
         case Some(actions) => ui_retained.listen_to_actions(actions, note_action, made)
@@ -255,6 +257,7 @@ free_inspector :: fn(inspector : ptr[mut Inspector]) {
     ui_retained.stop_watching(target, inspector)
     if target.hold_user == cast[rawptr](inspector) {
         target.hold = null
+        target.hold_call = null
         target.hold_user = null
     }
     match target.actions {
@@ -491,7 +494,10 @@ breakpoint_at :: fn(inspector : ptr[Inspector], action : string) -> usize {
     return inspector.breakpoints.count
 }
 
-/** Hold an action when an event's about to run it, or no longer; what's held already stays so. */
+/**
+ * Hold an action when an event's about to run it, or stop a script that is (ScriptTools), or no longer; what's held
+ * already stays so.
+ */
 set_breakpoint :: fn(inspector : ptr[mut Inspector], action : string, on : bool) {
     at :: breakpoint_at(inspector, action)
     if at < inspector.breakpoints.count {
@@ -531,6 +537,18 @@ hold_event :: fn(
     )
     inspector.view.open = true
     log_line(inspector, say(inspector, "Held % of %", action.name, path_of(inspector, event.node)))
+    return true
+}
+
+/** Have a script stop before an action that has a breakpoint: ui_retained.HoldCallFn, given the Inspector. */
+hold_call :: fn(user : rawptr, ui : ptr[mut ui_retained.Ui], action : ptr[ui_retained.Action], by : string) -> bool {
+    inspector :: cast[ptr[mut Inspector]](user)
+    // Without the scripts shown there'd be nothing to let it go on with
+    if inspector.scripts is_none || breakpoint_at(inspector, action.name) >= inspector.breakpoints.count {
+        return false
+    }
+    inspector.view.open = true
+    log_line(inspector, say(inspector, "Held % of %", action.name, by))
     return true
 }
 

@@ -197,6 +197,17 @@ Watcher :: struct {
 HoldFn :: alias fn(user : rawptr, ui : ptr[mut Ui], event : Event, action : ptr[Action]) -> bool
 
 /**
+ * Asked before a script runs an action, by what runs scripts (vendor:ui_retained/scripts): true to have the script stop
+ * there, until it's let go on, when the action runs without asking again.
+ *
+ * @param user Ui.hold_user.
+ * @param ui The UI. It may change nodes, but not remove any.
+ * @param action The action, which may turn out not to be able to run.
+ * @param by What the script was started as; good for the call.
+ */
+HoldCallFn :: alias fn(user : rawptr, ui : ptr[mut Ui], action : ptr[Action], by : string) -> bool
+
+/**
  * Have a function told of each event as it's dispatched, after those added before it.
  *
  * @param ui The UI.
