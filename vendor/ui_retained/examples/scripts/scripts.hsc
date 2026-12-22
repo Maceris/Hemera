@@ -140,7 +140,7 @@ main :: fn() -> int {
     // The scripts' files first, so the markup finds them
     lua_files := scripts_watch.make(scripts)
     scripts_watch.add(&lua_files, "smithy.lua", "smithy.lua")
-    kdl_files := markup_watch.Files.{markup = markup, markup_path = "smithy.kdl", theme_path = "theme.kdl"}
+    kdl_files :: markup_watch.make(markup, "smithy.kdl", "theme.kdl")
 
     g :: imgui.create_context()
     defer imgui.destroy_context(g)
@@ -157,7 +157,7 @@ main :: fn() -> int {
     for turn in 0..=buttons.count {
         for each in 0..<4 {
             _ = scripts_watch.poll(&lua_files)
-            if markup_watch.poll(&kdl_files) == .Wrong {
+            if markup_watch.poll(kdl_files) == .Wrong {
                 ui_retained_markup.log_issues(markup)
             }
             ui_retained_markup.refresh(markup)
@@ -200,6 +200,7 @@ main :: fn() -> int {
     io.println(if write_bmp(&target, "scripts.bmp") { "wrote scripts.bmp" } else { "couldn't write scripts.bmp" })
     clear_answers(app)
     scripts_watch.free_files(&lua_files)
+    markup_watch.free_files(kdl_files)
     ui_retained_markup.free_markup(markup)
     ui_retained_scripts.free_scripts(scripts)
     ui_retained.free_ui(&app.ui)

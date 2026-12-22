@@ -1343,10 +1343,13 @@ nothing_is_leaked #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     push_context watched (allocator = runtime.Allocator.{function = counted, data = counting}) {
         app :: begin()
         m :: its(app)
+        m.import_file = import_test_file
         for text in string.[
             SHOP, "surface s { for a in=tools { for b in=levels { label \"{a.name} {b}\" id=\"x{b}\" } } }",
             "surface s {",
-            "template t a b=\"$$\" { label \"$a {'q'}\" }\nsurface s { t 1; t 2 b=3; t; row { t \"{gold}\" } }", SHOP
+            "template t a b=\"$$\" { label \"$a {'q'}\" }\nsurface s { t 1; t 2 b=3; t; row { t \"{gold}\" } }",
+            "import \"parts.kdl\"\nsurface s { for a in=tools key=\"a.id\" { row { surface x { part \"{a.id}\" } } } }",
+            "import \"bad.kdl\"\nimport \"broken.kdl\"\nsurface s { bad }", SHOP
         ] {
             _ = markup.load(m, text)
             app.shop.gold += 1

@@ -78,6 +78,8 @@ Decl :: struct {
     element : Element,
     /** Its line in the markup. */
     line : usize,
+    /** The imported file it's in; empty for the text loaded. */
+    file : string,
     /** Its id as written, or made up; unused if id_text is dynamic. */
     id : string,
     /** An id with values in it. */
@@ -88,6 +90,8 @@ Decl :: struct {
     placement : ui_retained.Placement,
     /** The script that runs for as long as the node's there, for Markup.start_script; empty for none. */
     script : string,
+    /** Whether it's a Surface written in an element, which it's attached to unless it's modal. */
+    nested : bool,
     /** The selector of the node a Surface is attached to; empty for none. */
     attach  : string,
     text    : Text,
@@ -131,6 +135,8 @@ TemplateUse :: struct {
     name : string,
     /** Where it's used. */
     position : kdl.Position,
+    /** The file it's used in, as Compiler.file. */
+    file : string,
     /** Its parameters' names and what they were given: views of the document and the code. */
     params : kdl.Property[..],
     /** The node it's used by, whose children take the place of "children". */
@@ -141,33 +147,73 @@ TemplateUse :: struct {
 
 /** Compile a document into compiler.code, reporting what's wrong. */
 compile_document :: fn(compiler : ptr[mut Compiler], document : ptr[kdl.Document]) {
+    collect_templates(compiler, document, true)
+    compile_children(compiler, &document.nodes, NO_DECL, 0)
+    check_ids(compiler, compiler.code.first)
+}
+
+/** The most files markup may import, those its imports do too. */
+MAX_IMPORTS :: 100
+
+/** Keep a document's templates, and those of the files it imports. */
+collect_templates :: fn(compiler : ptr[mut Compiler], document : ptr[kdl.Document], outermost : bool) {
     for &node in document.nodes {
+        compiler.where = node.position
         if strings.equal(node.name, "template") {
             compile_template(compiler, node)
         }
-    }
-    last := NO_DECL
-    for &node in document.nodes {
-        if strings.equal(node.name, "template") {
-            continue
+        else if strings.equal(node.name, "import") {
+            compile_import(compiler, node)
         }
-        compiler.where = node.position
-        if !strings.equal(node.name, "surface") {
-            report(compiler, "% isn't in a surface: only surface and template can be outermost", node.name)
-            continue
-        }
-        index :: compile_element(compiler, node, .Surface, NO_DECL, 0)
-        if last == NO_DECL {
-            compiler.code.first = index
-        }
-        else {
-            decl_at(compiler.code, last).next = index
-        }
-        if index != NO_DECL {
-            last = index
+        else if !outermost {
+            report(compiler, "%: only import and template can be in a file that's imported", node.name)
         }
     }
-    check_ids(compiler, compiler.code.first)
+}
+
+/** Read `import "controls.kdl"`: the file's templates, once however often it's imported. */
+compile_import :: fn(compiler : ptr[mut Compiler], node : ptr[kdl.Node]) {
+    if node.arguments.count != 1
+        || node.properties.count > 0
+        || node.children.count > 0
+        || node.arguments[0].kind != .String
+        || node.arguments[0].text.count == 0 {
+        report(compiler, "import should be like: import \"controls.kdl\"")
+        return void
+    }
+    name :: node.arguments[0].text
+    markup :: compiler.markup
+    import_file :: markup.import_file or_else compute[ImportFn] {
+            report(compiler, "the program imports no files")
+            return void
+        }
+    found :: import_file(markup.import_user, name, compiler.file) or_else compute[Imported] {
+            report(compiler, "there's no file % to import", name)
+            return void
+        }
+    for each in compiler.imports {
+        if strings.equal(each.name, found.name) {
+            return void
+        }
+    }
+    if compiler.imports.count >= MAX_IMPORTS {
+        report(compiler, "there are more than % files imported", MAX_IMPORTS)
+        return void
+    }
+    imported :: new(Import)
+    imported.name = keep(compiler.code, found.name)
+    // Kept even if it's wrong, so it's said once
+    runtime.array_add(&compiler.imports, imported)
+    match kdl.parse(found.text) {
+        case Ok(document) => {
+            imported.document = document
+            importer :: compiler.file
+            compiler.file = imported.name
+            collect_templates(compiler, &imported.document, false)
+            compiler.file = importer
+        }
+        case Error(error) => add_issue(markup, error.position, kdl.describe(error.kind), found.name)
+    }
 }
 
 /** A Decl; the first for a bad index, of which there's always one when this is called. */
@@ -210,7 +256,13 @@ compile_template :: fn(compiler : ptr[mut Compiler], node #escaping : ptr[kdl.No
     }
     name :: node.arguments[0].text
     for each in ELEMENTS {
-        if strings.equal(each.name, name) || strings.equal(name, "children") || strings.equal(name, "template") {
+        if strings.equal(each.name, name) {
+            report(compiler, "a template can't be called %, which is markup's own", name)
+            return void
+        }
+    }
+    for each in string.["children", "slot", "template", "import"] {
+        if strings.equal(each, name) {
             report(compiler, "a template can't be called %, which is markup's own", name)
             return void
         }
@@ -219,14 +271,14 @@ compile_template :: fn(compiler : ptr[mut Compiler], node #escaping : ptr[kdl.No
         report(compiler, "there's already a template called %", name)
         return void
     }
-    runtime.array_add(&compiler.templates, node)
+    runtime.array_add(&compiler.templates, Template.{node = node, file = compiler.file})
 }
 
 /** A template by its name. */
-find_template :: fn(compiler : ptr[Compiler], name : string) -> ptr[kdl.Node]? {
-    for node in compiler.templates {
-        if node.arguments.count > 0 && strings.equal(node.arguments[0].text, name) {
-            return node
+find_template :: fn(compiler : ptr[Compiler], name : string) -> Template? {
+    for each in compiler.templates {
+        if each.node.arguments.count > 0 && strings.equal(each.node.arguments[0].text, name) {
+            return each
         }
     }
     return null
@@ -236,10 +288,11 @@ find_template :: fn(compiler : ptr[Compiler], name : string) -> ptr[kdl.Node]? {
 expand_template :: fn(
     compiler : ptr[mut Compiler],
     node #escaping : ptr[kdl.Node],
-    template : ptr[kdl.Node],
+    found #escaping : Template,
     parent : u32,
     depth : usize
 ) {
+    template :: found.node
     outer := compiler.template
     loop {
         use :: outer or_break
@@ -250,7 +303,13 @@ expand_template :: fn(
         outer = use.outer
     }
     use :: new(TemplateUse)
-    use^ = TemplateUse.{name = node.name, position = node.position, use = node, outer = compiler.template}
+    use^ = TemplateUse.{
+        name = node.name,
+        position = node.position,
+        file = compiler.file,
+        use = node,
+        outer = compiler.template,
+    }
     defer {
         runtime.array_free(&use.params)
         free(use)
@@ -279,10 +338,94 @@ expand_template :: fn(
             report(compiler, "the template % has no parameter %", node.name, property.name)
         }
     }
+    // What it's used with has to go somewhere
+    for &child in node.children {
+        compiler.where = child.position
+        slot :: slot_of(child)
+        if !has_slot(&template.children, slot) {
+            if slot.count > 0 {
+                report(compiler, "the template % has no slot %", node.name, slot)
+            }
+            else {
+                report(compiler, "the template % has nowhere for what's in it: it has no children", node.name)
+            }
+            break
+        }
+    }
     kept :: compiler.template
     compiler.template = use
+    compiler.file = found.file
     compile_children(compiler, &template.children, parent, depth)
     compiler.template = kept
+    compiler.file = use.file
+}
+
+/** The slot a node in a template's use is for, `slot name { .. }`; empty for a node that isn't one's. */
+slot_of :: fn(node : ptr[kdl.Node]) -> string {
+    if !strings.equal(node.name, "slot") || node.arguments.count == 0 {
+        return ""
+    }
+    return node.arguments[0].text
+}
+
+/** Whether a template's nodes have `children name`, or for an empty name, `children`, however deep. */
+has_slot :: fn(nodes : ptr[kdl.Node[..]], name : string) -> bool {
+    for &node in nodes^ {
+        if strings.equal(node.name, "children") {
+            given :: if node.arguments.count > 0 { node.arguments[0].text } else { "" }
+            if strings.equal(given, name) {
+                return true
+            }
+        }
+        if has_slot(&node.children, name) {
+            return true
+        }
+    }
+    return false
+}
+
+/**
+ * Compile what a template's used with, where the template has `children`; or `children name`, a slot, with what's in
+ * the use's `slot name`s, or what's in the template's own if it has none.
+ */
+compile_slot :: fn(
+    compiler : ptr[mut Compiler],
+    node : ptr[kdl.Node],
+    use #escaping : ptr[TemplateUse],
+    parent : u32,
+    depth : usize
+) {
+    wrong := node.arguments.count > 1 || node.properties.count > 0
+    for &argument in node.arguments {
+        wrong = wrong || argument.kind != .String || argument.text.count == 0
+    }
+    if wrong || node.arguments.count == 0 && node.children.count > 0 {
+        report(compiler, "it should be children, or children and a slot's name, with what's there if it isn't given")
+        return void
+    }
+    name :: if node.arguments.count > 0 { node.arguments[0].text } else { "" }
+    // Written where the template's used, so what's in it is of the template that's in, if any
+    file :: compiler.file
+    compiler.template = use.outer
+    compiler.file = use.file
+    given := false
+    if name.count == 0 {
+        compile_children(compiler, &use.use.children, parent, depth, true)
+        given = true
+    }
+    else {
+        for &child in use.use.children {
+            if strings.equal(slot_of(child), name) {
+                given = true
+                compile_children(compiler, &child.children, parent, depth)
+            }
+        }
+    }
+    compiler.template = use
+    compiler.file = file
+    if !given {
+        compile_children(compiler, &node.children, parent, depth)
+    }
 }
 
 /**
@@ -404,9 +547,75 @@ text_of_value :: fn(value : ptr[kdl.Value]) -> string {
 
 // ---- Elements
 
-/** Compile what's in an element, adding it to parent. */
-compile_children :: fn(compiler : ptr[mut Compiler], nodes : ptr[kdl.Node[..]], parent : u32, depth : usize) {
+/** Whether an element's a node by which others are known: not a "for", whose nodes are of what it's in. */
+is_holder :: fn(element : Element) -> bool {
+    return element != .For
+}
+
+/** The Decl of the node what's in a Decl goes in, which may be itself; NO_DECL for outermost. */
+holder_of :: fn(code : ptr[mut Code], parent : u32) -> u32 {
+    holder := parent
+    loop {
+        if holder == NO_DECL || is_holder(decl_at(code, holder).element) {
+            return holder
+        }
+        holder = decl_at(code, holder).parent
+    }
+}
+
+/** An element's name in markup. */
+name_of :: fn(element : Element) -> string {
+    for each in ELEMENTS {
+        if each.element == element {
+            return each.name
+        }
+    }
+    return ""
+}
+
+/** Whether an element can be in a Decl, NO_DECL for outermost; reported if not. */
+goes_in :: fn(compiler : ptr[mut Compiler], node : ptr[kdl.Node], element : Element, parent : u32) -> bool {
+    if element == .For || element == .Surface {
+        return true
+    }
+    holder :: holder_of(compiler.code, parent)
+    if holder == NO_DECL {
+        report(
+            compiler,
+            "% isn't in a surface: only surface, template, import, for and templates of surfaces can be outermost",
+            node.name
+        )
+        return false
+    }
+    decl :: decl_at(compiler.code, holder)
+    if !ui_retained.holds_children(decl.spec.kind) || decl.element == .Spacer {
+        report(compiler, "a % can't have anything in it but surfaces", name_of(decl.element))
+        return false
+    }
+    return true
+}
+
+/**
+ * Compile what's in an element, adding it to parent; or for NO_DECL, a document's outermost.
+ *
+ * @param in_use Whether they're what a template's used with, whose slots are left out.
+ */
+compile_children :: fn(
+    compiler : ptr[mut Compiler],
+    nodes : ptr[kdl.Node[..]],
+    parent : u32,
+    depth : usize,
+    in_use : bool = false
+) {
     for &node in nodes^ {
+        // Read already, by collect_templates
+        outermost :: parent == NO_DECL && compiler.template is_none
+        if outermost && (strings.equal(node.name, "template") || strings.equal(node.name, "import")) {
+            continue
+        }
+        if in_use && slot_of(node).count > 0 {
+            continue
+        }
         if compiler.visited > MAX_DECLS {
             // Said already; templates may have any number more
             return void
@@ -420,14 +629,13 @@ compile_children :: fn(compiler : ptr[mut Compiler], nodes : ptr[kdl.Node[..]], 
         }
         if strings.equal(node.name, "children") {
             match compiler.template {
-                case Some(use) => {
-                    // Written where the template's used, so what's in it is of the template that's in, if any
-                    compiler.template = use.outer
-                    compile_children(compiler, &use.use.children, parent, depth)
-                    compiler.template = use
-                }
+                case Some(use) => compile_slot(compiler, node, use, parent, depth)
                 case None => report(compiler, "children is only for templates")
             }
+            continue
+        }
+        if strings.equal(node.name, "slot") {
+            report(compiler, "slot goes right in what a template's used with, like: slot footer { .. }")
             continue
         }
         element : Element? = null
@@ -437,8 +645,10 @@ compile_children :: fn(compiler : ptr[mut Compiler], nodes : ptr[kdl.Node[..]], 
             }
         }
         match element {
-            case Some(.Surface) => report(compiler, "a surface can't be in anything")
             case Some(found) => {
+                if !goes_in(compiler, node, found, parent) {
+                    continue
+                }
                 index :: compile_element(compiler, node, found, parent, depth)
                 if index != NO_DECL {
                     link_decl(compiler.code, parent, index)
@@ -452,8 +662,18 @@ compile_children :: fn(compiler : ptr[mut Compiler], nodes : ptr[kdl.Node[..]], 
     }
 }
 
-/** Add a Decl after its parent's others. */
+/** Add a Decl after its parent's others, or for NO_DECL, the outermost. */
 link_decl :: fn(code : ptr[mut Code], parent : u32, index : u32) {
+    if parent == NO_DECL {
+        if code.last == NO_DECL {
+            code.first = index
+        }
+        else {
+            decl_at(code, code.last).next = index
+        }
+        code.last = index
+        return void
+    }
     last :: decl_at(code, parent).last
     if last == NO_DECL {
         decl_at(code, parent).first = index
@@ -482,7 +702,8 @@ compile_element :: fn(
         return NO_DECL
     }
     index :: cast[u32](code.decls.count)
-    decl := Decl.{element = element, line = node.position.line, parent = parent}
+    decl := Decl.{element = element, line = node.position.line, file = compiler.file, parent = parent}
+    decl.nested = element == .Surface && holder_of(code, parent) != NO_DECL
     count :: count_element(code, parent, element)
     match element {
         case .Row => decl.spec.direction = .Row
@@ -516,14 +737,7 @@ compile_element :: fn(
     decl.dynamic = decl.dynamic || decl.checked.expr != NO_EXPR
     // Its place is kept for it before what's in it is added
     runtime.array_add(&code.decls, decl)
-    holds :: element == .For || ui_retained.holds_children(decl.spec.kind) && element != .Spacer
-    if node.children.count > 0 && !holds {
-        compiler.where = node.children[0].position
-        report(compiler, "a % can't have anything in it", node.name)
-    }
-    else if node.children.count > 0 {
-        compile_children(compiler, &node.children, index, if element == .For { depth } else { depth + 1 })
-    }
+    compile_children(compiler, &node.children, index, if element == .For { depth } else { depth + 1 })
     loop {
         if compiler.locals.count <= locals {
             break
@@ -546,13 +760,7 @@ made_up_id :: fn(compiler : ptr[mut Compiler], name : string, count : u32) -> st
 
 /** Count an element of a kind in the node that holds parent's nodes, and give how many it has now. */
 count_element :: fn(code : ptr[mut Code], parent : u32, element : Element) -> u32 {
-    holder := parent
-    loop {
-        if holder == NO_DECL || decl_at(code, holder).element != .For {
-            break
-        }
-        holder = decl_at(code, holder).parent
-    }
+    holder :: holder_of(code, parent)
     kind :: cast[usize](cast[u8](element))
     if holder == NO_DECL || kind >= ELEMENTS.count {
         return 1
@@ -666,6 +874,7 @@ check_ids :: fn(compiler : ptr[mut Compiler], first : u32) {
             match maps.map_get(&lines, decl.id) {
                 case Some(line) => {
                     compiler.where = kdl.Position.{line = decl.line, column = 1}
+                    compiler.file = decl.file
                     report(compiler, "the id % is already that of line %'s", decl.id, line)
                 }
                 case None => maps.map_put(&lines, decl.id, decl.line)

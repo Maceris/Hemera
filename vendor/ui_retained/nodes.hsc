@@ -96,7 +96,10 @@ Spec :: struct {
     user : rawptr,
 }
 
-/** What a surface is over, however they're clicked. In a layer, the last made or clicked is on top. */
+/**
+ * What a surface is over, however they're clicked. In a layer, the last made or clicked is on top, but one that's
+ * attached is over what it's attached to, and in its layer if that's higher.
+ */
 Layer :: enum #backed_by(u8) {
     /** Under the others, as for a game's HUD or a workspace. */
     Background,
@@ -144,6 +147,12 @@ Placement :: struct {
      * shown. A press on that node doesn't close it, so a menu's button can.
      */
     closes : bool,
+    /**
+     * Whether it closes, as closes says, when a button in it is clicked, as a menu does; and then so does the surface
+     * it's attached to, if that has this too, and so on. A button something's attached to, but for a tooltip, opens
+     * that instead, and closes nothing.
+     */
+    closes_clicked : bool,
     /**
      * Whether, while it's shown, it and what's attached to it alone have the mouse and the keyboard: a dialog. The
      * rest, the program's own ImGui windows too, is under a backdrop drawn as a Box of the class "backdrop". Modals

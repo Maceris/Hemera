@@ -242,8 +242,13 @@ element_for :: fn(markup : ptr[mut Markup], index : u32, i : usize, key : string
 
 // ---- Nodes
 
-/** Write an Instance's id into markup.id: as written, with the keys of the "for" elements it's right in after it. */
-write_id :: fn(markup : ptr[mut Markup], index : u32) {
+/**
+ * Write an Instance's id into markup.id: as written, with the keys of the "for" elements it's right in after it. A
+ * surface in an element has the element's path before it, with dots, as surfaces' ids are all siblings.
+ *
+ * @param parent The node it's in; none's for outermost.
+ */
+write_id :: fn(markup : ptr[mut Markup], index : u32, parent : ui_retained.Handle) {
     instance :: instance_at(markup, index)
     decl :: decl_at(&markup.code, instance.decl)
     if decl.id_text.given {
@@ -253,6 +258,15 @@ write_id :: fn(markup : ptr[mut Markup], index : u32) {
         return void
     }
     runtime.array_reset(&markup.id)
+    if decl.nested {
+        ui_retained.append_path(markup.ui, parent, &markup.id)
+        for &byte in markup.id {
+            if byte^ == '/' {
+                byte^ = '.'
+            }
+        }
+        runtime.array_add(&markup.id, '.')
+    }
     append_text(&markup.id, decl.id)
     append_keys(markup, instance.parent)
 }
@@ -319,7 +333,7 @@ own :: fn(markup : ptr[mut Markup], index : u32, node : ui_retained.Handle) {
 make_node :: fn(markup : ptr[mut Markup], index : u32, parent : ui_retained.Handle) -> ui_retained.Handle {
     ui :: markup.ui
     decl :: decl_at(&markup.code, instance_at(markup, index).decl)
-    write_id(markup, index)
+    write_id(markup, index, parent)
     id :: string_of_bytes(markup.id)
     if markup.old_instances.count > 0 {
         above :: if decl.element == .Surface { ui_retained.NO_NODE } else { ui_retained.index_of(ui, parent) }
@@ -345,14 +359,14 @@ make_node :: fn(markup : ptr[mut Markup], index : u32, parent : ui_retained.Hand
     if decl.element == .Surface {
         match ui_retained.add_surface(ui, id, decl.placement, decl.spec) {
             case Ok(handle) => made = handle
-            case Error(why) => problem(markup, decl.line, "the surface % can't be made: %", id, why)
+            case Error(why) => problem(markup, decl, "the surface % can't be made: %", id, why)
         }
     }
     else {
         match ui_retained.add(ui, parent, id, decl.spec) {
             case Ok(handle) => made = handle
-            case Error(.DUPLICATE_ID) => problem(markup, decl.line, "there are two of the id %: are keys unique?", id)
-            case Error(why) => problem(markup, decl.line, "% can't be made: %", id, why)
+            case Error(.DUPLICATE_ID) => problem(markup, decl, "there are two of the id %: are keys unique?", id)
+            case Error(why) => problem(markup, decl, "% can't be made: %", id, why)
         }
     }
     if made.generation != 0 {
@@ -397,7 +411,7 @@ apply :: fn(markup : ptr[mut Markup], index : u32, is_new : bool) {
     decl :: decl_at(code, instance_at(markup, index).decl)
     node :: instance_at(markup, index).node
     if decl.element == .Surface {
-        apply_surface(markup, decl, node, is_new)
+        apply_surface(markup, index, node, is_new)
     }
     if decl.text.dynamic || is_new && ui_retained.holds_children(decl.spec.kind) == false {
         render(code, decl.text, frame, &markup.text)
@@ -426,7 +440,7 @@ apply :: fn(markup : ptr[mut Markup], index : u32, is_new : bool) {
         render(code, decl.tooltip, frame, &markup.text)
         match ui_retained.set_tooltip(ui, node, string_of_bytes(markup.text)) {
             case Ok => {}
-            case Error(why) => problem(markup, decl.line, "the tooltip can't be made: %", why)
+            case Error(why) => problem(markup, decl, "the tooltip can't be made: %", why)
         }
     }
     if decl.width.dynamic || decl.height.dynamic {
@@ -501,11 +515,16 @@ apply_script :: fn(markup : ptr[mut Markup], index : u32, script : string, node 
 }
 
 /** Set a surface's place, and find the node it's attached to if that's gone. */
-apply_surface :: fn(markup : ptr[mut Markup], decl : ptr[Decl], node : ui_retained.Handle, is_new : bool) {
+apply_surface :: fn(markup : ptr[mut Markup], index : u32, node : ui_retained.Handle, is_new : bool) {
     ui :: markup.ui
+    decl :: decl_at(&markup.code, instance_at(markup, index).decl)
     if decl.attach.count == 0 {
         if is_new {
-            _ = ui_retained.set_placement(ui, node, decl.placement)
+            placed := decl.placement
+            if decl.nested && !placed.modal {
+                placed.attached = node_around(markup, index)
+            }
+            _ = ui_retained.set_placement(ui, node, placed)
         }
         return void
     }
@@ -521,10 +540,21 @@ apply_surface :: fn(markup : ptr[mut Markup], decl : ptr[Decl], node : ui_retain
         placement.attached = found.node
     }
     else if !markup.building {
-        problem(markup, decl.line, "there's no node % to attach to", decl.attach)
+        problem(markup, decl, "there's no node % to attach to", decl.attach)
     }
     if is_new || found.count > 0 {
         _ = ui_retained.set_placement(ui, node, placement)
+    }
+}
+
+/** The node an Instance is in: none's for outermost. */
+node_around :: fn(markup : ptr[mut Markup], index : u32) -> ui_retained.Handle {
+    at := instance_at(markup, index).parent
+    loop {
+        if at == NO_INSTANCE || instance_at(markup, at).node.generation != 0 {
+            return instance_at(markup, at).node
+        }
+        at = instance_at(markup, at).parent
     }
 }
 
@@ -548,7 +578,7 @@ update_size :: fn(
                 axis.max = limits.max
             }
         }
-        case None => problem(markup, decl.line, "\"%\" isn't a size", string_of_bytes(markup.text))
+        case None => problem(markup, decl, "\"%\" isn't a size", string_of_bytes(markup.text))
     }
 }
 
@@ -593,7 +623,7 @@ fill_params :: fn(
         param :: &code.params[i]
         value := evaluate(code, param.expr, &markup.frame)
         if value.kind == .Null && !takes_kind(param.info, .Null) {
-            problem(markup, decl.line, "% wasn't run: its % is null", action.name, param.name)
+            problem(markup, decl, "% wasn't run: its % is null", action.name, param.name)
             return false
         }
         if value.kind == .Text {
@@ -602,7 +632,7 @@ fill_params :: fn(
             runtime.array_add(&markup.event_texts, value.text)
         }
         if !write_value(param.info, params + param.offset, value) {
-            problem(markup, decl.line, "% wasn't run: its % can't hold what it was given", action.name, param.name)
+            problem(markup, decl, "% wasn't run: its % can't hold what it was given", action.name, param.name)
             return false
         }
     }
@@ -643,10 +673,10 @@ enter_scope :: fn(markup : ptr[mut Markup], index : u32) -> bool {
  * Say what went wrong as the UI ran, which a load can't know: with runtime.log_error, and in Markup.problems. Each is
  * said once until the next load, as most come again each frame, and no more than MAX_PROBLEMS.
  */
-problem :: fn(markup : ptr[mut Markup], line : usize, format : string, values : any...) {
+problem :: fn(markup : ptr[mut Markup], decl : ptr[Decl], format : string, values : any...) {
     storage : u8[512]
     text := text_buffer.make(storage[..])
-    text_buffer.append_format(&text, "%:%: ", markup.name, line)
+    text_buffer.append_format(&text, "%:%: ", if decl.file.count > 0 { decl.file } else { markup.name }, decl.line)
     text_buffer.append_format(&text, format, values)
     said :: text_buffer.as_string(&text)
     for before in markup.problems {

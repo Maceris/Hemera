@@ -19,8 +19,22 @@
  *   its line and column (Markup.issues). Markup with anything wrong changes nothing.
  * - Elements (declarations.hsc): surface, row, column, overlay, scroll, label, button, checkbox, text-input, spacer,
  *   and view, a function the program registered. "for item in=list key=expression" has what's in it once for each
- *   element. "template name parameters.." is an element of the markup's own, with $parameter where it's to be, and
- *   children where what it's used with goes.
+ *   element.
+ * - "template name parameters.." is an element of the markup's own, with $parameter where it's to be, one given #null
+ *   as if it weren't given, and children where what it's used with goes. "children footer" is a slot, which a use gives
+ *   with "slot footer { .. }". import "controls.kdl" brings another file's templates (Markup.import_file).
+ * - A surface in an element is attached to it, unless it's modal, and has the element's path before its id:
+ *   "shop.bar.file.menu". So a menu, or a dialog, is a template, each of a "for"'s elements can have one, and a
+ *   template or a "for" of surfaces can be outermost. ui_retained.register_surface_actions has the actions they need,
+ *   like on-click="surface.toggle".
+ *
+ *       template menu text {
+ *           button $text on-click="surface.toggle" {
+ *               surface menu class=menu at-y=end visible=#false closes=#true closes-on-click=#true { children }
+ *           }
+ *       }
+ *
+ *   A template can't use itself, so a menu's levels are each written.
  * - Attributes (attributes.hsc) are ui_retained.Spec's and Placement's, dashed: min-width, align-x, shift-y, padding.
  *   text, class, tooltip and sizes may have values in braces, like "{price:.2}"; visible, enabled and checked are
  *   conditions; on-click, on-change, on-submit and on-close are actions, whose parameters may use event.text and

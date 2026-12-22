@@ -130,7 +130,7 @@ main :: fn() -> int {
     ui :: new(ui_retained.Ui)
     ui^ = ui_retained.make(actions)
     markup :: ui_retained_markup.make(ui, shop, "shop.kdl")
-    files := watch.Files.{markup = markup, markup_path = "shop.kdl", theme_path = "theme.kdl"}
+    files :: watch.make(markup, "shop.kdl", "theme.kdl")
 
     g :: imgui.create_context()
     defer imgui.destroy_context(g)
@@ -142,7 +142,7 @@ main :: fn() -> int {
     target : imgui_impl_cpu.Target
     defer imgui_impl_cpu.free_target(&target)
     for each in 0..<3 {
-        if watch.poll(&files) == .Wrong {
+        if watch.poll(files) == .Wrong {
             ui_retained_markup.log_issues(markup)
         }
         ui_retained_markup.refresh(markup)
@@ -164,6 +164,7 @@ main :: fn() -> int {
         return 1
     }
     io.println(if write_bmp(&target, "markup.bmp") { "wrote markup.bmp" } else { "couldn't write markup.bmp" })
+    watch.free_files(files)
     ui_retained_markup.free_markup(markup)
     ui_retained.free_ui(ui)
     ui_retained.free_actions(actions)

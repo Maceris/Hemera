@@ -11,7 +11,7 @@
  * - What a user does is data (events.hsc): an Event queued while the frame's submitted, and dispatched after it to the
  *   action bound to it, so an action may change the tree, even remove the node it came from.
  * - Actions (actions.hsc) are registered once by name with a typed struct of parameters; buttons, markup, key bindings
- *   and tests all call the same ones.
+ *   and tests all call the same ones. The package has a few of its own (surface_actions.hsc).
  * - How it looks is a Theme (theme.hsc): colours by name, and styles by kind, class and state. Nothing's inherited from
  *   a parent.
  * - A tree can also be written in files, over the program's own data, and loaded again as they're edited:

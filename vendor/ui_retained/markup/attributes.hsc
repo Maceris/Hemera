@@ -67,6 +67,7 @@ ATTRIBUTES :: Attribute.[
     Attribute.{name = "layer", elements = 1},
     Attribute.{name = "modal", elements = 1},
     Attribute.{name = "closes", elements = 1},
+    Attribute.{name = "closes-on-click", elements = 1},
     Attribute.{name = "focus", elements = 1},
     Attribute.{name = "attach", elements = 1},
     Attribute.{name = "at-x", elements = 1},
@@ -81,6 +82,10 @@ compile_attributes :: fn(compiler : ptr[mut Compiler], node : ptr[kdl.Node], dec
     for &argument, i in node.arguments {
         compiler.where = argument.position
         given :: substitute(compiler, argument)
+        if given.kind == .Null {
+            // As if it weren't there: a template's parameter that wasn't given
+            continue
+        }
         if i > 0 {
             report(compiler, "a % takes only one value without a name", node.name)
             break
@@ -98,7 +103,7 @@ compile_attributes :: fn(compiler : ptr[mut Compiler], node : ptr[kdl.Node], dec
             report(compiler, "a % takes no value without a name", node.name)
         }
     }
-    if decl.element == .Surface && node.arguments.count == 0 && kdl.property(node, "id") is_none {
+    if decl.element == .Surface && !decl.nested && node.arguments.count == 0 && kdl.property(node, "id") is_none {
         report(compiler, "a surface needs an id, like: surface \"menu\"")
     }
     if decl.element == .View && node.arguments.count == 0 {
@@ -120,6 +125,9 @@ compile_attributes :: fn(compiler : ptr[mut Compiler], node : ptr[kdl.Node], dec
             continue
         }
         value :: substitute(compiler, &property.value)
+        if value.kind == .Null {
+            continue
+        }
         compile_attribute(compiler, decl, property.name, &value)
     }
     apply_limits(compiler, decl, node)
@@ -202,6 +210,7 @@ compile_attribute :: fn(compiler : ptr[mut Compiler], decl : ptr[mut Decl], name
         }
         case "modal" => decl.placement.modal = bool_of_value(compiler, value)
         case "closes" => decl.placement.closes = bool_of_value(compiler, value)
+        case "closes-on-click" => decl.placement.closes_clicked = bool_of_value(compiler, value)
         case "focus" => decl.placement.focus = bool_of_value(compiler, value)
         case "script" => {
             decl.script = keep(compiler.code, text_of_value(value))
@@ -209,7 +218,12 @@ compile_attribute :: fn(compiler : ptr[mut Compiler], decl : ptr[mut Decl], name
                 report(compiler, "the program runs no scripts")
             }
         }
-        case "attach" => decl.attach = keep(compiler.code, text_of_value(value))
+        case "attach" => {
+            decl.attach = keep(compiler.code, text_of_value(value))
+            if decl.nested {
+                report(compiler, "a surface in an element is attached to that")
+            }
+        }
         case "at-x" => float.at_x = align_of_value(compiler, value)
         case "at-y" => float.at_y = align_of_value(compiler, value)
         case "from-x" => float.from_x = align_of_value(compiler, value)

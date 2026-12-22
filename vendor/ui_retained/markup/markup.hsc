@@ -42,6 +42,24 @@ TranslateFn :: alias fn(user : rawptr, key : string) -> string?
  */
 ScriptFn :: alias fn(user : rawptr, node : ui_retained.Handle, script : string)
 
+/** What an ImportFn gives. */
+Imported :: struct {
+    /** What the file's called in what's reported, and what tells it from others: the same for the same file. Copied. */
+    name : string,
+    /** Its text, KDL 2.0; good until the load that asked for it returns. */
+    text : string,
+}
+
+/**
+ * Gives the text of a file markup imports, import "controls.kdl", for its templates. It's asked as markup's loaded.
+ *
+ * @param user Markup.import_user.
+ * @param name What the import says, never empty.
+ * @param from The name of the file importing it, as this gave it; empty for the text being loaded.
+ * @return The file; null if there's none, which is reported.
+ */
+ImportFn :: alias fn(user : rawptr, name : string, from : string) -> Imported?
+
 /** One markup file's worth of a UI. Made by make; at one address for its life. */
 Markup :: struct {
     /** The UI its surfaces are in. */
@@ -60,6 +78,10 @@ Markup :: struct {
     start_script : ScriptFn?,
     /** Given to start_script. */
     start_script_user : rawptr,
+    /** Gives the files markup imports; null if there are none. vendor:ui_retained/markup/watch sets it. */
+    import_file : ImportFn?,
+    /** Given to import_file. */
+    import_user : rawptr,
     // ---- Its own
     /** It, for what's kept that points to it. */
     self : ptr[mut Markup]?,
@@ -77,7 +99,7 @@ Markup :: struct {
     instances : Instance[..],
     /** The free places in instances. */
     free : u32[..],
-    /** The surfaces' Instances. */
+    /** The outermost Instances: surfaces', and "for"s' of surfaces. */
     surfaces : u32[..],
     /** The Instance each node is, by the node's index. */
     by_node : u32[..],
@@ -130,8 +152,11 @@ make :: fn[M](
  * still be there, and no action may be running.
  */
 free_markup :: fn(markup : ptr[mut Markup]) {
-    for index in markup.surfaces {
-        _ = ui_retained.remove(markup.ui, instance_at(markup, index).node)
+    // Those in elements too, which aren't in the elements' nodes
+    for &each in markup.instances {
+        if each.alive && each.node.generation != 0 && decl_at(&markup.code, each.decl).element == .Surface {
+            _ = ui_retained.remove(markup.ui, each.node)
+        }
     }
     if markup.theme_texts.count > 0 {
         ui_retained.free_theme(&markup.ui.theme)
@@ -167,6 +192,7 @@ free_texts :: fn(texts : ptr[mut string[..]]) {
 free_issues :: fn(markup : ptr[mut Markup]) {
     for issue in markup.issues {
         ui_retained.free_text(issue.message)
+        ui_retained.free_text(issue.file)
     }
     runtime.array_free(&markup.issues)
 }
@@ -230,6 +256,11 @@ load :: fn(markup : ptr[mut Markup], text : string) -> bool {
             }
             runtime.array_free(&compiler.locals)
             runtime.array_free(&compiler.templates)
+            for each in compiler.imports {
+                kdl.free_document(&each.document)
+                free(each)
+            }
+            runtime.array_free(&compiler.imports)
             kdl.free_document(&read)
         }
         case Error(error) => add_issue(markup, error.position, kdl.describe(error.kind))
@@ -258,8 +289,10 @@ check_surfaces :: fn(compiler : ptr[mut Compiler]) {
         }
         decl :: decl_at(compiler.code, each)
         existing :: ui_retained.handle_of(ui, ui_retained.child_named(ui, ui_retained.NO_NODE, decl.id))
-        if existing.generation != 0 && owner_of(&markup.instances, &markup.by_node, existing) == NO_INSTANCE {
+        named :: decl.element == .Surface && decl.id.count > 0
+        if named && existing.generation != 0 && owner_of(&markup.instances, &markup.by_node, existing) == NO_INSTANCE {
             compiler.where = kdl.Position.{line = decl.line, column = 1}
+            compiler.file = decl.file
             report(compiler, "there's already a surface %, not from here", decl.id)
         }
         each = decl_at(compiler.code, each).next
@@ -327,9 +360,10 @@ refresh :: fn(markup : ptr[mut Markup]) {
     }
 }
 
-/** Log the last load's issues with runtime.log_error, each as "name:line:column: message". */
+/** Log the last load's issues with runtime.log_error, each as "name:line:column: message", with its file's name. */
 log_issues :: fn(markup : ptr[Markup]) {
     for &issue in markup.issues {
-        runtime.log_error("%:%:%: %", markup.name, issue.line, issue.column, issue.message)
+        name :: if issue.file.count > 0 { issue.file } else { markup.name }
+        runtime.log_error("%:%:%: %", name, issue.line, issue.column, issue.message)
     }
 }

@@ -20,6 +20,8 @@ Issue :: struct {
     column : usize,
     /** What, for people. */
     message : string,
+    /** The name of the imported file it's in, as Markup.import_file gave it; empty for the text loaded. */
+    file : string,
 }
 
 /** A part of a Text: words, or a value. */
@@ -59,6 +61,8 @@ Code :: struct {
     decls  : Decl[..],
     /** The first of the surfaces, which are siblings; NO_DECL for none. */
     first : u32 = NO_DECL,
+    /** The last of them, or NO_DECL. */
+    last : u32 = NO_DECL,
     /** Every text the rest has: freed with it. */
     texts : string[..],
 }
@@ -75,6 +79,8 @@ Compiler :: struct {
     in_event : bool,
     /** Where what's being read is. */
     where : kdl.Position,
+    /** The file it's in: empty for the text being loaded. The code's. */
+    file : string,
     /** The attribute being read; empty for none. */
     attribute : string,
     /** The template being expanded, for messages; null for none. */
@@ -82,7 +88,24 @@ Compiler :: struct {
     /** How many elements have been read, templates' uses too. */
     visited : usize,
     /** The templates, by name. */
-    templates : ptr[kdl.Node][..],
+    templates : Template[..],
+    /** The imported files, freed once the text's compiled: templates are their nodes. */
+    imports : ptr[mut Import][..],
+}
+
+/** A template that can be used. */
+Template :: struct {
+    /** Its node, whose first argument is its name. */
+    node : ptr[kdl.Node],
+    /** The file it's in, as Compiler.file. */
+    file : string,
+}
+
+/** An imported file; on the heap, as templates point into it. */
+Import :: struct {
+    /** Its name, as Markup.import_file gave it; the code's. */
+    name : string,
+    document : kdl.Document,
 }
 
 /** The most issues a load keeps. */
@@ -101,19 +124,32 @@ report :: fn(compiler : ptr[mut Compiler], format : string, values : any...) {
     }
     text_buffer.append_format(&text, format, values)
     match compiler.template {
-        case Some(
-            use
-        ) => text_buffer.append_format(&text, " (in the template %, used at line %)", use.name, use.position.line)
+        case Some(use) => {
+            text_buffer.append_format(&text, " (in the template %, used at line %", use.name, use.position.line)
+            if !strings.equal(use.file, compiler.file) {
+                text_buffer.append_format(
+                    &text,
+                    " of %",
+                    if use.file.count > 0 { use.file } else { compiler.markup.name }
+                )
+            }
+            text_buffer.append(&text, ")")
+        }
         case None => {}
     }
-    add_issue(compiler.markup, compiler.where, text_buffer.as_string(&text))
+    add_issue(compiler.markup, compiler.where, text_buffer.as_string(&text), compiler.file)
 }
 
-/** Add an issue; its message is copied. */
-add_issue :: fn(markup : ptr[mut Markup], where : kdl.Position, message : string) {
+/** Add an issue; its message and file are copied. */
+add_issue :: fn(markup : ptr[mut Markup], where : kdl.Position, message : string, file : string = "") {
     runtime.array_add(
         &markup.issues,
-        Issue.{line = where.line, column = where.column, message = ui_retained.copy_text(message)}
+        Issue.{
+            line = where.line,
+            column = where.column,
+            message = ui_retained.copy_text(message),
+            file = ui_retained.copy_text(file),
+        }
     )
 }
 

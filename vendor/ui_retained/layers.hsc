@@ -17,7 +17,9 @@ import imgui from "vendor:imgui"
 BACKDROP :: "ui_retained backdrop"
 
 /** How many places a group has in a window's rank: see rank_of. */
-GROUP_RANKS : u32 : 8
+GROUP_RANKS : u32 : 40
+/** How many of those a layer has: one for each surface attached to another, as deep as they're told apart. */
+LAYER_RANKS : u32 : 8
 
 /** A window ui_retained submitted, and its rank among them. */
 RankedWindow :: struct {
@@ -86,22 +88,33 @@ group_of :: fn(ui : ptr[mut Ui], index : u32) -> u32 {
 }
 
 /**
- * A surface's rank: its group's, over which its layer's; a tooltip's is over every layer. 0 in a group's its
- * backdrop's.
+ * A surface's rank: its group's, over which its layer's; a tooltip's is over every layer. In a layer, an attached one
+ * is over what it's attached to, whose layer it's in if that's higher. 0 in a group is its backdrop's.
  */
 rank_of :: fn(ui : ptr[mut Ui], index : u32) -> u32 {
-    made :: node_at(ui, index)
-    within : u32 = if is_tooltip(made) {
-        4
-    }
-    else {
-        match made.placement.layer {
-            case .Background => cast[u32](1)
-            case .Normal => cast[u32](2)
-            case .Front => cast[u32](3)
+    layer : u32 = 0
+    depth : u32 = 0
+    at := index
+    for step in cast[usize](0)..=ui.surfaces.count {
+        if at == NO_NODE {
+            break
+        }
+        made :: node_at(ui, at)
+        own : u32 = match made.placement.layer {
+            case .Background => 1
+            case .Normal => 2
+            case .Front => 3
+        }
+        layer = max(layer, own)
+        at = attached_to(ui, at)
+        if at != NO_NODE {
+            depth += 1
         }
     }
-    return group_of(ui, index) * GROUP_RANKS + within
+    if is_tooltip(node_at(ui, index)) {
+        layer = 4
+    }
+    return group_of(ui, index) * GROUP_RANKS + layer * LAYER_RANKS + min(depth, LAYER_RANKS - 1)
 }
 
 /** The shown surface whose window has an ID, or NO_NODE. */
@@ -269,6 +282,43 @@ close_surfaces :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext]) {
         target :: index_of(ui, node_at(ui, index).placement.attached)
         if can_close(ui, index) && !belongs_to(ui, under, index) && !mouse_over(ui, g, target) {
             close(ui, index)
+        }
+    }
+}
+
+/** Whether a surface that isn't a tooltip is attached to a node, shown or not. */
+opens_surface :: fn(ui : ptr[mut Ui], node : Handle) -> bool {
+    for index in ui.surfaces {
+        made :: node_at(ui, index)
+        attached :: made.placement.attached
+        if attached.generation == node.generation && attached.index == node.index && !is_tooltip(made) {
+            return true
+        }
+    }
+    return false
+}
+
+/**
+ * Close the surfaces a click in them closes, for the frame's clicks, before their actions run: an action may remove
+ * what was clicked, or open something else.
+ */
+close_clicked :: fn(ui : ptr[mut Ui]) {
+    // Closing adds events after these
+    for i in cast[usize](0)..<ui.events.count {
+        event :: if i < ui.events.count { ui.events[i] } else { Event.{} }
+        index :: index_of(ui, event.node)
+        if event.kind != .Clicked || index == NO_NODE || opens_surface(ui, event.node) {
+            continue
+        }
+        at := surface_of(ui, index)
+        for step in cast[usize](0)..=ui.surfaces.count {
+            if at == NO_NODE || !node_at(ui, at).placement.closes_clicked {
+                break
+            }
+            if !node_at(ui, at).hidden {
+                close(ui, at)
+            }
+            at = attached_to(ui, at)
         }
     }
 }

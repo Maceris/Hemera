@@ -48,6 +48,7 @@ frame :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext]) {
     hold_focus(ui, g)
     ui.popup_open = g.open_popup_stack.count > 0
     ui.submitting = false
+    close_clicked(ui)
     dispatch(ui)
 }
 

@@ -1,0 +1,155 @@
+package ui_retained
+
+import runtime from "base:runtime"
+
+/*
+ * Actions of the package's own, for what a component needs that no program should have to write: a menu's button opens
+ * its menu, a dialog's closes the dialog.
+ */
+
+/** surface.open's, surface.close's and surface.toggle's parameters. */
+SurfaceParams :: struct {
+    /**
+     * Which surface. Empty is by the node the action's from: to open or toggle, those attached to it, but tooltips; to
+     * close, the one it's in. Otherwise a name, looked for first among the surfaces markup has in the node, or in what
+     * the node's in, from the inside out ("menu" is "shop.bar.file.menu" to what's in "shop/bar/file"); then a
+     * selector.
+     */
+    surface : string,
+}
+
+/** action.run's parameters. */
+RunParams :: struct {
+    /** The action's name, for one that's in a program's data. It's run with its parameters' defaults. */
+    name : string,
+}
+
+/**
+ * Register the package's own actions:
+ *
+ * - surface.open(surface: ""), surface.close(surface: "") and surface.toggle(surface: ""): show or hide a surface. One
+ *   that's hidden by them has a Closed event, as if it closed by itself, so what it's bound to runs, the next frame.
+ *   They fail if there's no such surface.
+ * - action.run(name: ""): run another action, as a menu made from data does. It fails if there's none of the name, or
+ *   it can't run now, or it fails.
+ *
+ * @param actions The registry.
+ * @return Ok once all are registered.
+ * @error TAKEN Another action has one of the names; those before it are registered.
+ * @error NO_NAME Never.
+ */
+register_surface_actions :: fn(actions : ptr[mut Actions]) -> Result[void, ActionFault] {
+    _ = register(actions, "surface.open", open_surface)?
+    _ = register(actions, "surface.close", close_surface)?
+    _ = register(actions, "surface.toggle", toggle_surface)?
+    _ = register(actions, "action.run", run_named)?
+    return .Ok
+}
+
+open_surface :: fn(call : ptr[mut Call], params : ptr[SurfaceParams]) -> ActionError? {
+    return change_surfaces(call, params.surface, true, false)
+}
+
+close_surface :: fn(call : ptr[mut Call], params : ptr[SurfaceParams]) -> ActionError? {
+    return change_surfaces(call, params.surface, false, true)
+}
+
+toggle_surface :: fn(call : ptr[mut Call], params : ptr[SurfaceParams]) -> ActionError? {
+    return change_surfaces(call, params.surface, true, true)
+}
+
+run_named :: fn(call : ptr[mut Call], params : ptr[RunParams]) -> ActionError? {
+    ui :: call.ui or_return action_error("it's to be run by a UI")
+    actions :: ui.actions or_return action_error("the UI has no actions")
+    index :: find_action(actions, params.name)
+    at :: cast[usize](index)
+    if at >= actions.list.count {
+        return action_error("there's no action called %", params.name)
+    }
+    // A copy: an action that registers another moves the list
+    action := actions.list[at]
+    if !is_enabled(actions, index) {
+        return action_error("% can't run now", params.name)
+    }
+    if action.params == RunParams {
+        return action_error("% can't run itself", params.name)
+    }
+    given :: action.copy_params(action.defaults)
+    defer action.free_params(given)
+    inner := Call.{app = call.app, ui = ui, event = call.event}
+    why := ActionError.{}
+    return if run_action(actions, index, &inner, given, &why) { null } else { why }
+}
+
+/** Show a surface that's hidden, or hide one that isn't, with a Closed event. Whether it's a surface. */
+change_surface :: fn(ui : ptr[mut Ui], index : u32, opens : bool, closes : bool) -> bool {
+    if index == NO_NODE || node_at(ui, index).parent != NO_NODE {
+        return false
+    }
+    if node_at(ui, index).hidden {
+        if opens {
+            _ = set_hidden(ui, handle_of(ui, index), false)
+        }
+    }
+    else if closes {
+        close(ui, index)
+    }
+    return true
+}
+
+/** Open or close what SurfaceParams.surface says. */
+change_surfaces :: fn(call : ptr[mut Call], name : string, opens : bool, closes : bool) -> ActionError? {
+    ui :: call.ui or_return action_error("it's to be run by a UI")
+    from :: index_of(ui, call.event.node)
+    if name.count > 0 {
+        index :: surface_named(ui, from, name)
+        return if change_surface(ui, index, opens, closes) { null } else { action_error("there's no surface %", name) }
+    }
+    if from == NO_NODE {
+        return action_error("it needs a surface's name, as it's from no node")
+    }
+    if !opens {
+        _ = change_surface(ui, surface_of(ui, from), opens, closes)
+        return null
+    }
+    found := false
+    for i in cast[usize](0)..<ui.surfaces.count {
+        index :: surface_at(ui, i)
+        made :: node_at(ui, index)
+        if index_of(ui, made.placement.attached) == from && !is_tooltip(made) {
+            found = change_surface(ui, index, opens, closes) || found
+        }
+    }
+    return if found { null } else { action_error("nothing's attached to %", node_at(ui, from).id) }
+}
+
+/** The surface a name is of, as SurfaceParams.surface says; NO_NODE if there's none. */
+surface_named :: fn(ui : ptr[mut Ui], from : u32, name : string) -> u32 {
+    path : u8[..]
+    defer runtime.array_free(&path)
+    at := from
+    // Up through what it's in, and what that's attached to
+    for step in cast[usize](0)..=ui.nodes.count {
+        if at == NO_NODE {
+            break
+        }
+        runtime.array_reset(&path)
+        append_path(ui, handle_of(ui, at), &path)
+        for &byte in path {
+            if byte^ == '/' {
+                byte^ = '.'
+            }
+        }
+        runtime.array_add(&path, '.')
+        for byte in string_bytes(name) {
+            runtime.array_add(&path, byte)
+        }
+        found :: child_named(ui, NO_NODE, string_of_bytes(path))
+        if found != NO_NODE {
+            return found
+        }
+        above :: node_at(ui, at).parent
+        at = if above != NO_NODE { above } else { attached_to(ui, at) }
+    }
+    return index_of(ui, find(ui, name).node)
+}
