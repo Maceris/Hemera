@@ -280,12 +280,22 @@ native_title_is :: fn(handle : rawptr, expected : string) -> bool {
             return title == expected
         }
         #else {
-            return false
+            #if OS == .Linux {
+                desktop := window.this_desktop() or_return false
+                title : u8[..]
+                defer runtime.array_free(&title)
+                id :: cast[u32](cast[uintptr](handle))
+                _ = window.read_property(desktop, id, window.atom_of(desktop, .NetWmName), &title)
+                return string_of_bytes(title) == expected
+            }
+            #else {
+                return false
+            }
         }
     }
 }
 
-/** A native window's layered alpha, or its NSWindow's, 0 to 255; 255 when it isn't layered, or elsewhere. */
+/** A native window's layered alpha, its NSWindow's, or its _NET_WM_WINDOW_OPACITY, 0 to 255; 255 with none. */
 native_alpha :: fn(handle : rawptr) -> u8 {
     #if OS == .Windows {
         key : u32 = 0
@@ -301,7 +311,18 @@ native_alpha :: fn(handle : rawptr) -> u8 {
             return cast[u8](window.give_double(handle, "alphaValue") * 255 + 0.5)
         }
         #else {
-            return 255
+            #if OS == .Linux {
+                desktop := window.this_desktop() or_return 255
+                opacity : u8[..]
+                defer runtime.array_free(&opacity)
+                id :: cast[u32](cast[uintptr](handle))
+                _ = window.read_property(desktop, id, window.atom_of(desktop, .NetWmWindowOpacity), &opacity)
+                // Its top 8 bits; none is opaque
+                return if opacity.count >= 4 { opacity[3] } else { 255 }
+            }
+            #else {
+                return 255
+            }
         }
     }
 }
@@ -508,7 +529,8 @@ a_platform_windows_events_reach_dear_imgui #test :: fn(t : ptr[mut testing.T]) -
 /**
  * Capture the mouse for a native window, as a button going down in it does, or release it.
  *
- * @param handle The window, on this thread; null to release the capture. Off Windows and macOS, nothing's done.
+ * @param handle The window, on this thread; null to release the capture. Elsewhere than on Windows,
+ *     macOS and Linux, nothing's done.
  */
 set_native_capture :: fn(handle : rawptr) {
     #if OS == .Windows {
@@ -528,14 +550,24 @@ set_native_capture :: fn(handle : rawptr) {
             }
         }
         #else {
-            _ = handle
+            #if OS == .Linux {
+                // Nor has X11, where it's the same
+                desktop := window.this_desktop() or_return void
+                match window.record_of_id(desktop, cast[u32](cast[uintptr](handle))) {
+                    case Some(record) => record.window.buttons_held = 1
+                    case None => window.release_capture(desktop)
+                }
+            }
+            #else {
+                _ = handle
+            }
         }
     }
 }
 
 /**
- * The native window that has the mouse captured: by GetCapture, null when none of this thread's has; on macOS, the one
- * it was passed to; null elsewhere.
+ * The native window that has the mouse captured: by GetCapture, null when none of this thread's has; on macOS and
+ * Linux, the one it was passed to; null elsewhere.
  */
 native_capture :: fn() -> rawptr {
     #if OS == .Windows {
@@ -546,12 +578,22 @@ native_capture :: fn() -> rawptr {
             return window.captured()
         }
         #else {
-            return null
+            #if OS == .Linux {
+                desktop := window.this_desktop() or_return null
+                record := desktop.captured or_return null
+                return cast[rawptr](cast[uintptr](record.id))
+            }
+            #else {
+                return null
+            }
         }
     }
 }
 
-/** Whether a native window is shown, by IsWindowVisible, or its NSWindow's isVisible; false elsewhere. */
+/**
+ * Whether a native window is shown, by IsWindowVisible, its NSWindow's isVisible, or being mapped on X11; false
+ * elsewhere.
+ */
 native_visible :: fn(handle : rawptr) -> bool {
     #if OS == .Windows {
         return IsWindowVisible(handle) != 0
@@ -561,8 +603,15 @@ native_visible :: fn(handle : rawptr) -> bool {
             return window.give_bool(handle, "isVisible")
         }
         #else {
-            _ = handle
-            return false
+            #if OS == .Linux {
+                desktop := window.this_desktop() or_return false
+                record := window.record_of_id(desktop, cast[u32](cast[uintptr](handle))) or_return false
+                return record.shown
+            }
+            #else {
+                _ = handle
+                return false
+            }
         }
     }
 }

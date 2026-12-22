@@ -102,6 +102,13 @@ ProcessState :: struct {
     entry_arguments_bytes : u64,
     /** On SlopOS, whether mapping entry_arguments has been tried, so it's tried only once. */
     entry_arguments_tried : bool,
+    /**
+     * On Linux, the first of the connections std:window has to the display server, one for each thread with windows,
+     * linked to the next; null when there are none. Read and written only while holding desktops_lock.
+     */
+    desktops : rawptr,
+    /** On Linux, desktops' spin lock: 0 when free, 1 when held. */
+    desktops_lock : u32,
 }
 
 /** The most bytes of a locale's name the process keeps, as "en-GB" is 5. */

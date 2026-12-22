@@ -5,7 +5,7 @@ package window
  * rest find no displays, pointer or window. Events posted to a Window made otherwise are its own, in std's queue, so
  * its poll_events gives them, and a SimulatedPointer's position is given as on any system.
  */
-#if OS != .Windows && OS != .Mac {
+#if OS != .Windows && OS != .Mac && OS != .Linux {
     import runtime from "base:runtime"
 
     /**

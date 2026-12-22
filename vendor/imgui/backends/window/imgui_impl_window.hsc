@@ -176,12 +176,14 @@ set_clipboard_text :: fn(g : ptr[mut imgui.ImGuiContext], text : string) {
  * A window's native window, for a viewport's platform_handle_raw.
  *
  * @param win The window.
- * @return Its HWND on Windows, and its NSWindow on macOS; null for a window with none.
+ * @return Its HWND on Windows, its NSWindow on macOS, and its X11 window's number on Linux, which upstream's X11
+ *     backends have there too; null for a window with none.
  */
 native_window :: fn(win : ptr[window.Window]) -> rawptr {
     return match window.native_handle(win) {
         case Win32(handles) => handles.window
         case AppKit(handles) => handles.window
+        case X11(handles) => cast[rawptr](cast[uintptr](handles.window))
         case None => null
     }
 }

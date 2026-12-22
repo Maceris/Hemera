@@ -17,7 +17,8 @@ machine through user-mode QEMU (qemu-user-static and binfmt), with the C library
 (/usr/aarch64-linux-gnu from libc6-arm64-cross, /usr/riscv64-linux-gnu from libc6-riscv64-cross) and
 HEMERA_LINUX_SYSROOT_AARCH64 or HEMERA_LINUX_SYSROOT_RISCV64 for linking it. They go in ~/hemera-tests-aarch64
 or ~/hemera-tests-riscv64, and the Valgrind tests are left out. HEMERA_LINUX_TESTS, names separated by
-commas, runs only those.
+commas, runs only those. HEMERA_LINUX_XVFB is the Linux machine's Xvfb, for the tests that open windows, if it isn't
+on its PATH; without one they skip.
 """
 
 import os
@@ -170,6 +171,8 @@ TESTS = [
     # Structs to and from C by value, against C built for the target (C_LIBRARIES); links C too
     ("foreign_struct_by_value", ["SYSROOT", "CLIBRARY"], 42),
     ("half_conversions", [], 42),
+    # std/window over X11, on an X server of its own (UNDER_XVFB)
+    ("window_linux", ["--test"], 0),
     ("testing_owned", [], 42),
 ]
 
@@ -184,6 +187,10 @@ RUN_WITH = {
 # Seconds a test may run before it's stopped and fails, where 120 isn't enough. canvas takes about 30 on
 # x86-64, and ten times that on AArch64 through QEMU; wycheproof_tls close to 120 on RISC-V through it
 TIME_LIMITS = {"canvas": 900, "wycheproof_tls": 600}
+
+# Tests that need a display, given one no one sees by Xvfb, when the Linux machine has it: HEMERA_LINUX_XVFB is where,
+# if it isn't on its PATH. Without it they skip what needs one
+UNDER_XVFB = {"window_linux"}
 
 # Tests run under Valgrind's Memcheck, when the Linux machine has it, failing on any error it reports
 UNDER_VALGRIND = {"ctgrind", "ctgrind_leak"}
@@ -388,6 +395,13 @@ def main() -> int:
             environment, program_arguments = RUN_WITH.get(name, ("", ""))
             environment = f"{prefix}{environment}"
             launch = f"timeout {TIME_LIMITS.get(name, 120)} ./{name}"
+            if name in UNDER_XVFB:
+                xvfb = os.environ.get("HEMERA_LINUX_XVFB", "Xvfb")
+                # The server writes its display's number once it's ready, so reading it waits for that
+                launch = (f"bash -c 'if command -v {xvfb} > /dev/null; then exec 3< <(exec {xvfb} -displayfd 1 "
+                          f"-screen 0 1280x800x24 -nolisten tcp 2> /dev/null); server=$!; read -r -u 3 display; "
+                          f"export DISPLAY=:$display; else unset DISPLAY; echo no Xvfb; fi; {launch}; code=$?; "
+                          f"[ -z \"$server\" ] || kill $server; exit $code'")
             if name in UNDER_VALGRIND:
                 launch = (f"if command -v valgrind > /dev/null; then timeout 1200 {VALGRIND} ./{name}; "
                           f"else echo 'valgrind not installed' >&2; exit {exit_code}; fi")

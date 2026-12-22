@@ -35,8 +35,8 @@ Options :: struct {
     visible : bool = true,
     /**
      * Where its drawing area's top left goes on the desktop, in pixels (see screen_position); None for where the
-     * system puts a new window, which on Windows is (0, 0) for one that isn't decorated, and on macOS the screen's
-     * middle.
+     * system puts a new window, which on Windows is (0, 0) for one that isn't decorated, on macOS the screen's
+     * middle, and on Linux wherever the window manager likes.
      */
     position : Point? = null,
     /** How it looks, and where it stands among the other windows: set_style changes it later. */
@@ -90,7 +90,10 @@ Monitor :: struct {
     scale : f32,
     /** Whether it's the primary display. */
     primary : bool,
-    /** The system's handle for it (on Windows, an HMONITOR; on macOS, an NSScreen), good until the displays change. */
+    /**
+     * The system's handle for it, good until the displays change: on Windows, an HMONITOR; on macOS, an NSScreen; on
+     * Linux, its first RandR output's number, null when it has none.
+     */
     native : rawptr,
 }
 
@@ -108,7 +111,8 @@ WindowError :: union {
     OutOfMemory,
     /**
      * The system refused, with its own error code: on Windows, GetLastError's; on macOS, ERROR_NOT_FIRST_THREAD or
-     * ERROR_APPKIT.
+     * ERROR_APPKIT; on Linux, ERROR_NO_DISPLAY when there's no X server to be found, ERROR_REFUSED when it won't have
+     * the program, or ERROR_NO_VISUAL when it has no plain 24-bit colour.
      */
     System(u32),
 }
@@ -124,6 +128,8 @@ NativeHandle :: union {
     Win32(Win32Handle),
     /** An AppKit window, on macOS: its NSWindow and its content view. */
     AppKit(AppKitHandle),
+    /** An X11 window, on Linux: its number, which is the X server's own, so any connection to it can use it. */
+    X11(X11Handle),
 }
 
 /** A Win32 window's handles. */
@@ -132,6 +138,17 @@ Win32Handle :: struct {
     instance : rawptr,
     /** The window (HWND). */
     window : rawptr,
+}
+
+/**
+ * An X11 window's numbers. This package speaks to the server itself, so there's no Display or xcb_connection_t of its:
+ * a graphics API is given one the program opens, to the same display (DISPLAY's).
+ */
+X11Handle :: struct {
+    /** The window (Window, or xcb_window_t), good until it's closed. */
+    window : u32,
+    /** Its visual's id (VisualID): 8 bits each of blue, green and red, and 8 that are ignored. */
+    visual : u32,
 }
 
 /** An AppKit window's objects, both good until it's closed. */
@@ -678,7 +695,8 @@ set_pointer_shape :: fn(window : ptr[mut Window], shape : PointerShape) {
  * @param point Where, in pixels from the drawing area's top left; outside it, the pointer goes there, outside the
  *     window, as far as the displays reach, and no further.
  * @return Whether it moved: false on a system std/window has no backend on, or when the system refuses, as Windows
- *     does while another desktop, like the lock screen, has the input; always true for a SimulatedPointer.
+ *     does while another desktop, like the lock screen, has the input; always true for a SimulatedPointer. On a
+ *     Wayland desktop, X11's programs can't move the pointer the user sees, though this gives true.
  */
 set_pointer_position :: fn(window : ptr[mut Window], point : Point) -> bool {
     match runtime.get_extension(SimulatedPointer) {
@@ -799,7 +817,9 @@ set_title :: fn(window : ptr[mut Window], title : string) {
  * Change how a window looks and where it stands, as Options' style is when it's opened. Its drawing area keeps its
  * place on the desktop and its size, so the window's frame moves around it as decorations come or go. A hidden window
  * stays hidden, and a minimized one minimized. Windows refuses to make a window topmost while another program is in
- * front, as it refuses focus: a window opened topmost always is, and one made not topmost always stops being.
+ * front, as it refuses focus: a window opened topmost always is, and one made not topmost always stops being. On Linux
+ * the window manager can refuse decorations, being topmost and leaving the taskbar, and does what it does a moment
+ * later.
  *
  * @param window The window.
  * @param style The new style; an owner in it must be open, and not the window itself.
@@ -837,7 +857,8 @@ hide :: fn(window : ptr[mut Window]) {
  *
  * @param window The window, shown.
  * @return Whether it has them now: false when the system refuses, as Windows does when another program's in front and
- *     the user's busy with it, and for a hidden window.
+ *     the user's busy with it, or a Linux window manager does for its own reasons, and for a hidden window. On Linux it
+ *     waits for up to half a second for the answer.
  */
 focus :: fn(window : ptr[mut Window]) -> bool {
     return system_focus(window)
