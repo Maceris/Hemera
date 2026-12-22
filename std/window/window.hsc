@@ -919,7 +919,7 @@ screen_pointer_position :: fn() -> Point? {
 /**
  * Find which of the program's windows is under a place on the desktop, as the pointer at it would be over: the
  * topmost there, past any whose style is pass_through. Hidden windows, and invisible ones (alpha 0), are passed over
- * too.
+ * too. On macOS a window just shown is found a moment after the next poll_events, which tells the system of it.
  *
  * With a SimulatedPointer in effect, the answer is from the program's own windows instead of what the system's
  * pointer would hit, so windows that aren't shown, or are covered by another program's, still take input: the topmost

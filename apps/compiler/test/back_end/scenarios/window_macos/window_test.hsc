@@ -852,6 +852,22 @@ screen_is_locked :: fn() -> bool {
     return locked != null && window.give_bool(locked, "boolValue")
 }
 
+/**
+ * Whether a window, or none, is found at a place, within 5 seconds: the system's told of what's shown, hidden and
+ * restyled as win's events are polled, and takes a moment over it.
+ */
+comes_to_find :: fn(win : ptr[mut window.Window], place : window.Point, expected : ptr[mut window.Window]?) -> bool {
+    start :: time.monotonic()
+    loop {
+        _ = window.poll_events(win)
+        if window.window_at(place) == expected {
+            return true
+        }
+    }
+    while time.since(start).seconds < 5
+    return false
+}
+
 finds_windows_at_places #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     style :: window.Style.{topmost = true, decorated = false}
     under :: opened(style)
@@ -864,18 +880,19 @@ finds_windows_at_places #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
         return testing.skip(t, "the screen's locked, which covers every window")
     }
     window.show(under, false)
-    testing.expect(t, window.window_at(center) == under, "the window at its own center")
+    testing.expect(t, comes_to_find(under, center, under), "the window at its own center")
     window.show(over, false)
-    testing.expect(t, window.window_at(center) == over, "the one shown over it")
+    testing.expect(t, comes_to_find(under, center, over), "the one shown over it")
     window.set_style(over, window.Style.{topmost = true, decorated = false, pass_through = true})
-    testing.expect(t, window.window_at(center) == under, "the one under one the pointer passes through")
+    testing.expect(t, comes_to_find(under, center, under), "the one under one the pointer passes through")
     window.set_alpha(under, 0.5)
-    testing.expect(t, window.window_at(center) == under, "a window half see-through")
+    testing.expect(t, comes_to_find(under, center, under), "a window half see-through")
     window.set_alpha(under, 0)
-    testing.expect(t, window.window_at(center) == null, "neither, once the one under's invisible")
+    testing.expect(t, comes_to_find(under, center, null), "neither, once the one under's invisible")
     window.set_alpha(under, 1)
+    testing.expect(t, comes_to_find(under, center, under), "seen again")
     window.hide(under)
-    testing.expect(t, window.window_at(center) == null, "neither, once the one under's hidden")
+    testing.expect(t, comes_to_find(under, center, null), "neither, once the one under's hidden")
     return .Ok
 }
 
@@ -920,11 +937,44 @@ simulates_the_pointer #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     return outcome
 }
 
+/**
+ * As polled, but polling until an event has come, or for 5 seconds: with windows on the screen, AppKit may have nothing
+ * to give at first though an event's been posted.
+ *
+ * @param polling The window polled, and win the one whose events are kept, up to last.
+ */
+polled_until :: fn(
+    polling : ptr[mut window.Window],
+    win : ptr[mut window.Window],
+    into : ptr[mut window.Event[..]],
+    last : window.Event
+) {
+    kept : window.Event[..]
+    defer array_free(&kept)
+    array_reset(into)
+    start :: time.monotonic()
+    loop {
+        if polling != win {
+            _ = window.poll_events(polling)
+        }
+        polled(win, &kept)
+        for event in kept {
+            array_add(into, event)
+            if event == last {
+                return void
+            }
+        }
+    }
+    while time.since(start).seconds < 5
+}
+
 passes_the_pointer_capture #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     from :: opened(window.Style.{decorated = false})
     defer window.close(from)
     to :: opened(window.Style.{decorated = false})
     defer window.close(to)
+    // Away from HOME, where moves_the_pointer leaves the system's pointer, whose own events a shown window has too
+    window.set_screen_position(from, offset_from(from, 800, 500))
     window.set_screen_position(to, offset_from(from, 100, 0))
     window.show(from, false)
     window.show(to, false)
@@ -932,16 +982,14 @@ passes_the_pointer_capture #test :: fn(t : ptr[mut testing.T]) -> testing.Outcom
     defer array_free(&events)
     testing.expect(t, !window.pass_pointer_capture(from, to), "nothing to pass before a button's held")
     post(mouse_event(from, window.EVENT_LEFT_DOWN, 10, 20))
-    polled(from, &events)
+    polled_until(from, from, &events, .ButtonDown(.Left))
     testing.expect(t, !window.pass_pointer_capture(from, from), "not passed to itself")
     testing.expect(t, window.pass_pointer_capture(from, to), "passed")
     testing.expect(t, !window.pass_pointer_capture(from, to), "not again, as the first hasn't it")
     // Still sent for the first, as AppKit does until the button's up, and still told by the other, from its own corner
     post(mouse_event(from, window.EVENT_LEFT_DRAGGED, 200, 20))
     post(mouse_event(from, window.EVENT_LEFT_UP, 200, 20))
-    polled(from, &events)
-    testing.expect_eq(t, events.count, 0, "the first has nothing more")
-    polled(to, &events)
+    polled_until(from, to, &events, .ButtonUp(.Left))
     scale :: cast[i32](window.scale(to))
     expect_events(
         t,
@@ -949,15 +997,17 @@ passes_the_pointer_capture #test :: fn(t : ptr[mut testing.T]) -> testing.Outcom
         window.Event.[.PointerMoved(window.Point.{x = 200 * scale - 100, y = 20 * scale}), .ButtonUp(.Left)]
     )
     testing.expect(t, window.captured() == null, "released by the button coming up")
+    polled(from, &events)
+    testing.expect_eq(t, events.count, 0, "the first has nothing more")
     // Passed to one that closes, it's gone, and what's still sent is the first's
     post(mouse_event(from, window.EVENT_LEFT_DOWN, 10, 20))
-    polled(from, &events)
+    polled_until(from, from, &events, .ButtonDown(.Left))
     third :: opened()
     testing.expect(t, window.pass_pointer_capture(from, third), "passed to a third")
     window.close(third)
     testing.expect(t, window.captured() == null, "which closed")
     post(mouse_event(from, window.EVENT_LEFT_UP, 10, 20))
-    polled(from, &events)
+    polled_until(from, from, &events, .ButtonUp(.Left))
     expect_events(t, events, window.Event.[.ButtonUp(.Left)])
     return .Ok
 }
