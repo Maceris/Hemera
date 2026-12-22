@@ -1,0 +1,18 @@
+group game "The Game" in=table {
+    bind roll "Roll the dice" key=space pad=face-down do="dice.roll"
+    bind hold-1 "Hold die 1" key=1 do="dice.hold(slot: 1)"
+    bind hold-2 key=2 do="dice.hold(slot: 2)"
+    bind peek key=tab pad=left-shoulder
+    bind sprint key=shift
+}
+bind undo Undo key=ctrl+z do="game.undo"
+bind z key=z do="dice.hold(slot: 26)"
+bind save key=ctrl+s do="dice.hold(slot: 19)"
+bind help key=f1 do="dice.hold(slot: 100)"
+bind menu key=mouse-right do="dice.hold(slot: 200)"
+bind next key=wheel-down do="dice.hold(slot: 300)"
+bind out key=enter do="dice.hold(slot: 13)"
+group shop in=shop {
+    bind buy key=enter do="shop.buy"
+    bind leave key=escape do="surface.close"
+}

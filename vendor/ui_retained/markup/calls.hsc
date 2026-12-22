@@ -219,9 +219,139 @@ append_field_names :: fn(into : ptr[mut u8[..]], info : ptr[compiler.TypeInfo], 
 /** A program with no data, for text that's to name none. */
 NoData :: struct {}
 
+/** A call written as text, checked once, to run as often as it's wanted. Made by prepare_call. */
+PreparedCall :: struct {
+    /** Has the call's code, and no surfaces. */
+    markup : ptr[mut Markup],
+    /** The UI it's called from. */
+    ui : ptr[mut ui_retained.Ui],
+    /** The action's name. */
+    action : string,
+}
+
 /**
- * Run an action written as markup has it: "graph.save" or "layer.show(name: 'Water', shown: true)". Its parameters are
- * expressions of literals: there's no data or event for them to name.
+ * Check an action written as markup has it: "graph.save" or "layer.show(name: 'Water', shown: true)". Its parameters
+ * are expressions of literals: there's no data or event for them to name.
+ *
+ * @param ui The UI whose actions it's one of, and that it's called from (Call.ui); it must outlive the call.
+ * @param text The call; not needed after.
+ * @param error Where what's wrong with it goes; null for nowhere.
+ * @return The call, for free_prepared; null if it's wrong.
+ */
+prepare_call :: fn(
+    ui #escaping : ptr[mut ui_retained.Ui],
+    text : string,
+    error : ptr[mut ui_retained.ActionError]? = null
+) -> ptr[mut PreparedCall]? {
+    none :: new(NoData)
+    defer free(none)
+    made :: new(PreparedCall)
+    made.ui = ui
+    made.markup = make(ui, none, "call")
+    made.markup.frame.model = null
+    compiler :: new(Compiler)
+    defer free(compiler)
+    compiler.markup = made.markup
+    compiler.code = &made.markup.code
+    // No names but the literals'
+    compiler.model = null
+    if ui.actions is_none {
+        _ = say_why(error, "there are no actions")
+        free_prepared(made)
+        return null
+    }
+    call :: compile_call(compiler, text, false)
+    made.action = call.action
+    if made.markup.issues.count > 0 {
+        _ = say_why(error, made.markup.issues[0].message)
+        free_prepared(made)
+        return null
+    }
+    return made
+}
+
+/** Free what prepare_call made; not while it runs. */
+free_prepared :: fn(call : ptr[mut PreparedCall]) {
+    // Not free_markup: the UI's surfaces are none of its
+    free_issues(call.markup)
+    free_code(&call.markup.code)
+    free(call.markup)
+    free(call)
+}
+
+/** The parameters a call gives its action, for its free_params; null if they can't be what they're given. */
+prepared_params :: fn(
+    call : ptr[mut PreparedCall],
+    action : ptr[ui_retained.Action],
+    error : ptr[mut ui_retained.ActionError]? = null
+) -> rawptr? {
+    code :: &call.markup.code
+    params :: action.copy_params(action.defaults)
+    for &param in code.params {
+        value :: evaluate(code, param.expr, &call.markup.frame)
+        if !write_value(param.info, params + param.offset, value) {
+            if error is_some {
+                why := ui_retained.action_error("% can't be what it's given", param.name)
+                _ = say_why(error, ui_retained.error_message(&why))
+            }
+            action.free_params(params)
+            return null
+        }
+    }
+    return params
+}
+
+/**
+ * Run a call.
+ *
+ * @param call The call.
+ * @param event What the user did, for Call.event; none by default.
+ * @param error Where why it couldn't be run, or failed, goes; null for nowhere.
+ * @return Whether it ran and succeeded.
+ */
+run_prepared :: fn(
+    call : ptr[mut PreparedCall],
+    event : ui_retained.Event = ui_retained.Event.{},
+    error : ptr[mut ui_retained.ActionError]? = null
+) -> bool {
+    ui :: call.ui
+    actions :: ui.actions or_return say_why(error, "there are no actions")
+    index :: ui_retained.find_action(actions, call.action)
+    at :: cast[usize](index)
+    if !ui_retained.is_enabled(actions, index) {
+        return say_why(error, "it can't run now")
+    }
+    if at >= actions.list.count {
+        return say_why(error, "there's no action to run")
+    }
+    // A copy: an action that registers another moves the list
+    action := actions.list[at]
+    params :: prepared_params(call, &action, error) or_return false
+    defer action.free_params(params)
+    made := ui_retained.Call.{app = actions.app, ui = ui, event = event}
+    return ui_retained.run_action(actions, index, &made, params, error)
+}
+
+/**
+ * Add a call to text as append_call writes it, so that two that do the same are the same text, however they were
+ * written: parameters in the action's order, without those that are its defaults.
+ *
+ * @return Whether that's all of it, as append_call's; false too, with nothing added, if it can't run at all.
+ */
+append_prepared :: fn(into : ptr[mut u8[..]], call : ptr[mut PreparedCall]) -> bool {
+    actions :: call.ui.actions or_return false
+    at :: cast[usize](ui_retained.find_action(actions, call.action))
+    if at >= actions.list.count {
+        return false
+    }
+    action := actions.list[at]
+    params :: prepared_params(call, &action) or_return false
+    defer action.free_params(params)
+    return append_call(into, &action, params)
+}
+
+/**
+ * Run an action written as text, once: prepare_call and run_prepared.
  *
  * @param ui The UI whose actions it's one of, and that it's called from (Call.ui); its event is none.
  * @param text The call.
@@ -233,55 +363,9 @@ run_call :: fn(
     text : string,
     error : ptr[mut ui_retained.ActionError]? = null
 ) -> bool {
-    none :: new(NoData)
-    defer free(none)
-    markup :: make(ui, none, "call")
-    defer free_call(markup)
-    compiler :: new(Compiler)
-    defer free(compiler)
-    compiler.markup = markup
-    compiler.code = &markup.code
-    // No names but the literals'
-    compiler.model = null
-    call :: compile_call(compiler, text, false)
-    if markup.issues.count > 0 {
-        return say_why(error, markup.issues[0].message)
-    }
-    actions :: ui.actions or_return say_why(error, "there are no actions")
-    index :: ui_retained.find_action(actions, call.action)
-    at :: cast[usize](index)
-    if at >= actions.list.count {
-        return say_why(error, "there's no action to run")
-    }
-    if !ui_retained.is_enabled(actions, index) {
-        return say_why(error, "it can't run now")
-    }
-    if at >= actions.list.count {
-        return false
-    }
-    // A copy: an action that registers another moves the list
-    action := actions.list[at]
-    params :: action.copy_params(action.defaults)
-    defer action.free_params(params)
-    for &param in markup.code.params {
-        value :: evaluate(&markup.code, param.expr, &markup.frame)
-        if !write_value(param.info, params + param.offset, value) {
-            if error is_some {
-                why := ui_retained.action_error("% can't be what it's given", param.name)
-                _ = say_why(error, ui_retained.error_message(&why))
-            }
-            return false
-        }
-    }
-    made := ui_retained.Call.{app = actions.app, ui = ui}
-    return ui_retained.run_action(actions, index, &made, params, error)
-}
-
-/** Free what run_call made; not free_markup, as the UI's surfaces are none of its. */
-free_call :: fn(markup : ptr[mut Markup]) {
-    free_issues(markup)
-    free_code(&markup.code)
-    free(markup)
+    call :: prepare_call(ui, text, error) or_return false
+    defer free_prepared(call)
+    return run_prepared(call, ui_retained.Event.{}, error)
 }
 
 /** Put why into error, if it's wanted. Always false, for a caller to give too. */
