@@ -8,6 +8,7 @@
 #include <map>
 #include <mutex>
 #include <set>
+#include <unordered_map>
 
 #include "error/reporting.h"
 #include "front_end/format_spec.h"
@@ -679,11 +680,23 @@ namespace hemera {
 		llvm::orc::JITDylib* shared = nullptr;
 		// Each function an earlier run compiled, and the library it's in
 		std::map<std::string, llvm::orc::JITDylib*> functions;
+		// Each declaration's symbol, and how many have been given each name (compile_time_symbol)
+		std::unordered_map<const Declaration*, std::string> symbols;
+		std::unordered_map<std::string, size_t> named;
 		size_t runs = 0;
 	};
 
 	std::shared_ptr<CompileTimeLibrary> new_compile_time_library() {
 		return std::make_shared<CompileTimeLibrary>();
+	}
+
+	std::string compile_time_symbol(CompileTimeLibrary& library, const Declaration* declaration, const std::string& name) {
+		std::scoped_lock<std::mutex> lock(library.mutex);
+		auto [entry, added] = library.symbols.try_emplace(declaration);
+		if (added) {
+			entry->second = std::format("{}.run{}", name, ++library.named[name]);
+		}
+		return entry->second;
 	}
 
 	bool compile_time_library_has(CompileTimeLibrary& library, const std::string& symbol) {

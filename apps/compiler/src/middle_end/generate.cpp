@@ -3668,6 +3668,9 @@ namespace hemera {
 		 * is defined for later runs to call too
 		 */
 		const bool shared = generator.links.library != nullptr && !exported && !callback && !by_value;
+		if (shared) {
+			name = compile_time_symbol(*generator.links.library, declaration, name);
+		}
 		if (shared && compile_time_library_has(*generator.links.library, name)) {
 			LLVM::LLVMFuncOp compiled = LLVM::LLVMFuncOp::create(generator.builder, generator.loc, name,
 				function_type(generator, type, takes_context(generator, type, declaration)), LLVM::Linkage::External);

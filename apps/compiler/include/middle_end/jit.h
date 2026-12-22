@@ -16,6 +16,7 @@ namespace llvm {
 
 namespace hemera {
 
+	struct Declaration;
 	struct TypeInfo;
 
 	/// <summary>
@@ -48,6 +49,13 @@ namespace hemera {
 	struct CompileTimeLibrary;
 
 	std::shared_ptr<CompileTimeLibrary> new_compile_time_library();
+
+	/// <summary>
+	/// The symbol a function has in every run of the program's compile-time code: name, with a number after it that no
+	/// other declaration has with that name. Two packages in folders of one name, or a generic function given two types
+	/// of one name, are called the same but aren't the same function. No symbol_for name is one of these.
+	/// </summary>
+	std::string compile_time_symbol(CompileTimeLibrary& library, const Declaration* declaration, const std::string& name);
 
 	/// <summary>
 	/// Whether an earlier run compiled the function called symbol, so a later one can call it rather than

@@ -1144,6 +1144,12 @@ TEST(Hosted, ComplementsConstantsInTheirType)
 	run_hosted("complement_constants", hemera::TargetStackCheck::Off, 0, "", false, false, false, {}, true);
 }
 
+// Compile-time code calls its own of several functions called the same, in the program's one library of compiled code.
+TEST(Hosted, RunsFunctionsOfOneNameApart)
+{
+	run_hosted("same_names", hemera::TargetStackCheck::Off, 0, "", false, false, false, {}, true);
+}
+
 // Several names in one declaration, each with its value (docs/functions.md).
 TEST(Hosted, DeclaresSeveralNames)
 {
