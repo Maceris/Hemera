@@ -621,5 +621,6 @@ load_font :: fn() -> Font {
 ```
 
 It's a compile error if the file can't be read, or if the path isn't a string literal. Like any constant, the bytes are
-part of the program's read-only data.
+part of the program's read-only data, and a constant can hold a view of them too, like a table of files whose `data`
+is a `u8[]`.
 

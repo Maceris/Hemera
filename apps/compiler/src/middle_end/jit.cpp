@@ -113,6 +113,8 @@ namespace hemera {
 			bool crash_write = false;
 			// It registered functions to be called later, so it stays loaded
 			bool keep = false;
+			// What the code's results are read with, once it has them (compile_time_finished)
+			const std::function<void()>* finished = nullptr;
 		};
 
 		// Code kept loaded for the rest of the compilation, like a build package's checks and steps
@@ -519,6 +521,21 @@ namespace hemera {
 		}
 
 		/*
+		 * What an entry calls when it has its results, before it returns: they're read then, since they can point to
+		 * temporaries in its own frame, like the array that string_of_bytes(#file_data(...)) makes a string of, which
+		 * the calls reading them would overwrite if it had returned. The reading is the compiler's own code, so a crash
+		 * in it isn't the compile-time code's.
+		 */
+		void compile_time_finished() {
+			Active* run = active;
+			if (run != nullptr && run->finished != nullptr) {
+				run->running = false;
+				(*run->finished)();
+				run->running = true;
+			}
+		}
+
+		/*
 		 * Compiled code keeps its carrier block in r14 and never gives the caller's value back
 		 * (docs/calling_convention.md, Carrier Register), but r14 is this function's caller's to keep: saying the
 		 * call clobbers it makes this function save and restore it.
@@ -624,23 +641,21 @@ namespace hemera {
 	 * assertion or crashes.
 	 */
 	static RunResult run_guarded(void (*function)(void*), void* argument, const CompileTimeRun& run,
-		const std::function<void()>& while_loaded, bool& keep) {
+		const std::function<void()>& finished, bool& keep) {
 
 		Active state;
+		state.finished = &finished;
 		state.run = &run;
 		state.types = run.types;
 		Active* outer = active;
 		active = &state;
-		const bool finished = guarded_call(function, argument, &state);
-		if (finished) {
-			while_loaded();
-		}
+		const bool returned = guarded_call(function, argument, &state);
 		active = outer;
 		keep = state.keep;
 		for (void* memory : state.allocations) {
 			release(memory);
 		}
-		if (finished) {
+		if (returned) {
 			return RunResult::RAN;
 		}
 		if (!state.crash.empty()) {
@@ -682,6 +697,7 @@ namespace hemera {
 			{ mangle(COMPILE_TIME_ALLOCATE_SYMBOL), service(reinterpret_cast<const void*>(&compile_time_allocate)) },
 			{ mangle(COMPILE_TIME_FREE_SYMBOL), service(reinterpret_cast<const void*>(&compile_time_free)) },
 			{ mangle(COMPILE_TIME_FAIL_SYMBOL), service(reinterpret_cast<const void*>(&compile_time_fail)) },
+			{ mangle(COMPILE_TIME_FINISHED_SYMBOL), service(reinterpret_cast<const void*>(&compile_time_finished)) },
 		};
 	}
 
@@ -745,7 +761,7 @@ namespace hemera {
 	 * memcpy and type descriptors are its own.
 	 */
 	static RunResult run_in_library(std::unique_ptr<llvm::Module> module, std::unique_ptr<llvm::LLVMContext> context,
-		const std::string& entry, void* result, const std::function<void()>& while_loaded, const CompileTimeRun& run,
+		const std::string& entry, void* result, const std::function<void()>& finished, const CompileTimeRun& run,
 		std::string& error, const CompileTimeLinks& links) {
 
 		CompileTimeLibrary& library = *links.library;
@@ -824,7 +840,7 @@ namespace hemera {
 			}
 		}
 		bool keep = false;
-		const RunResult ran = run_guarded(symbol->toPtr<void (*)(void*)>(), result, run, while_loaded, keep);
+		const RunResult ran = run_guarded(symbol->toPtr<void (*)(void*)>(), result, run, finished, keep);
 		if (keep) {
 			std::scoped_lock<std::mutex> lock(kept_mutex);
 			kept_libraries().push_back(library.shared_from_this());
@@ -833,12 +849,12 @@ namespace hemera {
 	}
 
 	RunResult run_on_host(std::unique_ptr<llvm::Module> module, std::unique_ptr<llvm::LLVMContext> context,
-		const std::string& entry, void* result, const std::function<void()>& while_loaded, const CompileTimeRun& run,
+		const std::string& entry, void* result, const std::function<void()>& finished, const CompileTimeRun& run,
 		std::string& error, const CompileTimeLinks& links) {
 
 		initialize_host_target();
 		if (links.library != nullptr) {
-			return run_in_library(std::move(module), std::move(context), entry, result, while_loaded, run, error, links);
+			return run_in_library(std::move(module), std::move(context), entry, result, finished, run, error, links);
 		}
 		// On its own: the compiler's services, then the operating system's functions, through the compiler's own process
 		auto jit = host_jit();
@@ -876,7 +892,7 @@ namespace hemera {
 		}
 
 		bool keep = false;
-		const RunResult ran = run_guarded(symbol->toPtr<void (*)(void*)>(), result, run, while_loaded, keep);
+		const RunResult ran = run_guarded(symbol->toPtr<void (*)(void*)>(), result, run, finished, keep);
 		if (keep) {
 			std::scoped_lock<std::mutex> lock(kept_mutex);
 			kept_code().push_back(std::move(*jit));

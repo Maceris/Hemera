@@ -44,6 +44,7 @@
 #include "mlir/IR/BuiltinDialect.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/IR/BuiltinTypes.h"
+#include "mlir/IR/IRMapping.h"
 #include "mlir/IR/Verifier.h"
 #include "mlir/Interfaces/SideEffectInterfaces.h"
 #include "mlir/Pass/PassManager.h"
@@ -3985,6 +3986,39 @@ namespace hemera {
 		return call.getResult(0);
 	}
 
+	/*
+	 * A constant's value, made again where the builder is, like in another global's initializer: the operations it's
+	 * made by, which have no effects, and what they use, each once. False if one has a region or is an argument.
+	 */
+	static bool copy_constant(Generator& generator, mlir::Value constant, mlir::IRMapping& copied) {
+		if (copied.contains(constant)) {
+			return true;
+		}
+		// Not recursive: a large literal is a long chain of inserts
+		std::vector<mlir::Operation*> waiting{ constant.getDefiningOp() };
+		while (!waiting.empty()) {
+			mlir::Operation* made_by = waiting.back();
+			if (made_by == nullptr || made_by->getNumRegions() != 0) {
+				return false;
+			}
+			if (made_by->getNumResults() != 0 && copied.contains(made_by->getResult(0))) {
+				waiting.pop_back();
+				continue;
+			}
+			const size_t before = waiting.size();
+			for (mlir::Value used : made_by->getOperands()) {
+				if (!copied.contains(used)) {
+					waiting.push_back(used.getDefiningOp());
+				}
+			}
+			if (waiting.size() == before) {
+				generator.builder.clone(*made_by, copied);
+				waiting.pop_back();
+			}
+		}
+		return true;
+	}
+
 	// A value converted to a type it implicitly converts to (docs/types.md, Implicit Casting), or cast to.
 	static mlir::Value convert(Generator& generator, mlir::Value v, TypeInfo const* from, TypeInfo const* to) {
 		if (from == nullptr || to == nullptr || !v) {
@@ -4055,6 +4089,22 @@ namespace hemera {
 			&& ArrayType::VIEW == static_cast<TypeInfoArray const*>(destination)->array_type) {
 			auto array = static_cast<TypeInfoArray const*>(source);
 			if (ArrayType::STATIC == array->array_type) {
+				/*
+				 * In a constant's value, the elements are a read-only global of their own; one changed through its view
+				 * can't be
+				 */
+				if (!in_function(generator) && !static_cast<TypeInfoArray const*>(destination)->is_mutable) {
+					mlir::Value elements = constant_global(generator, v.getType(), std::max<size_t>(array->alignment, 1),
+						std::format("elements.{}", generator.compile_time_globals++), [&]() {
+							mlir::IRMapping copied;
+							if (!copy_constant(generator, v, copied)) {
+								unsupported(generator, nullptr, "a view of an array in this constant's value isn't supported yet");
+								return zero_of(generator, v.getType());
+							}
+							return copied.lookup(v);
+						});
+					return make_view(generator, constant_int(generator, usize_type(generator), static_cast<int64_t>(array->count)), elements);
+				}
 				mlir::Value slot = make_slot(generator, from);
 				store(generator, v, slot);
 				return make_view(generator, constant_int(generator, usize_type(generator), static_cast<int64_t>(array->count)), slot);
@@ -4190,7 +4240,9 @@ namespace hemera {
 		if (ValueKind::TYPE == emitted.kind) {
 			return convert(generator, value_of(generator, emitted), BUILTIN_type, type);
 		}
-		if (emitted.address && in_function(generator) && is_array_to_view(emitted.type, type)) {
+		// In a constant's value, only another constant whole has an address, its global's
+		if (emitted.address && (in_function(generator) || emitted.address.getDefiningOp<LLVM::AddressOfOp>())
+			&& is_array_to_view(emitted.type, type)) {
 			return make_view(generator, constant_int(generator, usize_type(generator),
 				static_cast<int64_t>(static_cast<TypeInfoArray const*>(base(emitted.type))->count)), emitted.address);
 		}
@@ -4758,6 +4810,8 @@ namespace hemera {
 		bool* captured = nullptr;
 	};
 
+	static LLVM::LLVMFuncOp compiler_function(Generator& generator, const char* symbol, mlir::Type result,
+		const std::vector<mlir::Type>& parameters);
 	static void compiler_service(const char* name, int64_t name_count, uint8_t* result, uint8_t* const* arguments,
 		int64_t count, const uint8_t* context, const char* file, int64_t file_count);
 	constexpr const char* COMPILER_SERVICE_SYMBOL = "hemera.compiler_service";
@@ -4923,6 +4977,9 @@ namespace hemera {
 					emit_expression(compiled, item.node, nullptr);
 				}
 			}
+			// The values are read here, not after it returns, since they can point to temporaries in its frame
+			LLVM::CallOp::create(compiled.builder, compiled.loc, compiler_function(compiled, COMPILE_TIME_FINISHED_SYMBOL,
+				LLVM::LLVMVoidType::get(compiled.context), {}), mlir::ValueRange{});
 			LLVM::ReturnOp::create(compiled.builder, compiled.loc, mlir::ValueRange{});
 			compiled.state = nullptr;
 		}

@@ -110,6 +110,7 @@ TESTS = [
     ("generic_type_insertions", ["--test"], 0),
     ("local_generic_types", ["--test"], 0),
     ("union_constants", ["--test"], 0),
+    ("constant_views", ["--test"], 0),
     ("c_strings", ["--test"], 0),
     ("schemas", ["--test"], 0),
     ("in_image", ["--test"], 0),

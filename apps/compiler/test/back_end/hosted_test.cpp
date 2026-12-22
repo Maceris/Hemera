@@ -1297,6 +1297,15 @@ TEST(Hosted, ReadsCStringsWithinALimit)
 	run_hosted("c_strings", hemera::TargetStackCheck::Off, 0, "", false, false, false, {}, true);
 }
 
+/*
+ * Constants holding strings and views of arrays made in place, #file_data's among them: worked out by running code,
+ * whose temporaries they point to, and kept in the program without running any (docs/directives.md)
+ */
+TEST(Hosted, KeepsViewsInConstants)
+{
+	run_hosted("constant_views", hemera::TargetStackCheck::Off, 0, "", false, false, false, {}, true);
+}
+
 // docs/types.md, Structs (#union): constants of #union structs, given members overlapping others.
 TEST(Hosted, MakesUnionConstants)
 {

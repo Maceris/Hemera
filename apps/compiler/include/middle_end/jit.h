@@ -75,12 +75,13 @@ namespace hemera {
 
 	/// <summary>
 	/// Compiles module for the machine the compiler runs on and calls entry(result) in it. entry is a C
-	/// function taking a pointer. While the code is still loaded, so anything result points into is still
-	/// there, calls while_loaded. Compile-time code's logs are printed, and its failed assertions and crashes
-	/// reported, at run's location if it has none of its own.
+	/// function taking a pointer, which calls COMPILE_TIME_FINISHED_SYMBOL, a C function without parameters, just
+	/// before it returns: that calls finished, while anything result points into is still there, entry's own
+	/// temporaries included. finished isn't called if the code fails first. Compile-time code's logs are printed,
+	/// and its failed assertions and crashes reported, at run's location if it has none of its own.
 	/// </summary>
 	RunResult run_on_host(std::unique_ptr<llvm::Module> module, std::unique_ptr<llvm::LLVMContext> context,
-		const std::string& entry, void* result, const std::function<void()>& while_loaded, const CompileTimeRun& run,
+		const std::string& entry, void* result, const std::function<void()>& finished, const CompileTimeRun& run,
 		std::string& error, const CompileTimeLinks& links = {});
 
 	/// <summary>
@@ -108,5 +109,10 @@ namespace hemera {
 	constexpr const char* COMPILE_TIME_ALLOCATE_SYMBOL = "hemera.compile_time_allocate";
 	constexpr const char* COMPILE_TIME_FREE_SYMBOL = "hemera.compile_time_free";
 	constexpr const char* COMPILE_TIME_FAIL_SYMBOL = "hemera.compile_time_fail";
+
+	/// <summary>
+	/// The symbol a run's entry calls once it has its results, for them to be read (run_on_host).
+	/// </summary>
+	constexpr const char* COMPILE_TIME_FINISHED_SYMBOL = "hemera.compile_time_finished";
 
 }
