@@ -2,8 +2,8 @@
  * PNG (the W3C's Portable Network Graphics): pictures as pixels of red, green, blue and alpha, a byte each, to a file's
  * bytes and back.
  *
- * It reads every colour type and depth, as those four bytes, but not interlaced files. It keeps nothing but the pixels:
- * no gamma or colour profile, and of an animation, the first picture.
+ * It reads every colour type and depth, as those four bytes, interlaced or not, and writes them not. It keeps nothing
+ * but the pixels: no gamma or colour profile, and of an animation, the first picture.
  */
 package png
 

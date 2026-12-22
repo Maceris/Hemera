@@ -35,7 +35,7 @@ DecodeError :: enum {
     Truncated,
     /** They say what can't be, or a checksum isn't right. */
     Damaged,
-    /** It's interlaced, or has a chunk that can't be skipped and isn't known. */
+    /** It has a chunk that can't be skipped and isn't known. */
     Unsupported,
     /** It has more pixels than was allowed. */
     TooLarge,
@@ -185,6 +185,42 @@ Header :: struct {
     kind : u8,
     /** Samples a pixel. */
     samples : usize,
+    /** Whether its pixels are in seven passes (PASSES), rather than one. */
+    interlaced : bool,
+}
+
+/** One of the pictures a file's pixels are in, every so many pixels of the whole. */
+Pass :: struct {
+    /** The first pixel's place. */
+    x : usize,
+    y : usize,
+    /** How far apart they are, 1 or more. */
+    across : usize,
+    down : usize,
+}
+
+/** An interlaced file's passes, in order: Adam7. */
+PASSES :: Pass.[
+    .{x = 0, y = 0, across = 8, down = 8},
+    .{x = 4, y = 0, across = 8, down = 8},
+    .{x = 0, y = 4, across = 4, down = 8},
+    .{x = 2, y = 0, across = 4, down = 4},
+    .{x = 0, y = 2, across = 2, down = 4},
+    .{x = 1, y = 0, across = 2, down = 2},
+    .{x = 0, y = 1, across = 1, down = 2}
+]
+
+/** The one pass of a file that isn't interlaced. */
+WHOLE :: Pass.[.{x = 0, y = 0, across = 1, down = 1}]
+
+/** How many pixels a pass has of size, from first on, each apart from the last. */
+pass_size :: fn(size : usize, first : usize, apart : usize) -> usize {
+    return if size <= first { 0 } else { (size - first + max(apart, 1) - 1) / max(apart, 1) }
+}
+
+/** The bytes of a row of a file's pixels, width of them, without its filter. */
+row_bytes :: fn(header : ptr[Header], width : usize) -> usize {
+    return (width * header.samples * header.depth + 7) / 8
 }
 
 /** What gives a file's pixels their colours. */
@@ -226,13 +262,11 @@ read_header :: fn(data : u8[], max_pixels : usize) -> Result[Header, DecodeError
     if !right || data[10] != 0 || data[11] != 0 || data[12] > 1 {
         return .Error(.Damaged)
     }
-    if data[12] == 1 {
-        return .Error(.Unsupported)
-    }
     if header.width > max_pixels / header.height {
         return .Error(.TooLarge)
     }
     header.samples = samples_of(header.kind)
+    header.interlaced = data[12] == 1
     return .Ok(header)
 }
 
@@ -271,9 +305,25 @@ as_byte :: fn(sample : u32, depth : usize) -> u8 {
     }
 }
 
-/** Add a row's pixels. */
-add_row :: fn(into : ptr[mut u8[..]], row : u8[], header : ptr[Header], colours : ptr[Colours]) -> DecodeError? {
-    for x in 0..<header.width {
+/**
+ * Put a pass's row of pixels where they go.
+ *
+ * @param into All of the picture's bytes, as Image.pixels.
+ * @param row The row's bytes, unfiltered.
+ * @param width How many pixels it has.
+ * @param from Where the first goes, in pixels from the picture's first.
+ * @param apart How far apart they go.
+ */
+put_row :: fn(
+    into : mut u8[],
+    row : u8[],
+    header : ptr[Header],
+    colours : ptr[Colours],
+    width : usize,
+    from : usize,
+    apart : usize
+) -> DecodeError? {
+    for x in 0..<width {
         samples : u32[4]
         for &sample, i in samples {
             if i < header.samples {
@@ -307,8 +357,11 @@ add_row :: fn(into : ptr[mut u8[..]], row : u8[], header : ptr[Header], colours 
                 pixel[3] = 0
             }
         }
-        for byte in pixel {
-            runtime.array_add(into, byte)
+        at :: (from + x * apart) * 4
+        if at < into.count && at + 4 <= into.count {
+            for byte, part in pixel {
+                into[at + part] = byte
+            }
         }
     }
     return null
@@ -427,50 +480,69 @@ decode :: fn(bytes : u8[], max_pixels : usize = 0x400_0000) -> Result[Image, Dec
             return .Error(.Unsupported)
         }
     }
-    line :: (header.width * header.samples * header.depth + 7) / 8
+    passes :: if header.interlaced { PASSES[..] } else { WHOLE[..] }
+    total : usize = 0
+    for &pass in passes {
+        // One with no pixels has no rows, not even their filters
+        width :: pass_size(header.width, pass.x, pass.across)
+        if width > 0 {
+            total += pass_size(header.height, pass.y, pass.down) * (row_bytes(&header, width) + 1)
+        }
+    }
     raw : u8[..]
     defer runtime.array_free(&raw)
-    match zlib.decompress(packed, &raw, header.height * (line + 1)) {
+    match zlib.decompress(packed, &raw, total) {
         case Some(error) => return .Error(if error == .Truncated { .Truncated } else { .Damaged })
         case None => {}
     }
-    if raw.count != header.height * (line + 1) {
+    if raw.count != total {
         return .Error(.Truncated)
     }
     image := Image.{width = header.width, height = header.height}
-    runtime.array_reserve(&image.pixels, header.width * header.height * 4)
+    runtime.array_resize(&image.pixels, header.width * header.height * 4)
     step :: if header.samples * header.depth < 8 { cast[usize](1) } else { header.samples * header.depth / 8 }
     row : u8[..]
     defer runtime.array_free(&row)
     above : u8[..]
     defer runtime.array_free(&above)
-    runtime.array_resize(&above, line)
-    for y in 0..<header.height {
-        start :: y * (line + 1)
-        filter :: if start < raw.count { raw[start] } else { 5 }
-        if filter > 4 {
-            free_image(&image)
-            return .Error(.Damaged)
+    start : usize = 0
+    for &pass in passes {
+        width :: pass_size(header.width, pass.x, pass.across)
+        if width == 0 {
+            continue
         }
-        runtime.array_reset(&row)
-        for i in 0..<line {
-            at :: start + 1 + i
-            if at < raw.count {
-                left :: raw[at]
-                byte :: cast[u8]((cast[i32](left) + guess_of(filter, row, above, i, step)) & 0xff)
-                runtime.array_add(&row, byte)
-            }
-        }
-        match add_row(&image.pixels, row, &header, &colours) {
-            case Some(error) => {
+        line :: row_bytes(&header, width)
+        // Each pass starts as if there were a row of zeros above it
+        runtime.array_reset(&above)
+        runtime.array_resize(&above, line)
+        for y in 0..<pass_size(header.height, pass.y, pass.down) {
+            filter :: if start < raw.count { raw[start] } else { 5 }
+            if filter > 4 {
                 free_image(&image)
-                return .Error(error)
+                return .Error(.Damaged)
             }
-            case None => {}
+            runtime.array_reset(&row)
+            for i in 0..<line {
+                at :: start + 1 + i
+                if at < raw.count {
+                    left :: raw[at]
+                    byte :: cast[u8]((cast[i32](left) + guess_of(filter, row, above, i, step)) & 0xff)
+                    runtime.array_add(&row, byte)
+                }
+            }
+            from :: (pass.y + y * pass.down) * header.width + pass.x
+            match put_row(image.pixels, row, &header, &colours, width, from, pass.across) {
+                case Some(error) => {
+                    free_image(&image)
+                    return .Error(error)
+                }
+                case None => {}
+            }
+            start += line + 1
+            swapped :: above
+            above = row
+            row = swapped
         }
-        swapped :: above
-        above = row
-        row = swapped
     }
     return .Ok(image)
 }

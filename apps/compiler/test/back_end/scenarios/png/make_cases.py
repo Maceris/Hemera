@@ -13,6 +13,8 @@ folder = Path(__file__).resolve().parent
 images = folder / "images"
 images.mkdir(exist_ok=True)
 draw = random.Random(7)
+# Each pass of an interlaced file: its first pixel, and how far apart they are across and down
+ADAM7 = ((0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8), (2, 0, 4, 4), (0, 2, 2, 4), (1, 0, 2, 2), (0, 1, 1, 2))
 SAMPLES = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}
 
 
@@ -32,7 +34,7 @@ def filtered(kind, row, above, step):
     return bytes(out)
 
 
-def make(name, kind, depth, width, height, level=9, clear=False, parts=1, strategy=zlib.Z_DEFAULT_STRATEGY):
+def make(name, kind, depth, width, height, level=9, clear=False, parts=1, strategy=zlib.Z_DEFAULT_STRATEGY, adam7=False):
     top = (1 << depth) - 1
     palette = [tuple(draw.randrange(256) for _ in range(3)) for _ in range(min(top + 1, 200))]
     alphas = [draw.randrange(256) for _ in range(len(palette) // 2)]
@@ -47,14 +49,18 @@ def make(name, kind, depth, width, height, level=9, clear=False, parts=1, strate
     see = rows[height // 2][width // 2]
     step = max(1, SAMPLES[kind] * depth // 8)
     raw = b""
-    above = bytes((width * SAMPLES[kind] * depth + 7) // 8)
     pixels = bytearray()
-    for y, row in enumerate(rows):
-        bits = "".join(format(sample, f"0{depth}b") for pixel in row for sample in pixel)
-        bits += "0" * (-len(bits) % 8)
-        data = bytes(int(bits[i:i + 8], 2) for i in range(0, len(bits), 8))
-        raw += filtered(y % 5, data, above, step)
-        above = data
+    for x0, y0, across, down in ADAM7 if adam7 else ((0, 0, 1, 1),):
+        part = [row[x0::across] for row in rows[y0::down]] if x0 < width else []
+        above = bytes((len(part[0]) * SAMPLES[kind] * depth + 7) // 8) if part else b""
+        # The paeth filter first, which reads the most of the row above, that starts again with each pass
+        for y, row in enumerate(part):
+            bits = "".join(format(sample, f"0{depth}b") for pixel in row for sample in pixel)
+            bits += "0" * (-len(bits) % 8)
+            data = bytes(int(bits[i:i + 8], 2) for i in range(0, len(bits), 8))
+            raw += filtered((4 - y) % 5 if adam7 else y % 5, data, above, step)
+            above = data
+    for row in rows:
         for pixel in row:
             eight = [s >> 8 if depth == 16 else s * 255 // top for s in pixel]
             if kind == 3:
@@ -65,7 +71,7 @@ def make(name, kind, depth, width, height, level=9, clear=False, parts=1, strate
             pixels += bytes(rgb) + bytes([alpha])
     packer = zlib.compressobj(level, zlib.DEFLATED, 15, 9, strategy)
     packed = packer.compress(raw) + packer.flush()
-    file = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, depth, kind, 0, 0, 0))
+    file = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, depth, kind, 0, 0, int(adam7)))
     file += chunk(b"tEXt", b"Comment\0skipped")
     if kind == 3:
         file += chunk(b"PLTE", b"".join(bytes(colour) for colour in palette))
@@ -92,6 +98,13 @@ make("fixed", 2, 8, 60, 50, strategy=zlib.Z_FIXED)
 make("no_repeats", 2, 8, 60, 50, strategy=zlib.Z_HUFFMAN_ONLY)
 make("parts", 6, 8, 60, 50, parts=7)
 make("one", 6, 8, 1, 1)
+# Interlaced: every size to 8 by 8 has passes with nothing in them, of which these are the most different
+make("passes_depth1", 0, 1, 13, 11, adam7=True)
+make("passes_palette", 3, 2, 21, 9, clear=True, adam7=True)
+make("passes_depth16", 2, 16, 10, 17, clear=True, adam7=True)
+make("passes", 6, 8, 60, 50, adam7=True)
+for width, height in ((1, 1), (2, 1), (1, 2), (3, 5), (5, 3), (4, 8), (8, 4), (9, 9)):
+    make(f"passes_{width}_by_{height}", 6, 8, width, height, adam7=True)
 
 lines = ["package png_test", "", "// Written by make_cases.py", ""]
 for name, _, _ in names:
