@@ -128,6 +128,7 @@ TESTS = [
     ("canvas", ["--test"], 0),
     ("unicode_names", ["--test"], 0),
     ("ui", ["--test"], 0),
+    ("ui_layout", ["--test"], 0),
     # Float-to-int casts saturating, NaN to 0, and the unchecked conversion; built unoptimized too
     ("float_casts", [], 42),
     ("float_casts_unoptimized", ["-O0"], 42),

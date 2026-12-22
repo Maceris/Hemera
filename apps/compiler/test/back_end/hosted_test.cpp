@@ -945,6 +945,13 @@ TEST(Hosted, Ui)
 	EXPECT_NE(checked.output.find("14 tests: 14 passed, 0 failed"), std::string::npos) << checked.output;
 }
 
+// std/ui/layout on its own: a row shared, content measured and wrapped, shrinking, scrolling, and bad indexes.
+TEST(Hosted, UiLayout)
+{
+	const HostedOutput checked = run_hosted("ui_layout", hemera::TargetStackCheck::Off, 0, "", false, false, false, {}, true);
+	EXPECT_NE(checked.output.find("5 tests: 5 passed, 0 failed"), std::string::npos) << checked.output;
+}
+
 // std/crypto's X25519 and Ed25519 against known values, with bad keys and signatures refused.
 TEST(Hosted, Curves)
 {

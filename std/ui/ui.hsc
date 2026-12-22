@@ -4,77 +4,45 @@ import runtime from "base:runtime"
 import canvas from "std:canvas"
 import fonts from "std:fonts"
 import hashing from "std:hashing"
+import layout from "std:ui/layout"
 
 /** A widget's identity from frame to frame: a hash of its label, its parent's ID and its key. */
 ID :: u64
 
 /** No node: an index past every node's. */
-NO_NODE : u32 : 0xffff_ffff
+NO_NODE :: layout.NO_NODE
 /** The most IDs whose state is kept from one frame to the next. */
 KEPT :: 2048
 /** The most nodes a frame has; past them, a widget is dropped, and the frame says so. */
 MAX_NODES :: 8192
 
-/** How a box's size along an axis is found. */
-SizeKind :: enum #backed_by(u8) {
-    /** Its content's, within min and max. */
-    Fit = 0,
-    /** What's left of its parent's, shared with its siblings that grow by weight, within min and max. */
-    Grow = 1,
-    /** value pixels. */
-    Fixed = 2,
-    /** value hundredths of its parent's content. */
-    Percent = 3,
-}
-
-/** A box's size along one axis. */
-Axis :: struct {
-    /** How it's found. */
-    kind : SizeKind = .Fit,
-    /** For Fixed, pixels; for Percent, hundredths of the parent's content; for Grow, its weight, more than 0. */
-    value : f32,
-    /** The least it may be, in pixels. */
-    min : f32,
-    /** The most it may be, in pixels; 0 for no most. */
-    max : f32,
-}
+/** How a box's size along an axis is found, as the layout has it. */
+SizeKind :: alias layout.SizeKind
+/** A box's size along one axis; fit, grow, fixed and percent make them. */
+Axis :: alias layout.Axis
+/** Which way a box's children go. */
+Direction :: alias layout.Direction
+/** Where children sit along an axis when there's room left. */
+Align :: alias layout.Align
 
 /** Its content's size, at least min and at most max (0 for no most). */
 fit :: fn(min : f32 = 0, max : f32 = 0) -> Axis {
-    return Axis.{kind = .Fit, min = min, max = max}
+    return layout.fit(min, max)
 }
 
 /** What's left of the parent's, shared by weight with other growing siblings, at least min and at most max. */
 grow :: fn(weight : f32 = 1, min : f32 = 0, max : f32 = 0) -> Axis {
-    return Axis.{kind = .Grow, value = weight, min = min, max = max}
+    return layout.grow(weight, min, max)
 }
 
 /** Exactly some pixels. */
 fixed :: fn(pixels : f32) -> Axis {
-    return Axis.{kind = .Fixed, value = pixels, min = pixels, max = pixels}
+    return layout.fixed(pixels)
 }
 
 /** A percent of the parent's content. */
 percent :: fn(hundredths : f32) -> Axis {
-    return Axis.{kind = .Percent, value = hundredths}
-}
-
-/** Which way a box's children go. */
-Direction :: enum #backed_by(u8) {
-    /** Top to bottom. */
-    Column = 0,
-    /** Left to right. */
-    Row = 1,
-}
-
-/** Where children sit along an axis when there's room left. */
-Align :: enum #backed_by(u8) {
-    /** At the start: left or top. */
-    Start = 0,
-    /** In the middle. */
-    Center = 1,
-    /** At the end: right or bottom. */
-    End = 2,
+    return layout.percent(hundredths)
 }
 
 /** What a node is, to a reader of the tree: its accessibility role. */
@@ -195,12 +163,6 @@ Node :: struct {
     /** How many bytes of name it has. */
     name_count : u32,
     // ---- Laid out
-    /** Its content's width as Fit finds it: the widest it wants. */
-    fit_w : f32,
-    /** The narrowest it can be: for wrapped text, its longest word. */
-    min_w : f32,
-    /** Its content's height as Fit finds it. */
-    fit_h : f32,
     /** Its left edge, in pixels from the frame's. */
     x : f32,
     /** Its top edge. */
@@ -487,6 +449,8 @@ Ui :: struct {
     theme : Theme,
     /** The frame's nodes, the root first. */
     nodes : Node[..],
+    /** What the frame's nodes are laid out as, each at its node's index. */
+    tree : layout.Tree,
     /** The frame's text: labels, names and copied text. */
     text : u8[..],
     /** The frame's events. */
@@ -560,6 +524,7 @@ make :: fn(sans #escaping : u8[], mono #escaping : u8[]) -> Ui {
 /** Give back a UI's arrays. */
 free_ui :: fn(ui : ptr[mut Ui]) {
     runtime.array_free(&ui.nodes)
+    layout.free_tree(&ui.tree)
     runtime.array_free(&ui.text)
     runtime.array_free(&ui.events)
     runtime.array_free(&ui.commands)
