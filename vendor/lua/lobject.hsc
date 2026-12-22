@@ -1016,34 +1016,35 @@ luaO_tostringbuff :: fn(obj : ptr[TValue], buff : mut u8[]) -> u32 {
 }
 
 /*
- * Upstream: plan 9.5, an addition. What writing a float in decimal costs the budget: a stopgap tied to the speed of
- * base's float formatting (runtime/format.hsc's format_float_digits), which works the digits out exactly in 1280-bit
- * integers, at microseconds a float where C's printf takes a fraction of one. Its time grows with the float's binary
- * exponent (scaling the value into range: a doubling and a tenfold of the wide integers for each) and with the digits
- * it works out (a tenfold and up to nine subtractions each), which stop at the digits asked for or once the value is
- * exact. Measured on the port (-O2, lua_assert off, x86-64, Windows): 38 ns for each unit of the exponent and 500 ns
- * for each digit, so %.6g of 1e-300 took 45 us, %.0f of 1e300 141 us, %.15g of 1.234567 9.8 us, %.0f of 1.5 1.9 us.
- * Once base writes floats at C's speed, these steps should drop to a flat charge like FORMAT_ITEM_STEPS (lstrlib.hsc).
+ * Upstream: plan 9.5, an addition. What writing a float in decimal costs the budget, as base works its digits out
+ * (runtime/format.hsc's format_float_digits): exactly, in an integer as wide as the float's binary exponent, scaled
+ * into range once and then divided for each digit. So its time is a small one for any float, one that grows with the
+ * exponent, and one for each digit that grows with the exponent too; the digits stop at those asked for, or once the
+ * value is exact. Measured on the port (-O2, lua_assert off, x86-64, Windows), and what's charged at 2.4 ns a step:
+ * %.17g of 1/3 0.23 us (0.32 charged), %.17g of 3e299 1.2 us (2.0), %.99e of 3e-301 5.5 us (6.2), %.0f of 1.8e308 14.5
+ * us (15.3).
  */
 
-/** Budget steps for each unit of a float's binary exponent that luaO_floatsteps counts: 38 ns, about 16 steps. */
-FLOAT_EXPONENT_STEPS : u64 : 16
+/** Budget steps for any float luaO_floatsteps counts, but zero, infinities and NaN, which cost only these. */
+FLOAT_STEPS : u64 : 40
 
-/** Budget steps for each decimal digit luaO_floatsteps counts: 500 ns, about 200 steps. */
-FLOAT_DIGIT_STEPS : u64 : 200
+/** Budget steps for each decimal digit luaO_floatsteps counts, on top of one for each 64 of the exponent. */
+FLOAT_DIGIT_STEPS : u64 : 4
 
 /** The most digits base works out for a float (runtime/format.hsc's FORMAT_FLOAT_DIGITS); past them it writes zeros. */
 FLOAT_DIGITS_MAX : i64 : 1100
 
 /**
- * The budget steps writing float n in decimal takes, as base formats it: steps for the magnitude of its binary
- * exponent (FLOAT_EXPONENT_STEPS each) and for the digits worked out (FLOAT_DIGIT_STEPS each): those asked for, but no
- * more than n's exact value has, nor FLOAT_DIGITS_MAX. Infinities, NaN and zero cost FLOAT_DIGIT_STEPS.
+ * The budget steps writing float n in decimal takes, as base formats it: FLOAT_STEPS, one for each 2 of its binary
+ * exponent's magnitude, and for each digit worked out FLOAT_DIGIT_STEPS and one for each 64 of the magnitude. The
+ * digits are those asked for, but no more than n's exact value has, nor FLOAT_DIGITS_MAX. Infinities, NaN and zero cost
+ * FLOAT_STEPS.
  *
  * @param wanted The digits asked for, 0 or more: significant ones ("%.<wanted>g", or the precision plus one for %e),
  *     or with fixed, digits after the point ("%.<wanted>f").
  * @param fixed Whether wanted counts digits after the point (%f) rather than significant ones.
- * @return The steps, at least FLOAT_DIGIT_STEPS and at most about 70,000 (%.99f of the largest float).
+ * @return The steps, at least FLOAT_STEPS and at most about 6,400 with a precision string.format takes (%.0f of the
+ *     largest float).
  */
 // Upstream: plan 9.5, an addition
 luaO_floatsteps :: fn(n : lua_Number, wanted : i64, fixed : bool) -> u64 {
@@ -1051,7 +1052,7 @@ luaO_floatsteps :: fn(n : lua_Number, wanted : i64, fixed : bool) -> u64 {
     biased :: cast[i64]((bits >> 52) & 0x7FF)
     fraction :: bits & 0xF_FFFF_FFFF_FFFF
     if biased == 0x7FF || (biased == 0 && fraction == 0) {
-        return FLOAT_DIGIT_STEPS // infinity, NaN or zero: no digits to work out
+        return FLOAT_STEPS // infinity, NaN or zero: no digits to work out
     }
     // n's magnitude is mantissa * 2^exponent, as base takes it
     mantissa :: if biased == 0 { fraction } else { fraction | 0x10_0000_0000_0000 }
@@ -1064,8 +1065,8 @@ luaO_floatsteps :: fn(n : lua_Number, wanted : i64, fixed : bool) -> u64 {
     exact :: k + max(places, 0)
     asked :: if fixed { k + wanted } else { wanted }
     digits :: max(min(min(asked, exact), FLOAT_DIGITS_MAX), 0)
-    magnitude :: if exponent < 0 { -exponent } else { exponent }
-    return FLOAT_DIGIT_STEPS * (cast[u64](digits) + 1) + FLOAT_EXPONENT_STEPS * cast[u64](magnitude)
+    magnitude :: cast[u64](if exponent < 0 { -exponent } else { exponent })
+    return FLOAT_STEPS + magnitude / 2 + cast[u64](digits) * (FLOAT_DIGIT_STEPS + magnitude / 64)
 }
 
 /**

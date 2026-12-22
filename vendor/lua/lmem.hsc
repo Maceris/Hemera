@@ -1,5 +1,7 @@
 package lua
 
+import runtime from "base:runtime"
+
 /*
  * lmem.c from Lua 5.5.1, translated to Hemera (README.md). Under LICENSE.txt, as upstream is.
  * Interface to Memory Manager
@@ -58,7 +60,13 @@ capbytes :: fn(g : ptr[global_State]) -> l_mem {
  * @param nsize The size wanted in bytes; 0 frees block.
  * @return The new block, or null: when freeing, and when there wasn't the memory.
  */
-callfrealloc :: fn(g : ptr[mut global_State], block : rawptr, osize : usize, nsize : usize) -> rawptr {
+callfrealloc :: fn(
+    g : ptr[mut global_State],
+    block : rawptr,
+    osize : usize,
+    nsize : usize,
+    zeroed : bool = true
+) -> rawptr {
     old_size := if block == null { 0 } else { osize }
     if nsize > old_size && g.memlimit > 0 && capbytes(g) + cast[l_mem](nsize - old_size) > g.memlimit {
         return null // Upstream: an addition, the memory limit
@@ -69,7 +77,9 @@ callfrealloc :: fn(g : ptr[mut global_State], block : rawptr, osize : usize, nsi
         newblock = debug_realloc(g.allocator.data, block, osize, nsize)
     }
     else {
-        memory, error :: g.allocator.function(g.allocator.data, nsize, LUAI_ALIGN, block, old_size)
+        // Upstream: C's realloc never zeroes; Hemera's allocators do, unless a new block's old size says not to
+        given :: if block == null && !zeroed { runtime.UNZEROED } else { old_size }
+        memory, error :: g.allocator.function(g.allocator.data, nsize, LUAI_ALIGN, block, given)
         if error is_some || nsize == 0 {
             return null
         }
@@ -87,8 +97,14 @@ cantryagain :: fn(g : ptr[global_State]) -> bool {
 }
 
 /** The first allocation attempt (firsttry): callfrealloc, as upstream without EMERGENCYGCTESTS. */
-firsttry :: fn(g : ptr[mut global_State], block : rawptr, osize : usize, nsize : usize) -> rawptr {
-    return callfrealloc(g, block, osize, nsize)
+firsttry :: fn(
+    g : ptr[mut global_State],
+    block : rawptr,
+    osize : usize,
+    nsize : usize,
+    zeroed : bool = true
+) -> rawptr {
+    return callfrealloc(g, block, osize, nsize, zeroed)
 }
 
 /** Raises a memory error (luaM_error). */
@@ -235,11 +251,17 @@ luaM_free_ :: fn(L : ptr[mut lua_State], block : rawptr, osize : usize) {
  */
 
 /** Runs an emergency collection, where one may run, and tries the allocation again; null if it still fails. */
-tryagain :: fn(L : ptr[mut lua_State], block : rawptr, osize : usize, nsize : usize) -> Result[rawptr, Thrown] {
+tryagain :: fn(
+    L : ptr[mut lua_State],
+    block : rawptr,
+    osize : usize,
+    nsize : usize,
+    zeroed : bool = true
+) -> Result[rawptr, Thrown] {
     g := G(L)
     if cantryagain(g) {
         luaC_fullgc(L, 1)? // try to free some memory...
-        return .Ok(callfrealloc(g, block, osize, nsize)) // try again
+        return .Ok(callfrealloc(g, block, osize, nsize, zeroed)) // try again
     }
     return .Ok(null) // cannot run an emergency collection
 }
@@ -251,15 +273,22 @@ tryagain :: fn(L : ptr[mut lua_State], block : rawptr, osize : usize, nsize : us
 /**
  * Resizes block from osize to nsize bytes, allocating it when it's null and freeing it when nsize is 0.
  *
+ * @param zeroed Whether a new block has to be zeroed (luaM_malloc_); a resized one's new bytes are anything either way.
  * @return The block, which may have moved, or null: when nsize is 0, and when there wasn't the memory even after an
  *     emergency collection (block is then unchanged). Raises only what the emergency collection raises.
  */
-luaM_realloc_ :: fn(L : ptr[mut lua_State], block : rawptr, osize : usize, nsize : usize) -> Result[rawptr, Thrown] {
+luaM_realloc_ :: fn(
+    L : ptr[mut lua_State],
+    block : rawptr,
+    osize : usize,
+    nsize : usize,
+    zeroed : bool = true
+) -> Result[rawptr, Thrown] {
     g := G(L)
     lua_assert((osize == 0) == (block == null))
-    newblock := firsttry(g, block, osize, nsize)
+    newblock := firsttry(g, block, osize, nsize, zeroed)
     if newblock == null && nsize > 0 {
-        newblock = tryagain(L, block, osize, nsize)?
+        newblock = tryagain(L, block, osize, nsize, zeroed)?
         if newblock == null {
             // still no memory?
             return .Ok(null) // do not update 'GCdebt'
@@ -286,20 +315,22 @@ luaM_saferealloc_ :: fn(
 }
 
 /**
- * A new block of size bytes, zeroed (the allocator zeroes new blocks); null for size 0.
+ * A new block of size bytes; null for size 0.
  *
  * @param tag The type of object it's for (LUA_T...), which upstream passes its lua_Alloc: the debug allocator counts
  *     blocks by it (T.totalmem(typename)); any other allocator doesn't see it.
+ * @param zeroed Whether the block has to be zeroed. False, for a caller that sets everything it reads, as C's code
+ *     always has to, saves writing the block twice (runtime.UNZEROED).
  * @return The block; raises a memory error when there's no memory even after an emergency collection.
  */
-luaM_malloc_ :: fn(L : ptr[mut lua_State], size : usize, tag : i32) -> Result[rawptr, Thrown] {
+luaM_malloc_ :: fn(L : ptr[mut lua_State], size : usize, tag : i32, zeroed : bool = true) -> Result[rawptr, Thrown] {
     if size == 0 {
         return .Ok(null) // that's all
     }
     g := G(L)
-    newblock := firsttry(g, null, cast[usize](tag), size)
+    newblock := firsttry(g, null, cast[usize](tag), size, zeroed)
     if newblock == null {
-        newblock = tryagain(L, null, cast[usize](tag), size)?
+        newblock = tryagain(L, null, cast[usize](tag), size, zeroed)?
         if newblock == null {
             return .Error(luaM_error(L))
         }
@@ -408,14 +439,16 @@ luaM_shrinkvector :: fn[T](
     return .Ok
 }
 
-/** A new block of size bytes (luaM_newblock). */
-luaM_newblock :: fn(L : ptr[mut lua_State], size : usize) -> Result[rawptr, Thrown] {
-    return luaM_malloc_(L, size, 0)
+/** A new block of size bytes (luaM_newblock); zeroed as luaM_malloc_'s. */
+luaM_newblock :: fn(L : ptr[mut lua_State], size : usize, zeroed : bool = true) -> Result[rawptr, Thrown] {
+    return luaM_malloc_(L, size, 0, zeroed)
 }
 
-/** A new collectable object's block of s bytes, for an object of type tag (luaM_newobject). */
-luaM_newobject :: fn(L : ptr[mut lua_State], tag : i32, s : usize) -> Result[rawptr, Thrown] {
-    return luaM_malloc_(L, s, tag)
+/**
+ * A new collectable object's block of s bytes, for an object of type tag (luaM_newobject); zeroed as luaM_malloc_'s.
+ */
+luaM_newobject :: fn(L : ptr[mut lua_State], tag : i32, s : usize, zeroed : bool = true) -> Result[rawptr, Thrown] {
+    return luaM_malloc_(L, s, tag, zeroed)
 }
 
 /** Resizes a char buffer from on to n bytes (luaM_reallocvchar). */

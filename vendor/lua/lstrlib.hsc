@@ -650,7 +650,7 @@ QUOTE_STEPS : u64 : 2
 
 /**
  * Steps for each conversion string.format makes, on top of its format's bytes: %d took 36 ns, about 15 steps; a width
- * adds its bytes, charged as they're allocated. A float's %f, %e or %g takes far longer, and is charged on top by its
+ * adds its bytes, charged as they're allocated. A float's %f, %e or %g takes longer, and is charged on top by its
  * digits and exponent (floatcharge, lobject.hsc's luaO_floatsteps).
  */
 FORMAT_ITEM_STEPS : int : 16

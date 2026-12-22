@@ -16,8 +16,8 @@ import lua from "vendor:lua"
  * - steps for the work that grows with a string's length or a float's digits, charged before it: two long strings
  *   compared (==, <, rawequal, a long string key found in a table), a string read as a numeral (tonumber, arithmetic,
  *   a library's number argument, a for loop's limit), the utf8 library's bytes, and a float written in decimal
- *   (tostring, concatenation, string.format's %f, %e and %g: lobject.hsc's luaO_floatsteps, measured against base's
- *   slow float formatting); a step for each table an __index or __newindex chain goes on to;
+ *   (tostring, concatenation, string.format's %f, %e and %g: lobject.hsc's luaO_floatsteps); a step for each table an
+ *   __index or __newindex chain goes on to;
  * - steps for a table's long walks, charged after them: a lookup or insertion that follows a hash part's chain past 8
  *   links (keys chosen to collide: integers and floats hash with no seed), a step per CHAINNODES links, and a `next`
  *   that goes over more than 16 empty entries to the next one (`next(t)` again and again over a big empty part);

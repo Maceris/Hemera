@@ -670,19 +670,22 @@ luaC_fix :: fn(L : ptr[mut lua_State], o #escaping : ptr[mut GCObject]) {
  */
 
 /**
- * A new collectable object of tag tt, sz bytes, zeroed, linked to allgc in g's current white.
+ * A new collectable object of tag tt, sz bytes, linked to allgc in g's current white.
  *
  * @param offset Where the object's header starts in the block (a thread's lua_State follows LX's extra room).
+ * @param zeroed Whether the rest of the object is zeroed; false when the caller sets all of it that's read, before
+ *     anything that can collect.
  * @return The object's header; raises a memory error.
  */
 luaC_newobjdt :: fn(
     L : ptr[mut lua_State],
     tt : lu_byte,
     sz : usize,
-    offset : usize
+    offset : usize,
+    zeroed : bool = true
 ) -> Result[ptr[mut GCObject], Thrown] {
     g := G(L)
-    p := luaM_newobject(L, novariant(cast[i32](tt)), sz)?
+    p := luaM_newobject(L, novariant(cast[i32](tt)), sz, zeroed)?
     o := cast[ptr[mut GCObject]](p + offset)
     o.marked = luaC_white(g)
     o.tt = tt
@@ -696,8 +699,13 @@ luaC_newobjdt :: fn(
  */
 
 /** luaC_newobjdt with no offset. */
-luaC_newobj :: fn(L : ptr[mut lua_State], tt : lu_byte, sz : usize) -> Result[ptr[mut GCObject], Thrown] {
-    return luaC_newobjdt(L, tt, sz, 0)
+luaC_newobj :: fn(
+    L : ptr[mut lua_State],
+    tt : lu_byte,
+    sz : usize,
+    zeroed : bool = true
+) -> Result[ptr[mut GCObject], Thrown] {
+    return luaC_newobjdt(L, tt, sz, 0, zeroed)
 }
 
 /* }====================================================== */

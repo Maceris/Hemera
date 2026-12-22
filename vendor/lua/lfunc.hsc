@@ -80,7 +80,7 @@ luaF_newCclosure :: fn(L : ptr[mut lua_State], nupvals : i32) -> Result[ptr[mut 
  * @return Raises a memory error.
  */
 luaF_newLclosure :: fn(L : ptr[mut lua_State], nupvals : i32) -> Result[ptr[mut LClosure], Thrown] {
-    o := luaC_newobj(L, LUA_VLCL, sizeLclosure(nupvals))?
+    o := luaC_newobj(L, LUA_VLCL, sizeLclosure(nupvals), zeroed = false)?
     c := gco2lcl(o)
     c.p = null
     c.nupvalues = cast[lu_byte](nupvals)
@@ -103,7 +103,7 @@ luaF_newLclosure :: fn(L : ptr[mut lua_State], nupvals : i32) -> Result[ptr[mut 
 luaF_initupvals :: fn(L : ptr[mut lua_State], cl : ptr[mut LClosure]) -> Result[void, Thrown] {
     upvals := lclosure_upvals(cl)
     for i in 0..<upvals.count {
-        o := luaC_newobj(L, LUA_VUPVAL, size_of(UpVal))?
+        o := luaC_newobj(L, LUA_VUPVAL, size_of(UpVal), zeroed = false)?
         uv := gco2upv(o)
         uv.v.p = &uv.u.value // make it closed
         setnilvalue(&uv.u.value)
@@ -129,7 +129,7 @@ newupval :: fn(
     level : StkId,
     prev #escaping : ptr[mut Optional[ptr[mut UpVal]]]
 ) -> Result[ptr[mut UpVal], Thrown] {
-    o := luaC_newobj(L, LUA_VUPVAL, size_of(UpVal))?
+    o := luaC_newobj(L, LUA_VUPVAL, size_of(UpVal), zeroed = false)?
     uv := gco2upv(o)
     next := prev^
     uv.v.p = s2v(L, level) // current value lives in the stack

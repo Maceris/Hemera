@@ -158,7 +158,8 @@ embedder. Each change is marked `// Upstream` where it's made.
 * **Budgets and memory caps** (Memory and Budgets, below): `lua_setbudget` and `lua_setmemlimit` are additions, and
   the library's long loops charge the budget.
 * **`LUA_EXTRASPACE`** is a pointer's size in every build: the test build keeps its lock beside it (The Test Build).
-* **Dispatch is a `switch`** (C Lua's `LUA_USE_JUMPTABLE` 0): Hemera has no computed goto.
+* **Dispatch is a `switch`** (C Lua's `LUA_USE_JUMPTABLE` 0) in a function marked `#threaded_dispatch`, which the
+  compiler turns into what C Lua's computed goto is: a jump of its own at the end of each opcode.
 * **Some objects are bigger.** An `UpVal` is 48 bytes, C's 40, since it keeps its stack level (`types.hsc`), and a
   `Table` is bigger too, so `collectgarbage("count")` gives more than C's for the same objects, and the collector
   paces itself on those bytes (a fresh `tools/lua` counts about 37 KB, C's 21 KB).
@@ -176,13 +177,9 @@ embedder. Each change is marked `// Upstream` where it's made.
   chunk; no readline library, so no line editing or history; and no `LUA_MAXINPUT`: a line is read whole, where
   upstream's `fgets` takes one longer than 511 bytes as several.
 
-Speed: on the benchmarks the port takes 1.0 to 1.8 times the time of C Lua as its users get it (computed goto), and
-0.95 to 1.7 times that of C Lua built with a `switch`, as the port dispatches, both without assertions; `tables` is
-the slowest on x86-64, and the Mac's dispatch-heavy ones are the furthest from the jump-table build (Benchmarks,
-Results, for each host and which targets are met). Coroutine-heavy code is faster than C's on Windows. Writing floats
-is the slow spot: Hemera's float formatting takes microseconds a number (`tostring` of a float,
-`string.format('%g')`), so float-heavy output runs several times slower than C's, and a budget charges each float
-conversion hundreds of steps or more (Memory and Budgets).
+Speed: on the benchmarks the port takes 0.9 to 1.45 times the time of C Lua as its users get it (computed goto), both
+without assertions; `tables` is the slowest (Benchmarks, Results, for each host and which targets are met).
+Coroutine-heavy code is faster than C's on Windows.
 
 ## Memory and Budgets
 
@@ -201,8 +198,7 @@ Two limits a host sets on a state, which every thread of it shares; neither is u
   with a value's length is charged before it's done: the `utf8` library's byte loops, comparing two long strings and
   finding a long-string key, reading a string as a numeral, an `__index` or `__newindex` chain's hops, `unpack`'s
   "z" scan, and a print's line. A float's conversion to text (`tostring`, concatenation, `format`'s `%f`, `%e`, `%g`)
-  is charged by the digits and exponent it works through, a stopgap priced on base's present formatting
-  (`luaO_floatsteps`); a full collection, `collectgarbage()`'s or an emergency one, by the bytes it goes over, after
+  is charged by the digits and exponent it works through (`luaO_floatsteps`); a full collection, `collectgarbage()`'s or an emergency one, by the bytes it goes over, after
   it. A table's long walks are charged after them too: a lookup or insertion that follows a hash chain past 8 links
   (integer and float keys hash with no seed, so a script can make them collide), a step per 2 links, and a `next`
   that goes over more than 16 empty entries; the hashes, the layout and `pairs`' order stay C Lua's (a hash part of 8
@@ -246,7 +242,8 @@ for host objects. It's built only on the C API's public functions. `host/package
 * **A view type given as a type argument keeps its `mut` in parentheses**: `Result[(mut T[]), Thrown]`; written
   `Result[mut T[], Thrown]`, the `mut` is the argument's and the view comes back read-only.
 * **Memory goes through `lmem.hsc`'s generic functions**: `luaM_newvector(L, n, TValue)?`, `luaM_freearray(L, v)`,
-  `luaM_growvector(L, &v, n, &size, limit, "what")?`, `luaM_new(L, T)?`, `luaM_free(L, p)`. A new block is zeroed.
+  `luaM_growvector(L, &v, n, &size, limit, "what")?`, `luaM_new(L, T)?`, `luaM_free(L, p)`. A new block
+  is zeroed, unless `zeroed = false` says its maker writes all that's read of it, as tables, strings and closures do.
 * **A thread is stored as a handle**: `onheap(L)` (lstate.hsc) gives `L` as an `#unrestricted` `lua_StateHandle`, since
   `L` is passed through every raiser and `#escaping` would spread through them all.
 * **Output goes through the state's write function.** The package reaches no files, so `lua_writestring`,
@@ -503,8 +500,7 @@ Benchmarks need a quiet machine and a Release build without `--debug` (CodeView 
 a chain of compares, plan.md 2.8), with asserts off.
 
 The reference is upstream's own build at `-O2 -DNDEBUG`, twice: `-DLUA_USE_JUMPTABLE=1` (computed goto, what C Lua's
-users get, and what the targets are against) and `=0` (a `switch`, the port's dispatch, which separates dispatch from
-everything else). The targets (plan.md 5.3): within 1.5x of the jump-table build on dispatch-heavy code, 1.2x on
+users get, and what the targets are against) and `=0` (a `switch`, which shows what dispatch is worth on a host). The targets (plan.md 5.3): within 1.5x of the jump-table build on dispatch-heavy code, 1.2x on
 collector- and string-heavy code.
 
 `tools/bench/ui` is the retained-UI workload through `lua_host`, with no C counterpart: 1000 scripts suspended in one
@@ -524,94 +520,88 @@ otherwise sleeps mid-run, and the medians take the sleep.
 
 ### Results
 
-Measured at the end of L7 (21 Dec 2026), 7 timed runs each after a warm-up, the port with asserts off, its ratios from
-the minimums. Windows: an i9-12900K. Linux: a 4-core VMware VM on that machine (Debian 13), C Lua cross-compiled from
-Windows against glibc. macOS: an M2 Pro (arm64). Targets: 1.5x on `fib`, `loops`, `fannkuch`, `spectral`, `nbody`,
-`methods`; 1.2x on `binary_trees`, `strings`, `gsub`, `tables`; no target on `coro_ui`.
+Measured 21 Dec 2026 with `#threaded_dispatch`, after a warm-up, the port with asserts off, its ratios from the
+minimums. Windows: an i9-12900K, 5 or 7 timed runs. Linux: a 4-core VMware VM on that machine (Debian 13), 7 runs, C Lua
+cross-compiled from Windows against glibc and timed earlier the same day. macOS: an M2 Pro (arm64), 5 runs. Targets:
+1.5x on `fib`, `loops`, `fannkuch`, `spectral`, `nbody`, `methods`; 1.2x on `binary_trees`, `strings`, `gsub`,
+`tables`; no target on `coro_ui`.
 
 Windows:
 
 | Benchmark | C jump table, min / median | C switch, min / median | Port, min / median | Port / jump table | Port / switch | Target |
 | --- | --- | --- | --- | --- | --- | --- |
-| `binary_trees` | 1.981 / 1.987 s | 2.023 / 2.026 s | 2.552 / 2.563 s | 1.29 | 1.26 | 1.2x: **missed** |
-| `coro_ui` | 0.900 / 0.902 s | 0.936 / 0.938 s | 0.253 / 0.257 s | 0.28 | 0.27 | none |
-| `fannkuch` | 0.912 / 0.916 s | 1.022 / 1.025 s | 1.419 / 1.423 s | 1.56 | 1.39 | 1.5x: **missed** |
-| `fib` | 0.358 / 0.361 s | 0.381 / 0.385 s | 0.478 / 0.481 s | 1.34 | 1.25 | 1.5x: met |
-| `gsub` | 0.720 / 0.725 s | 0.713 / 0.719 s | 0.784 / 0.788 s | 1.09 | 1.10 | 1.2x: met |
-| `loops` | 0.348 / 0.352 s | 0.489 / 0.491 s | 0.485 / 0.488 s | 1.39 | 0.99 | 1.5x: met |
-| `methods` | 0.748 / 0.752 s | 0.716 / 0.736 s | 0.934 / 0.944 s | 1.25 | 1.30 | 1.5x: met |
-| `nbody` | 1.127 / 1.161 s | 1.168 / 1.191 s | 1.403 / 1.440 s | 1.24 | 1.20 | 1.5x: met |
-| `spectral` | 0.285 / 0.288 s | 0.290 / 0.292 s | 0.361 / 0.362 s | 1.27 | 1.24 | 1.5x: met |
-| `strings` | 0.161 / 0.163 s | 0.167 / 0.168 s | 0.200 / 0.203 s | 1.24 | 1.20 | 1.2x: **missed** |
-| `tables` | 1.415 / 1.425 s | 1.428 / 1.430 s | 2.425 / 2.441 s | 1.71 | 1.70 | 1.2x: **missed** |
+| `binary_trees` | 2.089 / 2.189 s | 2.153 / 2.239 s | 2.629 / 2.669 s | 1.26 | 1.22 | 1.2x: **missed** |
+| `coro_ui` | 0.906 / 0.921 s | 0.947 / 0.955 s | 0.241 / 0.243 s | 0.27 | 0.25 | none |
+| `fannkuch` | 0.915 / 0.924 s | 1.041 / 1.050 s | 1.206 / 1.220 s | 1.32 | 1.16 | 1.5x: met |
+| `fib` | 0.358 / 0.363 s | 0.373 / 0.390 s | 0.453 / 0.462 s | 1.27 | 1.21 | 1.5x: met |
+| `gsub` | 0.722 / 0.736 s | 0.724 / 0.730 s | 0.764 / 0.774 s | 1.06 | 1.06 | 1.2x: met |
+| `loops` | 0.353 / 0.362 s | 0.498 / 0.501 s | 0.467 / 0.475 s | 1.32 | 0.94 | 1.5x: met |
+| `methods` | 0.704 / 0.727 s | 0.706 / 0.716 s | 0.872 / 0.879 s | 1.24 | 1.24 | 1.5x: met |
+| `nbody` | 1.162 / 1.236 s | 1.162 / 1.191 s | 1.340 / 1.404 s | 1.15 | 1.15 | 1.5x: met |
+| `spectral` | 0.276 / 0.277 s | 0.282 / 0.282 s | 0.335 / 0.341 s | 1.21 | 1.19 | 1.5x: met |
+| `strings` | 0.156 / 0.158 s | 0.163 / 0.165 s | 0.181 / 0.183 s | 1.16 | 1.11 | 1.2x: met |
+| `tables` | 1.365 / 1.378 s | 1.376 / 1.391 s | 1.949 / 1.973 s | 1.43 | 1.42 | 1.2x: **missed** |
 
 Linux:
 
 | Benchmark | C jump table, min / median | C switch, min / median | Port, min / median | Port / jump table | Port / switch | Target |
 | --- | --- | --- | --- | --- | --- | --- |
-| `binary_trees` | 1.305 / 1.664 s | 1.314 / 1.353 s | 1.571 / 1.588 s | 1.20 | 1.20 | 1.2x: met |
-| `coro_ui` | 0.201 / 0.204 s | 0.248 / 0.251 s | 0.244 / 0.251 s | 1.21 | 0.98 | none |
-| `fannkuch` | 1.031 / 1.034 s | 1.107 / 1.108 s | 1.435 / 1.435 s | 1.39 | 1.30 | 1.5x: met |
-| `fib` | 0.361 / 0.362 s | 0.371 / 0.372 s | 0.495 / 0.497 s | 1.37 | 1.33 | 1.5x: met |
-| `gsub` | 0.690 / 0.704 s | 0.705 / 0.716 s | 0.690 / 0.691 s | 1.00 | 0.98 | 1.2x: met |
-| `loops` | 0.485 / 0.487 s | 0.508 / 0.523 s | 0.493 / 0.497 s | 1.02 | 0.97 | 1.5x: met |
-| `methods` | 0.794 / 0.800 s | 0.766 / 0.782 s | 1.069 / 1.087 s | 1.35 | 1.40 | 1.5x: met |
-| `nbody` | 1.238 / 1.244 s | 1.204 / 1.230 s | 1.479 / 1.484 s | 1.19 | 1.23 | 1.5x: met |
-| `spectral` | 0.271 / 0.272 s | 0.305 / 0.306 s | 0.403 / 0.406 s | 1.49 | 1.32 | 1.5x: met |
-| `strings` | 0.114 / 0.116 s | 0.119 / 0.120 s | 0.150 / 0.150 s | 1.32 | 1.26 | 1.2x: **missed** |
-| `tables` | 1.417 / 1.419 s | 1.422 / 1.423 s | 2.442 / 2.449 s | 1.72 | 1.72 | 1.2x: **missed** |
+| `binary_trees` | 1.305 / 1.664 s | 1.314 / 1.353 s | 1.378 / 1.397 s | 1.06 | 1.05 | 1.2x: met |
+| `coro_ui` | 0.201 / 0.204 s | 0.248 / 0.251 s | 0.226 / 0.234 s | 1.12 | 0.91 | none |
+| `fannkuch` | 1.031 / 1.034 s | 1.107 / 1.108 s | 1.166 / 1.187 s | 1.13 | 1.05 | 1.5x: met |
+| `fib` | 0.361 / 0.362 s | 0.371 / 0.372 s | 0.459 / 0.910 s | 1.27 | 1.24 | 1.5x: met |
+| `gsub` | 0.690 / 0.704 s | 0.705 / 0.716 s | 0.659 / 0.668 s | 0.96 | 0.93 | 1.2x: met |
+| `loops` | 0.485 / 0.487 s | 0.508 / 0.523 s | 0.454 / 0.462 s | 0.94 | 0.89 | 1.5x: met |
+| `methods` | 0.794 / 0.800 s | 0.766 / 0.782 s | 1.008 / 1.022 s | 1.27 | 1.32 | 1.5x: met |
+| `nbody` | 1.238 / 1.244 s | 1.204 / 1.230 s | 1.359 / 1.435 s | 1.10 | 1.13 | 1.5x: met |
+| `spectral` | 0.271 / 0.272 s | 0.305 / 0.306 s | 0.368 / 0.381 s | 1.36 | 1.21 | 1.5x: met |
+| `strings` | 0.114 / 0.116 s | 0.119 / 0.120 s | 0.131 / 0.135 s | 1.15 | 1.10 | 1.2x: met |
+| `tables` | 1.417 / 1.419 s | 1.422 / 1.423 s | 2.001 / 2.019 s | 1.41 | 1.41 | 1.2x: **missed** |
 
 macOS:
 
 | Benchmark | C jump table, min / median | C switch, min / median | Port, min / median | Port / jump table | Port / switch | Target |
 | --- | --- | --- | --- | --- | --- | --- |
-| `binary_trees` | 1.225 / 1.230 s | 1.359 / 1.360 s | 1.558 / 1.563 s | 1.27 | 1.15 | 1.2x: **missed** |
-| `coro_ui` | 0.225 / 0.230 s | 0.300 / 0.305 s | 0.250 / 0.251 s | 1.11 | 0.83 | none |
-| `fannkuch` | 1.092 / 1.097 s | 1.266 / 1.267 s | 1.589 / 1.592 s | 1.46 | 1.26 | 1.5x: met |
-| `fib` | 0.304 / 0.305 s | 0.439 / 0.440 s | 0.500 / 0.500 s | 1.64 | 1.14 | 1.5x: **missed** |
-| `gsub` | 0.589 / 0.591 s | 0.589 / 0.595 s | 0.683 / 0.685 s | 1.16 | 1.16 | 1.2x: met |
-| `loops` | 0.357 / 0.358 s | 0.602 / 0.604 s | 0.573 / 0.574 s | 1.61 | 0.95 | 1.5x: **missed** |
-| `methods` | 0.764 / 0.773 s | 0.842 / 0.848 s | 0.945 / 0.952 s | 1.24 | 1.12 | 1.5x: met |
-| `nbody` | 1.241 / 1.286 s | 1.431 / 1.466 s | 1.478 / 1.515 s | 1.19 | 1.03 | 1.5x: met |
-| `spectral` | 0.245 / 0.248 s | 0.390 / 0.391 s | 0.434 / 0.437 s | 1.77 | 1.11 | 1.5x: **missed** |
-| `strings` | 0.134 / 0.136 s | 0.140 / 0.140 s | 0.140 / 0.140 s | 1.04 | 1.00 | 1.2x: met |
-| `tables` | 1.894 / 1.909 s | 1.902 / 1.913 s | 2.599 / 2.607 s | 1.37 | 1.37 | 1.2x: **missed** |
+| `binary_trees` | 1.223 / 1.225 s | 1.357 / 1.361 s | 1.409 / 1.419 s | 1.15 | 1.04 | 1.2x: met |
+| `coro_ui` | 0.227 / 0.229 s | 0.301 / 0.304 s | 0.211 / 0.213 s | 0.93 | 0.70 | none |
+| `fannkuch` | 1.094 / 1.097 s | 1.265 / 1.266 s | 1.158 / 1.161 s | 1.06 | 0.92 | 1.5x: met |
+| `fib` | 0.305 / 0.306 s | 0.440 / 0.440 s | 0.423 / 0.426 s | 1.39 | 0.96 | 1.5x: met |
+| `gsub` | 0.587 / 0.591 s | 0.593 / 0.593 s | 0.668 / 0.669 s | 1.14 | 1.13 | 1.2x: met |
+| `loops` | 0.357 / 0.357 s | 0.603 / 0.604 s | 0.378 / 0.380 s | 1.06 | 0.63 | 1.5x: met |
+| `methods` | 0.779 / 0.791 s | 0.844 / 0.852 s | 0.871 / 0.876 s | 1.12 | 1.03 | 1.5x: met |
+| `nbody` | 1.244 / 1.289 s | 1.441 / 1.468 s | 1.294 / 1.296 s | 1.04 | 0.90 | 1.5x: met |
+| `spectral` | 0.246 / 0.247 s | 0.391 / 0.392 s | 0.331 / 0.334 s | 1.35 | 0.85 | 1.5x: met |
+| `strings` | 0.134 / 0.135 s | 0.140 / 0.140 s | 0.121 / 0.121 s | 0.90 | 0.86 | 1.2x: met |
+| `tables` | 1.855 / 1.859 s | 1.869 / 1.869 s | 2.534 / 2.566 s | 1.37 | 1.36 | 1.2x: **missed** |
 
-So plan.md 5.3's targets: the dispatch target (1.5x) is met on every benchmark on Linux, on all but `fannkuch` (1.56)
-on Windows, and on `fannkuch`, `nbody` and `methods` on macOS but missed on `fib`, `loops` and `spectral` (1.61-1.77).
-The collector and string target (1.2x) is met by `gsub` everywhere, `strings` on macOS and `binary_trees` on Linux
-(1.20), and missed by `tables` everywhere (1.37-1.72), `binary_trees` on Windows and macOS (1.27-1.29) and `strings`
-on Windows and Linux (1.24-1.32).
+So plan.md 5.3's dispatch target (1.5x) is met on every benchmark on every host, at 1.39 or less. The collector and
+string target (1.2x) is met everywhere but by `tables` (1.37-1.43) and, on Windows, `binary_trees` (1.26).
 
 The retained-UI workload (built with asserts off, three runs of 2000 frames of 50 runs each) has a median frame of
-42-43 us on Windows, 37 us on Linux and 29-31 us on macOS, a 99th percentile of 155-157, 78-80 and 61-78 us, and a
-slowest frame of 185-265, 102-226 and 67-112 us: the 1 ms target is met on every host. (With asserts on, as the
-L7 review's run was, Windows' median is about 49 us.)
+41 us on Windows, 35-36 us on Linux and 29-36 us on macOS, a 99th percentile of 159-167, 76-81 and 62-115 us, and a
+slowest frame of 220-464, 206-257 and 65-168 us: the 1 ms target is met on every host.
 
-What the misses come from, as L7's speed work measured them; what's left of each needs a change to the compiler or
-Hemera's runtime, not the port:
+What the compiler and base gained for this, and what each was worth:
 
-* **Dispatch, on the Mac** (`fib` 1.64, `loops` 1.61, `spectral` 1.77). There C Lua's own `switch` build is 1.45,
-  1.69 and 1.59 times its jump-table build on these, and the port is within 0.95-1.14 of the `switch` build: the cost
-  is a `switch` against computed goto, which Hemera doesn't have (plan.md 2.8's last step, a compiler feature). On
-  x86-64 the two C builds are within 1.13 of each other but for `loops` on Windows (1.40) and `coro_ui` on Linux
-  (1.23).
-* **Bounds checks in the VM and inlining** (`fannkuch` 1.56 on Windows, 1.39 against the `switch` build). Each
-  register access and `code[pc]` is checked against its view, which verified bytecode makes needless; with them
-  unchecked (an unsafe experiment) `fannkuch` was 9% faster and `spectral` 27%. Removing them needs a prover fact the
-  compiler doesn't have: that a verified function's operands are in range. And with no no-inline hint, LLVM inlines
-  `luaH_psetint` where keeping it out of line would let `luaH_fastseti` inline (8% on `fannkuch`).
-* **`tables`** (1.37-1.72, the same against the `switch` build, so not dispatch): `table.insert` and `remove` go
-  through `lua_geti`/`lua_seti`, whose `index2value` and `luaH_psetint` inline into them badly; a no-inline hint was
-  worth 19% in the experiment.
-* **`binary_trees`** (1.27-1.29 on Windows and macOS, 1.20 on Linux): every new block is zeroed (`lmem.hsc`, where
-  C's `realloc` leaves it as it is; about 5%), besides the dispatch and bounds costs above.
-* **`strings`** (1.24 on Windows, 1.32 on Linux, 1.04 on macOS): measured while Hemera still
-  zeroed a `luaL_Buffer` on the stack though it's declared `---`. It doesn't any more: 1.15 on Windows, within the
-  1.2x target; Linux and macOS haven't been measured again.
+* **`#threaded_dispatch`** (docs/directives.md) on `luaV_execute`: each opcode ends in its own indirect jump, as C's
+  computed goto. On the Mac, against the same build without it, `loops` takes 0.67 of the time, `spectral` 0.76,
+  `fannkuch` 0.78 and `fib` 0.86; on Windows it's 0-10%.
+* **Blocks left unzeroed** (`runtime.UNZEROED`, `lmem.hsc`'s `zeroed`) for tables, their parts, strings and closures.
+* **Float formatting** in base is 7 to 80 times faster: `tostring` of a float takes about 0.2 us, where it took up to 10.
+
+What the remaining misses come from:
+
+* **Bounds checks in the VM.** Each register access and `code[pc]` is checked against its view, which verified bytecode
+  makes needless: with them unchecked (an unsafe experiment, before the threading) `fannkuch` was 9% faster and
+  `spectral` 27%. Removing them needs a prover fact the compiler doesn't have: that a verified function's operands are in
+  range.
+* **`tables`**: `table.insert` and `remove` go through `lua_geti`/`lua_seti`. It's about the same against the `switch`
+  build, so not dispatch. Keeping `index2value` and `luaH_psetint` out of line (`#no_inline`), which once looked worth
+  19%, was measured again and gains nothing now.
+* **`binary_trees`** on Windows: many small blocks made and freed, through Hemera's allocator.
 
 `coro_ui` has no target: on Windows the port takes 0.28 of C's time, since C Lua yields with `longjmp`, which Windows'
-C library does by unwinding the stack, and the port's yields are returns; elsewhere it's 1.11-1.21.
+C library does by unwinding the stack, and the port's yields are returns; elsewhere it's 0.93-1.12.
 
 ## Fuzzing
 

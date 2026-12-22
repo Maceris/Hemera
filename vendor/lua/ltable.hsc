@@ -1058,7 +1058,7 @@ allocarray :: fn(L : ptr[mut lua_State], t : ptr[mut Table], newasize : u32) -> 
         }
         return .Ok(t.array - cast[usize](t.asize) * size_of(Value)) // keep original array
     }
-    return luaM_newblock(L, concretesize(newasize))
+    return luaM_newblock(L, concretesize(newasize), zeroed = false)
 }
 
 /** Frees t's array part, if it has one; t is left as it was. */
@@ -1132,7 +1132,7 @@ allochash :: fn(L : ptr[mut lua_State], t : ptr[mut Table], lsize : i32) -> Resu
          * no 'lastfree' field?
          * Upstream: luaM_reallocvector(L, NULL, 0, size, Node)
          */
-        newhash :: luaM_realloc_(L, null, 0, cast[usize](size) * size_of(Node))?
+        newhash :: luaM_realloc_(L, null, 0, cast[usize](size) * size_of(Node), zeroed = false)?
         if newhash == null {
             return .Ok(false) // allocation error
         }
@@ -1141,7 +1141,7 @@ allochash :: fn(L : ptr[mut lua_State], t : ptr[mut Table], lsize : i32) -> Resu
     else {
         // must add space for lastfree and initialize it
         bsize :: cast[usize](size) * size_of(Node) + size_of(Limbox)
-        newhash :: luaM_realloc_(L, null, 0, bsize)? // Upstream: luaM_reallocvector(L, NULL, 0, bsize, char)
+        newhash :: luaM_realloc_(L, null, 0, bsize, zeroed = false)? // Upstream: luaM_reallocvector(L, NULL, 0, bsize, char)
         if newhash == null {
             return .Ok(false) // allocation error
         }
@@ -1365,7 +1365,7 @@ rehash :: fn(L : ptr[mut lua_State], t : ptr[mut Table], ek : ptr[TValue]) -> Re
  * @return The table, linked to the collector's objects; raises a memory error.
  */
 luaH_new :: fn(L : ptr[mut lua_State]) -> Result[ptr[mut Table], Thrown] {
-    o :: luaC_newobj(L, LUA_VTABLE, size_of(Table))?
+    o :: luaC_newobj(L, LUA_VTABLE, size_of(Table), zeroed = false)?
     t :: gco2t(o)
     t.metatable = null
     t.flags = maskflags // table has no metamethod fields

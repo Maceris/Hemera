@@ -347,7 +347,7 @@ createstrobj :: fn(
     tag : lu_byte,
     h : u32
 ) -> Result[ptr[mut TString], Thrown] {
-    o := luaC_newobj(L, tag, totalsize)?
+    o := luaC_newobj(L, tag, totalsize, zeroed = false)?
     ts := gco2ts(o)
     ts.hash = h
     ts.extra = 0
@@ -355,7 +355,7 @@ createstrobj :: fn(
 }
 
 /**
- * A new regular long string of l bytes, its bytes zeroed for the caller to fill, its hash not yet worked out (the
+ * A new regular long string of l bytes, its bytes unset for the caller to fill, its hash not yet worked out (the
  * state's seed until luaS_hashlongstr).
  *
  * @return The string; raises a memory error.

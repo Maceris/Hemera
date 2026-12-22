@@ -1755,7 +1755,7 @@ tforcall :: fn(
  * @return When ci's function returns, its results moved by luaD_poscall. Raises what the code raises; a yield is a
  *     raise of LUA_YIELD, which leaves no Hemera frame to resume (plan.md 2.1).
  */
-luaV_execute :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[void, Thrown] {
+luaV_execute #threaded_dispatch :: fn(L : ptr[mut lua_State], ci_ : ptr[mut CallInfo]) -> Result[void, Thrown] {
     ci := ci_
     trap : i32
     pc : u32
