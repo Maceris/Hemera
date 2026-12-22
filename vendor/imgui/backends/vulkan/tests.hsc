@@ -47,8 +47,9 @@ TILE :: 16
  * Measured on an RTX 3080 (Windows) and on lavapipe (Mesa's llvmpipe, Linux): lavapipe rounds a blend one level lower
  * than the CPU backend in every channel where a translucent colour is drawn over another (the demo's collapsing
  * headers: 11% of the demo frame's pixels), which puts the demo frame's mean at 0.106 and its worst tile at 1; no
- * other frame passed a mean of 0.014 or a tile of 0.38 on either. No channel differed by more than 16, on both alike
- * (a 9-pixel column at a glyph's edge in the demo, where backends/cpu samples the atlas differently from both GPUs).
+ * other frame passed a mean of 0.014 or a tile of 0.38 on either. Those were measured before backends/cpu kept
+ * positions to 1/256 of a pixel, as GPUs do; since then no channel differs by more than 1 on the RTX 3080 (16 before,
+ * at a glyph's edge that lay a hair from pixel centres).
  *
  * The limits are about 3 times the worst measured: a mean of 0.3, below the 1 that one level off in every pixel would
  * give, and a tile of 3, under the tens that a misplaced draw gives (the demo or the windows moved one pixel right

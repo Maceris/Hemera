@@ -273,24 +273,38 @@ ClipBox :: struct {
     y1 : i64,
 }
 
+/**
+ * A position moved to the nearest 1/256 of a pixel, as GPUs keep them (Vulkan's subPixelPrecisionBits, 8 on most): an
+ * edge a hair from a pixel's centre is on it, so the top-left rule decides whether the pixel is drawn, as it does
+ * there.
+ */
+snapped :: fn(p : imgui.ImVec2) -> imgui.ImVec2 {
+    return f32.[intrinsics.floor(p.x * 256 + 0.5) / 256, intrinsics.floor(p.y * 256 + 0.5) / 256]
+}
+
 /** Fill a triangle into the target: colours and UVs interpolated, the texture sampled, blended over what's there. */
 raster_triangle :: fn(
     target : ptr[mut Target],
     texture : ptr[mut Texture]?,
     clip : ClipBox,
-    v0 : imgui.ImDrawVert,
+    v0_in : imgui.ImDrawVert,
     v1_in : imgui.ImDrawVert,
     v2_in : imgui.ImDrawVert
 ) {
+    v0 := v0_in
     v1 := v1_in
     v2 := v2_in
+    v0.pos = snapped(v0.pos)
+    v1.pos = snapped(v1.pos)
+    v2.pos = snapped(v2.pos)
     area := edge_function(v0.pos, v1.pos, v2.pos)
     if area == 0 {
         return void
     }
     if area < 0 {
-        v1 = v2_in
-        v2 = v1_in
+        swapped :: v1
+        v1 = v2
+        v2 = swapped
         area = -area
     }
     inv_area :: 1.0 / area
