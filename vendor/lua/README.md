@@ -203,7 +203,11 @@ Two limits a host sets on a state, which every thread of it shares; neither is u
   "z" scan, and a print's line. A float's conversion to text (`tostring`, concatenation, `format`'s `%f`, `%e`, `%g`)
   is charged by the digits and exponent it works through, a stopgap priced on base's present formatting
   (`luaO_floatsteps`); a full collection, `collectgarbage()`'s or an emergency one, by the bytes it goes over, after
-  it. Each call is charged its whole work: none has its first steps free. Once it's spent,
+  it. A table's long walks are charged after them too: a lookup or insertion that follows a hash chain past 8 links
+  (integer and float keys hash with no seed, so a script can make them collide), a step per 2 links, and a `next`
+  that goes over more than 16 empty entries; the hashes, the layout and `pairs`' order stay C Lua's (a hash part of 8
+  nodes or more keeps its state's address for it, 8 bytes more than C Lua's). Each call is
+  charged its whole work: none has its first steps free. Once it's spent,
   "budget exceeded" is raised before each instruction and at each library check, and no `pcall` catches it; a host's
   own `lua_pcall`, `lua_resume` and `lua_closethread` still give their status.
 

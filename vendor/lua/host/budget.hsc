@@ -18,6 +18,10 @@ import lua from "vendor:lua"
  *   a library's number argument, a for loop's limit), the utf8 library's bytes, and a float written in decimal
  *   (tostring, concatenation, string.format's %f, %e and %g: lobject.hsc's luaO_floatsteps, measured against base's
  *   slow float formatting); a step for each table an __index or __newindex chain goes on to;
+ * - steps for a table's long walks, charged after them: a lookup or insertion that follows a hash part's chain past 8
+ *   links (keys chosen to collide: integers and floats hash with no seed), a step per CHAINNODES links, and a `next`
+ *   that goes over more than 16 empty entries to the next one (`next(t)` again and again over a big empty part);
+ *   the hashes, the nodes' layout and pairs' order stay C Lua's (ltable.hsc's chaincharge and nextcharge);
  * - one step per LUAI_BUDGETBYTES bytes the state allocates (a concatenation, string.rep, a table growing), charged as
  *   they're allocated, and as many for the bytes a full collection goes over (an allocation failing under the memory
  *   cap runs one, collectgarbage another);
@@ -33,7 +37,8 @@ import lua from "vendor:lua"
  * next check, and no pcall can catch it (lua_pcallk and every coroutine resume give it back raised while the budget
  * is 0). So a run takes at most its budget plus the reserve, and past it only the grain of a single instruction, a
  * library check (LUAI_BUDGETSTEP steps), or what's charged after it's done: one allocation (its bytes allocated and
- * copied, as big as the memory cap lets it be) or one full collection (as long as the memory the state holds).
+ * copied, as big as the memory cap lets it be), one full collection (as long as the memory the state holds) or one
+ * walk of a table (as long as the table).
  *
  * What escapes a budget, for trusted code only: a thread with no count hook isn't charged for its instructions (a
  * coroutine a trusted script made during a run with no budget, which lcorolib's resume doesn't give a hook; the
@@ -43,12 +48,10 @@ import lua from "vendor:lua"
  * huge source, a 10 MB comment, takes about 50 times its steps' time, and a long string constant compared with ==
  * (OP_EQK) isn't charged its bytes; the sandbox has no load, so its sources are the host's. Finalizers (__gc) run with
  * hooks off: the sandbox refuses them. Before L7, collectgarbage was one too (a full collection charged a few steps):
- * it's now charged for the bytes it goes over, and the sandbox doesn't grant it anyway.
- *
- * What escapes it in the sandbox too: a table's keys that all fall in one chain of its hash part (integers or floats
- * chosen to collide: upstream's hashes for them have no seed) make each access walk the chain, which is charged as
- * one instruction. 30,000 such keys took about 1,600 times their budget (5.4 us a step) and each lookup in them about
- * 150 times; a seeded hash for numbers would close it, at the price of pairs' order differing from C Lua's.
+ * it's now charged for the bytes it goes over, and the sandbox doesn't grant it anyway. Before L7's fixes a table's
+ * keys chosen to fall in one chain of its hash part escaped it in the sandbox too (each access walked the chain,
+ * charged as one instruction: 30,000 such keys took about 1,600 times their budget to insert): those walks are
+ * charged now, as above.
  */
 
 /** How many instructions a budget's thread runs between two calls of budget_hook: the grain of a budget's yield. */

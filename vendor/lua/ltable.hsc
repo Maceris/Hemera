@@ -56,11 +56,16 @@ Limbox_aux :: struct {
     follows_pNode : Node,
 }
 
-Limbox :: struct #union {
+Limbox :: struct {
     // Upstream: Node *lastfree; the index in t.node of the node it points to here, sizenode(t) for one past the end
     lastfree : u32,
-    // Upstream: offsetof(Limbox_aux, follows_pNode), which is 8: a pointer's size, and a Node's alignment
-    padding : u8[8],
+    /*
+     * Upstream: an addition (budget). The state whose budget a long walk of the chains is charged to (chaincharge):
+     * the getters have no lua_State, and only a hash part with a Limbox (8 nodes or more) can hold a chain longer than
+     * CHAINFREE nodes. Upstream's Limbox is a union of lastfree and padding to a Node's alignment (8 bytes); this one
+     * is 16, still a multiple of it.
+     */
+    g : ptr[mut global_State]?,
 }
 
 /** Whether t's hash part has a 'lastfree' field before its nodes. */
@@ -76,6 +81,69 @@ haslastfree :: fn(t : ptr[Table]) -> bool {
 getlastfree :: fn(t : ptr[Table]) -> ptr[mut Limbox] {
     lua_assert(haslastfree(t))
     return cast[ptr[mut Limbox]](cast[rawptr](t.node.data) - size_of(Limbox))
+}
+
+/*
+ * Upstream: an addition (budget). Integer and float keys hash with no seed (hashint, l_hashfloat), so a script can
+ * choose thousands of keys of one main position, and every lookup or insertion of such a key walks their whole chain.
+ * A walk past CHAINFREE links is charged to the budget, a step for each CHAINNODES links walked, as an allocation's
+ * bytes are (luai_budgetbytes): after the walk, never raising, the budget down to 0 at most, so the next instruction or
+ * library check raises "budget exceeded". The hashes, the nodes' layout and pairs' order stay upstream's. With no
+ * budget a walk costs a count of its links and a comparison after it.
+ */
+
+/**
+ * The links of a chain a walk follows for free: as many as ordinary tables' walks reach, so they're never charged
+ * (measured on full hash parts of 2^17 random integer, float and string keys, where a few walks reach 5 to 8).
+ */
+// Upstream: an addition (budget)
+CHAINFREE : u32 : 8
+
+/**
+ * The links of a chain walked for each budget step: measured on the port (-O2, lua_assert off, x86-64), a long chain
+ * takes about 2.3 ns a link, and a plain loop's instruction (with a count hook) about 4.2 ns.
+ */
+// Upstream: an addition (budget)
+CHAINNODES : u32 : 2
+
+/**
+ * Charges the budget of t's state for a walk of t's chains that followed walked links, more than CHAINFREE (so t has a
+ * Limbox): a step for each CHAINNODES links. Never raises; with no budget, or a budget already spent, it does nothing.
+ */
+// Upstream: an addition (budget)
+chaincharge :: fn(t : ptr[Table], walked : u32) {
+    g := getlastfree(t).g or_return void
+    if g.budget > 0 {
+        budgetdebit(g, cast[i64](walked / CHAINNODES))
+    }
+}
+
+/**
+ * The empty entries of an array part luaH_next goes over for each budget step (nextcharge): measured on the port (-O2,
+ * lua_assert off, x86-64), it skips one in about 0.2 ns, and a plain loop's instruction (with a count hook) takes
+ * about 4.2 ns.
+ */
+// Upstream: an addition (budget)
+NEXTTAGS : u32 : 16
+
+/** The empty nodes of a hash part luaH_next goes over for each budget step (nextcharge): about 0.55 ns each. */
+// Upstream: an addition (budget)
+NEXTNODES : u32 : 8
+
+/**
+ * The empty entries luaH_next goes over for free (nextcharge): more than a traversal of an ordinary table skips at once
+ * (measured on full hash parts of 2^17 random integer, float and string keys, where some skips pass 8).
+ */
+// Upstream: an addition (budget)
+NEXTFREE : u32 : 16
+
+/**
+ * Takes steps off g's budget, which must be above 0, as luai_budgetbytes does: down to 0 at most, never raising, so
+ * the next instruction or library check raises "budget exceeded" once it's 0.
+ */
+// Upstream: an addition (budget)
+budgetdebit :: fn(g : ptr[mut global_State], steps : i64) {
+    g.budget = if steps >= g.budget { 0 } else { g.budget - steps }
 }
 
 /*
@@ -613,17 +681,25 @@ equalkey :: fn(k1 : ptr[TValue], n2 : ptr[Node], deadok : i32) -> i32 {
  */
 getgeneric :: fn(t : ptr[mut Table], key : ptr[TValue], deadok : i32) -> ptr[TValue] {
     n := mainpositionTV(t, key)
+    walked : u32 = 0 // Upstream: an addition (budget), the links followed
     loop {
         // check whether 'key' is somewhere in the chain
         if equalkey(key, gnode(t, n), deadok) != 0 {
-            return gval(gnode(t, n)) // that's it
+            break // that's it
         }
         nx :: gnext(gnode(t, n))
         if nx == 0 {
-            return &absentkey // not found
+            n = -1 // Upstream: an addition (budget), not found
+            break
         }
         n += nx
+        walked += 1
     }
+    // Upstream: returns in the loop; here a long walk is charged first (budget, an addition)
+    if walked > CHAINFREE {
+        chaincharge(t, walked)
+    }
+    return if n < 0 { &absentkey } else { gval(gnode(t, n)) }
 }
 
 /*
@@ -706,6 +782,7 @@ findindex :: fn(L : ptr[mut lua_State], t : ptr[mut Table], key : ptr[mut TValue
 luaH_next :: fn(L : ptr[mut lua_State], t : ptr[mut Table], key : StkId) -> Result[i32, Thrown] {
     asize :: t.asize
     i := findindex(L, t, s2v(L, key), asize)? // find original key
+    first :: i // Upstream: an addition (budget), where the search starts (nextcharge)
     loop {
         // try first array part
         tag :: getArrTag(t, i)^
@@ -713,6 +790,7 @@ luaH_next :: fn(L : ptr[mut lua_State], t : ptr[mut Table], key : StkId) -> Resu
             // a non-empty entry?
             setivalue(s2v(L, key), cast[lua_Integer](i) + 1)
             farr2val(t, i, tag, s2v(L, key + 1))
+            nextcharge(L, first, i, asize) // Upstream: an addition (budget)
             return .Ok(1)
         }
         i += 1
@@ -726,12 +804,30 @@ luaH_next :: fn(L : ptr[mut lua_State], t : ptr[mut Table], key : StkId) -> Resu
             // a non-empty entry?
             getnodekey(L, s2v(L, key), n)
             setobj2s(L, key + 1, gval(n))
+            nextcharge(L, first, i + asize, asize) // Upstream: an addition (budget)
             return .Ok(1)
         }
         i += 1
     }
     while i < cast[u32](sizenode(t))
+    nextcharge(L, first, i + asize, asize) // Upstream: an addition (budget)
     return .Ok(0) // no more elements
+}
+
+/**
+ * Charges the budget of L's state for the empty entries luaH_next went over, from traversal index first to reached
+ * (array part's entries below asize, then the hash part's), when they're more than NEXTFREE: a step for each NEXTTAGS
+ * array entries and each NEXTNODES nodes. A traversal goes over each entry once, but a `next` from the same key again
+ * and again (from nil, before a million empty slots) went over them each time, charged one call. Never raises
+ * (budgetdebit).
+ */
+// Upstream: an addition (budget)
+nextcharge :: fn(L : ptr[mut lua_State], first : u32, reached : u32, asize : u32) {
+    if reached - first > NEXTFREE && G(L).budget > 0 {
+        tags :: min(reached, asize) - min(first, asize)
+        nodes :: if reached > max(first, asize) { reached - max(first, asize) } else { 0 } // none when it ends in the array
+        budgetdebit(G(L), cast[i64](tags / NEXTTAGS) + cast[i64](nodes / NEXTNODES))
+    }
 }
 
 /* Extra space in Node array if it has a lastfree entry */
@@ -1052,6 +1148,7 @@ allochash :: fn(L : ptr[mut lua_State], t : ptr[mut Table], lsize : i32) -> Resu
         t.node = view_of(cast[ptr[mut Node]](newhash + size_of(Limbox)), cast[usize](size))
         t.lsizenode = cast[lu_byte](lsize) // Upstream: set below; getlastfree reads it first here
         getlastfree(t).lastfree = cast[u32](size) // all positions are free
+        getlastfree(t).g = G(L) // Upstream: an addition (budget), chaincharge's state
     }
     t.lsizenode = cast[lu_byte](lsize)
     setnodummy(t) // signal that it is not using dummy node
@@ -1378,11 +1475,16 @@ insertkey :: fn(t : ptr[mut Table], key : ptr[TValue], value : ptr[TValue]) -> i
              * is colliding node out of its main position?
              * yes; move colliding node into free position
              */
+            walked : u32 = 0 // Upstream: an addition (budget), the links followed
             loop {
                 // find previous
                 othern += gnext(gnode(t, othern))
+                walked += 1
             }
             while othern + gnext(gnode(t, othern)) != mp
+            if walked > CHAINFREE {
+                chaincharge(t, walked) // Upstream: an addition (budget)
+            }
             setgnext(gnode(t, othern), f - othern) // rechain to point to 'f'
             gnode(t, f)^ = gnode(t, mp)^ // copy colliding node into free pos. (mp->next also goes)
             if gnext(gnode(t, mp)) != 0 {
@@ -1467,19 +1569,26 @@ luaH_newkey :: fn(
 getintfromhash :: fn(t : ptr[mut Table], key : lua_Integer) -> ptr[TValue] {
     n := hashint(t, key)
     lua_assert(ikeyinarray(t, key) == 0)
+    walked : u32 = 0 // Upstream: an addition (budget), the links followed
     loop {
         // check whether 'key' is somewhere in the chain
         nd :: gnode(t, n)
         if keyisinteger(nd) && keyival(nd) == key {
-            return gval(nd) // that's it
+            break // that's it
         }
         nx :: gnext(nd)
         if nx == 0 {
+            n = -1 // Upstream: an addition (budget), not found
             break
         }
         n += nx
+        walked += 1
     }
-    return &absentkey
+    // Upstream: returns in the loop; here a long walk is charged first (budget, an addition)
+    if walked > CHAINFREE {
+        chaincharge(t, walked)
+    }
+    return if n < 0 { &absentkey } else { gval(gnode(t, n)) }
 }
 
 /** Whether t[key] is empty, for a key not in t's array part. */

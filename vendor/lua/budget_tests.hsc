@@ -705,6 +705,131 @@ failed_allocations_charge_their_collections #test :: fn(t : ptr[mut testing.T]) 
     return .Ok
 }
 
+/*
+ * Keys that all fall in one chain of a hash part: integer and float keys hash with no seed (ltable.hsc's hashint and
+ * l_hashfloat), so a script can choose them. In a hash part of 32768 nodes the integers j * M and the floats
+ * (2^30 + j * M) / 2^31 (whose hash is 2^30 + j * M) all have one main position each; P and PF are the same in 4096
+ * nodes. Each lookup or insertion of such a key walks the chain, and `next` walks it to find its key. E's array part
+ * and EH's hash part are 100000 empty entries, which `next(E)` goes over each time.
+ */
+FLOOD_SETUP : string :
+    \\M = 32767
+    \\local function ints(n, m) local t = {} for j = 1, n do t[j * m] = true end return t end
+    \\local function floats(n, m) local t = {} for j = 1, n do t[(2^30 + j * m) / 2^31] = true end return t end
+    \\I = ints(20000, M) I2 = ints(20000, M) F = floats(20000, M) F2 = floats(20000, M)
+    \\P = ints(3000, 4095) PF = floats(3000, 4095)
+    \\E = {} for i = 1, 100000 do E[i] = true end for i = 1, 100000 do E[i] = nil end
+    \\EH = {} for i = 1, 100000 do EH[i + 0.5] = true end for i = 1, 100000 do EH[i + 0.5] = nil end
+
+/** Scripts on FLOOD_SETUP's tables, each walking its chain far more than a budget of 100000 steps pays for. */
+FLOOD_SCRIPTS :: string.[
+    "for j = 20001, 21000 do I2[j * M] = true end",
+    "for j = 20001, 21000 do F2[(2^30 + j * M) / 2^31] = true end",
+    "for j = 1, 1000 do local x = I[30001 * M] end",
+    "for j = 1, 1000 do local x = F[(2^30 + 30001 * M) / 2^31] end",
+    "for j = 1, 1000 do local x = rawget(I, 30001 * M) end",
+    "for j = 1, 1000 do local n = #F end",
+    "for k in pairs(P) do end",
+    "for k in pairs(PF) do end",
+    "for j = 1, 1000 do next(E) end",
+    "for j = 1, 100 do next(EH) end"
+]
+
+/*
+ * A walk of a hash part's chain past ltable.hsc's CHAINFREE links, and a `next` over more than NEXTFREE empty
+ * entries, are charged to the budget: before the fix each of FLOOD_SCRIPTS ran to its end on a budget of 100000 steps,
+ * charged only its few thousand instructions (FLOOD_TIMED_SCRIPTS took 420 to 3,200 times a plain loop's time for
+ * each step; now 0.8 to 1).
+ */
+colliding_keys_charge_their_chains #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    L := testing.require_some(t, state_for_tests(), "a state")?
+    defer lua_close(L)
+    test_done(luaL_openlibs(L))
+    testing.require_eq(t, api_run(L, FLOOD_SETUP, "=setup"), LUA_OK, "the setup")?
+    test_done(lua_settop(L, 0))
+    for code in FLOOD_SCRIPTS {
+        run := run_budgeted(L, code, "=flood", 100000, 1000000, false)
+        co := testing.require_some(t, lua_tothread(L, -1), "the thread")?
+        testing.expect_eq(t, run.status, LUA_ERRRUN, code)
+        if run.status == LUA_ERRRUN {
+            testing.expect(t, text_ends_with(thread_top_text(co), "budget exceeded"), code)
+        }
+        test_done(lua_settop(L, 0))
+    }
+    return .Ok
+}
+
+/*
+ * Ordinary tables' walks are never charged: lookups, which allocate nothing, in an array part and in full hash parts
+ * of 2^17 nodes (random integers, floats or strings), hits and misses, and traversals of them, run with no count hook
+ * (so their instructions aren't charged), spend nothing at all.
+ */
+ordinary_tables_charge_no_chains #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    L := testing.require_some(t, state_for_tests(), "a state")?
+    defer lua_close(L)
+    test_done(luaL_openlibs(L))
+    setup ::
+        \\math.randomseed(42) A = {} R = {} RK = {} FR = {} FK = {} S = {} SK = {}
+        \\for i = 1, 1 << 17 do
+        \\  A[i] = i
+        \\  local k = math.random(1, 1 << 40) R[k] = i RK[i] = k
+        \\  local f = math.random() * 1e6 FR[f] = i FK[i] = f
+        \\  local s = 'k' .. i S[s] = i SK[i] = s
+        \\end
+        \\X = {
+        \\  function() for i = 1, 1 << 17 do local x = A[A[i]] end end,
+        \\  function() for i = 1, 1 << 17 do local x = R[RK[i]] end end,
+        \\  function() for i = 1, 1 << 17 do local x = R[RK[i] + 1] end end,
+        \\  function() for i = 1, 1 << 17 do local x = FR[FK[i]] end end,
+        \\  function() for i = 1, 1 << 17 do local x = FR[FK[i] + 0.5] end end,
+        \\  function() for i = 1, 1 << 17 do local x = S[SK[i]] end end,
+        \\  function() for k in pairs(R) do end end,
+        \\  function() for k in pairs(FR) do end end,
+        \\  function() for k in pairs(S) do end end,
+        \\  function() for k in pairs(G) do end end}
+        \\G = {} for i = 1, 1000 do G[i] = i end for i = 1, 1000 do if i % 100 ~= 0 then G[i] = nil end end
+    testing.require_eq(t, api_run(L, setup, "=setup"), LUA_OK, "the setup")?
+    test_done(lua_settop(L, 0))
+    // X's functions, in order
+    names :: string.[
+        "array part hits",
+        "random integer hits",
+        "random integer misses",
+        "random float hits",
+        "random float misses",
+        "string hits",
+        "pairs over random integers",
+        "pairs over random floats",
+        "pairs over strings"
+    ]
+    for name, i in names {
+        testing.expect_eq(t, spent_calling(L, cast[lua_Integer](i) + 1), 0, name)
+    }
+    /*
+     * An array part of 1024 with every hundredth entry set: each `next` skips 99, charged 99 / NEXTTAGS steps, and the
+     * last goes over the array's 24 last entries; before a fix of the charge's own, the first `next` found in the
+     * array part was charged 2^32 nodes, spending the whole budget.
+     */
+    sparse :: spent_calling(L, 10)
+    testing.expect_ge(t, sparse, 10 * (99 / cast[i64](NEXTTAGS)), "pairs over a sparse array part")
+    testing.expect_le(t, sparse, 10 * (99 / cast[i64](NEXTTAGS)) + 2, "pairs over a sparse array part")
+    return .Ok
+}
+
+/**
+ * What L's state's budget spent calling X[i] from a budget of 100000000, which it must not exhaust; -1 if it raised.
+ */
+spent_calling :: fn(L : ptr[mut lua_State], i : lua_Integer) -> i64 {
+    _ = test_ok(lua_getglobal(L, "X"))
+    _ = test_ok(lua_geti(L, -1, i))
+    lua_setbudget(L, 100000000)
+    status := test_ok(lua_pcall(L, 0, 0, 0))
+    spent := 100000000 - lua_getbudget(L)
+    lua_setbudget(L, LUA_NOBUDGET)
+    test_done(lua_settop(L, 0))
+    return if status == LUA_OK { spent } else { -1 }
+}
+
 /**
  * The time code took for each budget step it spent, in ns: the least of 3 runs, each on a new thread with a count hook
  * (so its instructions are charged too) and a budget too big to run out.
@@ -767,5 +892,26 @@ steps_take_about_an_instructions_time #test :: fn(t : ptr[mut testing.T]) -> tes
         testing.note(t, "%: % ns a step, % times the loop's", code, ns, ns / plain)
         testing.expect_lt(t, ns, 25.0 * plain, code)
     }
+    testing.require_eq(t, api_run(L, FLOOD_SETUP, "=flood"), LUA_OK, "the flood's setup")?
+    test_done(lua_settop(L, 0))
+    for code in FLOOD_TIMED_SCRIPTS {
+        ns :: ns_per_step(L, code)
+        testing.note(t, "%: % ns a step, % times the loop's", code, ns, ns / plain)
+        testing.expect_lt(t, ns, 25.0 * plain, code)
+    }
     return .Ok
 }
+
+/** Code of FLOOD_SETUP's each taking tens of milliseconds, for steps_take_about_an_instructions_time. */
+FLOOD_TIMED_SCRIPTS :: string.[
+    "local t = {} for j = 1, 20000 do t[j * M] = true end",
+    "local t = {} for j = 1, 20000 do t[(2^30 + j * M) / 2^31] = true end",
+    "for j = 1, 100 do local x = I[30001 * M] end",
+    "for j = 1, 100 do local x = F[(2^30 + 30001 * M) / 2^31] end",
+    "for j = 1, 100 do local x = rawget(I, 30001 * M) end",
+    "for j = 1, 100 do local n = #F end",
+    "for k in pairs(P) do end",
+    "for k in pairs(PF) do end",
+    "for j = 1, 100 do next(E) end",
+    "for j = 1, 10 do next(EH) end"
+]
