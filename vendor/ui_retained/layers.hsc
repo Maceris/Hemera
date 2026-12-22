@@ -13,7 +13,7 @@ import imgui from "vendor:imgui"
  * directly or through others, is in its group. Only the top group has the mouse and the keyboard.
  */
 
-/** The backdrop's window: no surface's, as no id has a space. */
+/** The backdrop's window, unless Ui.backdrop says otherwise: no surface's, as no id has a space. */
 BACKDROP :: "ui_retained backdrop"
 
 /** How many places a group has in a window's rank: see rank_of. */
@@ -248,8 +248,12 @@ close_surfaces :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext]) {
     if last == NO_NODE {
         return void
     }
-    // ImGui's own popups come first: Escape has closed one if one was open
-    if !ui.popup_open && imgui.is_key_pressed(g, .Escape, false) && !edits_text_in(ui, g, last) {
+    // ImGui's own popups come first: Escape has closed one if one was open. With a tool focused, it's the tool's
+    focused :: match g.nav_window {
+        case Some(window) => is_tools(ui, window)
+        case None => false
+    }
+    if !ui.popup_open && !focused && imgui.is_key_pressed(g, .Escape, false) && !edits_text_in(ui, g, last) {
         // Taken, or a TextInput being edited elsewhere would undo what's typed too
         imgui.set_key_owner(g, .Escape, node_at(ui, last).imgui_id, imgui.ImGuiInputFlags_LockThisFrame)
         close(ui, last)
@@ -267,7 +271,8 @@ close_surfaces :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext]) {
     match g.hovered_window {
         case Some(window) => {
             root :: window.root_window or_else window
-            if (root.flags & imgui.ImGuiWindowFlags_Popup) != 0 {
+            // A press on a tool leaves the program's as it was, to be looked at
+            if (root.flags & imgui.ImGuiWindowFlags_Popup) != 0 || is_tools(ui, window) {
                 return void
             }
         }
@@ -369,7 +374,7 @@ submit_backdrop :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext]) {
     imgui.set_next_window_pos(g, f32.[0, 0])
     imgui.set_next_window_size(g, ui.display)
     imgui.push_style_var_float(g, .WindowBorderSize, 0)
-    open :: imgui.begin(g, BACKDROP, null, flags)
+    open :: imgui.begin(g, ui.backdrop, null, flags)
     imgui.pop_style_var(g)
     if open {
         look :: look_of(&ui.theme, .Box, "backdrop", States_None)
@@ -384,10 +389,12 @@ submit_backdrop :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext]) {
  */
 order_windows :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext]) {
     runtime.array_reset(&ui.ranked)
-    backdrop :: imgui.im_hash_str(BACKDROP, 0)
+    backdrop :: imgui.im_hash_str(ui.backdrop, 0)
     highest : u32 = 0
     // The lowest rank that's over a higher
     wrong : u32 = 0xffff_ffff
+    // Whether a window that isn't the UI's is over one that is
+    under := false
     for window in g.windows {
         if window.dock_is_active && (window.flags & imgui.ImGuiWindowFlags_ChildWindow) != 0 {
             // Docked: it goes with what it's docked in
@@ -398,6 +405,7 @@ order_windows :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext]) {
             index = window_docked_in(ui, g, window.id)
         }
         if index == NO_NODE && (window.id != backdrop || ui.modals == 0) {
+            under = under || (ui.ranked.count > 0 && window.active && is_over(window))
             continue
         }
         rank :: if index == NO_NODE { ui.modals * GROUP_RANKS } else { rank_of(ui, index) }
@@ -406,6 +414,9 @@ order_windows :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext]) {
             wrong = min(wrong, rank)
         }
         highest = max(highest, rank)
+    }
+    if ui.on_top && under {
+        wrong = 0
     }
     if wrong == 0xffff_ffff {
         return void
@@ -426,6 +437,45 @@ order_windows :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext]) {
         match popup {
             case Some(window) => imgui.bring_window_to_display_front(g, window)
             case None => {}
+        }
+    }
+}
+
+/** Whether a window's one a tool's would have to be brought over: not a child, a popup or a tooltip. */
+is_over :: fn(window : ptr[imgui.ImGuiWindow]) -> bool {
+    aside :: imgui.ImGuiWindowFlags_ChildWindow | imgui.ImGuiWindowFlags_Popup | imgui.ImGuiWindowFlags_Tooltip
+    return (window.flags & aside) == 0
+}
+
+/**
+ * Have a tool's UI, drawn over another's, keep the keyboard while that has a modal up, which would take it back, and
+ * what's done to the tool, a press or Escape, close none of the other's surfaces.
+ *
+ * @param ui The program's UI.
+ * @param tool The tool's; it must last until remove_tool, or ui's freed.
+ */
+add_tool :: fn(ui : ptr[mut Ui], tool #escaping : ptr[mut Ui]) {
+    runtime.array_add(&ui.tools, tool)
+}
+
+/** Whether a window's a tool's (add_tool), its backdrop too. */
+is_tools :: fn(ui : ptr[mut Ui], window : ptr[mut imgui.ImGuiWindow]) -> bool {
+    root :: window.root_window or_else window
+    for tool in ui.tools {
+        backdrop :: tool.modals != 0 && root.id == imgui.im_hash_str(tool.backdrop, 0)
+        if backdrop || surface_of_window(tool, root.id) != NO_NODE {
+            return true
+        }
+    }
+    return false
+}
+
+/** Undo add_tool; nothing if it wasn't called. */
+remove_tool :: fn(ui : ptr[mut Ui], tool : ptr[mut Ui]) {
+    for each, i in ui.tools {
+        if each == tool {
+            runtime.array_remove(&ui.tools, i)
+            return void
         }
     }
 }
@@ -457,6 +507,9 @@ hold_focus :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext]) {
             index :: surface_of_window(ui, root.id)
             if (root.flags & imgui.ImGuiWindowFlags_Popup) != 0
                 || (index != NO_NODE && group_of(ui, index) == ui.modals) {
+                return void
+            }
+            if is_tools(ui, window) {
                 return void
             }
         }

@@ -1,0 +1,26 @@
+token surface "#1b1e24"
+token well "#14161a"
+token accent "#c07a2c"
+token control "#2e333d"
+token control.hovered "#3b414e"
+token wrong "#ff8a80"
+
+style box class=panel background=surface border="#3a414c" padding=8 gap=6
+style box class=held background="#4a3517" padding=6
+style box class=well background=well padding=6
+style scroll class=well background=well padding=6
+style box class=clear background="#00000000"
+style button class=clear background="#00000000"
+style button class=clear states=hovered background="#00000000"
+style button class=clear states=held background="#00000000"
+style button class=clear states=focused border="#00000000"
+style button class=tab background="#00000000" padding-x=8 padding-y=4
+style button class=tab-on background=control padding-x=8 padding-y=4
+style button class=fold background="#00000000" padding-x=4 padding-y=1
+style button class=row background="#00000000" padding-x=4 padding-y=1
+style button class=row states=hovered background=control
+style button class=row-off background="#00000000" text=text.muted padding-x=4 padding-y=1
+style button class=row-on background=accent padding-x=4 padding-y=1
+style button class=row-held background="#4a3517" padding-x=4 padding-y=1
+style label class=wrong text=wrong
+style label class=heading text=text.muted

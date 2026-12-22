@@ -53,12 +53,23 @@ Condition :: struct {
     constant : bool,
 }
 
+/** What an attribute was given, as written. */
+Source :: struct {
+    /** The Decl it's of. */
+    decl : u32,
+    /** The attribute; "text" for a value without a name. */
+    attribute : string,
+    text : string,
+}
+
 /** Markup, compiled. */
 Code :: struct {
-    exprs  : Expr[..],
-    parts  : Part[..],
-    params : Param[..],
-    decls  : Decl[..],
+    /** Attributes given text, in the Decls' order. */
+    sources : Source[..],
+    exprs   : Expr[..],
+    parts   : Part[..],
+    params  : Param[..],
+    decls   : Decl[..],
     /** The first of the surfaces, which are siblings; NO_DECL for none. */
     first : u32 = NO_DECL,
     /** The last of them, or NO_DECL. */
@@ -169,6 +180,7 @@ free_code :: fn(code : ptr[mut Code]) {
         ui_retained.free_text(text)
     }
     runtime.array_free(&code.texts)
+    runtime.array_free(&code.sources)
     runtime.array_free(&code.exprs)
     runtime.array_free(&code.parts)
     runtime.array_free(&code.params)

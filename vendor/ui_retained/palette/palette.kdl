@@ -1,0 +1,16 @@
+// The palette, over palette.hsc's View
+
+surface "ui_retained-palette" class=palette modal=#true focus=#true x=center y=start width=520 visible=open closes=#true closes-on-click=#false on-close="close" {
+    text-input "" id=query width=grow capacity=1000 on-change="type(text: event.text)" on-submit="enter"
+    label "{hint}" id=hint class=muted width=grow visible="hint.count > 0"
+    label "{error}" id=error class=wrong width=grow visible="error.count > 0"
+    scroll id=list width=grow height=280 gap=0 visible="rows.count > 0" {
+        for row in=rows key="row.name" {
+            column id=row class="{row.chosen ? 'row-on' : 'row'}" width=grow gap=0 {
+                button "{row.name}" id=run class="{row.enabled ? 'name' : 'name-off'}" on-click="choose(name: row.name)"
+                label "{row.about}" class=muted width=grow visible="row.about.count > 0"
+            }
+        }
+    }
+    label "No action's name has that." class=muted visible="rows.count == 0 && hint.count == 0"
+}

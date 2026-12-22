@@ -102,6 +102,7 @@ compile_attributes :: fn(compiler : ptr[mut Compiler], node : ptr[kdl.Node], dec
             set_view(compiler, decl, text_of_value(&given))
         }
         else if has_text {
+            note_source(compiler, "text", &given)
             decl.text = text_of_attribute(compiler, &given)
         }
         else {
@@ -133,9 +134,23 @@ compile_attributes :: fn(compiler : ptr[mut Compiler], node : ptr[kdl.Node], dec
         if value.kind == .Null {
             continue
         }
+        note_source(compiler, property.name, &value)
         compile_attribute(compiler, decl, property.name, &value)
     }
     apply_limits(compiler, decl, node)
+}
+
+/** Keep what an attribute of the Decl being read was given, for the inspector, if it's text: that may have values. */
+note_source :: fn(compiler : ptr[mut Compiler], name : string, value : ptr[kdl.Value]) {
+    if value.kind == .String {
+        code :: compiler.code
+        source :: Source.{
+            decl = cast[u32](code.decls.count),
+            attribute = keep(code, name),
+            text = keep(code, text_of_value(value)),
+        }
+        runtime.array_add(&code.sources, source)
+    }
 }
 
 /** Read one attribute, which the element has. */
@@ -412,7 +427,11 @@ set_view :: fn(compiler : ptr[mut Compiler], decl : ptr[mut Decl], name : string
 
 /** An action and its parameters: "graph.save" or "graph.add(kind: 'mill', x: 2)". */
 call_of_value :: fn(compiler : ptr[mut Compiler], value : ptr[kdl.Value]) -> ActionCall {
-    text :: text_of_value(value)
+    return compile_call(compiler, text_of_value(value), true)
+}
+
+/** Compile an action and its parameters, which may use event if it's one's; its action is empty if it's wrong. */
+compile_call :: fn(compiler : ptr[mut Compiler], text : string, in_event : bool) -> ActionCall {
     code :: compiler.code
     open :: strings.find(text, "(") or_else text.count
     name :: strings.trim(strings.slice(text, 0, open))
@@ -429,7 +448,7 @@ call_of_value :: fn(compiler : ptr[mut Compiler], value : ptr[kdl.Value]) -> Act
         return call
     }
     parser := Parser.{compiler = compiler, bytes = string_bytes(text), at = open + 1, start = code.exprs.count}
-    compiler.in_event = true
+    compiler.in_event = in_event
     defer compiler.in_event = false
     if !take(&parser, ")") {
         loop {

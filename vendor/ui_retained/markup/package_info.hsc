@@ -58,6 +58,14 @@
  *   key after it: "buy.hammer".
  * - load again keeps the nodes that are still there (instances.hsc), and so what's scrolled, open and typed.
  * - Themes have files too (themes.hsc).
+ * - A program can have its files in it (embedded.hsc), loaded by load_embedded, and check them as it's compiled, so
+ *   that a name that isn't there, or an action's parameter of the wrong type, fails the build with its file and line:
+ *
+ *       FILES :: EmbeddedFile.[.{name = "shop.kdl", data = #file_data("shop.kdl")}]
+ *       #run check[Shop](FILES, "shop.kdl", "", set_up)
+ *
+ * - An action's call can be written as text, and text run as one (calls.hsc). origin_of and add_bindings say where a
+ *   node was written, and what each of its attributes is worked out from (bindings.hsc).
  *
  * Each frame is refresh, then ui_retained.frame.
  */

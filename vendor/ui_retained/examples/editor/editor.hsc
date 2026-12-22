@@ -2,21 +2,25 @@
  * An editor's window from files: editor.kdl says what's in it, with a menu and a dialog that are templates from
  * controls.kdl. The menus, the documents and the layers are this program's data; the documents and tools are windows,
  * which a user would dock where they like. It's drawn by the software renderer, with no window: with a menu open into
- * menu.bmp, and with a dialog into dialog.bmp.
+ * menu.png, with a dialog into dialog.png, and with the tools over it, the inspector into inspector.png and the command
+ * palette into palette.png. In a program with a window F12 and Ctrl+Shift+P open those.
  *
  * Run it in its folder, where the files are.
  */
 package editor_example
 
 import runtime from "base:runtime"
+import png from "std:encoding/png"
 import io
 import os from "std:os"
 import strings from "std:strings"
 import imgui from "vendor:imgui"
 import imgui_impl_cpu from "vendor:imgui/backends/cpu"
 import ui_retained from "vendor:ui_retained"
+import ui_retained_inspector from "vendor:ui_retained/inspector"
 import ui_retained_markup from "vendor:ui_retained/markup"
 import ui_retained_markup_watch as watch from "vendor:ui_retained/markup/watch"
+import ui_retained_palette from "vendor:ui_retained/palette"
 
 WIDTH :: 960
 HEIGHT :: 600
@@ -49,6 +53,26 @@ Editor :: struct {
     layers    : Layer[..],
     log       : string[..],
     about     : bool,
+}
+
+/** The files, checked as this is compiled: a name in them that isn't one of the program's fails the build. */
+FILES :: ui_retained_markup.EmbeddedFile.[
+    .{name = "editor.kdl", data = #file_data("editor.kdl")},
+    .{name = "controls.kdl", data = #file_data("controls.kdl")},
+    .{name = "theme.kdl", data = #file_data("theme.kdl")}
+]
+#run ui_retained_markup.check[Editor](FILES, "editor.kdl", "theme.kdl", set_up)
+
+/** Give the markup what it names. */
+set_up :: fn(actions : ptr[mut ui_retained.Actions], markup : ptr[mut ui_retained_markup.Markup]) {
+    _ = ui_retained.register_surface_actions(actions)
+    _ = ui_retained.register(actions, "document.new", new_document)
+    _ = ui_retained.register(actions, "app.about", show_about)
+    _ = ui_retained.register(actions, "layer.show", show_layer)
+    _ = ui_retained.describe(actions, "document.new", "Makes a document called Untitled.")
+    _ = ui_retained.describe(actions, "app.about", "Shows what this is, or stops showing it.")
+    _ = ui_retained.describe(actions, "layer.show", "Shows a layer, or hides it.")
+    _ = ui_retained.describe(actions, "dock.reset", "Puts every window back where it started.")
 }
 
 Nothing :: struct {}
@@ -109,41 +133,35 @@ make_editor :: fn() -> ptr[mut Editor] {
     return editor
 }
 
-/** A 32-bit BMP of the target, top row first. */
-write_bmp :: fn(target : ptr[imgui_impl_cpu.Target], path : string) -> bool {
+/** Write the target as a PNG; whether it was. */
+write_png :: fn(target : ptr[imgui_impl_cpu.Target], path : string) -> bool {
+    pixels : u8[..]
+    defer runtime.array_free(&pixels)
+    for at in cast[usize](0)..<target.width * target.height {
+        // Blue, green, red
+        for from in usize.[at * 4 + 2, at * 4 + 1, at * 4] {
+            runtime.array_add(&pixels, if from < target.pixels.count { target.pixels[from] } else { 0 })
+        }
+        runtime.array_add(&pixels, 255)
+    }
     file : u8[..]
     defer runtime.array_free(&file)
-    bytes :: cast[u32](target.pixels.count)
-    runtime.array_add(&file, 'B')
-    runtime.array_add(&file, 'M')
-    // Sizes, then a negative height, which puts the top row first
-    header :: u32.[
-        54 + bytes, 0, 54, 40, cast[u32](target.width), bit_cast[u32](-cast[i32](target.height)), 1 | (32 << 16), 0,
-        bytes, 2835, 2835, 0, 0
-    ]
-    for value in header {
-        for shift in u32.[0, 8, 16, 24] {
-            runtime.array_add(&file, cast[u8]((value >> shift) & 0xFF))
-        }
-    }
-    for byte in target.pixels {
-        runtime.array_add(&file, byte)
-    }
-    return os.write_entire_file(path, string_of_bytes(file)) == null
+    return png.encode(&file, pixels, target.width, target.height)
+        && os.write_entire_file(path, string_of_bytes(file)) == null
 }
 
 main :: fn() -> int {
     editor :: make_editor()
     actions :: new(ui_retained.Actions)
     actions.app = editor
-    _ = ui_retained.register_surface_actions(actions)
-    _ = ui_retained.register(actions, "document.new", new_document)
-    _ = ui_retained.register(actions, "app.about", show_about)
-    _ = ui_retained.register(actions, "layer.show", show_layer)
     ui :: new(ui_retained.Ui)
     ui^ = ui_retained.make(actions)
     markup :: ui_retained_markup.make(ui, editor, "editor.kdl")
+    set_up(actions, markup)
     files :: watch.make(markup, "editor.kdl", "theme.kdl")
+    inspector :: ui_retained_inspector.make(ui)
+    ui_retained_inspector.add_markup(inspector, markup)
+    palette :: ui_retained_palette.make(ui)
 
     g :: imgui.create_context()
     defer imgui.destroy_context(g)
@@ -157,7 +175,7 @@ main :: fn() -> int {
     target : imgui_impl_cpu.Target
     defer imgui_impl_cpu.free_target(&target)
     wrote := true
-    for each in 0..<16 {
+    for each in 0..<24 {
         if watch.poll(files) == .Wrong {
             ui_retained_markup.log_issues(markup)
         }
@@ -166,14 +184,27 @@ main :: fn() -> int {
             _ = ui_retained.set_hidden(ui, ui_retained.find(ui, "main.row-1.button-1.Help.menu").node, false)
         }
         if each == 8 {
-            wrote = write_bmp(&target, "menu.bmp") && wrote
+            wrote = write_png(&target, "menu.png") && wrote
             _ = ui_retained.set_hidden(ui, ui_retained.find(ui, "main.row-1.button-1.Help.menu").node, true)
             editor.about = true
+        }
+        if each == 12 {
+            wrote = write_png(&target, "dialog.png") && wrote
+            editor.about = false
+            inspector.view.open = true
+            ui_retained_inspector.select(inspector, ui_retained.find(ui, "main//reset").node)
+        }
+        if each == 18 {
+            wrote = write_png(&target, "inspector.png") && wrote
+            inspector.view.open = false
+            ui_retained_palette.open(palette)
         }
         ui_retained_markup.refresh(markup)
         g.io.delta_time = 1.0 / 60.0
         imgui.new_frame(g)
         ui_retained.frame(ui, g)
+        ui_retained_inspector.frame(inspector, g)
+        ui_retained_palette.frame(palette, g)
         imgui.render(g)
         match imgui.get_draw_data(g) {
             case Some(draw_data) => {
@@ -188,8 +219,12 @@ main :: fn() -> int {
         io.println("editor.kdl wasn't loaded: run this in its folder")
         return 1
     }
-    wrote = write_bmp(&target, "dialog.bmp") && wrote
-    io.println(if wrote { "wrote menu.bmp and dialog.bmp" } else { "couldn't write menu.bmp and dialog.bmp" })
+    wrote = write_png(&target, "palette.png") && wrote
+    io.println(
+        if wrote { "wrote menu.png, dialog.png, inspector.png and palette.png" } else { "couldn't write them all" }
+    )
+    ui_retained_palette.free_palette(palette)
+    ui_retained_inspector.free_inspector(inspector)
     watch.free_files(files)
     ui_retained_markup.free_markup(markup)
     ui_retained.free_ui(ui)

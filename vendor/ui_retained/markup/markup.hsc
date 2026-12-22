@@ -235,6 +235,15 @@ translated :: fn(markup : ptr[mut Markup], key : string) -> string? {
  * @return Whether it was loaded.
  */
 load :: fn(markup : ptr[mut Markup], text : string) -> bool {
+    if !compile(markup, text) {
+        return false
+    }
+    put_in(markup)
+    return true
+}
+
+/** Compile a text into Markup.next, which put_in puts in use; false if anything's wrong, with nothing in it. */
+compile :: fn(markup : ptr[mut Markup], text : string) -> bool {
     free_issues(markup)
     if markup.ui.submitting {
         add_issue(markup, kdl.Position.{}, "markup can't be loaded by a view")
@@ -270,13 +279,17 @@ load :: fn(markup : ptr[mut Markup], text : string) -> bool {
         free_code(&markup.next)
         return false
     }
+    return true
+}
+
+/** Have the UI be what compile made. */
+put_in :: fn(markup : ptr[mut Markup]) {
     old :: markup.code
     markup.code = markup.next
     markup.next = old
     free_texts(&markup.problems)
     build(markup)
     free_code(&markup.next)
-    return true
 }
 
 /** Report surfaces with the id of one that isn't this markup's, or of one elsewhere in it. */

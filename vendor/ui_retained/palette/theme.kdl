@@ -1,0 +1,11 @@
+token surface "#1f2329"
+token accent "#4f8fd6"
+
+style box class=palette background=surface border="#3a414c" corner=8 padding=10 gap=6
+style box class=row padding-x=8 padding-y=3 corner=4
+style box class=row-on background="#34455c" padding-x=8 padding-y=3 corner=4
+style button class=name background="#00000000" padding=0
+style button class=name-off background="#00000000" text=text.muted padding=0
+style button class=name states=focused border="#00000000"
+style button class=name-off states=focused border="#00000000"
+style label class=wrong text="#ff8a80"

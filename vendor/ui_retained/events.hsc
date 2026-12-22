@@ -178,6 +178,68 @@ happened :: fn(ui : ptr[Ui], node : Handle, kind : EventKind) -> bool {
  */
 WatchFn :: alias fn(user : rawptr, ui : ptr[mut Ui], event : Event)
 
+/** What's told of each event: watch_events adds one. */
+Watcher :: struct {
+    run : WatchFn,
+    /** Given to run, and what tells it from others. */
+    user : rawptr,
+}
+
+/**
+ * Asked before an event of a node's runs the action it's bound to, and before anything's told of it: true to hold it,
+ * which drops it as if it hadn't happened. Emitting it again (emit) lets it happen later. For a debugger's breakpoints.
+ *
+ * @param user Ui.hold_user.
+ * @param ui The UI. It may change nodes, but not remove any.
+ * @param event The event, whose node is there.
+ * @param action The action, which can run.
+ */
+HoldFn :: alias fn(user : rawptr, ui : ptr[mut Ui], event : Event, action : ptr[Action]) -> bool
+
+/**
+ * Have a function told of each event as it's dispatched, after those added before it.
+ *
+ * @param ui The UI.
+ * @param run The function.
+ * @param user Given to run; it must last until stop_watching, or the UI's freed. Not one that's watching already.
+ */
+watch_events :: fn(ui : ptr[mut Ui], run : WatchFn, user #escaping : rawptr) {
+    runtime.array_add(&ui.watchers, Watcher.{run = run, user = user})
+}
+
+/** Stop telling what watch_events was given user for; nothing if there's none. */
+stop_watching :: fn(ui : ptr[mut Ui], user : rawptr) {
+    for each, i in ui.watchers {
+        if each.user == user {
+            runtime.array_remove(&ui.watchers, i)
+            return void
+        }
+    }
+}
+
+/** The action a node's event is bound to, whose index it is in the UI's actions; NO_ACTION if it's none. */
+bound_action :: fn(ui : ptr[mut Ui], node : Handle, kind : EventKind) -> u32 {
+    at :: index_of(ui, node)
+    return if at == NO_NODE { NO_ACTION } else { node_at(ui, at).bindings[kind_index(kind)].action }
+}
+
+/** Whether Ui.hold holds an event. */
+is_held :: fn(ui : ptr[mut Ui], event : Event) -> bool {
+    hold :: ui.hold or_return false
+    actions :: ui.actions or_return false
+    index :: bound_action(ui, event.node, event.kind)
+    at :: cast[usize](index)
+    if at >= actions.list.count || !is_enabled(actions, index) {
+        return false
+    }
+    // Is_enabled may have registered another, which moves the list
+    if at >= actions.list.count {
+        return false
+    }
+    action := actions.list[at]
+    return hold(ui.hold_user, ui, event, &action)
+}
+
 /** Run the actions bound to the frame's events, in order. One whose node an earlier one removed isn't run. */
 dispatch :: fn(ui : ptr[mut Ui]) {
     // What an action emits waits for the next frame: two that emit each other would never end
@@ -192,9 +254,16 @@ dispatch :: fn(ui : ptr[mut Ui]) {
         if index == NO_NODE {
             continue
         }
-        match ui.watch {
-            case Some(watch) => watch(ui.watch_user, ui, event)
-            case None => {}
+        if is_held(ui, event) {
+            continue
+        }
+        for each in cast[usize](0)..<ui.watchers.count {
+            // One may have stopped watching
+            if each >= ui.watchers.count {
+                break
+            }
+            watcher :: ui.watchers[each]
+            watcher.run(watcher.user, ui, event)
         }
         actions :: ui.actions or_continue
         binding :: &node_at(ui, index).bindings[kind_index(event.kind)]

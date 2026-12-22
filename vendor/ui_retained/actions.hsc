@@ -58,6 +58,8 @@ Call :: struct #scoped {
     ui : ptr[mut Ui]?,
     /** What the user did, for a call from a UI: its node's handle is dead if an earlier event removed the node. */
     event : Event,
+    /** How many actions' functions it was called from, one in another: 0 for one no other action ran. */
+    depth : u32,
     /**
      * Where the action's result goes, a value of Action.result; null for a caller that doesn't want it, or an action
      * that gives none.
@@ -72,6 +74,8 @@ ActionRun :: alias fn(call : ptr[mut Call], params : rawptr, function : rawptr) 
 Action :: struct {
     /** Its name, like "graph.add_node"; the registry's copy. */
     name : string,
+    /** What it does, for people: describe's, the registry's copy. Empty if nobody's said. */
+    about : string,
     /** Its parameters' type, a struct. */
     params : type,
     /** Its parameters' defaults, a value of params; the registry's. */
@@ -100,6 +104,30 @@ Action :: struct {
     free_result : (fn(result : rawptr))?,
 }
 
+/**
+ * Told of each action once it's run, failed or not.
+ *
+ * @param user ActionListener.user.
+ * @param call The call, good in this one; its result is gone.
+ * @param action The action.
+ * @param params Its parameters, a value of action.params, as the action left them; good in this call.
+ * @param error Why it failed; null if it didn't.
+ */
+ActionListenFn :: alias fn(
+    user : rawptr,
+    call : ptr[mut Call],
+    action : ptr[Action],
+    params : rawptr,
+    error : ptr[ActionError]?
+)
+
+/** What's told of each action, for tools: listen_to_actions adds one. */
+ActionListener :: struct {
+    run : ActionListenFn,
+    /** Given to run, and what tells it from others. */
+    user : rawptr,
+}
+
 /** A program's actions. The zero value has none. */
 Actions :: struct {
     /** The actions, at their indexes, which never change: an action isn't removed. */
@@ -111,6 +139,10 @@ Actions :: struct {
      * action.params, good for the call), and why it failed. Null logs failures with runtime.log_error.
      */
     ran : (fn(call : ptr[mut Call], action : ptr[Action], params : rawptr, error : ptr[ActionError]?))?,
+    /** Told of each action after ran is, in the order they were added. */
+    listeners : ActionListener[..],
+    /** How many actions are running now, one in another. */
+    depth : u32,
 }
 
 /** Why an action wasn't registered or bound. */
@@ -279,6 +311,40 @@ check_name :: fn(actions : ptr[Actions], name : string) -> Result[void, ActionFa
     return if find_action(actions, name) != NO_ACTION { .Error(.TAKEN) } else { .Ok }
 }
 
+/** Say what an action does, for people: a palette shows it. Whether there's an action of the name. */
+describe :: fn(actions : ptr[mut Actions], name : string, about : string) -> bool {
+    at :: cast[usize](find_action(actions, name))
+    if at >= actions.list.count {
+        return false
+    }
+    action :: &actions.list[at]
+    free_text(action.about)
+    action.about = copy_text(about)
+    return true
+}
+
+/**
+ * Have a function told of each action once it's run. One added while an action runs isn't told of that one.
+ *
+ * @param actions The registry.
+ * @param run The function. It may run actions, which it's told of in turn.
+ * @param user Given to run; it must last until stop_listening, or the registry's freed. Not one that's listening
+ *     already.
+ */
+listen_to_actions :: fn(actions : ptr[mut Actions], run : ActionListenFn, user #escaping : rawptr) {
+    runtime.array_add(&actions.listeners, ActionListener.{run = run, user = user})
+}
+
+/** Stop telling what listen_to_actions was given user for; nothing if there's none. */
+stop_listening :: fn(actions : ptr[mut Actions], user : rawptr) {
+    for each, i in actions.listeners {
+        if each.user == user {
+            runtime.array_remove(&actions.listeners, i)
+            return void
+        }
+    }
+}
+
 /** An action's index by its name; NO_ACTION if none has it. */
 find_action :: fn(actions : ptr[Actions], name : string) -> u32 {
     for &action, i in actions.list {
@@ -338,7 +404,7 @@ takes :: fn(actions : ptr[Actions], index : u32, params : type) -> bool {
 }
 
 /**
- * Run an action and tell Actions.ran.
+ * Run an action and tell Actions.ran and Actions.listeners.
  *
  * @param actions The registry.
  * @param index The action; one that's none's isn't run.
@@ -362,6 +428,10 @@ run_action :: fn(
     action := actions.list[at]
     call.name = action.name
     call.data = action.data
+    call.depth = actions.depth
+    // Those added while it runs aren't told
+    listening :: actions.listeners.count
+    actions.depth += 1
     ignored : rawptr = null
     if call.result == null {
         match action.new_result {
@@ -373,6 +443,7 @@ run_action :: fn(
         }
     }
     failure :: action.run(call, params, action.function)
+    actions.depth -= 1
     if ignored != null {
         call.result = null
         match action.free_result {
@@ -396,6 +467,14 @@ run_action :: fn(
             runtime.log_error("action % failed: %", action.name, error_message(&why))
         }
     }
+    for i in cast[usize](0)..<listening {
+        // One may have stopped listening
+        if i >= actions.listeners.count {
+            break
+        }
+        listener :: actions.listeners[i]
+        listener.run(listener.user, call, &action, params, told)
+    }
     return failure is_none
 }
 
@@ -403,10 +482,12 @@ run_action :: fn(
 free_actions :: fn(actions : ptr[mut Actions]) {
     for &action in actions.list {
         free_text(action.name)
+        free_text(action.about)
         action.free_params(action.defaults)
         action.free_function(action.function)
     }
     runtime.array_free(&actions.list)
+    runtime.array_free(&actions.listeners)
 }
 
 /** Text copied to the heap, for free_text; empty text takes no memory. */

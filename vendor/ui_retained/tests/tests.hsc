@@ -1454,8 +1454,7 @@ actions_give_results #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     s :: ui.add_surface(u, "s", ui.Placement.{}, ui.Spec.{}) or_else ui.Handle.{}
     ok :: ui.add(u, s, "ok", ui.Spec.{kind = .Button}) or_else ui.Handle.{}
     _ = ui.bind(u, ok, .Clicked, "double", DoubleIt.{})
-    u.watch = told_event
-    u.watch_user = told
+    ui.watch_events(u, told_event, told)
     runtime.array_reset(&told.said)
     ui.emit(u, ok, .Clicked)
     ui.dispatch(u)

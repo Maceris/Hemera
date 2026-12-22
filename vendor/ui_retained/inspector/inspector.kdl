@@ -1,0 +1,131 @@
+// The inspector's panel, over inspector.hsc's View.
+
+template tab name text {
+    button $text id=$name class="{tab == '$name' ? 'tab-on' : 'tab'}" on-click="show_tab(tab: '$name')"
+}
+
+template facts list {
+    for fact in=$list key="fact.key" {
+        row id=fact width=grow gap=8 {
+            label "{fact.name}" class=muted width=90
+            label "{fact.value}" width=grow
+        }
+    }
+}
+
+// What takes the mouse from the program's UI while a node's picked
+surface "ui_retained-inspector-pick" class=clear layer=normal width="100%" height="100%" padding=0 visible=picking closes=#true on-close="pick(on: false)" {
+    button "" id=cover class=clear width=grow height=grow on-click="pick_here"
+}
+
+surface "ui_retained-inspector" class=panel layer=front x=end y=start width=440 height="100%" visible=open {
+    row width=grow gap=4 {
+        tab Tree Tree
+        tab Log Log
+        tab Actions Actions
+        tab Scripts Scripts
+        tab Record Record
+        spacer height=fit
+        button "x" id=close class=tab on-click="close"
+    }
+    column id=held width=grow gap=4 class=held visible="held.count > 0" {
+        for each in=held key="each.key" {
+            row id=one width=grow gap=6 align-y=center {
+                label "{each.text}" width=grow
+                button "Go on" id=go on-click="let_go(key: each.key, run: true)"
+                button Drop id=drop on-click="let_go(key: each.key, run: false)"
+            }
+        }
+    }
+
+    column id=tree width=grow height=grow gap=6 visible="tab == 'Tree'" {
+        row width=grow gap=6 align-y=center {
+            button "{picking ? 'Pick a node ..' : 'Pick'}" id=pick on-click="pick(on: true)"
+            text-input "" id=filter width=grow tooltip="Show only nodes with this in their path" on-change="filter(text: event.text)"
+        }
+        scroll id=nodes width=grow height=grow gap=0 {
+            for node in=nodes key="node.key" {
+                row id=node width=grow gap=2 {
+                    spacer width="{node.indent}" height=1
+                    button "{!node.parent ? ' ' : node.folded ? '+' : '-'}" id=fold class=fold enabled="node.parent" on-click="fold(key: node.key)"
+                    button "{node.text}" id=name class="{node.selected ? 'row-on' : node.shown ? 'row' : 'row-off'}" on-click="select(key: node.key)"
+                }
+            }
+            label "There are more: use the filter." class=muted visible="more_nodes"
+        }
+        scroll id=details class=well width=grow height="45%" gap=3 visible="has_selected" {
+            facts facts
+            label "What it's bound to" class=heading visible="bindings.count > 0"
+            for binding in=bindings key="binding.key" {
+                column id=binding width=grow gap=0 {
+                    label "{binding.name} = {binding.source}" width=grow
+                    label "now {binding.value}" class=muted width=grow visible="binding.value.count > 0"
+                }
+            }
+        }
+    }
+
+    column id=log width=grow height=grow gap=6 visible="tab == 'Log'" {
+        row width=grow gap=6 align-y=center {
+            label "The last first" class=muted width=grow
+            button Clear id=clear on-click="clear_log"
+        }
+        scroll id=lines class=well width=grow height=grow gap=2 {
+            for line in=log key="line.number" {
+                label "{line.number}  {line.text}" id=line class="{line.failed ? 'wrong' : ''}" width=grow
+            }
+        }
+    }
+
+    column id=actions width=grow height=grow gap=6 visible="tab == 'Actions'" {
+        label "Checked ones are held as an event's about to run them." class=muted width=grow
+        scroll id=list class=well width=grow height=grow gap=4 {
+            for action in=actions key="action.name" {
+                column id=action width=grow gap=0 {
+                    checkbox "{action.name}" id=break class="{action.enabled ? '' : 'muted'}" checked="action.held" on-change="break_on(action: action.name, on: event.checked)"
+                    label "({action.takes})" class=muted width=grow visible="action.takes.count > 0"
+                    label "{action.about}" class=muted width=grow visible="action.about.count > 0"
+                }
+            }
+        }
+    }
+
+    column id=scripts width=grow height=grow gap=6 visible="tab == 'Scripts'" {
+        label "No scripts are connected." class=muted visible="!has_scripts"
+        scroll id=running class=well width=grow height="35%" gap=2 visible=has_scripts {
+            label "None are running." class=muted visible="scripts.count == 0"
+            for script in=scripts key="script.key" {
+                row id=script width=grow gap=6 align-y=center {
+                    button "{script.name}: {script.state}" id=name class="{script.selected ? 'row-on' : 'row'}" on-click="select_script(key: script.key)"
+                    spacer height=fit
+                    button "Go on" id=go visible="script.stopped" on-click="resume(key: script.key, step: false)"
+                    button Step id=step visible="script.stopped" on-click="resume(key: script.key, step: true)"
+                    button End id=end on-click="end_script(key: script.key)"
+                }
+            }
+        }
+        column id=locals width=grow gap=2 visible="locals.count > 0" { facts locals }
+        label "{source_name}: click a line to stop at it" class=heading visible="lines.count > 0"
+        scroll id=source class=well width=grow height=grow gap=0 visible=has_scripts {
+            for line in=lines key="line.number" {
+                button "{line.held ? '* ' : '  '}{line.number}  {line.text}" id=line class="{line.current ? 'row-on' : line.held ? 'row-held' : 'row'}" on-click="break_line(line: line.number)"
+            }
+        }
+    }
+
+    column id=record width=grow height=grow gap=6 visible="tab == 'Record'" {
+        label "Records what's done to the program as a Lua script: a test's steps, or the actions they ran." class=muted width=grow
+        row width=grow gap=6 {
+            button "Record a test" id=test enabled="!recording" on-click="record(kind: 'Test')"
+            button "Record a macro" id=macro enabled="!recording" on-click="record(kind: 'Macro')"
+            button Stop id=stop enabled=recording on-click="stop_recording"
+        }
+        row width=grow gap=6 {
+            button "Expect the selected node" id=expect enabled="recording && has_selected" tooltip="Adds a wait for its text as it is now to a test" on-click="expect_selected"
+            button Copy id=copy enabled="recorded.count > 0" on-click="copy_recorded"
+        }
+        scroll class=well width=grow height=grow {
+            label "{recorded}" id=recorded width=grow
+        }
+    }
+}

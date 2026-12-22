@@ -13,6 +13,7 @@ import lua from "vendor:lua"
 import lua_host from "vendor:lua/host"
 import ui_retained as ui from "vendor:ui_retained"
 import ui_retained_automation as auto from "vendor:ui_retained/automation"
+import ui_retained_inspector as inspecting from "vendor:ui_retained/inspector"
 import ui_retained_markup as markup from "vendor:ui_retained/markup"
 import ui_retained_scripts as scripts from "vendor:ui_retained/scripts"
 import ui_retained_scripts_automation as lua_tests from "vendor:ui_retained/scripts/automation"
@@ -62,6 +63,8 @@ App :: struct {
     scripts : ptr[mut scripts.Scripts]?,
     markup  : ptr[mut markup.Markup]?,
     tests   : ptr[mut lua_tests.ScriptTests]?,
+    /** Shown over it, for the tests of that. */
+    inspector : ptr[mut inspecting.Inspector]?,
     /** Whether shop.buy can run. */
     closed : bool,
 }
@@ -189,6 +192,10 @@ free_texts :: fn(list : ptr[mut string[..]]) {
 }
 
 free_app :: fn(app : ptr[mut App]) {
+    match app.inspector {
+        case Some(made) => inspecting.free_inspector(made)
+        case None => {}
+    }
     match app.markup {
         case Some(made) => markup.free_markup(made)
         case None => {}
@@ -777,7 +784,7 @@ too_little_memory_is_no_scripts #test :: fn(t : ptr[mut testing.T]) -> testing.O
     app :: new(App)
     defer free(app)
     testing.expect(t, scripts.make(&app.ui, &app.shop, scripts.Options.{memory_cap = 1000}) is_none, "Lua doesn't fit")
-    testing.expect(t, app.ui.watch is_none, "and nothing's changed")
+    testing.expect(t, app.ui.watchers.count == 0, "and nothing's changed")
     return .Ok
 }
 
@@ -875,6 +882,88 @@ scripts_are_actions #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     return .Ok
 }
 
+/** Expect the one script to be stopped at a line of a source, or with line 0, no script stopped. */
+expect_stopped :: fn(
+    t : ptr[mut testing.T],
+    app : ptr[mut App],
+    source : string,
+    line : u32,
+    location := #caller_location
+) {
+    listed : scripts.Listed[..]
+    defer runtime.array_free(&listed)
+    scripts.list(its(app), &listed)
+    at : u32 = 0
+    for &each in listed {
+        testing.expect_eq(t, each.state == .Stopped, each.line != 0, "stopped if it has a line", location)
+        if each.line != 0 {
+            at = each.line
+            testing.expect_eq(t, each.source, source, "its source", location)
+        }
+    }
+    testing.expect_eq(t, at, line, "the line it's stopped at", location)
+}
+
+scripts_stop_at_breakpoints #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    app :: begin()
+    defer finish(app)
+    made :: its(app)
+    testing.expect(
+        t,
+        scripts.set_source(
+            made,
+            "main.lua",
+            "function greet()\nlocal who = 'Ada'\nshop.say{text = who}\nshop.say{text = 'bye'}\nend"
+        ),
+        "it compiles"
+    )
+    scripts.set_breakpoint(made, "main.lua", 3, true)
+    scripts.set_breakpoint(made, "main.lua", 3, true)
+    testing.expect_eq(t, made.breakpoints.count, 1, "one a line")
+    script :: scripts.start(made, "main.lua#greet") or_else scripts.Script.{}
+    other :: scripts.start(made, "main.lua") or_else scripts.Script.{}
+    scripts.update(made, 0)
+    expect_stopped(t, app, "main.lua", 3)
+    testing.expect_eq(t, app.shop.said, "", "the line hasn't run")
+    testing.expect(t, scripts.is_running(made, script), "it's still running")
+    testing.expect(t, !scripts.is_running(made, other), "the others go on")
+    scripts.update(made, 0)
+    scripts.update(made, 0)
+    expect_stopped(t, app, "main.lua", 3)
+    locals : lua_host.LocalVariable[..]
+    scripts.locals_of(made, script, &locals)
+    testing.expect_eq(t, locals.count, 1, "it has a local")
+    for each in locals {
+        testing.expect_eq(t, each.name, "who", "its name")
+        testing.expect_eq(t, each.value, "\"Ada\"", "its value")
+    }
+    lua_host.free_locals(&locals)
+    scripts.resume(made, script, true)
+    expect_stopped(t, app, "", 0)
+    scripts.update(made, 0)
+    expect_stopped(t, app, "main.lua", 4)
+    testing.expect_eq(t, app.shop.said, "Ada", "a step ran a line")
+    scripts.resume(made, script)
+    scripts.update(made, 0)
+    testing.expect(t, !scripts.is_running(made, script), "it went on to its end")
+    testing.expect_eq(t, app.shop.said, "Ada bye", "saying the rest")
+    scripts.resume(made, script)
+    // Stopped by the program while it's stopped at a line, and with no breakpoint
+    again :: scripts.start(made, "main.lua#greet") or_else scripts.Script.{}
+    scripts.update(made, 0)
+    expect_stopped(t, app, "main.lua", 3)
+    scripts.stop(made, again)
+    scripts.update(made, 0)
+    testing.expect(t, !scripts.is_running(made, again), "one that's stopped at a line can be ended")
+    scripts.set_breakpoint(made, "main.lua", 3, false)
+    testing.expect(t, !scripts.has_breakpoint(made, "main.lua", 3), "it's gone")
+    _ = scripts.start(made, "main.lua#greet")
+    scripts.update(made, 0)
+    expect_stopped(t, app, "", 0)
+    testing.expect_eq(t, made.problems.count, 0, "nothing went wrong")
+    return .Ok
+}
+
 running_scripts_are_listed #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     app :: begin()
     defer finish(app)
@@ -923,6 +1012,10 @@ gui :: fn(ctx : ptr[mut driver.ImGuiTestContext]) -> testing.Outcome {
         case None => {}
     }
     ui.frame(&app.ui, ctx.ui_context)
+    match app.inspector {
+        case Some(made) => inspecting.frame(made, ctx.ui_context)
+        case None => {}
+    }
     match app.scripts {
         case Some(made) => scripts.update(made, ctx.frame_delta_time)
         case None => {}

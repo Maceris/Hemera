@@ -19,6 +19,11 @@
  * - A tree can also be written in files, over the program's own data, and loaded again as they're edited:
  *   vendor:ui_retained/markup.
  * - Lua scripts can call its actions, change its nodes, and wait for what a user does: vendor:ui_retained/scripts.
+ * - Tools over a program's UI, each a UI of its own (add_tool): an inspector, vendor:ui_retained/inspector, and a
+ *   palette to run any action by its name, vendor:ui_retained/palette. What's done can be recorded and run again:
+ *   vendor:ui_retained/recording.
+ * - Tests drive it as a user would, vendor:ui_retained/automation, and compare how it looks with pictures,
+ *   vendor:ui_retained/automation/pictures.
  *
  * frame does a frame's work, between imgui.new_frame and imgui.render. A frame that changes nothing allocates nothing.
  */

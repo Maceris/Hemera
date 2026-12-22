@@ -323,10 +323,21 @@ Ui :: struct {
     actions : ptr[mut Actions]?,
     /** The last frame's events, and those emitted since. */
     events : Event[..],
-    /** Told of each event before its action runs; null for none. One at a time: scripts take it. */
-    watch : WatchFn?,
-    /** Given to watch. */
-    watch_user : rawptr,
+    /** Told of each event before its action runs: watch_events adds them. */
+    watchers : Watcher[..],
+    /** Asked whether to hold an event's action; null for a UI that isn't being debugged. */
+    hold : HoldFn?,
+    /** Given to hold. */
+    hold_user : rawptr,
+    /**
+     * Whether its windows are kept over every other's but ImGui's popups, for a tool over a program's own UI. Its frame
+     * is to be after the program's.
+     */
+    on_top : bool,
+    /** The UIs whose surfaces may have the keyboard while this one has a modal up: tools over it (add_tool). */
+    tools : ptr[mut Ui][..],
+    /** The ImGui window that dims what's behind a modal: its own for each UI in a context, with a space in it. */
+    backdrop : string = BACKDROP,
     /** How many of events have been dispatched: they go when the next frame starts. */
     dispatched : usize,
     /** Whether something changed since the tree was laid out. */
@@ -375,6 +386,8 @@ free_ui :: fn(ui : ptr[mut Ui]) {
     runtime.array_free(&ui.surfaces)
     runtime.array_free(&ui.dock_spaces)
     runtime.array_free(&ui.events)
+    runtime.array_free(&ui.watchers)
+    runtime.array_free(&ui.tools)
     runtime.array_free(&ui.order)
     runtime.array_free(&ui.shown_surfaces)
     runtime.array_free(&ui.ranked)

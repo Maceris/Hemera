@@ -54,6 +54,8 @@ State :: enum {
     Starting,
     /** It has more to do, and goes on in the next update. */
     Ready,
+    /** It's stopped at a line, for a debugger: resume lets it go on. */
+    Stopped,
     /** It's waiting, for what Listed.wait says. */
     Waiting,
     /** It's been stopped, and update will end it. */
@@ -78,6 +80,11 @@ Run :: struct {
     id : lua_host.ScriptId,
     /** When it was started, by Scripts.time. */
     started : f64,
+    /** Whether it's to stop at the next line it gets to (debugging.hsc). */
+    step : bool,
+    /** The source and line it's stopped at; the line's 0 when it isn't. */
+    stopped_source : string,
+    stopped_line : u32,
 }
 
 /** A node's script, as markup gives it: remembered while the node's there, though the script may have ended. */
@@ -111,6 +118,8 @@ Scripts :: struct {
     ended_user : rawptr,
     /** What went wrong, the first MAX_PROBLEMS, as it was logged: clear_problems empties it. */
     problems : string[..],
+    /** Where scripts stop: set_breakpoint's. */
+    breakpoints : Breakpoint[..],
     /** The seconds update has been given: what ui.after goes by. */
     time : f64,
     // ---- Its own
@@ -139,8 +148,6 @@ NO_RUN : u32 : 0xffff_ffff
 
 /**
  * Make a UI's scripts, with no sources: set_source gives them.
- *
- * It takes the UI's watch (Ui.watch), so a UI has one of these at a time.
  *
  * @tparam M The program's data's type, a struct, which scripts see as data: usually the markup's model.
  * @param ui The UI, whose actions scripts can call; at one address, for as long as the scripts are kept.
@@ -190,8 +197,7 @@ make_for :: fn(
             return null
         }
     }
-    ui.watch = watch_event
-    ui.watch_user = made
+    ui_retained.watch_events(ui, watch_event, made)
     return made
 }
 
@@ -214,15 +220,13 @@ close_lua :: fn(scripts : ptr[mut Scripts]) {
  */
 free_scripts :: fn(scripts : ptr[mut Scripts]) {
     close_lua(scripts)
-    if scripts.ui.watch_user == cast[rawptr](scripts) {
-        scripts.ui.watch = null
-        scripts.ui.watch_user = null
-    }
+    ui_retained.stop_watching(scripts.ui, scripts)
     for &source in scripts.sources {
         ui_retained.free_text(source.name)
         ui_retained.free_text(source.text)
     }
     runtime.array_free(&scripts.sources)
+    free_breakpoints(scripts)
     for &run in scripts.runs {
         ui_retained.free_text(run.name)
     }
@@ -499,6 +503,7 @@ end_run :: fn(scripts : ptr[mut Scripts], index : u32, error : string = "") {
     if generation == 0 {
         generation = 1
     }
+    ui_retained.free_text(over.stopped_source)
     over^ = Run.{generation = generation}
 }
 
@@ -677,6 +682,7 @@ step_run :: fn(scripts : ptr[mut Scripts], id : lua_host.ScriptId) -> bool {
         end_run(scripts, index)
         return false
     }
+    watch_lines(scripts)
     match lua_host.run(vm, id, max(scripts.options.budget, 1)) {
         case Ok(step) => {
             came_to #release := step
@@ -741,6 +747,9 @@ Listed :: struct {
     wait : Wait?,
     /** The tag it's waiting for; empty for none. */
     tag : string,
+    /** The source it's stopped in, and the line it's about to run; the line's 0 when it isn't. */
+    source : string,
+    line : u32,
 }
 
 /** Add every script to into, for a tool to show; the caller frees the array. */
@@ -763,6 +772,11 @@ list :: fn(scripts : ptr[mut Scripts], into : ptr[mut Listed[..]]) {
         }
         else if !run.loaded {
             each.state = .Starting
+        }
+        else if run.stopped_line != 0 {
+            each.state = .Stopped
+            each.source = run.stopped_source
+            each.line = run.stopped_line
         }
         else {
             match lua_host.script_awaited_token(vm, run.id) {
