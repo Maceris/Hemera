@@ -203,6 +203,7 @@ look_of :: fn(theme : ptr[Theme], kind : NodeKind, class : string, states : Stat
 default_theme :: fn() -> Theme {
     theme := Theme.{}
     set_token(&theme, "surface", rgba(28, 30, 36))
+    set_token(&theme, "menu", rgba(38, 41, 50))
     set_token(&theme, "control", rgba(52, 56, 68))
     set_token(&theme, "control.hovered", rgba(66, 72, 88))
     set_token(&theme, "control.held", rgba(40, 44, 54))
@@ -216,6 +217,22 @@ default_theme :: fn() -> Theme {
     add_rule(
         &theme,
         Rule.{class = "surface", style = Style.{background = token("surface"), padding_x = 12, padding_y = 12, gap = 8}}
+    )
+    // A surface over others: a menu, or a tooltip
+    add_rule(
+        &theme,
+        Rule.{
+            class = "menu",
+            style = Style.{
+                background = token("menu"),
+                border = token("border"),
+                border_width = 1,
+                corner = 4,
+                padding_x = 8,
+                padding_y = 8,
+                gap = 4,
+            },
+        }
     )
     add_rule(&theme, Rule.{class = "muted", style = Style.{text = token("text.muted")}})
     for kind in NodeKind.[.Button, .TextInput] {

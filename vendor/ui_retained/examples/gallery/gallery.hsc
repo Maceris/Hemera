@@ -59,7 +59,19 @@ build :: fn(ui : ptr[mut ui_retained.Ui]) -> Result[void, ui_retained.TreeError]
     )?
     row :: ui_retained.add(ui, main, "row", ui_retained.Spec.{direction = .Row, width = grow, align_x = .End})?
     _ = ui_retained.add(ui, row, "cancel", ui_retained.Spec.{kind = .Button, text = "Cancel", disabled = true})?
-    _ = ui_retained.add(ui, row, "save", ui_retained.Spec.{kind = .Button, text = "Save", class = "primary"})?
+    save :: ui_retained.add(ui, row, "save", ui_retained.Spec.{kind = .Button, text = "Save", class = "primary"})?
+    // Over the button, right edges in line
+    hint :: ui_retained.add_surface(
+        ui,
+        "hint",
+        ui_retained.Placement.{
+            layer = .Front,
+            attached = save,
+            float = layout.Float.{at_x = .End, at_y = .Start, from_x = .End, from_y = .End, shift_y = -4},
+        },
+        ui_retained.Spec.{class = "menu"}
+    )?
+    _ = ui_retained.add(ui, hint, "text", ui_retained.Spec.{kind = .Label, text = "Attached to its button"})?
     return .Ok
 }
 

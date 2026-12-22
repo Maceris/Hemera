@@ -13,7 +13,7 @@ SizeKind :: enum #backed_by(u8) {
     Grow = 1,
     /** value pixels. */
     Fixed = 2,
-    /** value hundredths of its parent's content. */
+    /** value hundredths of its parent's content, and offset pixels. */
     Percent = 3,
 }
 
@@ -23,6 +23,8 @@ Axis :: struct {
     kind : SizeKind = .Fit,
     /** For Fixed, pixels; for Percent, hundredths of the parent's content; for Grow, its weight, more than 0. */
     value : f32,
+    /** For Percent, pixels added after it, or, below 0, taken off. */
+    offset : f32,
     /** The least it may be, in pixels. */
     min : f32,
     /** The most it may be, in pixels; 0 for no most. */
@@ -44,9 +46,9 @@ fixed :: fn(pixels : f32) -> Axis {
     return Axis.{kind = .Fixed, value = pixels, min = pixels, max = pixels}
 }
 
-/** A percent of the parent's content. */
-percent :: fn(hundredths : f32) -> Axis {
-    return Axis.{kind = .Percent, value = hundredths}
+/** A percent of the parent's content, and some pixels more or, below 0, fewer; never less than none. */
+percent :: fn(hundredths : f32, offset : f32 = 0) -> Axis {
+    return Axis.{kind = .Percent, value = hundredths, offset = offset}
 }
 
 /** Which way a box's children go. */
@@ -55,6 +57,11 @@ Direction :: enum #backed_by(u8) {
     Column = 0,
     /** Left to right. */
     Row = 1,
+    /**
+     * On top of each other, each placed by itself: by its anchors, or the box's alignment where it has none. The box
+     * fits the widest and the tallest of them. Not for a box that scrolls.
+     */
+    Overlay = 2,
 }
 
 /** Where children sit along an axis when there's room left. */
@@ -65,6 +72,28 @@ Align :: enum #backed_by(u8) {
     Center = 1,
     /** At the end: right or bottom. */
     End = 2,
+}
+
+/**
+ * How a node floats: out of its parent's children, so it takes no room and moves none of them, with a point of its own
+ * put on a point of another's. It's kept inside the root: where it'd cross an edge, it goes to the target's other side
+ * if it fits there, and otherwise is moved in from the edge. The default hangs it under its target, left edges in line.
+ */
+Float :: struct {
+    /** The node it's put on: one added before it. NO_NODE, or any other, for its parent. */
+    to : u32 = NO_NODE,
+    /** The target's point, across. */
+    at_x : Align = .Start,
+    /** The target's point, down. */
+    at_y : Align = .End,
+    /** Its own point put there, across. */
+    from_x : Align = .Start,
+    /** Its own point put there, down. */
+    from_y : Align = .Start,
+    /** Moved right from there, in pixels; left if it's on the other side. */
+    shift_x : f32,
+    /** Moved down from there, in pixels; up if it's on the other side. */
+    shift_y : f32,
 }
 
 /** A box to lay out, or content that's measured: what it's given, then the place and size lay_out found. */
@@ -93,6 +122,19 @@ Node :: struct {
     align_x : Align = .Start,
     /** Where its children sit down, with room left. */
     align_y : Align = .Start,
+    /** Where it sits across in a parent that's an Overlay; null for the parent's align_x. */
+    anchor_x : Align?,
+    /** Where it sits down in a parent that's an Overlay; null for the parent's align_y. */
+    anchor_y : Align?,
+    /** Moved right from its anchor, in pixels, in a parent that's an Overlay. */
+    shift_x : f32,
+    /** Moved down from its anchor, in pixels, in a parent that's an Overlay. */
+    shift_y : f32,
+    /**
+     * How it floats; null for one of its parent's children. A floating node fits its content, up to the root's size;
+     * Grow is its target's size, and Percent is of that.
+     */
+    float : Float?,
     /** Whether its content is measured, by lay_out's Measurer, rather than being children: it's to have none. */
     measured : bool,
     /** Whether its children are as tall as they fit, however short it is, and moved up by scroll. */
@@ -159,7 +201,7 @@ free_tree :: fn(tree : ptr[mut Tree]) {
  *
  * @param tree The tree.
  * @param parent Its parent's index; NO_NODE for the root, which is the first added.
- * @param made How it's laid out; its links are set here, whatever they were.
+ * @param made How it's laid out; its links are set here, whatever they were. A root's float is ignored.
  * @return Its index, one past the last's.
  */
 add :: fn(tree : ptr[mut Tree], parent : u32, made : Node) -> u32 {
@@ -168,8 +210,19 @@ add :: fn(tree : ptr[mut Tree], parent : u32, made : Node) -> u32 {
     added.first = NO_NODE
     added.last = NO_NODE
     added.next = NO_NODE
+    // A floating node isn't among its parent's children: only its float knows what it's by
+    match added.float {
+        case Some(float) => {
+            by := float
+            if by.to >= index {
+                by.to = parent
+            }
+            added.float = if parent < index { by } else { null }
+        }
+        case None => {}
+    }
     runtime.array_add(&tree.nodes, added)
-    if parent != NO_NODE {
+    if parent != NO_NODE && added.float is_none {
         above :: node(tree, parent)
         if above.last == NO_NODE {
             above.first = index
@@ -293,8 +346,17 @@ give_widths :: fn(tree : ptr[mut Tree], index : u32) {
     if index == 0 {
         parent.w = parent.fit_w
     }
+    match parent.float {
+        case Some(float) => {
+            target :: node(tree, float.to).w
+            room :: node(tree, 0).w
+            inside :: if parent.width.kind == .Fit { room } else { target }
+            parent.w = across(parent, parent.width, parent.fit_w, parent.min_w, inside)
+        }
+        case None => {}
+    }
     inner :: max(parent.w - 2 * parent.padding_x - parent.bar, 0)
-    if parent.direction == .Column {
+    if parent.direction != .Row {
         child := parent.first
         for step in cast[usize](0)..<tree.nodes.count {
             if child == NO_NODE {
@@ -309,11 +371,16 @@ give_widths :: fn(tree : ptr[mut Tree], index : u32) {
     share(tree, parent, inner, true)
 }
 
+/** A Percent axis's size, of its parent's room. */
+percent_of :: fn(inner : f32, axis : Axis) -> f32 {
+    return clamp_axis(max(inner * axis.value / 100 + axis.offset, 0), axis)
+}
+
 /** A child's size across its parent: what its axis says, within what the parent has. */
 across :: fn(each : ptr[Node], axis : Axis, fit : f32, least : f32, inner : f32) -> f32 {
     return match axis.kind {
         case .Fixed => axis.value
-        case .Percent => clamp_axis(inner * axis.value / 100, axis)
+        case .Percent => percent_of(inner, axis)
         case .Grow => clamp_axis(inner, axis)
         case .Fit => if fit <= inner {
             fit
@@ -348,7 +415,7 @@ share :: fn(tree : ptr[mut Tree], parent : ptr[Node], inner : f32, widths : bool
         fit :: if widths { each.fit_w } else { each.fit_h }
         size :: match axis.kind {
             case .Fixed => axis.value
-            case .Percent => clamp_axis(inner * axis.value / 100, axis)
+            case .Percent => percent_of(inner, axis)
             case _ => fit
         }
         set_size(each, widths, size)
@@ -496,8 +563,17 @@ give_heights :: fn(tree : ptr[mut Tree], index : u32) {
     if index == 0 {
         parent.h = parent.fit_h
     }
+    match parent.float {
+        case Some(float) => {
+            target :: node(tree, float.to).h
+            room :: node(tree, 0).h
+            inside :: if parent.height.kind == .Fit { room } else { target }
+            parent.h = across(parent, parent.height, parent.fit_h, 0, inside)
+        }
+        case None => {}
+    }
     inner :: max(parent.h - 2 * parent.padding_y, 0)
-    if parent.direction == .Row {
+    if parent.direction != .Column {
         child := parent.first
         for step in cast[usize](0)..<tree.nodes.count {
             if child == NO_NODE {
@@ -525,12 +601,42 @@ give_heights :: fn(tree : ptr[mut Tree], index : u32) {
     share(tree, parent, inner, false)
 }
 
-/** Place a node's children inside it: along its direction with gaps, aligned, scrolled by its scroll. */
+/** Place a node, if it floats, then its children inside it: along its direction with gaps, aligned, scrolled. */
 place_children :: fn(tree : ptr[mut Tree], index : u32) {
     parent :: node(tree, index)
+    match parent.float {
+        case Some(float) => {
+            // Added before it, so placed already
+            target :: node(tree, float.to)
+            root :: node(tree, 0)
+            parent.x, parent.y = place_float(
+                float,
+                Place.{x = target.x, y = target.y, w = target.w, h = target.h},
+                parent.w,
+                parent.h,
+                Place.{x = root.x, y = root.y, w = root.w, h = root.h}
+            )
+        }
+        case None => {}
+    }
     row :: parent.direction == .Row
     inner_w :: max(parent.w - 2 * parent.padding_x - parent.bar, 0)
     inner_h :: max(parent.h - 2 * parent.padding_y, 0)
+    if parent.direction == .Overlay {
+        child := parent.first
+        for step in cast[usize](0)..<tree.nodes.count {
+            if child == NO_NODE {
+                break
+            }
+            each :: node(tree, child)
+            across_to :: aligned(each.anchor_x or_else parent.align_x, inner_w - each.w)
+            down_to :: aligned(each.anchor_y or_else parent.align_y, inner_h - each.h)
+            each.x = parent.x + parent.padding_x + across_to + each.shift_x
+            each.y = parent.y + parent.padding_y + down_to + each.shift_y
+            child = each.next
+        }
+        return void
+    }
     used := cast[f32](0)
     children := cast[f32](0)
     child := parent.first
@@ -574,6 +680,67 @@ place_children :: fn(tree : ptr[mut Tree], index : u32) {
             offset += each.h + parent.gap
         }
         child = each.next
+    }
+}
+
+/** A rectangle, in pixels. */
+Place :: struct {
+    /** Its left edge. */
+    x : f32,
+    /** Its top edge. */
+    y : f32,
+    /** Its width. */
+    w : f32,
+    /** Its height. */
+    h : f32,
+}
+
+/**
+ * Where something floats, as lay_out places a node that does: for a caller whose target moves without being laid out
+ * again, as when it's scrolled.
+ *
+ * @param float How it floats; to isn't used.
+ * @param target What it's put on.
+ * @param w Its width, in pixels.
+ * @param h Its height, in pixels.
+ * @param inside What it's kept in, from the same corner as target. If it's bigger than this, it starts at its edge.
+ * @return x Its left edge.
+ * @return y Its top edge.
+ */
+place_float :: fn(float : Float, target : Place, w : f32, h : f32, inside : Place) -> (x : f32, y : f32) {
+    x :: float_along(float.at_x, float.from_x, float.shift_x, target.x, target.w, w, inside.x, inside.w)
+    y :: float_along(float.at_y, float.from_y, float.shift_y, target.y, target.h, h, inside.y, inside.h)
+    return x, y
+}
+
+/** place_float along one axis: at and size are the target's, own its size, low and room what it's kept in. */
+float_along :: fn(
+    to : Align,
+    from : Align,
+    shift : f32,
+    at : f32,
+    size : f32,
+    own : f32,
+    low : f32,
+    room : f32
+) -> f32 {
+    first :: at + part(to) * size - part(from) * own + shift
+    if first >= low && first + own <= low + room {
+        return first
+    }
+    other :: at + (1 - part(to)) * size - (1 - part(from)) * own - shift
+    if other >= low && other + own <= low + room {
+        return other
+    }
+    return max(min(first, low + room - own), low)
+}
+
+/** How much of a length is before an alignment's point: 0, a half or 1. */
+part :: fn(align : Align) -> f32 {
+    return match align {
+        case .Start => cast[f32](0)
+        case .Center => cast[f32](0.5)
+        case .End => cast[f32](1)
     }
 }
 

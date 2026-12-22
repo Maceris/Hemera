@@ -62,12 +62,20 @@ Spec :: struct {
     width : layout.Axis,
     /** Its height. */
     height : layout.Axis,
-    /** Which way a box's children go. */
+    /** Which way a Box's children go, or, for an Overlay, that they're on top of each other. A Scroll's go down. */
     direction : layout.Direction = .Column,
     /** Where a box's children sit across, with room left. */
     align_x : layout.Align = .Start,
     /** Where a box's children sit down, with room left. */
     align_y : layout.Align = .Start,
+    /** Where it sits across in an Overlay; null for the box's align_x. */
+    anchor_x : layout.Align?,
+    /** Where it sits down in an Overlay; null for the box's align_y. */
+    anchor_y : layout.Align?,
+    /** Moved right from its anchor in an Overlay, in pixels. */
+    shift_x : f32,
+    /** Moved down from its anchor in an Overlay, in pixels. */
+    shift_y : f32,
     /** Room inside its edges, left and right, in pixels; null for its look's. */
     padding_x : f32?,
     /** Room inside its edges, top and bottom, in pixels; null for its look's. */
@@ -88,14 +96,33 @@ Spec :: struct {
     user : rawptr,
 }
 
-/** Where a surface goes on the display, and over what. */
+/** What a surface is over, however they're clicked. In a layer, the last made or clicked is on top. */
+Layer :: enum #backed_by(u8) {
+    /** Under the others, as for a game's HUD or a workspace. */
+    Background,
+    /** Between. */
+    Normal,
+    /** Over them, as for menus and tooltips; but under ImGui's own popups. */
+    Front,
+}
+
+/**
+ * Where a surface goes, and over what: on the display, or attached to a node, as a menu is to its button. Attached, it
+ * follows the node each frame, as that's moved and scrolled; it's kept on the display (layout.Float); it's shown only
+ * while the node is, and not scrolled out of its scroll areas; and appearing doesn't take the keyboard. Its Grow and
+ * Percent sizes are of the node's.
+ */
 Placement :: struct {
     /** Where it sits across the display, if it's narrower. */
     x : layout.Align = .Start,
     /** Where it sits down the display, if it's shorter. */
     y : layout.Align = .Start,
-    /** Whether it stays under every surface that isn't a background, however it's clicked. */
-    background : bool,
+    /** What it's over. */
+    layer : Layer = .Normal,
+    /** The node it's attached to, of any other surface; none's for the display. x and y aren't used then. */
+    attached : Handle,
+    /** For an attached one, which point of it goes on which of the node; to isn't used. */
+    float : layout.Float,
 }
 
 /** An event's action, as bound to a node. */
@@ -149,6 +176,8 @@ Node :: struct {
     /** A surface's place. */
     placement : Placement,
     // ---- Laid out
+    /** Whether it's in an Overlay, so nodes after it may be over it. */
+    overlaid : bool,
     /** Whether it's shown: laid out, as neither it nor any node it's in is hidden. */
     shown : bool,
     /** How it looks in no state. */
@@ -211,6 +240,8 @@ Ui :: struct {
     dispatched : usize,
     /** Whether something changed since the tree was laid out. */
     dirty : bool = true,
+    /** The surfaces shown, an attached one after the one it's attached to: the order they're laid out and submitted. */
+    shown_surfaces : u32[..],
     /** How often it's been laid out, for tests and tools. */
     layouts : u64,
     /** Whether nodes are being submitted. */
@@ -245,6 +276,7 @@ free_ui :: fn(ui : ptr[mut Ui]) {
     runtime.array_free(&ui.surfaces)
     runtime.array_free(&ui.events)
     runtime.array_free(&ui.order)
+    runtime.array_free(&ui.shown_surfaces)
     layout.free_tree(&ui.tree)
     free_theme(&ui.theme)
 }
@@ -679,6 +711,17 @@ set_class :: fn(ui : ptr[mut Ui], handle : Handle, class : string) -> bool {
         made.class = copied
         ui.dirty = true
     }
+    return true
+}
+
+/** Change where a surface goes. False if it's gone, or isn't a surface. */
+set_placement :: fn(ui : ptr[mut Ui], handle : Handle, placement : Placement) -> bool {
+    index :: index_of(ui, handle)
+    if index == NO_NODE || node_at(ui, index).parent != NO_NODE {
+        return false
+    }
+    node_at(ui, index).placement = placement
+    ui.dirty = true
     return true
 }
 

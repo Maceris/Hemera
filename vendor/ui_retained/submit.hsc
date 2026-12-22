@@ -39,9 +39,10 @@ frame :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext]) {
         lay_out(ui, g)
     }
     ui.submitting = true
-    for i in cast[usize](0)..<ui.surfaces.count {
-        submit_surface(ui, g, surface_at(ui, i))
+    for i in cast[usize](0)..<ui.shown_surfaces.count {
+        submit_surface(ui, g, if i < ui.shown_surfaces.count { ui.shown_surfaces[i] } else { NO_NODE })
     }
+    raise_front(ui, g)
     ui.submitting = false
     dispatch(ui)
 }
@@ -63,8 +64,31 @@ lay_out :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext]) {
             made.look = look_of(&ui.theme, made.spec.kind, made.class, States_None)
         }
     }
-    for i in cast[usize](0)..<ui.surfaces.count {
-        lay_out_surface(ui, g, surface_at(ui, i))
+    runtime.array_reset(&ui.shown_surfaces)
+    /*
+     * An attached surface goes after the one it's attached to, whose sizes it needs: in rounds, each placing those
+     * whose target's placed, until none is. Those left are attached to what isn't shown, or to each other
+     */
+    for round in cast[usize](0)..<ui.surfaces.count {
+        placed :: ui.shown_surfaces.count
+        for i in cast[usize](0)..<ui.surfaces.count {
+            index :: surface_at(ui, i)
+            surface :: node_at(ui, index)
+            if surface.shown || surface.hidden {
+                continue
+            }
+            if surface.placement.attached.generation != 0 {
+                target :: get(ui, surface.placement.attached) or_continue
+                if !target.shown {
+                    continue
+                }
+            }
+            lay_out_surface(ui, g, index)
+            runtime.array_add(&ui.shown_surfaces, index)
+        }
+        if ui.shown_surfaces.count == placed {
+            break
+        }
     }
 }
 
@@ -75,9 +99,6 @@ surface_at :: fn(ui : ptr[Ui], i : usize) -> u32 {
 
 /** Lay out one surface: again, with room for scroll bars, for as long as another scroll area needs one. */
 lay_out_surface :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext], surface : u32) {
-    if node_at(ui, surface).hidden {
-        return void
-    }
     measuring := Measuring.{g = g, ui = ui}
     for pass in 0..=MAX_DEPTH {
         layout.clear(&ui.tree)
@@ -95,7 +116,27 @@ lay_out_surface :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext], surface
             }
         )
         runtime.array_add(&ui.order, NO_NODE)
-        add_to_layout(ui, surface, 0)
+        float : layout.Float? = null
+        match get(ui, placement.attached) {
+            case Some(target) => {
+                // Stands in for the node, for sizes; where it is is known when the surface is submitted
+                stand_in :: layout.add(
+                    &ui.tree,
+                    0,
+                    layout.Node.{
+                        width = layout.fixed(target.w),
+                        height = layout.fixed(target.h),
+                        float = layout.Float.{},
+                    }
+                )
+                runtime.array_add(&ui.order, NO_NODE)
+                by := placement.float
+                by.to = stand_in
+                float = by
+            }
+            case None => {}
+        }
+        add_to_layout(ui, surface, 0, float, false)
         layout.lay_out(&ui.tree, layout.Measurer.{data = &measuring, width = content_width, height = content_height})
         again := false
         for index, i in ui.order {
@@ -110,7 +151,15 @@ lay_out_surface :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext], surface
             break
         }
     }
-    origin :: layout.node(&ui.tree, 1)^
+    // The surface is after the display, and what stands in for the node it's attached to
+    first := cast[u32](0)
+    for index, i in ui.order {
+        if index == surface {
+            first = cast[u32](i)
+            break
+        }
+    }
+    origin :: layout.node(&ui.tree, first)^
     for index, i in ui.order {
         if index == NO_NODE {
             continue
@@ -127,25 +176,38 @@ lay_out_surface :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext], surface
     }
 }
 
-/** Add a node and what's in it to the layout, but what's hidden. No deeper than MAX_DEPTH. */
-add_to_layout :: fn(ui : ptr[mut Ui], index : u32, parent : u32) {
+/**
+ * Add a node and what's in it to the layout, but what's hidden. No deeper than MAX_DEPTH.
+ *
+ * @param float How it floats, for an attached surface.
+ * @param overlaid Whether it's in an Overlay.
+ */
+add_to_layout :: fn(ui : ptr[mut Ui], index : u32, parent : u32, float : layout.Float?, overlaid : bool) {
     made :: node_at(ui, index)
     if made.hidden {
         return void
     }
     box :: holds_children(made.spec.kind)
+    made.overlaid = overlaid
+    // Scrolling is down a column
+    direction :: if made.spec.kind == .Scroll { layout.Direction.Column } else { made.spec.direction }
     at :: layout.add(
         &ui.tree,
         parent,
         layout.Node.{
             width = made.spec.width,
             height = made.spec.height,
-            direction = made.spec.direction,
+            direction = direction,
             padding_x = made.spec.padding_x or_else made.look.padding_x,
             padding_y = made.spec.padding_y or_else made.look.padding_y,
             gap = made.spec.gap or_else made.look.gap,
             align_x = made.spec.align_x,
             align_y = made.spec.align_y,
+            anchor_x = made.spec.anchor_x,
+            anchor_y = made.spec.anchor_y,
+            shift_x = made.spec.shift_x,
+            shift_y = made.spec.shift_y,
+            float = float,
             bar = made.bar,
             measured = !box,
             scrolls = made.spec.kind == .Scroll,
@@ -158,7 +220,7 @@ add_to_layout :: fn(ui : ptr[mut Ui], index : u32, parent : u32) {
             break
         }
         next :: node_at(ui, child).next
-        add_to_layout(ui, child, at)
+        add_to_layout(ui, child, at, null, overlaid || direction == .Overlay)
         child = next
     }
 }
@@ -248,13 +310,21 @@ submit_surface :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext], index : 
     if !made.shown {
         return void
     }
+    follow :: made.placement.attached.generation != 0
+    if follow && !follow_node(ui, made) {
+        clear_rects(ui, index)
+        return void
+    }
     flags := imgui.ImGuiWindowFlags_NoDecoration
         | imgui.ImGuiWindowFlags_NoMove
         | imgui.ImGuiWindowFlags_NoSavedSettings
         | imgui.ImGuiWindowFlags_NoDocking
         | imgui.ImGuiWindowFlags_NoBackground
         | imgui.ImGuiWindowFlags_NoScrollWithMouse
-    if made.placement.background {
+    if follow {
+        flags |= imgui.ImGuiWindowFlags_NoFocusOnAppearing
+    }
+    if made.placement.layer == .Background {
         flags |= imgui.ImGuiWindowFlags_NoBringToFrontOnFocus
     }
     imgui.set_next_window_pos(g, f32.[made.x, made.y])
@@ -270,6 +340,104 @@ submit_surface :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext], index : 
         submit_node(ui, g, index, f32.[0, 0], made.disabled)
     }
     imgui.end(g)
+}
+
+/** Place an attached surface by its node, as submitted; false if that isn't on show. */
+follow_node :: fn(ui : ptr[mut Ui], made : ptr[mut Node]) -> bool {
+    target :: get(ui, made.placement.attached) or_return false
+    rect :: target.rect
+    if !target.shown || rect.max.x <= rect.min.x {
+        return false
+    }
+    above := target.parent
+    loop {
+        if above == NO_NODE {
+            break
+        }
+        area :: node_at(ui, above)
+        if area.spec.kind == .Scroll && (rect.max.y <= area.rect.min.y || rect.min.y >= area.rect.max.y) {
+            return false
+        }
+        above = area.parent
+    }
+    made.x, made.y = layout.place_float(
+        made.placement.float,
+        layout.Place.{x = rect.min.x, y = rect.min.y, w = rect.max.x - rect.min.x, h = rect.max.y - rect.min.y},
+        made.w,
+        made.h,
+        layout.Place.{w = ui.display.x, h = ui.display.y}
+    )
+    return true
+}
+
+/** Forget where a node and what's in it were, as they aren't on the display this frame. No deeper than MAX_DEPTH. */
+clear_rects :: fn(ui : ptr[mut Ui], index : u32) {
+    made :: node_at(ui, index)
+    made.rect = imgui.ImRect.{}
+    made.states = States_None
+    child := made.first
+    loop {
+        if child == NO_NODE {
+            break
+        }
+        next :: node_at(ui, child).next
+        clear_rects(ui, child)
+        child = next
+    }
+}
+
+/**
+ * Bring the surfaces in front over those that aren't, if a click put one of those on top. Nothing else is moved, so
+ * ImGui's popups stay over them all.
+ */
+raise_front :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext]) {
+    under := false
+    for index in ui.shown_surfaces {
+        if node_at(ui, index).placement.layer == .Front {
+            under = true
+            break
+        }
+    }
+    if !under {
+        return void
+    }
+    // Whether some front surface is under one that isn't, by the order they're drawn in
+    seen := false
+    under = false
+    for window in g.windows {
+        at :: surface_of_window(ui, window.id)
+        if at == NO_NODE {
+            continue
+        }
+        if node_at(ui, at).placement.layer == .Front {
+            seen = true
+        }
+        else if seen {
+            under = true
+        }
+    }
+    if !under {
+        return void
+    }
+    for index in ui.shown_surfaces {
+        made :: node_at(ui, index)
+        if made.placement.layer == .Front {
+            match imgui.find_window_by_id(g, made.imgui_id) {
+                case Some(window) => imgui.bring_window_to_display_front(g, window)
+                case None => {}
+            }
+        }
+    }
+}
+
+/** The shown surface whose window has an ID, or NO_NODE. */
+surface_of_window :: fn(ui : ptr[mut Ui], id : imgui.ImGuiID) -> u32 {
+    for index in ui.shown_surfaces {
+        if node_at(ui, index).imgui_id == id {
+            return index
+        }
+    }
+    return NO_NODE
 }
 
 /**
@@ -416,6 +584,9 @@ submit_scroll :: fn(
 submit_control :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext], index : u32, disabled : bool) {
     made :: node_at(ui, index)
     imgui.begin_disabled(g, disabled)
+    if made.overlaid {
+        imgui.set_next_item_allow_overlap(g)
+    }
     visible :: imgui.item_add(g, made.rect, made.imgui_id)
     hovered := false
     held := false
@@ -506,6 +677,9 @@ submit_input :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext], index : u3
     imgui.begin_disabled(g, disabled)
     imgui.set_cursor_screen_pos(g, made.rect.min)
     imgui.set_next_item_width(g, max(made.w, 1))
+    if made.overlaid {
+        imgui.set_next_item_allow_overlap(g)
+    }
     imgui.push_override_id(g, made.imgui_id)
     if made.reload {
         made.reload = false

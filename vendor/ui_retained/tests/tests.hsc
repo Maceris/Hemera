@@ -621,6 +621,225 @@ scrolls_a_surface #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     return run(t, scrolls_a_surface_test)
 }
 
+/** Whether a rectangle's corner is here, near enough for floats. */
+starts_at :: fn(node : ptr[ui.Node], x : f32, y : f32) -> bool {
+    dx :: node.rect.min.x - x
+    dy :: node.rect.min.y - y
+    return dx * dx + dy * dy < 0.01
+}
+
+attaches_a_menu_test :: fn(ctx : ptr[mut driver.ImGuiTestContext]) -> testing.Outcome {
+    app :: begin(ctx)
+    u :: &app.ui
+    t :: &ctx.t
+    main :: must(
+        ctx,
+        ui.add_surface(u, "main", ui.Placement.{}, ui.Spec.{width = layout.fixed(600), height = layout.fixed(300)})
+    )
+    list :: must(
+        ctx,
+        ui.add(u, main, "list", ui.Spec.{kind = .Scroll, width = layout.fixed(200), height = layout.fixed(100)})
+    )
+    _ = must(ctx, ui.add(u, list, "space", ui.Spec.{height = layout.fixed(50)}))
+    open :: must(ctx, ui.add(u, list, "open", ui.Spec.{kind = .Button, text = "Open"}))
+    _ = must(ctx, ui.add(u, list, "tall", ui.Spec.{height = layout.fixed(400)}))
+    under :: must(
+        ctx,
+        ui.add(
+            u,
+            main,
+            "under",
+            ui.Spec.{kind = .Button, text = "Under", width = layout.fixed(450), height = layout.fixed(120)}
+        )
+    )
+    testing.expect_ok(t, ui.bind(u, under, .Clicked, "count.add", Add.{amount = 100}), "bound")
+    menu :: must(
+        ctx,
+        ui.add_surface(
+            u,
+            "menu",
+            ui.Placement.{layer = .Front, attached = open, float = layout.Float.{shift_y = 3}},
+            ui.Spec.{hidden = true}
+        )
+    )
+    tall :: must(ctx, ui.add(u, menu, "tall", ui.Spec.{height = layout.fixed(60)}))
+    pick :: must(ctx, ui.add(u, menu, "pick", ui.Spec.{kind = .Button, text = "Pick something long"}))
+    testing.expect_ok(t, ui.bind(u, pick, .Clicked, "count.add", Add.{}), "bound")
+    steps := auto.Steps.{ctx = ctx, ui = u}
+    auto.wait(&steps, "menu/pick", .Hidden)?
+    _ = ui.set_hidden(u, menu, false)
+    auto.wait(&steps, "menu/pick", .Enabled)?
+    button :: (ui.get(u, open) or_return .Error(.Failed)).rect
+    placed :: ui.get(u, menu) or_return .Error(.Failed)
+    testing.expect(t, starts_at(placed, button.min.x, button.max.y + 3), "a menu hangs under its button")
+    testing.expect(t, placed.w > button.max.x - button.min.x, "as wide as its own content")
+    // It's over the button in main; a click on main mustn't change that
+    auto.click(&steps, "main/under")?
+    testing.expect_eq(t, app.count, 100, "main can still be clicked beside it")
+    auto.click(&steps, "menu/pick")?
+    testing.expect_eq(t, app.count, 101, "but it's never over the menu")
+
+    driver.mouse_move_to_pos(ctx, f32.[30, 20])
+    driver.mouse_wheel_y(ctx, -1)
+    driver.yield(ctx, 2)
+    moved :: (ui.get(u, open) or_return .Error(.Failed)).rect
+    testing.expect(t, moved.min.y < button.min.y, "the list scrolls")
+    testing.expect(
+        t,
+        starts_at(ui.get(u, menu) or_return .Error(.Failed), moved.min.x, moved.max.y + 3),
+        "and the menu goes with its button"
+    )
+    layouts :: u.layouts
+    driver.mouse_wheel_y(ctx, -5)
+    driver.yield(ctx, 2)
+    testing.expect(t, !auto.holds(&steps, "menu/pick", .Shown), "until that's scrolled out of its list")
+    testing.expect_eq(t, u.layouts, layouts, "with nothing laid out again")
+    driver.mouse_wheel_y(ctx, 9)
+    auto.wait(&steps, "menu/pick", .Shown)?
+
+    testing.expect(
+        t,
+        ui.set_placement(u, menu, ui.Placement.{attached = under, float = layout.Float.{at_x = .End, at_y = .Start}}),
+        "it can be attached to another"
+    )
+    testing.expect(t, !ui.set_placement(u, pick, ui.Placement.{}), "but only a surface is placed")
+    driver.yield(ctx)
+    beside :: (ui.get(u, under) or_return .Error(.Failed)).rect
+    testing.expect(
+        t,
+        starts_at(ui.get(u, menu) or_return .Error(.Failed), beside.max.x, beside.min.y),
+        "at its other side"
+    )
+    testing.expect_ok(t, ui.remove(u, under), "the node's removed")
+    auto.wait(&steps, "menu/pick", .Hidden)?
+    testing.expect(t, ui.get(u, tall) is_some, "what's attached to a node that's gone isn't shown, but is kept")
+    return .Ok
+}
+
+attaches_a_menu #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    return run(t, attaches_a_menu_test)
+}
+
+completes_while_typing_test :: fn(ctx : ptr[mut driver.ImGuiTestContext]) -> testing.Outcome {
+    app :: begin(ctx)
+    u :: &app.ui
+    main :: must(ctx, ui.add_surface(u, "main"))
+    name :: must(ctx, ui.add(u, main, "name", ui.Spec.{kind = .TextInput}))
+    list :: must(
+        ctx,
+        ui.add_surface(u, "list", ui.Placement.{layer = .Front, attached = name}, ui.Spec.{hidden = true})
+    )
+    _ = must(ctx, ui.add(u, list, "ada", ui.Spec.{kind = .Button, text = "Ada"}))
+    steps := auto.Steps.{ctx = ctx, ui = u}
+    auto.type_into(&steps, "main/name", "A")?
+    _ = ui.set_hidden(u, list, false)
+    auto.wait(&steps, "list/ada", .Shown)?
+    driver.yield(ctx, 2)
+    driver.key_chars(ctx, "da")
+    auto.wait_text(&steps, "main/name", "Ada")?
+    testing.expect(&ctx.t, auto.holds(&steps, "main/name", .Focused), "a list appearing doesn't take the keyboard")
+    return .Ok
+}
+
+completes_while_typing #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    return run(t, completes_while_typing_test)
+}
+
+attaches_in_any_order_test :: fn(ctx : ptr[mut driver.ImGuiTestContext]) -> testing.Outcome {
+    app :: begin(ctx)
+    u :: &app.ui
+    t :: &ctx.t
+    last :: must(
+        ctx,
+        ui.add_surface(u, "last", ui.Placement.{}, ui.Spec.{width = layout.grow(), height = layout.fixed(10)})
+    )
+    middle :: must(
+        ctx,
+        ui.add_surface(u, "middle", ui.Placement.{}, ui.Spec.{width = layout.percent(50, 7), height = layout.fixed(10)})
+    )
+    first :: must(
+        ctx,
+        ui.add_surface(
+            u,
+            "first",
+            ui.Placement.{x = .End, y = .End},
+            ui.Spec.{width = layout.fixed(100), height = layout.fixed(10)}
+        )
+    )
+    _ = ui.set_placement(u, last, ui.Placement.{attached = middle})
+    _ = ui.set_placement(u, middle, ui.Placement.{attached = first})
+    driver.yield(ctx, 2)
+    a :: ui.get(u, middle) or_return .Error(.Failed)
+    b :: ui.get(u, last) or_return .Error(.Failed)
+    testing.expect_eq(t, a.w, 57, "a percent is of the node's it's attached to")
+    testing.expect(t, starts_at(a, 1180, 780), "with no room under it, it goes over")
+    testing.expect_eq(t, b.w, 57, "one that grows is as wide as its node")
+    testing.expect(t, starts_at(b, 1180, 790), "and a chain's followed, however it was made")
+    _ = ui.set_placement(u, first, ui.Placement.{attached = last})
+    driver.yield(ctx, 2)
+    testing.expect_eq(t, u.shown_surfaces.count, 0, "those attached to each other aren't shown")
+    return .Ok
+}
+
+attaches_in_any_order #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    return run(t, attaches_in_any_order_test)
+}
+
+overlays_test :: fn(ctx : ptr[mut driver.ImGuiTestContext]) -> testing.Outcome {
+    app :: begin(ctx)
+    u :: &app.ui
+    t :: &ctx.t
+    main :: must(
+        ctx,
+        ui.add_surface(
+            u,
+            "main",
+            ui.Placement.{},
+            ui.Spec.{
+                width = layout.fixed(200),
+                height = layout.fixed(200),
+                direction = .Overlay,
+                padding_x = 0,
+                padding_y = 0,
+            }
+        )
+    )
+    card :: must(
+        ctx,
+        ui.add(u, main, "card", ui.Spec.{kind = .Button, text = "Card", width = layout.grow(), height = layout.grow()})
+    )
+    close :: must(
+        ctx,
+        ui.add(
+            u,
+            main,
+            "close",
+            ui.Spec.{
+                kind = .Button,
+                text = "x",
+                width = layout.fixed(20),
+                height = layout.fixed(20),
+                anchor_x = .End,
+                shift_x = -5,
+                shift_y = 5,
+            }
+        )
+    )
+    testing.expect_ok(t, ui.bind(u, card, .Clicked, "count.add", Add.{amount = 100}), "bound")
+    testing.expect_ok(t, ui.bind(u, close, .Clicked, "count.add", Add.{}), "bound")
+    steps := auto.Steps.{ctx = ctx, ui = u}
+    auto.click(&steps, "main/close")?
+    testing.expect(t, starts_at(ui.get(u, close) or_return .Error(.Failed), 175, 5), "a node's anchored to a corner")
+    testing.expect_eq(t, app.count, 1, "and is what's clicked where it's over another")
+    auto.click(&steps, "main/card")?
+    testing.expect_eq(t, app.count, 101, "which is clicked beside it")
+    return .Ok
+}
+
+overlays #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    return run(t, overlays_test)
+}
+
 /** The colour of a target's pixel, as im_col32 gives it. */
 pixel :: fn(target : ptr[imgui_impl_cpu.Target], x : usize, y : usize) -> u32 {
     at :: (y * target.width + x) * 4

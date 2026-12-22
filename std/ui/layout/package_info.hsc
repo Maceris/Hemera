@@ -8,6 +8,9 @@
  * then positions, top-down, with alignment, gaps, padding and scrolling. What isn't a box of children, like text, is
  * measured by functions of the caller's (Measurer).
  *
+ * A box's children go down, across, or on top of each other, each by its own anchors (Direction.Overlay). A node can
+ * also float (Float): out of its parent's children, put on a point of any node before it, and kept inside the root.
+ *
  * Nodes are added before their children, so going through them backwards is bottom-up, and forwards top-down.
  */
 package layout

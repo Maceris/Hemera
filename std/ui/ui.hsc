@@ -40,9 +40,9 @@ fixed :: fn(pixels : f32) -> Axis {
     return layout.fixed(pixels)
 }
 
-/** A percent of the parent's content. */
-percent :: fn(hundredths : f32) -> Axis {
-    return layout.percent(hundredths)
+/** A percent of the parent's content, and some pixels more or, below 0, fewer; never less than none. */
+percent :: fn(hundredths : f32, offset : f32 = 0) -> Axis {
+    return layout.percent(hundredths, offset)
 }
 
 /** What a node is, to a reader of the tree: its accessibility role. */
