@@ -637,6 +637,9 @@ program's own that writes anything, by storing through a `ptr[mut usize]` or cal
 marked, makes every call through `Allocator.function` write anything, once it's named as one. Base's array functions
 still say what they leave the count (What's Proven, above).
 
+A function whose body has an error is taken to write nothing, and an index that may only need what it gives isn't
+reported until the error's gone: so a mistake in one function is reported there, and not at each index near a call.
+
 #### Bounded Fields
 
 A struct's integer field can say what it's at most, with `#at_most` after its name: a fixed array field's count, or a

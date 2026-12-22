@@ -748,6 +748,8 @@ namespace hemera {
 			std::optional<size_t> guard;
 			// What it leaves in memory it's given: counts and integer fields through its pointer parameters (LeftBound)
 			std::vector<LeftBound> left = {};
+			// Whether more may be true of it than this says, since a body with errors it depends on says nothing
+			bool guessed = false;
 		};
 
 		// Whether a type is an optional or a result, which ? takes: an instance of base's Optional or Result.
@@ -5229,6 +5231,13 @@ namespace hemera {
 			std::unordered_map<const Declaration*, const StackCheck*> bodies;
 			SharedResults* shared = nullptr;
 			/*
+			 * Functions whose bodies have errors, so nothing's known of them: they're taken to write nothing, or one error
+			 * would have every index a call to it, or through a value, is near reported too, hiding the one that matters
+			 */
+			std::unordered_set<const Declaration*> failed;
+			// Whether what's being proven on this thread asked for the result of one of those, so may fail for want of it
+			bool guessed = false;
+			/*
 			 * Those being worked out on this thread, innermost last; and those found on a loop of calls, which know
 			 * nothing of each other's results, so what's known doesn't depend on which was met first
 			 */
@@ -5362,11 +5371,13 @@ namespace hemera {
 			{
 				std::scoped_lock lock(summaries.shared->mutex);
 				if (auto known = summaries.shared->results.find(declaration); known != summaries.shared->results.end()) {
+					summaries.guessed = summaries.guessed || known->second.guessed;
 					return known->second;
 				}
 			}
 			auto body = summaries.bodies.find(declaration);
 			if (body == summaries.bodies.end()) {
+				summaries.guessed = summaries.guessed || summaries.failed.contains(declaration);
 				return ResultBound{};
 			}
 			auto calling = std::find(summaries.working.begin(), summaries.working.end(), declaration);
@@ -5393,11 +5404,14 @@ namespace hemera {
 			}
 			summaries.working.push_back(declaration);
 			ResultBound bound;
+			const bool guessed_before = std::exchange(summaries.guessed, false);
 			prove(function, &summaries, false, &bound);
 			summaries.working.pop_back();
 			if (summaries.on_loop.contains(declaration)) {
 				bound = ResultBound{};
 			}
+			bound.guessed = summaries.guessed;
+			summaries.guessed = guessed_before || bound.guessed;
 			// What another thread kept meanwhile, if it did
 			std::scoped_lock lock(summaries.shared->mutex);
 			return summaries.shared->results.emplace(declaration, std::move(bound)).first->second;
@@ -6223,19 +6237,29 @@ namespace hemera {
 		 * and what each function it calls may write, worked out together until nothing more is added, so functions that
 		 * call each other share what they write. A call through a value calls each function that may be one of its type
 		 * (FunctionValues), or anything when one may come from outside; a call to one without a checked body, like a
-		 * foreign function, may write anything; an intrinsic what its signature lets it (call_effects).
+		 * foreign function, may write anything; an intrinsic what its signature lets it (call_effects). One whose body
+		 * has errors is taken to write nothing (Summaries::failed).
 		 */
 		Summaries summaries;
+		// Those with bodies, errors in them or not: what isn't among them is from outside what's checked
+		std::unordered_map<const Declaration*, const StackCheck*> inside;
 		for (const StackCheck& function : functions) {
-			if (!function.failed && function.checked != nullptr && function.declaration != nullptr) {
+			if (function.declaration == nullptr) {
+				continue;
+			}
+			if (!function.failed && function.checked != nullptr) {
 				summaries.bodies[function.declaration] = &function;
 			}
+			else {
+				summaries.failed.insert(function.declaration);
+			}
+			inside[function.declaration] = &function;
 		}
 		// Which functions a call through a value of each type may go to (FunctionValues)
 		FunctionValues values;
 		for (const StackCheck& function : functions) {
 			if (!function.failed && function.checked != nullptr) {
-				collect_values(values, *function.checked, function.body, summaries.bodies);
+				collect_values(values, *function.checked, function.body, inside);
 			}
 		}
 		if (values.makes_arrays) {
@@ -6253,11 +6277,11 @@ namespace hemera {
 		std::unordered_map<const Declaration*, Writes> scanned;
 		KnownEffects effects;
 		for (const StackCheck& function : functions) {
-			if (function.failed || function.checked == nullptr || function.declaration == nullptr) {
+			if (function.declaration == nullptr) {
 				continue;
 			}
-			// Trusted to write nothing the program holds values in, over what its body writes
-			if (function.declaration->writes_nothing) {
+			// Trusted to write nothing the program holds values in, over what its body writes; or taken to
+			if (function.declaration->writes_nothing || summaries.failed.contains(function.declaration)) {
 				effects.functions[function.declaration] = CallWrites{};
 				continue;
 			}
@@ -6357,6 +6381,17 @@ namespace hemera {
 		std::atomic<bool> clean = true;
 		auto work = [&](Summaries own) {
 			for (size_t k = next++; k < pending.size(); k = next++) {
+				if (!own.failed.empty()) {
+					// Not reported if it may only fail for what a body with errors would have said
+					own.guessed = false;
+					if (prove(*pending[k], &own, false, nullptr)) {
+						continue;
+					}
+					if (own.guessed) {
+						clean = false;
+						continue;
+					}
+				}
 				if (!prove(*pending[k], &own, true, nullptr)) {
 					clean = false;
 				}

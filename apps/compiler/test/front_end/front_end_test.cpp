@@ -1182,6 +1182,22 @@ TEST(FrontEnd, NamesTheCallThatForgotABound)
 	}
 }
 
+/*
+ * docs/types.md, What a Call Keeps: a function whose body has an error is taken to write nothing, and an index that
+ * needs what it gives isn't reported, so one error doesn't bring others that go with it; one that's wrong anyway is.
+ */
+TEST(FrontEnd, ReportsNoBoundsForAnotherBodysError)
+{
+	hemera::disable_reporting_printing();
+	StringCacheGuard string_cache;
+	FrontEndFixture fixture;
+
+	std::vector<hemera::ErrorCode> errors = process_package(fixture, scenario("bounds_beside_error"));
+	ASSERT_EQ(errors.size(), 2) << codes(errors);
+	EXPECT_EQ(std::ranges::count(errors, hemera::ErrorCode::E4015), 1) << codes(errors);
+	EXPECT_EQ(std::ranges::count(errors, hemera::ErrorCode::E4031), 1) << codes(errors);
+}
+
 // docs/types.md, Bounds Checking: what's proven
 TEST(FrontEnd, ProvesIndexesInBounds)
 {
