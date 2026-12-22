@@ -1,0 +1,29 @@
+// The screen, over screen.hsc's Shown
+
+surface "ui_retained-bindings" class=screen modal=#true focus=#true x=center y=center width=560 visible=open closes=#true on-close="close" {
+    row class=header width=grow align-y=center {
+        label "Controls" class=title
+        spacer width=grow
+        button "Reset all" id=reset-all enabled="keys.changed" on-click="bindings.reset_all"
+        button "Close" id=close on-click="close"
+    }
+    label "{keys.picking ? 'Press a key, or Escape to leave it as it was.' : 'Click a key to change it.'}" id=said class=muted width=grow
+    scroll id=list width=grow height=360 gap=2 {
+        for group in=keys.groups key="group.id" {
+            column id=group width=grow gap=2 {
+                label "{group.label}" class=group visible="group.label.count > 0"
+                for row in=group.rows key="row.id" {
+                    row id=input class=input width=grow align-y=center {
+                        column width=grow gap=0 {
+                            label "{row.label}" id=label width=grow
+                            label "Also {row.conflict}" id=conflict class=wrong width=grow visible="row.conflict.count > 0"
+                        }
+                        button "Reset" id=reset class=quiet visible="row.changed" on-click="bindings.reset(id: row.id)"
+                        button "{row.picking_key ? '...' : row.key.count > 0 ? row.key : 'None'}" id=key class="{row.picking_key ? 'picking' : 'key'}" width=130 on-click="bindings.pick(id: row.id)"
+                        button "{row.picking_pad ? '...' : row.pad.count > 0 ? row.pad : 'None'}" id=pad class="{row.picking_pad ? 'picking' : 'key'}" width=130 visible=pads on-click="bindings.pick(id: row.id, pad: true)"
+                    }
+                }
+            }
+        }
+    }
+}

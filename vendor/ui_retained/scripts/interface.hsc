@@ -151,6 +151,8 @@ UI_FUNCTIONS :: lua.luaL_Reg.[
     .{name = "can", func = ui_can},
     .{name = "after", func = ui_after},
     .{name = "on", func = ui_on},
+    .{name = "pressed", func = ui_pressed},
+    .{name = "keys", func = ui_keys},
     .{name = "becomes", func = ui_becomes},
     .{name = "ask", func = ui_ask}
 ]

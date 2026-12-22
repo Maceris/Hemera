@@ -26,6 +26,7 @@
  *   - an action "area.verb" as area.verb{parameter = value}; one without a dot is in actions (globals.hsc);
  *   - data, the program's own struct, read-only and as it is now, its lists counting from 1 (data.hsc);
  *   - ui, to look at nodes, change them and wait for them, by selector (interface.hsc, waits.hsc);
+ *   - ui.pressed("game.roll"), to wait for a key of the program's bindings (vendor:ui_retained/bindings), and ui.keys;
  *   - self, the selector of the node it's a script of, if it is.
  * - connect lets markup (vendor:ui_retained/markup) have script="shop.lua#row", which runs while its node's there.
  * - vendor:ui_retained/scripts/watch loads sources from files as they change; vendor:ui_retained/scripts/automation

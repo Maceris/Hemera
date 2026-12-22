@@ -9,6 +9,8 @@
  *
  * - A test names nodes by their paths of ids, so it holds through a change of language or looks; give what a user acts
  *   on ids of its own, not "button-3".
+ * - A key bound with vendor:ui_retained/bindings is a step too, test.press("ctrl+s"), if the bindings were made before
+ *   the recording was started. It's the key, not the input, so replay it with the same bindings.
  * - expect adds what a test's to wait for, a node's text as it is now.
  * - A macro doesn't have what an action got from its event, like the node surface.toggle opens a menu of: name what an
  *   action's about in its parameters.

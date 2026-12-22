@@ -6,6 +6,7 @@ import testing from "std:testing"
 import imgui from "vendor:imgui"
 import imgui_test_driver as driver from "vendor:imgui/test_driver"
 import ui_retained from "vendor:ui_retained"
+import ui_retained_bindings from "vendor:ui_retained/bindings"
 
 /** A test's hold on a UI. */
 Steps :: struct #scoped {
@@ -229,6 +230,46 @@ type_into :: fn(steps : ptr[Steps], selector : string, text : string, location :
     wait(steps, selector, .Focused, location)?
     driver.key_chars_replace(steps.ctx, text)
     return wait_text(steps, selector, text, location)
+}
+
+/**
+ * Press a chord of vendor:ui_retained/bindings and let it go: keys for whatever has the keyboard, and the mouse's
+ * buttons and wheel where the mouse is.
+ */
+press_chord :: fn(steps : ptr[Steps], chord : ui_retained_bindings.Chord) {
+    ctx :: steps.ctx
+    key :: ui_retained_bindings.key_of_chord(chord)
+    if !ui_retained_bindings.is_mouse(key) {
+        driver.key_press(ctx, chord)
+        driver.yield(ctx)
+        return void
+    }
+    modifiers :: ui_retained_bindings.modifiers_of(chord)
+    if modifiers != ui_retained_bindings.NO_CHORD {
+        driver.key_down(ctx, modifiers)
+    }
+    if ui_retained_bindings.is_wheel(key) {
+        driver.mouse_wheel(
+            ctx,
+            if key == ui_retained_bindings.WHEEL_UP {
+                f32.[0, 1]
+            }
+            else if key == ui_retained_bindings.WHEEL_DOWN {
+                f32.[0, -1]
+            }
+            else {
+                f32.[if key == ui_retained_bindings.WHEEL_LEFT { 1 } else { -1 }, 0]
+            }
+        )
+    }
+    else {
+        // ImGui has its buttons in the same order as their keys
+        driver.mouse_click(ctx, cast[imgui.ImGuiMouseButton](key - cast[u32](imgui.ImGuiKey.MouseLeft)))
+    }
+    if modifiers != ui_retained_bindings.NO_CHORD {
+        driver.key_up(ctx, modifiers)
+    }
+    driver.yield(ctx)
 }
 
 /** Press a key and let it go, for whatever has the keyboard. */

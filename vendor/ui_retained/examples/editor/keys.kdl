@@ -1,0 +1,10 @@
+// The editor's keys, which Help > Keys changes
+
+group file "File" {
+    bind new "New document" key=cmd-or-ctrl+n do="document.new"
+}
+group help "Help" {
+    bind about "About" key=f1 do="app.about"
+    bind reset "Reset layout" key=cmd-or-ctrl+shift+r do="dock.reset"
+    bind keys "Keys" key=f2 do="app.keys"
+}

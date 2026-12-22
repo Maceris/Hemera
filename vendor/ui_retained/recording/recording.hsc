@@ -4,6 +4,7 @@ import runtime from "base:runtime"
 import strings from "std:strings"
 import imgui from "vendor:imgui"
 import ui_retained from "vendor:ui_retained"
+import ui_retained_bindings from "vendor:ui_retained/bindings"
 import ui_retained_markup from "vendor:ui_retained/markup"
 
 /** What a recording's to be. */
@@ -53,6 +54,10 @@ start :: fn(
     made.kind = kind
     if kind == .Test {
         ui_retained.watch_events(ui, record_event, made)
+        match ui_retained_bindings.bindings_of(ui) {
+            case Some(bindings) => ui_retained_bindings.watch_presses(bindings, record_press, made)
+            case None => {}
+        }
     }
     match ui.actions {
         case Some(actions) => if kind == .Macro {
@@ -67,6 +72,10 @@ start :: fn(
 stop :: fn(recorder : ptr[mut Recorder]) {
     finish_typing(recorder)
     ui_retained.stop_watching(recorder.ui, recorder)
+    match ui_retained_bindings.bindings_of(recorder.ui) {
+        case Some(bindings) => ui_retained_bindings.unwatch_presses(bindings, recorder)
+        case None => {}
+    }
     match recorder.ui.actions {
         case Some(actions) => ui_retained.stop_listening(actions, recorder)
         case None => {}
@@ -184,6 +193,26 @@ record_event :: fn(user : rawptr, ui : ptr[mut ui_retained.Ui], event : ui_retai
     }
 }
 
+/** Record a press of an input of the key bindings, by the chord it was pressed by: PressFn, given the Recorder. */
+record_press :: fn(
+    user : rawptr,
+    bindings : ptr[mut ui_retained_bindings.Bindings],
+    input : ptr[ui_retained_bindings.Input]
+) {
+    recorder :: cast[ptr[mut Recorder]](user)
+    finish_typing(recorder)
+    chord : u8[..]
+    defer runtime.array_free(&chord)
+    ui_retained_bindings.append_chord(&chord, input.by)
+    add_step(recorder, "press", string_of_bytes(chord))
+}
+
+/** Whether an action's one that a press of a key runs, and not one a script does. */
+is_bound_call :: fn(ui : ptr[ui_retained.Ui]) -> bool {
+    bindings :: ui_retained_bindings.bindings_of(ui) or_return false
+    return bindings.running
+}
+
 /** Whether Escape was pressed this frame, whoever took it. */
 g_pressed_escape :: fn(g : ptr[mut imgui.ImGuiContext]) -> bool {
     return imgui.get_key_data(g, .Escape).down_duration == 0
@@ -199,7 +228,8 @@ record_action :: fn(
 ) {
     recorder :: cast[ptr[mut Recorder]](user)
     // Not one another action or a script ran, which run it again themselves, nor one that failed
-    if call.depth > 0 || call.event.node.generation == 0 || error is_some {
+    by_user :: call.event.node.generation != 0 || is_bound_call(recorder.ui)
+    if call.depth > 0 || !by_user || error is_some {
         return void
     }
     if !ui_retained_markup.append_call(&recorder.lines, action, params, .Lua) {

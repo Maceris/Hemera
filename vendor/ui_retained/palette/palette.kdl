@@ -7,7 +7,11 @@ surface "ui_retained-palette" class=palette modal=#true focus=#true x=center y=s
     scroll id=list width=grow height=280 gap=0 visible="rows.count > 0" {
         for row in=rows key="row.name" {
             column id=row class="{row.chosen ? 'row-on' : 'row'}" width=grow gap=0 {
-                button "{row.name}" id=run class="{row.enabled ? 'name' : 'name-off'}" on-click="choose(name: row.name)"
+                row width=grow {
+                    button "{row.name}" id=run class="{row.enabled ? 'name' : 'name-off'}" on-click="choose(name: row.name)"
+                    spacer width=grow
+                    label "{row.keys}" id=keys class=muted visible="row.keys.count > 0"
+                }
                 label "{row.about}" class=muted width=grow visible="row.about.count > 0"
             }
         }

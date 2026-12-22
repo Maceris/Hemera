@@ -7,6 +7,7 @@ import imgui_test_driver as driver from "vendor:imgui/test_driver"
 import ui_retained as ui from "vendor:ui_retained"
 import ui_retained_automation as auto from "vendor:ui_retained/automation"
 import ui_retained_pictures as pictures from "vendor:ui_retained/automation/pictures"
+import ui_retained_bindings as bindings from "vendor:ui_retained/bindings"
 import ui_retained_palette as palettes from "vendor:ui_retained/palette"
 
 /** The package's tier: Os, as pictures is. */
@@ -134,6 +135,16 @@ runs_what_is_chosen_steps :: fn(ctx : ptr[mut driver.ImGuiTestContext]) -> testi
     view :: &palette.view
     steps := auto.Steps.{ctx = ctx, ui = &palette.ui}
     // Over a modal, whose box has the keyboard until it opens
+    keys :: bindings.make(&app.ui)
+    defer bindings.free_bindings(keys)
+    testing.expect(
+        t,
+        bindings.load(
+            keys,
+            "bind save key=shift+f5 do=\"graph.save\"\nbind one key=f6 do=\"layer.show(shown: false)\""
+        ),
+        "keys"
+    )
     press_chord(ctx)
     testing.expect(t, view.open, "its keys open it")
     testing.expect_eq(t, view.rows.count, 3, "with every action")

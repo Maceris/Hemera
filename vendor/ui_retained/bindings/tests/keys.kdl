@@ -5,9 +5,9 @@ group game "The Game" in=table {
     bind peek key=tab pad=left-shoulder
     bind sprint key=shift
 }
-bind undo Undo key=ctrl+z do="game.undo"
+bind undo Undo key=cmd-or-ctrl+z do="game.undo"
 bind z key=z do="dice.hold(slot: 26)"
-bind save key=ctrl+s do="dice.hold(slot: 19)"
+bind save key=cmd-or-ctrl+s do="dice.hold(slot: 19)"
 bind help key=f1 do="dice.hold(slot: 100)"
 bind menu key=mouse-right do="dice.hold(slot: 200)"
 bind next key=wheel-down do="dice.hold(slot: 300)"

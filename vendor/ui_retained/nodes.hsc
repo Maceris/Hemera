@@ -228,6 +228,8 @@ Node :: struct {
     spec : Spec,
     /** Its text; for a TextInput, unused: text_of reads edit. */
     text : string,
+    /** What a Button has at its far end: set_hint. */
+    hint : string,
     /** Its class. */
     class : string,
     /** Whether it's hidden, itself. */
@@ -323,6 +325,10 @@ Ui :: struct {
     actions : ptr[mut Actions]?,
     /** The last frame's events, and those emitted since. */
     events : Event[..],
+    /** Says which keys do what, to show; null for none. vendor:ui_retained/bindings sets it. */
+    keys : KeysFn?,
+    /** Given to keys. */
+    keys_user : rawptr,
     /** Told of each event before its action runs: watch_events adds them. */
     watchers : Watcher[..],
     /** Asked whether to hold an event's action; null for a UI that isn't being debugged. */
@@ -718,6 +724,7 @@ free_node :: fn(ui : ptr[mut Ui], index : u32) {
     made :: node_at(ui, index)
     free_text(made.id)
     free_text(made.text)
+    free_text(made.hint)
     free_text(made.class)
     free_array(made.edit)
     if made.dock is_some {
@@ -761,6 +768,30 @@ set_text :: fn(ui : ptr[mut Ui], handle : Handle, text : string) -> bool {
         copied :: copy_text(text)
         free_text(made.text)
         made.text = copied
+        ui.dirty = true
+    }
+    return true
+}
+
+/**
+ * Have a Button show something at its far end, fainter, like the keys that do what it does: its text is then at its
+ * near end, as a menu's items are. Any other node keeps it but doesn't show it.
+ *
+ * @param ui The UI.
+ * @param handle The node.
+ * @param text What to show, copied; empty for nothing.
+ * @return False if the node's gone.
+ */
+set_hint :: fn(ui : ptr[mut Ui], handle : Handle, text : string) -> bool {
+    index :: index_of(ui, handle)
+    if index == NO_NODE {
+        return false
+    }
+    made :: node_at(ui, index)
+    if !strings.equal(made.hint, text) {
+        copied :: copy_text(text)
+        free_text(made.hint)
+        made.hint = copied
         ui.dirty = true
     }
     return true

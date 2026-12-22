@@ -13,6 +13,7 @@ import lua from "vendor:lua"
 import lua_host from "vendor:lua/host"
 import ui_retained as ui from "vendor:ui_retained"
 import ui_retained_automation as auto from "vendor:ui_retained/automation"
+import ui_retained_bindings as bindings from "vendor:ui_retained/bindings"
 import ui_retained_inspector as inspecting from "vendor:ui_retained/inspector"
 import ui_retained_markup as markup from "vendor:ui_retained/markup"
 import ui_retained_scripts as scripts from "vendor:ui_retained/scripts"
@@ -1012,6 +1013,10 @@ gui :: fn(ctx : ptr[mut driver.ImGuiTestContext]) -> testing.Outcome {
         case None => {}
     }
     ui.frame(&app.ui, ctx.ui_context)
+    match bindings.bindings_of(&app.ui) {
+        case Some(keys) => bindings.update(keys, ctx.ui_context)
+        case None => {}
+    }
     match app.inspector {
         case Some(made) => inspecting.frame(made, ctx.ui_context)
         case None => {}

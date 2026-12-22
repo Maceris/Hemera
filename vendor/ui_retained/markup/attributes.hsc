@@ -52,6 +52,7 @@ ATTRIBUTES :: Attribute.[
     Attribute.{name = "visible", elements = EVERY},
     Attribute.{name = "enabled", elements = EVERY},
     Attribute.{name = "tooltip", elements = 0x7fe},
+    Attribute.{name = "keys", elements = 0x40},
     Attribute.{name = "script", elements = EVERY},
     Attribute.{name = "padding", elements = PADDED},
     Attribute.{name = "padding-x", elements = PADDED},
@@ -186,6 +187,7 @@ compile_attribute :: fn(compiler : ptr[mut Compiler], decl : ptr[mut Decl], name
         case "enabled" => decl.enabled = condition_of_value(compiler, value)
         case "checked" => decl.checked = condition_of_value(compiler, value)
         case "tooltip" => decl.tooltip = text_of_attribute(compiler, value)
+        case "keys" => decl.keys = bool_of_value(compiler, value)
         case "title" => decl.text = text_of_attribute(compiler, value)
         case "text" => {
             if decl.text.given {

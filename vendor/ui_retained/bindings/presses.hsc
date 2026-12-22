@@ -10,6 +10,37 @@ import ui_retained_markup from "vendor:ui_retained/markup"
  * one input from when it goes down until it's let go of.
  */
 
+/**
+ * Told of an input that's pressed, before its call runs.
+ *
+ * @param user PressWatcher.user.
+ * @param bindings The bindings, which can't be loaded now.
+ * @param input The input; by is the chord it was pressed by.
+ */
+PressFn :: alias fn(user : rawptr, bindings : ptr[mut Bindings], input : ptr[Input])
+
+/** What's told of presses: watch_presses adds one. */
+PressWatcher :: struct {
+    run : PressFn,
+    /** Given to run, and what tells it from others. */
+    user : rawptr,
+}
+
+/** Have a function told of each press, for a recording or a tutorial, until unwatch_presses. */
+watch_presses :: fn(bindings : ptr[mut Bindings], run : PressFn, user #escaping : rawptr) {
+    runtime.array_add(&bindings.watchers, PressWatcher.{run = run, user = user})
+}
+
+/** Stop telling what watch_presses was given user for; nothing if there's none. */
+unwatch_presses :: fn(bindings : ptr[mut Bindings], user : rawptr) {
+    for each, i in bindings.watchers {
+        if each.user == user {
+            runtime.array_remove(&bindings.watchers, i)
+            return void
+        }
+    }
+}
+
 /** Whose the keys ImGui's own navigation uses are while an input has them, so that it leaves them alone. */
 KEYS_OWNER : imgui.ImGuiID : 0x6269_6e64
 
@@ -41,6 +72,11 @@ update :: fn(bindings : ptr[mut Bindings], g : ptr[mut imgui.ImGuiContext]) {
         return void
     }
     ui :: bindings.ui
+    if bindings.picked_for.count > 0 {
+        let_go(bindings)
+        pick_key(bindings, g)
+        return void
+    }
     typing :: g.active_id != 0 && g.input_text_state.id == g.active_id
     taken :: typing || g.open_popup_stack.count > 0
     attention := Attention.{
@@ -92,9 +128,25 @@ update :: fn(bindings : ptr[mut Bindings], g : ptr[mut imgui.ImGuiContext]) {
     defer bindings.running = false
     for index in bindings.won {
         each :: input_at(bindings, cast[usize](index))
+        for i in cast[usize](0)..<bindings.watchers.count {
+            // One may have stopped watching
+            if i < bindings.watchers.count {
+                watcher :: bindings.watchers[i]
+                watcher.run(watcher.user, bindings, each)
+            }
+        }
         call :: each.call or_continue
         surface :: ui_retained.handle_of(ui, place_of(ui, each))
         _ = ui_retained_markup.run_prepared(call, ui_retained.Event.{node = surface})
+    }
+}
+
+/** Have every input let go of. */
+let_go :: fn(bindings : ptr[mut Bindings]) {
+    for &each in bindings.inputs {
+        each.pressed = false
+        each.released = each.down
+        each.down = false
     }
 }
 

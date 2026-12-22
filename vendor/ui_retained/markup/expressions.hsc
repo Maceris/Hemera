@@ -12,6 +12,7 @@ import ui_retained from "vendor:ui_retained"
  *
  *     a ? b : c     a ?? b     a || b     a && b     a == b  a != b     a < b  a <= b  a > b  a >= b
  *     a + b  a - b     a * b  a / b  a % b     !a  -a     a.field  a.count  a[i]     1  2.5  'text'  true  null  (a)
+ *     key_of('game.roll'), the keys of an input of vendor:ui_retained/bindings, by its id, as text; '' for none
  *
  * Null: whatever's got from null is null, and so is arithmetic on it; as a condition it's false; it's equal only to
  * null, and is neither less nor more than anything.
@@ -33,6 +34,8 @@ Op :: enum #backed_by(u8) {
     Field,
     /** How many elements, or bytes, a has. */
     Count,
+    /** The keys of the input whose id a is. */
+    KeyOf,
     /** Element b of a. */
     Index,
     Not,
@@ -85,6 +88,8 @@ MAX_SLOTS :: 16
 Frame :: struct {
     /** The program's data. */
     model : rawptr,
+    /** Says which keys inputs have; null for a frame that's of no UI. */
+    ui : ptr[mut ui_retained.Ui]?,
     /** What the "for"s around the expression named. */
     slots : Value[MAX_SLOTS],
     /** For an event's parameters: the text of the node it happened to. */
@@ -547,8 +552,33 @@ parse_primary :: fn(parser : ptr[mut Parser]) -> u32 {
             case _ => return fault(parser, "event has only text and checked")
         }
     }
+    if strings.equal(name, "key_of") && take(parser, "(") {
+        return parse_key_of(parser)
+    }
     model :: parser.compiler.model or_return fault(parser, "there's no %", name)
     return add_field(parser, .Root, NO_EXPR, model, name)
+}
+
+/** Read what's in key_of's parentheses: an id's checked if it's literal and the program has its inputs already. */
+parse_key_of :: fn(parser : ptr[mut Parser]) -> u32 {
+    id :: parse_expression(parser)
+    want(parser, id, .Text, "key_of's id")
+    if !parser.failed && !take(parser, ")") {
+        return fault(parser, "there's no ) after key_of's id")
+    }
+    if parser.failed {
+        return NO_EXPR
+    }
+    exprs :: &parser.compiler.code.exprs
+    at :: cast[usize](id)
+    ui :: parser.compiler.markup.ui
+    if at < exprs.count && exprs[at].op == .Constant && ui.keys is_some {
+        named :: exprs[at].value.text
+        if named.count == 0 || ui_retained.keys_of(ui, named) is_none {
+            return fault(parser, "there's no input % that has keys", named)
+        }
+    }
+    return add_expr(parser, Expr.{op = .KeyOf, a = id, type = .{kind = .Text}})
 }
 
 /** Read text up to its closing "'": \' and \\ in it are ' and \. */
@@ -659,6 +689,13 @@ evaluate :: fn(code : ptr[Code], index : u32, frame : ptr[Frame]) -> Value {
             }
             count :: if a.kind == .Text { a.text.count } else { a.count }
             return Value.{kind = .Int, integer = bit_cast[i64](cast[u64](count))}
+        }
+        case .KeyOf => {
+            ui :: frame.ui or_return Value.{kind = .Text}
+            if a.kind != .Text || a.text.count == 0 {
+                return Value.{}
+            }
+            return Value.{kind = .Text, text = ui_retained.keys_of(ui, a.text) or_else ""}
         }
         case .Not => return bool_value(!is_true(a))
         case .Negate => {

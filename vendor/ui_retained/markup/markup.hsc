@@ -145,6 +145,7 @@ make :: fn[M](
     made.name = name
     made.model = type_info_of(M)
     made.frame.model = cast[rawptr](model)
+    made.frame.ui = ui
     return made
 }
 

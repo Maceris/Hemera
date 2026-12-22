@@ -53,6 +53,9 @@
  *   text, class, tooltip and sizes may have values in braces, like "{price:.2}"; visible, enabled and checked are
  *   conditions; on-click, on-change, on-submit and on-close are actions, whose parameters may use event.text and
  *   event.checked.
+ * - The program's key bindings (vendor:ui_retained/bindings) are shown as they are now: key_of('game.roll') in an
+ *   expression is an input's keys, a tooltip has after it the keys that do what the element's on-click does, and a
+ *   button with keys=#true has them at its far end, as a menu's items do.
  * - script="shop.lua#greet" is a script that runs for as long as the element's there (vendor:ui_retained/scripts).
  * - Ids are as in ui_retained; an element without one is "label-1" and so on. One right in a "for" has the element's
  *   key after it: "buy.hammer".

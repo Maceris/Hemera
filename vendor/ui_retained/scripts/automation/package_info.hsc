@@ -16,7 +16,8 @@
  * test's functions each return once what they do is done, and need no await. A step that can't be done ends the script,
  * and fails the test with the script's line:
  *
- * - click(selector), hover(selector), type_into(selector, text), press(key): Dear ImGui's names, like "Enter" or "F5";
+ * - click(selector), hover(selector), type_into(selector, text), press(chord), like "enter", "ctrl+shift+s" or
+ *   "mouse-right" (vendor:ui_retained/bindings), or a key as Dear ImGui names it;
  * - wait(selector, state), as ui.is's states; wait_text(selector, text); wait_count(selector, count).
  *
  * expect(condition, message) and expect_eq(value, expected, message) record a failure and go on, as std:testing's do;

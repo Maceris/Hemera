@@ -208,6 +208,24 @@ HoldFn :: alias fn(user : rawptr, ui : ptr[mut Ui], event : Event, action : ptr[
 HoldCallFn :: alias fn(user : rawptr, ui : ptr[mut Ui], action : ptr[Action], by : string) -> bool
 
 /**
+ * Says which keys an input has, for people, like "Ctrl+S".
+ *
+ * @param user Ui.keys_user.
+ * @param id The input's id; empty to look for one by its call.
+ * @param call The call, as vendor:ui_retained/markup's append_call writes it; the first input that runs it, and has
+ *     keys, is the one.
+ * @return The keys, good until they're changed or loaded again; empty for an input that has none now, and null if
+ *     there's no such input.
+ */
+KeysFn :: alias fn(user : rawptr, id : string, call : string) -> string?
+
+/** The keys an input has, by its id, or if that's empty, by what it runs: Ui.keys'. Null for no such input. */
+keys_of :: fn(ui : ptr[Ui], id : string, call : string = "") -> string? {
+    keys :: ui.keys or_return null
+    return keys(ui.keys_user, id, call)
+}
+
+/**
  * Have a function told of each event as it's dispatched, after those added before it.
  *
  * @param ui The UI.

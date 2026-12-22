@@ -7,6 +7,7 @@ import imgui from "vendor:imgui"
 import imgui_test_driver as driver from "vendor:imgui/test_driver"
 import ui_retained as ui from "vendor:ui_retained"
 import ui_retained_automation as auto from "vendor:ui_retained/automation"
+import ui_retained_bindings as bindings from "vendor:ui_retained/bindings"
 import ui_retained_markup as markup from "vendor:ui_retained/markup"
 import ui_retained_recording as recording from "vendor:ui_retained/recording"
 import ui_retained_scripts as scripts from "vendor:ui_retained/scripts"
@@ -134,6 +135,93 @@ records_and_replays_steps :: fn(ctx : ptr[mut driver.ImGuiTestContext]) -> testi
     testing.expect_eq(t, app.shop.gold, 8, "it bought them again")
     testing.expect(t, !ui.holds(&app.ui, "more", .Shown), "and closed the menu")
     return .Ok
+}
+
+KEYS_RECORDED ::
+    \\test.type_into("shop/note", "z")
+    \\test.press("f5")
+    \\test.press("shift+f6")
+    \\test.press("mouse-right")
+    \\test.press("wheel-up")
+    \\test.press("f7")
+    \\
+
+PRESSES ::
+    \\function greet()
+    \\    expect_error(ui.pressed, "nothing")
+    \\    shop.say{text = ui.keys("buy")}
+    \\    await(ui.pressed("look"))
+    \\    shop.say{text = "one"}
+    \\    await(ui.pressed("look"))
+    \\    shop.say{text = "two"}
+    \\end
+    \\function expect_error(run, ...)
+    \\    assert(not pcall(run, ...))
+    \\end
+    \\greet()
+    \\
+
+keys_are_recorded_steps :: fn(ctx : ptr[mut driver.ImGuiTestContext]) -> testing.Outcome {
+    app :: begin_recorded(ctx)
+    t :: &ctx.t
+    keys :: bindings.make(&app.ui)
+    defer bindings.free_bindings(keys)
+    testing.expect(
+        t,
+        bindings.load(
+            keys,
+            "bind buy key=f5 do=\"shop.buy(id: 'axe')\"\nbind look key=shift+f6\nbind fail key=f7 do=\"shop.buy(count: 50)\"\nbind say key=mouse-right do=\"shop.say(text: 'r')\"\nbind up key=wheel-up do=\"shop.say(text: 'u')\""
+        ),
+        "keys"
+    )
+    bindings.log_issues(keys, "keys")
+    steps := auto.Steps.{ctx = ctx, ui = &app.ui}
+    test :: recording.start(&app.ui, ctx.ui_context, .Test)
+    macro :: recording.start(&app.ui, ctx.ui_context, .Macro)
+    defer recording.free_recorder(test)
+    defer recording.free_recorder(macro)
+    auto.type_into(&steps, "shop/note", "z")?
+    for chord in string.["f5", "shift+f6", "mouse-right", "wheel-up", "f7"] {
+        auto.press_chord(&steps, bindings.parse_chord(chord) or_else bindings.NO_CHORD)
+    }
+    testing.expect_eq(t, recording.text(test), KEYS_RECORDED, "keys are steps")
+    testing.expect_eq(
+        t,
+        recording.text(macro),
+        "shop.buy{id = \"axe\"}\nshop.say{text = \"r\"}\nshop.say{text = \"u\"}\n",
+        "and what they ran is a macro's"
+    )
+    recording.stop(test)
+    recording.stop(macro)
+    app.shop.gold = 10
+    runtime.array_reset(&app.shop.bought)
+    testing.expect(t, scripts.set_source(its(app), "recorded.lua", recording.text(test)), "the test's Lua")
+    match app.tests {
+        case Some(tests) => lua_tests.run(&steps, tests, "recorded.lua")?
+        case None => testing.fail(t, "there are tests")
+    }
+    testing.expect_eq(t, app.shop.gold, 9, "it bought it again")
+    testing.expect_eq(t, recording.text(test), KEYS_RECORDED, "nothing after stop's recorded")
+
+    // A script waits for one, each time it's pressed
+    ui.free_text(app.shop.said)
+    app.shop.said = ""
+    testing.expect(t, scripts.set_source(its(app), "presses.lua", PRESSES), "the script's Lua")
+    _ = scripts.start(its(app), "presses.lua")
+    driver.yield(ctx, 2)
+    testing.expect_eq(t, app.shop.said, "F5", "it waits")
+    look :: bindings.parse_chord("shift+f6") or_else bindings.NO_CHORD
+    auto.press_chord(&steps, look)
+    driver.yield(ctx, 2)
+    testing.expect_eq(t, app.shop.said, "F5 one", "for one press")
+    auto.press_chord(&steps, look)
+    driver.yield(ctx, 2)
+    testing.expect_eq(t, app.shop.said, "F5 one two", "and another")
+    return .Ok
+}
+
+keys_are_recorded #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    return drive(t, keys_are_recorded_steps)
 }
 
 records_and_replays #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {

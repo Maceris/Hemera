@@ -2,8 +2,9 @@
  * An editor's window from files: editor.kdl says what's in it, with a menu and a dialog that are templates from
  * controls.kdl. The menus, the documents and the layers are this program's data; the documents and tools are windows,
  * which a user would dock where they like. It's drawn by the software renderer, with no window: with a menu open into
- * menu.png, with a dialog into dialog.png, and with the tools over it, the inspector into inspector.png and the command
- * palette into palette.png. In a program with a window F12 and Ctrl+Shift+P open those.
+ * menu.png, with a dialog into dialog.png, and with the tools over it, the inspector into inspector.png, the command
+ * palette into palette.png and the screen that changes its keys, which are keys.kdl's, into keys.png. In a program with
+ * a window F12, Ctrl+Shift+P and F2 open those.
  *
  * Run it in its folder, where the files are.
  */
@@ -17,6 +18,8 @@ import strings from "std:strings"
 import imgui from "vendor:imgui"
 import imgui_impl_cpu from "vendor:imgui/backends/cpu"
 import ui_retained from "vendor:ui_retained"
+import ui_retained_bindings from "vendor:ui_retained/bindings"
+import ui_retained_bindings_screen from "vendor:ui_retained/bindings/screen"
 import ui_retained_inspector from "vendor:ui_retained/inspector"
 import ui_retained_markup from "vendor:ui_retained/markup"
 import ui_retained_markup_watch as watch from "vendor:ui_retained/markup/watch"
@@ -53,6 +56,8 @@ Editor :: struct {
     layers    : Layer[..],
     log       : string[..],
     about     : bool,
+    /** The screen that changes its keys. */
+    keys : ptr[mut ui_retained_bindings_screen.Screen]?,
 }
 
 /** The files, checked as this is compiled: a name in them that isn't one of the program's fails the build. */
@@ -63,14 +68,20 @@ FILES :: ui_retained_markup.EmbeddedFile.[
 ]
 #run ui_retained_markup.check[Editor](FILES, "editor.kdl", "theme.kdl", set_up)
 
+/** The keys, checked likewise. */
+KEYS :: #file_data("keys.kdl")
+#run ui_retained_bindings.check(KEYS, "keys.kdl", set_up)
+
 /** Give the markup what it names. */
 set_up :: fn(actions : ptr[mut ui_retained.Actions], markup : ptr[mut ui_retained_markup.Markup]) {
     _ = ui_retained.register_surface_actions(actions)
     _ = ui_retained.register(actions, "document.new", new_document)
     _ = ui_retained.register(actions, "app.about", show_about)
+    _ = ui_retained.register(actions, "app.keys", show_keys)
     _ = ui_retained.register(actions, "layer.show", show_layer)
     _ = ui_retained.describe(actions, "document.new", "Makes a document called Untitled.")
     _ = ui_retained.describe(actions, "app.about", "Shows what this is, or stops showing it.")
+    _ = ui_retained.describe(actions, "app.keys", "Shows the keys, to change them.")
     _ = ui_retained.describe(actions, "layer.show", "Shows a layer, or hides it.")
     _ = ui_retained.describe(actions, "dock.reset", "Puts every window back where it started.")
 }
@@ -98,6 +109,11 @@ show_about :: fn(call : ptr[mut ui_retained.Call], params : ptr[About]) -> ui_re
     return null
 }
 
+show_keys :: fn(call : ptr[mut ui_retained.Call], params : ptr[Nothing]) -> ui_retained.ActionError? {
+    ui_retained_bindings_screen.open(cast[ptr[mut Editor]](call.app).keys or_return null)
+    return null
+}
+
 ShowLayer :: struct {
     name : string,
     shown : bool,
@@ -121,6 +137,7 @@ make_editor :: fn() -> ptr[mut Editor] {
     runtime.array_add(&editor.menus, file)
     help := Menu.{name = "Help"}
     runtime.array_add(&help.items, MenuItem.{name = "About", action = "app.about"})
+    runtime.array_add(&help.items, MenuItem.{name = "Keys", action = "app.keys"})
     runtime.array_add(&help.items, MenuItem.{name = "Reset layout", action = "dock.reset"})
     runtime.array_add(&editor.menus, help)
     runtime.array_add(&editor.documents, Document.{name = "Harbour", text = "Ships come in at the north quay."})
@@ -162,6 +179,14 @@ main :: fn() -> int {
     inspector :: ui_retained_inspector.make(ui)
     ui_retained_inspector.add_markup(inspector, markup)
     palette :: ui_retained_palette.make(ui)
+    /*
+     * What the player changes would be read from a file of theirs here, and saved after a frame it's changed in:
+     * vendor:ui_retained/bindings/files
+     */
+    bindings :: ui_retained_bindings.make(ui)
+    _ = ui_retained_bindings.load(bindings, string_of_bytes(KEYS))
+    keys :: ui_retained_bindings_screen.make(bindings)
+    editor.keys = keys
 
     g :: imgui.create_context()
     defer imgui.destroy_context(g)
@@ -175,7 +200,7 @@ main :: fn() -> int {
     target : imgui_impl_cpu.Target
     defer imgui_impl_cpu.free_target(&target)
     wrote := true
-    for each in 0..<24 {
+    for each in 0..<30 {
         if watch.poll(files) == .Wrong {
             ui_retained_markup.log_issues(markup)
         }
@@ -199,10 +224,17 @@ main :: fn() -> int {
             inspector.view.open = false
             ui_retained_palette.open(palette)
         }
+        if each == 24 {
+            wrote = write_png(&target, "palette.png") && wrote
+            ui_retained_palette.close(palette)
+            imgui.io_add_key_event(&g.io, .F2, true)
+        }
         ui_retained_markup.refresh(markup)
         g.io.delta_time = 1.0 / 60.0
         imgui.new_frame(g)
         ui_retained.frame(ui, g)
+        ui_retained_bindings.update(bindings, g)
+        ui_retained_bindings_screen.frame(keys, g)
         ui_retained_inspector.frame(inspector, g)
         ui_retained_palette.frame(palette, g)
         imgui.render(g)
@@ -219,10 +251,17 @@ main :: fn() -> int {
         io.println("editor.kdl wasn't loaded: run this in its folder")
         return 1
     }
-    wrote = write_png(&target, "palette.png") && wrote
+    wrote = write_png(&target, "keys.png") && wrote
     io.println(
-        if wrote { "wrote menu.png, dialog.png, inspector.png and palette.png" } else { "couldn't write them all" }
+        if wrote {
+            "wrote menu.png, dialog.png, inspector.png, palette.png and keys.png"
+        }
+        else {
+            "couldn't write them all"
+        }
     )
+    ui_retained_bindings_screen.free_screen(keys)
+    ui_retained_bindings.free_bindings(bindings)
     ui_retained_palette.free_palette(palette)
     ui_retained_inspector.free_inspector(inspector)
     watch.free_files(files)

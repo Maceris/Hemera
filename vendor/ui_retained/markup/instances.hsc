@@ -37,6 +37,10 @@ Instance :: struct {
     given_text : u64,
     /** What the markup last gave, for what constants only set once: hidden, disabled and checked, a bit each. */
     given_states : u32,
+    /** Its on-click as append_call writes it, its own; empty if it hasn't been worked out, or can't be. */
+    call_text : string,
+    /** What the parameters in call_text were. A hash. */
+    call_params : u64,
 }
 
 /** No Instance: an index past every one's. */
@@ -89,6 +93,7 @@ drop_instance :: fn(markup : ptr[mut Markup], index : u32) {
         _ = ui_retained.remove(markup.ui, gone.node)
     }
     ui_retained.free_text(gone.key)
+    ui_retained.free_text(gone.call_text)
     children := gone.children
     gone^ = Instance.{children = children}
     runtime.array_add(&markup.free, index)
@@ -98,6 +103,7 @@ drop_instance :: fn(markup : ptr[mut Markup], index : u32) {
 free_instances :: fn(instances : ptr[mut Instance[..]]) {
     for &each in instances^ {
         ui_retained.free_text(each.key)
+        ui_retained.free_text(each.call_text)
         runtime.array_free(&each.children)
     }
     runtime.array_free(instances)
@@ -453,8 +459,17 @@ apply :: fn(markup : ptr[mut Markup], index : u32, is_new : bool) {
         plain :: if is_surface(decl.element) { name_of(decl.element) } else { "" }
         _ = ui_retained.set_class(ui, node, if class.count > 0 { class } else { plain })
     }
-    if decl.tooltip.dynamic || is_new {
+    keys :: if shows_keys(decl) { keys_of_click(markup, index, decl) } else { "" }
+    if decl.keys || is_new {
+        _ = ui_retained.set_hint(ui, node, if decl.keys { keys } else { "" })
+    }
+    if decl.tooltip.dynamic || is_new || shows_keys(decl) {
         render(code, decl.tooltip, frame, &markup.text)
+        if keys.count > 0 && markup.text.count > 0 {
+            append_text(&markup.text, " (")
+            append_text(&markup.text, keys)
+            append_text(&markup.text, ")")
+        }
         match ui_retained.set_tooltip(ui, node, string_of_bytes(markup.text)) {
             case Ok => {}
             case Error(why) => problem(markup, decl, "the tooltip can't be made: %", why)

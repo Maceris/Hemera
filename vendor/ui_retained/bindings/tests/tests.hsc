@@ -12,6 +12,7 @@ import ui_retained as ui from "vendor:ui_retained"
 import ui_retained_automation as auto from "vendor:ui_retained/automation"
 import ui_retained_bindings as bindings from "vendor:ui_retained/bindings"
 import ui_retained_bindings_files as files from "vendor:ui_retained/bindings/files"
+import ui_retained_bindings_screen as screens from "vendor:ui_retained/bindings/screen"
 import ui_retained_markup from "vendor:ui_retained/markup"
 
 /** The package's tier: Os, as bindings/files is. */
@@ -29,6 +30,13 @@ App :: struct {
     folder : string,
     /** Whether to open a popup of ImGui's own; false once it's open. */
     popup : bool,
+    /** What markup shows, for the tests of that. */
+    data : Data,
+    /** Whether Q going down picks a key for the roll in the same frame, as a button of the program's own might. */
+    picks : bool,
+    markup : ptr[mut ui_retained_markup.Markup]?,
+    /** The screen that changes them, likewise. */
+    screen : ptr[mut screens.Screen]?,
     /** Whether the reload action's load was refused. */
     refused : bool,
 }
@@ -91,6 +99,15 @@ set_up_actions :: fn(actions : ptr[mut ui.Actions]) {
 }
 
 free_app :: fn(app : ptr[mut App]) {
+    match app.screen {
+        case Some(made) => screens.free_screen(made)
+        case None => {}
+    }
+    match app.markup {
+        case Some(made) => ui_retained_markup.free_markup(made)
+        case None => {}
+    }
+    runtime.array_free(&app.data.dice)
     match app.bindings {
         case Some(made) => bindings.free_bindings(made)
         case None => {}
@@ -132,9 +149,22 @@ gui :: fn(ctx : ptr[mut driver.ImGuiTestContext]) -> testing.Outcome {
         imgui.end_popup(g)
     }
     imgui.end(g)
+    match app.markup {
+        case Some(made) => ui_retained_markup.refresh(made)
+        case None => {}
+    }
     ui.frame(&app.ui, g)
     match app.bindings {
-        case Some(made) => bindings.update(made, ctx.ui_context)
+        case Some(made) => {
+            if app.picks && imgui.is_key_pressed(g, .Q, false) {
+                _ = bindings.pick(made, "game.roll")
+            }
+            bindings.update(made, g)
+        }
+        case None => {}
+    }
+    match app.screen {
+        case Some(made) => screens.frame(made, g)
         case None => {}
     }
     return .Ok
@@ -318,7 +348,7 @@ presses_steps :: fn(ctx : ptr[mut driver.ImGuiTestContext]) -> testing.Outcome {
     expect_press(ctx, app, "1", "hold:1 ")
     expect_press(ctx, app, "2", "hold:2 ")
     // More modifiers win, and one with none works whatever's held
-    expect_press(ctx, app, "ctrl+z", "undo ")
+    expect_press(ctx, app, "cmd-or-ctrl+z", "undo ")
     expect_press(ctx, app, "z", "hold:26 ")
     expect_press(ctx, app, "alt+z", "hold:26 ")
     expect_press(ctx, app, "q", "")
@@ -412,7 +442,7 @@ places_steps :: fn(ctx : ptr[mut driver.ImGuiTestContext]) -> testing.Outcome {
     // A modal keeps out what's behind it, but not what works everywhere
     show(ctx, app, "question")
     expect_press(ctx, app, "space", "")
-    expect_press(ctx, app, "ctrl+z", "undo ")
+    expect_press(ctx, app, "cmd-or-ctrl+z", "undo ")
     show(ctx, app, "question", false)
     expect_press(ctx, app, "space", "roll ")
     show(ctx, app, "table", false)
@@ -431,8 +461,8 @@ typing_steps :: fn(ctx : ptr[mut driver.ImGuiTestContext]) -> testing.Outcome {
     auto.click(&steps, "table/name")?
     auto.wait(&steps, "table/name", .Focused)?
     expect_press(ctx, app, "1", "")
-    expect_press(ctx, app, "ctrl+z", "")
-    expect_press(ctx, app, "ctrl+s", "hold:19 ")
+    expect_press(ctx, app, "cmd-or-ctrl+z", "")
+    expect_press(ctx, app, "cmd-or-ctrl+s", "hold:19 ")
     expect_press(ctx, app, "f1", "hold:100 ")
     // Held as the field's left, it's not a press; nor is the Enter that leaves it
     driver.key_down(ctx, bindings.chord_of(.Key1))
@@ -547,7 +577,7 @@ changes_steps :: fn(ctx : ptr[mut driver.ImGuiTestContext]) -> testing.Outcome {
     testing.expect(t, !bindings.set_chord(made, "game.no", bindings.chord_of(.R)), "there's none of that name")
     testing.expect(t, bindings.set_chord(made, "undo", bindings.NO_CHORD), "one with none")
     expect_changes(t, made, "bind game.roll key=r pad=face-up\nbind undo key=none\n")
-    expect_press(ctx, app, "ctrl+z", "hold:26 ")
+    expect_press(ctx, app, "cmd-or-ctrl+z", "hold:26 ")
     // Back to what it was isn't a change
     _ = bindings.set_chord(made, "undo", bindings.chord_of(.Z, imgui.ImGuiMod_Ctrl))
     expect_changes(t, made, "bind game.roll key=r pad=face-up\n")

@@ -287,7 +287,15 @@ content_width :: fn(data : rawptr, at : u32) -> layout.Width {
             }
             return layout.Width.{want = text.x + padding, least = least + padding}
         }
-        case .Button => return layout.Width.{want = text.x + padding, least = text.x + padding}
+        case .Button => {
+            hint :: if made.hint.count > 0 {
+                measure_text(measuring.g, made.look, made.hint, 0).x + hint_gap(text)
+            }
+            else {
+                cast[f32](0)
+            }
+            return layout.Width.{want = text.x + hint + padding, least = text.x + hint + padding}
+        }
         case .Checkbox => {
             size :: text.y + (made.spec.gap or_else made.look.gap) + text.x + padding
             return layout.Width.{want = size, least = size}
@@ -296,6 +304,11 @@ content_width :: fn(data : rawptr, at : u32) -> layout.Width {
         case .TextInput => return layout.Width.{want = text.y * 10 + padding, least = text.y * 2 + padding}
         case _ => return layout.Width.{}
     }
+}
+
+/** The least room between a Button's text and its hint, by the text's size: two lines' height. */
+hint_gap :: fn(text : imgui.ImVec2) -> f32 {
+    return text.y * 2
 }
 
 /** How tall a node that isn't a box is, at a width. */
@@ -611,6 +624,10 @@ submit_control :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext], index : 
     text :: measure_text(g, look, made.text, 0)
     if !checkable {
         draw_box(g, made, look)
+        if made.hint.count > 0 {
+            draw_hinted(g, made, look, text.y)
+            return void
+        }
         at :: f32.[made.rect.min.x + max((made.w - text.x) / 2, 0), made.rect.min.y + max((made.h - text.y) / 2, 0)]
         draw_text(g, made, look, at, 0)
         return void
@@ -623,6 +640,19 @@ submit_control :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext], index : 
         imgui.render_check_mark(list, f32.[corner.x + inset, corner.y + inset], look.text, text.y - 2 * inset)
     }
     draw_text(g, made, look, f32.[corner.x + text.y + (made.spec.gap or_else look.gap), corner.y], 0)
+}
+
+/** Draw a Button's text at its near end, and its hint at its far end, half as strong; height is a line's. */
+draw_hinted :: fn(g : ptr[mut imgui.ImGuiContext], made : ptr[Node], look : Look, height : f32) {
+    padding :: made.spec.padding_x or_else look.padding_x
+    y :: made.rect.min.y + max((made.h - height) / 2, 0)
+    draw_text(g, made, look, f32.[made.rect.min.x + padding, y], 0)
+    font, size :: font_of(g, look)
+    wide :: measure_text(g, look, made.hint, 0).x
+    strength :: (look.text >> imgui.IM_COL32_A_SHIFT) / 2
+    faint :: (look.text & ~imgui.IM_COL32_A_MASK) | (strength << imgui.IM_COL32_A_SHIFT)
+    at :: f32.[made.rect.max.x - padding - wide, y]
+    imgui.draw_list_add_text_font(imgui.get_window_draw_list(g), font, size, at, faint, made.hint, 0)
 }
 
 /** Submit a TextInput: ImGui's, in the node's look. */

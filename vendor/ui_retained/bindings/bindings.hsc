@@ -31,6 +31,10 @@ Input :: struct {
     key : Chord,
     /** The pad's button now. */
     pad : Chord,
+    /** key for people, as append_label writes it. */
+    key_label : string,
+    /** pad for people. */
+    pad_label : string,
     /** What a press runs; null for an input the program asks about. */
     call : ptr[mut ui_retained_markup.PreparedCall]?,
     /** The call as append_prepared writes it: what tells which input a call is; empty for none. */
@@ -81,11 +85,23 @@ Bindings :: struct {
     translate : ui_retained_markup.TranslateFn?,
     /** Given to translate. */
     translate_user : rawptr,
+    /** What a screen to change them shows, kept up to date: a field of markup's data may point to it. */
+    view : View,
     /** Whether nothing's pressed or held, whatever the player does: the program's to set, for a cutscene. */
     suspended : bool,
     /** Whether changes has changed since it was loaded or the program last set this to false: for when to save it. */
     unsaved : bool,
     // ---- Its own
+    /** Told of each press: watch_presses adds them. */
+    watchers : PressWatcher[..],
+    /** The input a key's being picked for, by its id, its own; empty for none. */
+    picked_for : string,
+    /** Whether it's a pad's button. */
+    picking_pad : bool,
+    /** Whether the press that began picking is over with, so the next is what's picked. */
+    armed : bool,
+    /** The modifiers held at the last update while picking, that a key hasn't followed. */
+    picking_modifiers : Chord,
     /** Whether a call's running, so inputs are to stay as they are. */
     running : bool,
     /** Whether something else had the keyboard at the last update. */
@@ -100,19 +116,29 @@ Bindings :: struct {
 MAX_ID :: 200
 
 /**
- * Make bindings with no inputs: load gives them.
+ * Make bindings with no inputs: load gives them. The UI's markup, tooltips and tools show their keys from then on
+ * (Ui.keys).
  *
- * @param ui The UI, with the actions they call registered; it must outlive the bindings.
+ * @param ui The UI, with the actions they call registered; it must outlive the bindings, and have no others.
  * @return The bindings, for free_bindings.
  */
 make :: fn(ui #escaping : ptr[mut ui_retained.Ui]) -> ptr[mut Bindings] {
     made :: new(Bindings)
     made.ui = ui
+    ui.keys = keys_for_ui
+    ui.keys_user = made
     return made
 }
 
-/** Free bindings. Not from an action they run. */
+/** Free bindings, before their UI is. Not from an action they run. */
 free_bindings :: fn(bindings : ptr[mut Bindings]) {
+    if bindings.ui.keys_user == cast[rawptr](bindings) {
+        bindings.ui.keys = null
+        bindings.ui.keys_user = null
+    }
+    free_view(&bindings.view)
+    ui_retained.free_text(bindings.picked_for)
+    runtime.array_free(&bindings.watchers)
     free_inputs(&bindings.inputs)
     free_groups(&bindings.groups)
     free_changes(bindings)
@@ -129,6 +155,8 @@ free_inputs :: fn(inputs : ptr[mut Input[..]]) {
         ui_retained.free_text(each.label)
         ui_retained.free_text(each.place)
         ui_retained.free_text(each.call_text)
+        ui_retained.free_text(each.key_label)
+        ui_retained.free_text(each.pad_label)
         match each.call {
             case Some(call) => ui_retained_markup.free_prepared(call)
             case None => {}
@@ -258,6 +286,8 @@ load :: fn(bindings : ptr[mut Bindings], text : string) -> bool {
         each.down = old.down
         each.by = old.by
     }
+    // It shows their texts
+    free_view(&bindings.view)
     free_inputs(&bindings.inputs)
     free_groups(&bindings.groups)
     bindings.inputs = reading.inputs
@@ -469,7 +499,7 @@ change_of :: fn(bindings : ptr[mut Bindings], id : string) -> ptr[mut Change]? {
     return null
 }
 
-/** Work out every input's chords. */
+/** Work out every input's chords, and what's shown of them. */
 apply_changes :: fn(bindings : ptr[mut Bindings]) {
     for &each in bindings.inputs {
         each.key = each.default_key
@@ -481,7 +511,19 @@ apply_changes :: fn(bindings : ptr[mut Bindings]) {
             }
             case None => {}
         }
+        set_label(&each.key_label, each.key)
+        set_label(&each.pad_label, each.pad)
     }
+    list_inputs(bindings)
+}
+
+/** Write a chord for people, in place of what was there. */
+set_label :: fn(label : ptr[mut string], chord : Chord) {
+    text : u8[..]
+    defer runtime.array_free(&text)
+    append_label(&text, chord)
+    ui_retained.free_text(label^)
+    label^ = ui_retained.copy_text(string_of_bytes(text))
 }
 
 /** Whether the player's changed an input's chord or button from the default. */

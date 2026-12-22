@@ -7,7 +7,7 @@
  *     ui_retained_palette.frame(palette, g)
  *
  * Ctrl+Shift+P opens it (Options.chord). It lists every action that's registered, with what it takes and what it's
- * about (ui_retained.describe), those that can't run now dimmed.
+ * about (ui_retained.describe), and the keys that run it (Ui.keys), those that can't run now dimmed.
  *
  * - Typing keeps those whose names have the letters in that order, the best first: "sg" is graph.save's. The up and
  *   down arrows choose one, and Enter runs it, or a click.

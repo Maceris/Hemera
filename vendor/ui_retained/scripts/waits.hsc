@@ -4,6 +4,7 @@ import runtime from "base:runtime"
 import lua from "vendor:lua"
 import lua_host from "vendor:lua/host"
 import ui_retained from "vendor:ui_retained"
+import ui_retained_bindings from "vendor:ui_retained/bindings"
 
 /*
  * What scripts wait for. Each function here gives a token at once, and await(token) waits for it: what happens in
@@ -20,6 +21,8 @@ WaitKind :: enum {
     Condition,
     /** A button in a surface: ui.ask. */
     Answer,
+    /** An input of the key bindings to be pressed: ui.pressed. */
+    Press,
 }
 
 /** A token a script was given, until it's posted to. */
@@ -28,7 +31,7 @@ Wait :: struct {
     token : lua_host.Token,
     /** The index of the run it's for. */
     run : u32,
-    /** The node, by its selector; an Answer's surface's. */
+    /** The node, by its selector; an Answer's surface's; a Press's input's id. */
     selector : string,
     /** An Event's. */
     event : ui_retained.EventKind,
@@ -140,6 +143,10 @@ check_waits :: fn(scripts : ptr[mut Scripts]) {
             fulfil(scripts, i, .Bool(true))
             continue
         }
+        if wait.kind == .Press && was_pressed(ui, wait.selector) {
+            fulfil(scripts, i, .Bool(true))
+            continue
+        }
         if wait.kind == .Condition {
             held :: ui_retained.holds(ui, wait.selector, wait.condition)
             if held || late {
@@ -161,6 +168,12 @@ check_waits :: fn(scripts : ptr[mut Scripts]) {
         }
         i += 1
     }
+}
+
+/** Whether an input of a UI's key bindings was pressed in their last update. */
+was_pressed :: fn(ui : ptr[ui_retained.Ui], id : string) -> bool {
+    bindings :: ui_retained_bindings.bindings_of(ui) or_return false
+    return ui_retained_bindings.was_pressed(bindings, id)
 }
 
 /** Forget what a run waited for, and hide what it asked, unless another asks it too. */
@@ -228,6 +241,26 @@ ui_on :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
         case _ => ui_retained.EventKind.Closed
     }
     add_wait(L, scripts, Wait.{kind = .Event, selector = selector, event = kind, due = -1})?
+    return .Ok(1)
+}
+
+/** ui.pressed(input): a token given true the next time the player presses an input of the key bindings, by its id. */
+ui_pressed :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
+    scripts :: scripts_of(L)?
+    id :: lua.luaL_checkstring(L, 1)?
+    if ui_retained.keys_of(scripts.ui, id) is_none {
+        return lua.luaL_error(L, "there's no input %s to press", id)
+    }
+    add_wait(L, scripts, Wait.{kind = .Press, selector = id, due = -1})?
+    return .Ok(1)
+}
+
+/** ui.keys(input): the keys an input has now, for people, like "Ctrl+Z"; "" for none. */
+ui_keys :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
+    scripts :: scripts_of(L)?
+    id :: lua.luaL_checkstring(L, 1)?
+    keys :: ui_retained.keys_of(scripts.ui, id) or_return lua.luaL_error(L, "there's no input %s", id)
+    _ = lua.lua_pushlstring(L, keys, keys.count)?
     return .Ok(1)
 }
 

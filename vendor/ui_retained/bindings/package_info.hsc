@@ -35,6 +35,12 @@
  * - The mouse's keys work over the UI's surfaces where nothing uses them, and over no window at all.
  * - What the player changes (set_chord, reset) is kept apart from the defaults, and append_changes writes only it.
  *   vendor:ui_retained/bindings/files keeps it in a file.
+ * - The player changes one by pressing another: pick, for a screen over Bindings.view (changing.hsc), whose buttons run
+ *   register_actions' actions. vendor:ui_retained/bindings/screen is one that's ready.
+ * - The keys are shown where they matter: in tooltips, on a button with keys=#true and by key_of('undo') in markup
+ *   (vendor:ui_retained/markup), and in the command palette. bindings_of finds a UI's bindings.
+ *
+ * The inspector's breakpoints on actions hold events and scripts, not what a key runs.
  */
 package ui_retained_bindings
 

@@ -64,6 +64,7 @@ say_wait :: fn(inspector : ptr[mut inspecting.Inspector], each : ptr[ui_retained
         case .Event => inspecting.say(inspector, "waits for % of %", wait.event, wait.selector)
         case .Condition => inspecting.say(inspector, "waits for % to be %", wait.selector, wait.condition)
         case .Answer => inspecting.say(inspector, "waits for an answer to %", wait.selector)
+        case .Press => inspecting.say(inspector, "waits for % to be pressed", wait.selector)
         case .Time => "waits for a time"
     }
 }

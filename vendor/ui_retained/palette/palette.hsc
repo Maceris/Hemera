@@ -10,6 +10,8 @@ import ui_retained_markup from "vendor:ui_retained/markup"
 Row :: struct {
     name : string,
     about : string,
+    /** The keys that run it as it is, with no parameters given; empty for none. */
+    keys : string,
     enabled : bool,
     /** Whether Enter's for it. */
     chosen : bool,
@@ -243,8 +245,20 @@ free_rows :: fn(palette : ptr[mut Palette]) {
     for row in palette.view.rows {
         ui_retained.free_text(row.name)
         ui_retained.free_text(row.about)
+        ui_retained.free_text(row.keys)
     }
     runtime.array_reset(&palette.view.rows)
+}
+
+/** The keys that run an action with its defaults, copied; empty for none. */
+keys_for :: fn(palette : ptr[mut Palette], action : ptr[ui_retained.Action]) -> string {
+    if palette.target.keys is_none {
+        return ""
+    }
+    call : u8[..]
+    defer runtime.array_free(&call)
+    _ = ui_retained_markup.append_call(&call, action, action.defaults)
+    return ui_retained.copy_text(ui_retained.keys_of(palette.target, "", string_of_bytes(call)) or_else "")
 }
 
 /** Fill in the rows for what's typed, and with a bracket typed, the hint in their place. */
@@ -295,6 +309,7 @@ list_actions :: fn(palette : ptr[mut Palette]) {
         row :: Row.{
             name = ui_retained.copy_text(action.name),
             about = ui_retained.copy_text(action.about),
+            keys = keys_for(palette, &action),
             enabled = ui_retained.is_enabled(actions, cast[u32](i)),
         }
         runtime.array_insert(&scores, at, score)
@@ -303,6 +318,7 @@ list_actions :: fn(palette : ptr[mut Palette]) {
             last :: rows[rows.count - 1]
             ui_retained.free_text(last.name)
             ui_retained.free_text(last.about)
+            ui_retained.free_text(last.keys)
             runtime.array_remove(rows, rows.count - 1)
             runtime.array_remove(&scores, scores.count - 1)
         }

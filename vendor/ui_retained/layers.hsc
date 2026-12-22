@@ -260,8 +260,10 @@ close_surfaces :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext]) {
         return void
     }
     pressed := false
-    for clicked in g.io.mouse_clicked {
-        if clicked {
+    for clicked, i in g.io.mouse_clicked {
+        // One that's locked is no click for anyone: a key binding's being picked
+        key :: cast[imgui.ImGuiKey](cast[i32](imgui.ImGuiKey.MouseLeft) + cast[i32](i))
+        if clicked && imgui.test_key_owner(g, key, imgui.ImGuiKeyOwner_Any) {
             pressed = true
         }
     }

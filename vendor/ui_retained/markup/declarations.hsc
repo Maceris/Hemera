@@ -110,6 +110,8 @@ Decl :: struct {
     visible : Condition,
     enabled : Condition,
     checked : Condition,
+    /** Whether a Button shows the keys that do what clicking it does. */
+    keys : bool,
     /** What each event does, by EventKind. */
     calls : ActionCall[ui_retained.EVENT_KINDS],
     /** A For's list. */
@@ -789,6 +791,7 @@ compile_element :: fn(
     decl.dynamic = decl.dynamic || decl.width.dynamic || decl.height.dynamic || decl.attach.count > 0
     decl.dynamic = decl.dynamic || decl.visible.expr != NO_EXPR || decl.enabled.expr != NO_EXPR
     decl.dynamic = decl.dynamic || decl.checked.expr != NO_EXPR
+    decl.dynamic = decl.dynamic || shows_keys(&decl)
     // Its place is kept for it before what's in it is added
     runtime.array_add(&code.decls, decl)
     compile_children(compiler, &node.children, index, if is_holder(element) { depth + 1 } else { depth })

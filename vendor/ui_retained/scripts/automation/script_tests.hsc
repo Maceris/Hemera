@@ -8,6 +8,7 @@ import lua from "vendor:lua"
 import lua_host from "vendor:lua/host"
 import ui_retained from "vendor:ui_retained"
 import ui_retained_automation as automation from "vendor:ui_retained/automation"
+import ui_retained_bindings from "vendor:ui_retained/bindings"
 import ui_retained_scripts as scripts from "vendor:ui_retained/scripts"
 
 /*
@@ -39,7 +40,7 @@ Request :: struct {
     /** The text to type or wait for, or a Failure's or Note's. */
     text : string,
     /** A Press's. */
-    key : imgui.ImGuiKey,
+    chord : ui_retained_bindings.Chord,
     /** A Wait's. */
     condition : ui_retained.Condition,
     /** A WaitCount's. */
@@ -173,8 +174,8 @@ ask_step :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
     request := Request.{kind = kind}
     text := ""
     if kind == .Press {
-        request.key = key_named(first)
-        if request.key == .None {
+        request.chord = ui_retained_bindings.parse_chord(first) or_else cast[imgui.ImGuiKeyChord](key_named(first))
+        if request.chord == ui_retained_bindings.NO_CHORD {
             return lua.luaL_error(L, "there's no key %s", first)
         }
     }
@@ -384,7 +385,7 @@ take_step :: fn(
         case .Click => return automation.click(steps, request.selector, location)
         case .Hover => return automation.hover(steps, request.selector, location)
         case .TypeInto => return automation.type_into(steps, request.selector, request.text, location)
-        case .Press => automation.press(steps, request.key)
+        case .Press => automation.press_chord(steps, request.chord)
         case .Wait => return automation.wait(steps, request.selector, request.condition, location)
         case .WaitText => return automation.wait_text(steps, request.selector, request.text, location)
         case .WaitCount => return automation.wait_count(steps, request.selector, request.count, location)

@@ -1,0 +1,11 @@
+token surface "#1f2329"
+token accent "#4f8fd6"
+
+style box class=screen background=surface border="#3a414c" corner=8 padding=14 gap=10
+style box class=header gap=8
+style box class=input padding-x=8 padding-y=3 corner=4 gap=8
+style label class=title text-size=20
+style label class=group text="#8fb8e8" padding-y=4
+style label class=wrong text="#ffb74d"
+style button class=picking background="#34455c" border=accent
+style button class=quiet background="#00000000" text=text.muted
