@@ -139,7 +139,12 @@ start_budget :: fn(vm : ptr[mut Vm], thread #escaping : ptr[mut lua.lua_State], 
     lua.lua_setbudgetmark(vm.L, reserve) // budget_hook runs at once, on any thread, when the budget is spent
     slice := if given < cast[i64](BUDGET_SLICE) { cast[i32](given) } else { BUDGET_SLICE }
     state.slice = slice
-    lua.lua_sethook(thread, budget_hook, lua.LUA_MASKCOUNT, slice)
+    lua.lua_sethook(thread, budget_hook, budget_mask(&vm.host.lines), slice)
+}
+
+/** The events budget_hook is called for: lines too, with a line hook set. */
+budget_mask :: fn(lines : ptr[LineHook]) -> i32 {
+    return if lines.run is_some { lua.LUA_MASKCOUNT | lua.LUA_MASKLINE } else { lua.LUA_MASKCOUNT }
 }
 
 /**
@@ -235,8 +240,16 @@ close_thread_budgeted :: fn(
  * instructions of its own, is yielded at once. On the yielder where it can't yield (a comparator), it puts its count
  * back to the slice, and tries again at the next. With no budget (LUA_NOBUDGET: a coroutine resumed outside a
  * budgeted run) or no yielder it does nothing more: the VM raises "budget exceeded" once the reserve is spent.
+ *
+ * With a line hook set (debug.hsc) it's called for lines too, and yields the script at one the hook stops it at.
  */
 budget_hook :: fn(L : ptr[mut lua.lua_State], ar : ptr[mut lua.lua_Debug]) -> Result[void, lua.Thrown] {
+    if ar.event == lua.LUA_HOOKLINE {
+        if stops_at_line(L, ar)? {
+            _ = lua.lua_yield(L, 0)?
+        }
+        return .Ok
+    }
     budget := lua.lua_getbudget(L)
     if budget < 0 {
         return .Ok
@@ -249,7 +262,7 @@ budget_hook :: fn(L : ptr[mut lua.lua_State], ar : ptr[mut lua.lua_Debug]) -> Re
     yielder := state.yielder or_return .Ok
     if yielder != L {
         if lua.lua_gethookcount(yielder) != 1 {
-            lua.lua_sethook(yielder, budget_hook, lua.LUA_MASKCOUNT, 1)
+            lua.lua_sethook(yielder, budget_hook, budget_mask(&host_of(L).lines), 1)
         }
         return .Ok
     }
@@ -259,7 +272,7 @@ budget_hook :: fn(L : ptr[mut lua.lua_State], ar : ptr[mut lua.lua_Debug]) -> Re
         return .Ok
     }
     if lua.lua_gethookcount(L) != state.slice && state.slice > 0 {
-        lua.lua_sethook(L, budget_hook, lua.LUA_MASKCOUNT, state.slice)
+        lua.lua_sethook(L, budget_hook, budget_mask(&host_of(L).lines), state.slice)
     }
     return .Ok
 }

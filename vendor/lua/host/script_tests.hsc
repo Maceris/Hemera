@@ -2,6 +2,7 @@ package lua_host
 
 import compiler from "base:compiler"
 import runtime from "base:runtime"
+import strings from "std:strings"
 import testing from "std:testing"
 import lua from "vendor:lua"
 
@@ -168,6 +169,7 @@ step_kind :: fn(step : ptr[Step]) -> string {
         case Awaiting(_) => return "awaiting"
         case AwaitingTag(_) => return "tag"
         case OutOfBudget => return "budget"
+        case Stopped => return "stopped"
         case Yielded(_) => return "yielded"
         case Finished(_) => return "finished"
         case Failed(_) => return "failed"
@@ -580,6 +582,76 @@ slices_a_loop_by_its_budget #test :: fn(t : ptr[mut testing.T]) -> testing.Outco
     testing.expect_gt(t, out.slices, 150, "about 200 slices")
     testing.expect_lt(t, out.slices, 250, "about 200 slices")
     close_script(&vm, script)?
+    return .Ok
+}
+
+/** Stops scripts at the lines asked for, and keeps those it's asked of. */
+LineStops :: struct {
+    /** Bit n for line n. */
+    stops : u32,
+    /** The lines, as digits. */
+    seen : u8[..],
+    chunk_right : bool = true,
+}
+
+stop_at :: fn(app : rawptr, script : ScriptId, chunk : string, line : i32) -> bool {
+    lines := cast[ptr[mut LineStops]](app)
+    lines.chunk_right = lines.chunk_right && strings.equal(chunk, "stops")
+    runtime.array_add(&lines.seen, '0' + cast[u8](line))
+    return line > 0 && line < 32 && ((lines.stops >> cast[u32](line)) & 1) != 0
+}
+
+stops_at_lines #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    lines :: new(LineStops)
+    lines.stops = 1 << 3
+    vm #release := script_vm_with(VmOptions.{seed = 7, app = lines})
+    set_line_hook(&vm, stop_at)
+    good := script_of(&vm, "local a, b = 1.5, 'its'\nlocal c = {}\ndo local d = nil end\nreturn #b + 4", "stops")
+    first #release := run_step(&vm, good, 1000)
+    testing.expect_eq(t, step_kind(&first), "stopped", "it stops at line 3")
+    testing.expect_eq(t, string_of_bytes(lines.seen), "123", "having been asked at each")
+    testing.expect(t, is_stopped(&vm, good) && !is_runnable(&vm, good), "and isn't ready")
+    again #release := run_step(&vm, good, 1000)
+    testing.expect_eq(t, step_kind(&again), "stopped", "running it does nothing")
+    testing.expect_eq(t, string_of_bytes(lines.seen), "123", "nothing at all")
+    locals : LocalVariable[..]
+    locals_of(&vm, good, &locals)
+    testing.expect_eq(t, locals.count, 3, "a, b and c are in scope, d isn't yet")
+    for each, i in LocalVariable.[
+        .{name = "a", value = "1.5"},
+        .{name = "b", value = "\"its\""},
+        .{name = "c", value = "table"}
+    ] {
+        if i < locals.count {
+            found := locals[i]
+            testing.expect_eq(t, found.name, each.name, "its name")
+            testing.expect_eq(t, found.value, each.value, "its value")
+        }
+    }
+    free_locals(&locals)
+    continue_script(&vm, good)
+    testing.expect(t, is_runnable(&vm, good), "continued, it's ready")
+    last #release := run_step(&vm, good, 1000)
+    testing.expect_eq(t, first_int(&last), 7, "and goes on from there to its end")
+    testing.expect_eq(t, string_of_bytes(lines.seen), "1234", "not asked of the line again")
+    testing.expect(t, lines.chunk_right, "each by its chunk's name")
+    locals_of(&vm, good, &locals)
+    testing.expect_eq(t, locals.count, 0, "one that isn't stopped has no locals to give")
+    close_script(&vm, good)?
+    // One stopped can be closed, and with no hook nothing's asked
+    other := script_of(&vm, "local a = 1\na = 2\nreturn a", "stops")
+    lines.stops = 1 << 2
+    held #release := run_step(&vm, other, 1000)
+    testing.expect_eq(t, step_kind(&held), "stopped", "another stops")
+    close_script(&vm, other)?
+    set_line_hook(&vm, null)
+    runtime.array_reset(&lines.seen)
+    free_running := script_of(&vm, "local a = 1\na = 3\nreturn a", "stops")
+    ended #release := run_step(&vm, free_running, 1000)
+    testing.expect_eq(t, first_int(&ended), 3, "with no hook it runs through")
+    testing.expect_eq(t, lines.seen.count, 0, "asking nothing")
+    close_script(&vm, free_running)?
+    runtime.array_free(&lines.seen)
     return .Ok
 }
 

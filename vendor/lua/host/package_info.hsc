@@ -35,6 +35,9 @@
  * whether it's runnable; tokens (new_token, post, push_token, token_at, token_of) and tags (post_tag); a script started
  * at a label or a named function (load_text_at, function_named).
  *
+ * Debugging (debug.hsc): set_line_hook, which can stop a script at a line (Step.Stopped); continue_script, is_stopped;
+ * locals_of (free_locals).
+ *
  * The sandbox (env.hsc): make_env(vm, EnvGrants) with Namespace, HostFunction, NamespaceAction, EnvView, EnvValue;
  * make_view.
  *

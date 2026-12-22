@@ -86,6 +86,8 @@ ScriptStatus :: enum {
     AwaitingToken,
     /** It's waiting on a tag (Step.AwaitingTag). */
     AwaitingTag,
+    /** It's stopped at a line (Step.Stopped), until continue_script. */
+    Stopped,
     /** It returned (Step.Finished); it can't run again. */
     Finished,
     /** It raised an error that nothing caught (Step.Failed); it can't run again. */
@@ -229,6 +231,8 @@ Step :: union #owned(release_step) {
     AwaitingTag(StringCopy),
     /** The budget is spent; the next run goes on where it stopped. */
     OutOfBudget,
+    /** The line hook stopped the script at a line (set_line_hook): it runs again once continue_script lets it. */
+    Stopped,
     /**
      * The script called coroutine.yield on its own thread, with these values (bounded: the file's comment); the next
      * run goes on, giving it none.
@@ -701,6 +705,9 @@ run :: fn(vm : ptr[mut Vm], id : ScriptId, budget : i64?, allocator := context.a
     if record.status == .AwaitingTag {
         return awaiting_tag_step(record.tag, allocator)
     }
+    if record.status == .Stopped {
+        return .Ok(.Stopped)
+    }
     if state.running != 0 {
         return .Error(make_host_error(.Runtime, "cannot run a script while another runs", "", allocator))
     }
@@ -730,10 +737,17 @@ run :: fn(vm : ptr[mut Vm], id : ScriptId, budget : i64?, allocator := context.a
     }
     end_budget(vm, thread)
     out_of_budget := take_budget_yield(vm)
+    stopped := host.lines.stopped
+    host.lines.stopped = false
     state.running = 0
     state.context.thread = null
     state.context.script = null
     if status == lua.LUA_YIELD {
+        if stopped {
+            // Out of the ready queue, as run took it
+            record.status = .Stopped
+            return .Ok(.Stopped)
+        }
         if out_of_budget {
             make_ready(state, id.index, 0)
             return .Ok(.OutOfBudget)

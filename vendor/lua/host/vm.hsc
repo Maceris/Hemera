@@ -105,6 +105,8 @@ HostState :: struct #owned(forget_host_state) {
     env : EnvState,
     /** The budgets' part (budget.hsc). */
     budget : BudgetState,
+    /** The line hook (debug.hsc). */
+    lines : LineHook,
 }
 
 /** HostState's release function, never called: a HostState is freed by close_vm, field by field. */

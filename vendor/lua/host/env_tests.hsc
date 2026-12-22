@@ -1034,6 +1034,7 @@ step_text :: fn(text : ptr[mut text_buffer.TextBuffer], result #escaping : Resul
                 case Awaiting(_) => text_buffer.append(text, "awaiting")
                 case AwaitingTag(name) => text_buffer.append_format(text, "tag %", name.text)
                 case OutOfBudget => text_buffer.append(text, "budget")
+                case Stopped => text_buffer.append(text, "stopped")
                 case Yielded(values) => {
                     text_buffer.append(text, "yielded")
                     for &value in values {
