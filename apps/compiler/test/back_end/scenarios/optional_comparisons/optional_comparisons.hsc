@@ -2,6 +2,7 @@
  * Two optionals compared with == and != (docs/types.md, Optionals): equal when both hold nothing, or both hold values
  * that are equal.
  */
+
 package optional_comparisons
 
 import testing from "std:testing"
@@ -12,14 +13,14 @@ import testing from "std:testing"
  * @param text Any text.
  * @return The text itself; none when it's empty.
  */
-found :: fn(text: string) -> string? {
+found :: fn(text : string) -> string? {
     if text.count == 0 {
         return null
     }
     return text
 }
 
-compares_optional_numbers #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
+compares_optional_numbers #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     five : u64? = 5
     other_five : u64? = 5
     six : u64? = 6
@@ -27,14 +28,39 @@ compares_optional_numbers #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome 
     other_none : u64? = null
     testing.expect(t, five == other_five && !(five != other_five), "two optionals holding equal values are equal")
     testing.expect(t, five != six && !(five == six), "two optionals holding different values differ")
-    testing.expect(t, five != none && none != five, "one holding a value differs from one holding nothing, either way round")
+    testing.expect(
+        t,
+        five != none && none != five,
+        "one holding a value differs from one holding nothing, either way round"
+    )
     testing.expect(t, none == other_none && !(none != other_none), "two holding nothing are equal")
     return .Ok
 }
 
-compares_optional_strings #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
-    testing.expect(t, found("abc") == found("abc") && found("abc") != found("abd"), "strings held compare by their bytes")
-    testing.expect(t, found("") == found("") && found("") != found("abc"), "two empty finds are equal, and differ from a found string")
+compares_optional_strings #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    testing.expect(
+        t,
+        found("abc") == found("abc") && found("abc") != found("abd"),
+        "strings held compare by their bytes"
+    )
+    testing.expect(
+        t,
+        found("") == found("") && found("") != found("abc"),
+        "two empty finds are equal, and differ from a found string"
+    )
+    return .Ok
+}
+
+compares_optional_strings_with_strings #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    // Variables, rather than constants, which are made optional themselves
+    for text in string.["abc", "a longer one"] {
+        testing.expect(t, found(text) == text && text == found(text), "one that holds the text, either way round")
+        testing.expect(t, !(found(text) != text) && !(text != found(text)), "and isn't different")
+        testing.expect(t, found("abd") != text && text != found("abd"), "one that holds another of the same length")
+        testing.expect(t, found("") != text && text != found(""), "one that holds none")
+    }
+    empty := ""
+    testing.expect(t, found("") != empty, "none isn't an empty text")
     return .Ok
 }
 

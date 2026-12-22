@@ -10658,8 +10658,11 @@ namespace hemera {
 		}
 		if (is_comparison(op)) {
 			TypeInfo* type = shared_type(generator, left_node, right_node, nullptr);
+			// An optional string against a string is told apart below: a string isn't made of one that may hold none
+			const bool of_optional = is_variant(type_at(generator, left_node, nullptr), TypeInfoVariant::UNION)
+				|| is_variant(type_at(generator, right_node, nullptr), TypeInfoVariant::UNION);
 			if ((TokenType::OPERATOR_EQUAL == op || TokenType::OPERATOR_NOT_EQUAL == op) && is_variant(type, TypeInfoVariant::STRING)
-				&& !static_cast<TypeInfoString const*>(base(type))->is_raw) {
+				&& !static_cast<TypeInfoString const*>(base(type))->is_raw && !of_optional) {
 				mlir::Value same = strings_equal(generator, emit_as(generator, left_node, type), emit_as(generator, right_node, type));
 				return value(TokenType::OPERATOR_EQUAL == op ? same : negate(generator, same), BUILTIN_bool);
 			}
