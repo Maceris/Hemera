@@ -140,9 +140,10 @@ compile_time_assertion_handler : AssertionHandler : fn(location : SourceCodeLoca
  * @param alignment The alignment in bytes, a power of two, for a new or resized block.
  * @param old_memory The block to free or resize, from this allocator, or null for a new block. A resized block
  *     moves: the old one is copied, up to the smaller size, then freed, so its address is no longer good.
- * @param old_size old_memory's size in bytes, how much of it is kept when it's resized.
+ * @param old_size old_memory's size in bytes, how much of it is kept when it's resized. For a new block, UNZEROED
+ *     leaves it as the compiler's heap gives it, and anything else is ignored.
  * @param location Where it was called; unused.
- * @return The block, size bytes; empty when freeing or on an error.
+ * @return The block, size bytes, zeros past what's kept of old_memory; empty when freeing or on an error.
  * @return Null on success, or OutOfMemory when the compiler had no memory to give, or at run time.
  */
 compile_time_allocator_function : AllocatorFn : fn(
@@ -168,14 +169,16 @@ compile_time_allocator_function : AllocatorFn : fn(
     if memory == null {
         return empty, AllocatorError.OutOfMemory
     }
+    // How much of the block needn't be zeroed. Not with min, whose constraints are worked out by code that allocates
+    kept : usize = 0
+    if old_memory != null || old_size == UNZEROED {
+        kept = if old_size < size { old_size } else { size }
+    }
     if old_memory != null {
-        kept := old_size
-        if size < kept {
-            kept = size
-        }
         intrinsics.mem_copy(memory, old_memory, kept)
         intrinsics.compile_time_free(old_memory)
     }
+    intrinsics.mem_zero(memory + kept, size - kept)
     return view_of(cast[ptr[mut u8]](memory), size), null
 }
 

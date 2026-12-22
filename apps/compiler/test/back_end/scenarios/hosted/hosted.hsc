@@ -424,6 +424,32 @@ sum_of_squares :: fn(count: int) -> int {
     }
     return total
 }
+// Zeroed like any allocator's, though the compiler's heap gives back blocks as they were left
+ZEROED :: gives_zeroed_blocks()
+
+gives_zeroed_blocks :: fn() -> bool {
+    for size in cast[usize](1)..<64 {
+        used, first_error :: new_array(u64, size)
+        if first_error is_some {
+            return false
+        }
+        for &word in used {
+            word^ = ~cast[u64](0)
+        }
+        free_array(used)
+        again, second_error :: new_array(u64, size)
+        if second_error is_some {
+            return false
+        }
+        for word in again {
+            if word != 0 {
+                return false
+            }
+        }
+        // Left as it is for what frees it at the end
+    }
+    return true
+}
 // Run while checking, since checking needs them: an array's count, an #if and an #assert
 FIBONACCI_7 :: fibonacci(7)
 LARGE :: fibonacci(7) > 10
@@ -918,6 +944,7 @@ runs_code_while_compiling #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome 
     testing.expect_eq(t, fibonacci_bytes.count, 13, "an array's count worked out while checking")
     testing.expect_eq(t, size_name(), "large", "an #if on a constant worked out while checking")
     testing.expect_eq(t, SQUARES_SUM, 55, "compile-time code allocates from its context: 0 + 1 + 4 + 9 + 16 + 25")
+    testing.expect(t, ZEROED, "a new block's zeroed while compiling, though it was used before")
     testing.expect(t, tables_hold(), "tables of thousands of numbers, worked out while compiling, hold each value")
     testing.expect(t, REFLECTED_CONSTANTS, "a package's constants are worked out together, a logger's without a value")
     testing.expect_eq(t, REFLECTED_PARAMETERS, 3, "reflection finds text_buffer's append_format and its three parameters")
