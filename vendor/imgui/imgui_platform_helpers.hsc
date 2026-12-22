@@ -10,8 +10,8 @@ import strings from "std:strings"
  * imgui.cpp's section PLATFORM DEPENDENT HELPERS. Upstream picks each handler by OS with #ifdefs, over Win32, Carbon
  * and POSIX; the port has only what Hemera's std offers, so:
  *
- * - The clipboard is upstream's own fallback on every OS, the text kept in g.clipboard_handler_data: std has no system
- *   clipboard. A backend that has one installs its own handlers.
+ * - The clipboard is upstream's own fallback on every OS, the text kept in g.clipboard_handler_data: the
+ *   window backend (vendor:imgui/backends/window) installs handlers of its own for the system's.
  * - Open-in-shell runs a program through std:os's run_process and waits for it, as upstream's POSIX version does:
  *   "open -- path" on macOS, "xdg-open path" on Linux, and on Windows, where upstream calls ShellExecuteW, which std
  *   doesn't have, "rundll32 url.dll,FileProtocolHandler path", which opens it the same way. Where run_process can't
@@ -34,7 +34,7 @@ IMGUI_PLATFORM_HELPERS_PORTED :: true
 /*
  * Local Dear ImGui-only clipboard implementation, if user hasn't defined better clipboard handlers.
  * Upstream: on Windows (and macOS with IMGUI_ENABLE_OSX_DEFAULT_CLIPBOARD_FUNCTIONS) the default is the system's
- * clipboard; std has none, so this is the default everywhere.
+ * clipboard; here that's the window backend's, over std/window, so this is the default everywhere.
  */
 /**
  * Platform_GetClipboardTextFn_DefaultImpl: the text the last platform_set_clipboard_text_fn_default_impl kept.

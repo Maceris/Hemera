@@ -320,7 +320,7 @@ stb_textedit's hooks in `imgui_widgets.cpp` keep the names stb calls them by: `I
 * **The OS is reached through std**, never a foreign call of the port's own, where std can do it (files, processes,
   standard output). Where it can't and the call is small, upstream's call is declared `#foreign` beside its only
   caller, under the `#if OS == ...` that stands for upstream's `#if defined(_WIN32)`, with a comment saying std has
-  none: `OutputDebugStringA` in `imgui_debug_log.hsc`. Anything bigger (the Win32 clipboard, IME) isn't ported, and
+  none: `OutputDebugStringA` in `imgui_debug_log.hsc`. Anything bigger (IME) isn't ported, and
   What Isn't Ported says so.
 * **A pointer is never cast to an integer and back** (`cast[ptr[T]](cast[uintptr](p) + ...)`, a node's address as
   selection user data): Hemera's checks stop at the integer, and dereferencing what comes back is undefined behavior.
@@ -428,8 +428,8 @@ workarounds go once `X_PORTED` is true.
 * **Upstream's backends**, but `imgui_impl_vulkan` (backends/vulkan) and the parts of `imgui_impl_win32` that
   backends/window has. The port has its own others, over what Hemera has.
 * **Upstream's OS-specific defaults (PLATFORM DEPENDENT HELPERS) and C's stdio.** The defaults use only what Hemera's
-  std has: the clipboard is upstream's in-context fallback on every OS (std has no system clipboard; a backend with one
-  installs its own handlers), open-in-shell runs `xdg-open`, `open` or, for Windows' ShellExecuteW, `rundll32
+  std has: the clipboard is upstream's in-context fallback on every OS (the window backend installs
+  handlers for the system's, over std/window), open-in-shell runs `xdg-open`, `open` or, for Windows' ShellExecuteW, `rundll32
   url.dll,FileProtocolHandler` through std:os's `run_process` (the path one argument, never parsed by a shell), and
   the IME handler is upstream's no-op (Win32's needs Imm32). Log files are std:os's, and `log_to_tty` writes through
   std:io, as std:os has no file for standard output. The one OS call std has no counterpart for, the debug log's

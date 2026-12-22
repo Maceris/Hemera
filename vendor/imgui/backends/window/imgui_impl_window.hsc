@@ -2,6 +2,7 @@ package imgui_impl_window
 
 import intrinsics from "base:intrinsics"
 import runtime from "base:runtime"
+import strings from "std:strings"
 import time from "std:time"
 import window from "std:window"
 import imgui from "vendor:imgui"
@@ -15,7 +16,7 @@ import imgui from "vendor:imgui"
  * window's size, the time since the last, the mouse cursor's shape, the mouse's position when asked, the viewport the
  * mouse is over, and the displays. With io.config_flags' ImGuiConfigFlags_ViewportsEnable, it makes a std/window window
  * for each viewport Dear ImGui takes out of the main one (platform_io's platform_* handlers), and new_frame reads those
- * windows' events itself: the application reads only its own window's.
+ * windows' events itself: the application reads only its own window's. Copying and pasting use the system's clipboard.
  *
  * What upstream's Win32 backend has that std/window doesn't give, so this hasn't:
  * - Gamepads, native key codes, and the mouse's source (mouse, touch or pen): it's always the mouse.
@@ -87,6 +88,10 @@ init :: fn(io : ptr[mut imgui.ImGuiIO], win #escaping : ptr[mut window.Window]) 
     bd :: new(Data)
     io.backend_platform_user_data = cast[rawptr](bd)
     io.backend_platform_name = "imgui_impl_window"
+    // The system's clipboard, which upstream's Win32 and macOS default handlers use
+    platform_io :: imgui.get_platform_io(g)
+    platform_io.platform_get_clipboard_text_fn = get_clipboard_text
+    platform_io.platform_set_clipboard_text_fn = set_clipboard_text
     // We can honor get_mouse_cursor() values (optional)
     io.backend_flags |= imgui.ImGuiBackendFlags_HasMouseCursors
     // We can honor io.want_set_mouse_pos requests (optional, rarely used)
@@ -143,14 +148,40 @@ shutdown :: fn(io : ptr[mut imgui.ImGuiIO], bd : ptr[mut Data]) {
 }
 
 /**
+ * Platform_GetClipboardTextFn: the system's clipboard's text.
+ *
+ * @param g The context, whose clipboard_handler_data keeps it.
+ * @return The text, good until the clipboard's next read through g or the context's end; "" when it has none.
+ */
+get_clipboard_text :: fn(g : ptr[mut imgui.ImGuiContext]) -> string {
+    runtime.array_reset(&g.clipboard_handler_data)
+    match window.clipboard_text() {
+        case Some(text) => {
+            for byte in string_bytes(text) {
+                runtime.array_add(&g.clipboard_handler_data, byte)
+            }
+            strings.free_string(text)
+        }
+        case None => {}
+    }
+    return string_of_bytes(g.clipboard_handler_data[..])
+}
+
+/** Platform_SetClipboardTextFn: text put on the system's clipboard; nothing when the system won't have it. */
+set_clipboard_text :: fn(g : ptr[mut imgui.ImGuiContext], text : string) {
+    _ = window.set_clipboard_text(text)
+}
+
+/**
  * A window's native window, for a viewport's platform_handle_raw.
  *
  * @param win The window.
- * @return Its HWND on Windows; null for a window with none.
+ * @return Its HWND on Windows, and its NSWindow on macOS; null for a window with none.
  */
 native_window :: fn(win : ptr[window.Window]) -> rawptr {
     return match window.native_handle(win) {
         case Win32(handles) => handles.window
+        case AppKit(handles) => handles.window
         case None => null
     }
 }

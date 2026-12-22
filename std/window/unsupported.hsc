@@ -5,7 +5,7 @@ package window
  * rest find no displays, pointer or window. Events posted to a Window made otherwise are its own, in std's queue, so
  * its poll_events gives them, and a SimulatedPointer's position is given as on any system.
  */
-#if OS != .Windows {
+#if OS != .Windows && OS != .Mac {
     import runtime from "base:runtime"
 
     /**
@@ -29,6 +29,18 @@ package window
     /** Nothing to pump, as nothing opened. */
     system_pump :: fn(window : ptr[mut Window]) {
         _ = window
+    }
+
+    /** No clipboard to read here: always None, with nothing allocated. */
+    system_clipboard_text :: fn(allocator : runtime.Allocator) -> string? {
+        _ = allocator
+        return null
+    }
+
+    /** No clipboard to change here: always false. */
+    system_set_clipboard_text :: fn(text : string) -> bool {
+        _ = text
+        return false
     }
 
     /** Nothing to wait for, as nothing opened. */

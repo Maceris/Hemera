@@ -35,7 +35,8 @@ Options :: struct {
     visible : bool = true,
     /**
      * Where its drawing area's top left goes on the desktop, in pixels (see screen_position); None for where the
-     * system puts a new window, which on Windows is (0, 0) for one that isn't decorated.
+     * system puts a new window, which on Windows is (0, 0) for one that isn't decorated, and on macOS the screen's
+     * middle.
      */
     position : Point? = null,
     /** How it looks, and where it stands among the other windows: set_style changes it later. */
@@ -54,7 +55,10 @@ Options :: struct {
 Style :: struct {
     /** Whether it has a title bar and border; without, its whole area is its drawing area. */
     decorated : bool = true,
-    /** Whether it's on the taskbar, with a button of its own. */
+    /**
+     * Whether it's on the taskbar, with a button of its own; on macOS, in the menu's list of windows, and whether
+     * showing it puts the program in the Dock.
+     */
     taskbar : bool = true,
     /** Whether it stays above windows that aren't, even when another has the keys. */
     topmost : bool = false,
@@ -86,7 +90,7 @@ Monitor :: struct {
     scale : f32,
     /** Whether it's the primary display. */
     primary : bool,
-    /** The system's handle for it (on Windows, an HMONITOR), good until the displays change. */
+    /** The system's handle for it (on Windows, an HMONITOR; on macOS, an NSScreen), good until the displays change. */
     native : rawptr,
 }
 
@@ -102,7 +106,10 @@ WindowError :: union {
     Unsupported,
     /** Memory ran out. */
     OutOfMemory,
-    /** The system refused, with its own error code (on Windows, GetLastError's). */
+    /**
+     * The system refused, with its own error code: on Windows, GetLastError's; on macOS, ERROR_NOT_FIRST_THREAD or
+     * ERROR_APPKIT.
+     */
     System(u32),
 }
 
@@ -115,6 +122,8 @@ NativeHandle :: union {
     None,
     /** A Win32 window: the module that made it (HINSTANCE) and the window (HWND). */
     Win32(Win32Handle),
+    /** An AppKit window, on macOS: its NSWindow and its content view. */
+    AppKit(AppKitHandle),
 }
 
 /** A Win32 window's handles. */
@@ -123,6 +132,14 @@ Win32Handle :: struct {
     instance : rawptr,
     /** The window (HWND). */
     window : rawptr,
+}
+
+/** An AppKit window's objects, both good until it's closed. */
+AppKitHandle :: struct {
+    /** The NSWindow, which is its own delegate. */
+    window : rawptr,
+    /** Its content view, an NSView whose layer present draws in. */
+    view : rawptr,
 }
 
 /**
@@ -528,7 +545,7 @@ close :: fn(window : ptr[mut Window]) {
 /**
  * Read a window's events since the last call, without waiting for any.
  *
- * Call it once a frame. While the user drags the window's border or title bar, Windows runs its own loop, and this
+ * Call it once a frame. While the user drags the window's border or title bar, the system runs its own loop, and this
  * returns once they let go, with the events from meanwhile.
  *
  * @param window The window.
@@ -925,4 +942,43 @@ unowned :: fn(style : Style) -> Style {
  */
 add_event :: fn(window : ptr[mut Window], event : Event) {
     runtime.array_add(&window.events, event)
+}
+
+// What the systems' backends share
+
+/**
+ * Give a button's bit in Window.buttons_held.
+ *
+ * @param button The button.
+ * @return Its bit, by its value.
+ */
+button_bit :: fn(button : Button) -> u8 {
+    return cast[u8](1) << cast[u8](button)
+}
+
+/**
+ * Handle a UTF-16 unit that was typed: a Text event for a printable character, once both halves of a surrogate pair
+ * have come.
+ *
+ * @param window The Window.
+ * @param unit The unit.
+ */
+typed :: fn(window : ptr[mut Window], unit : u16) {
+    if unit >= 0xD800 && unit < 0xDC00 {
+        window.high_surrogate = unit
+        return void
+    }
+    point : u32 = unit
+    if unit >= 0xDC00 && unit < 0xE000 {
+        if window.high_surrogate == 0 {
+            return void
+        }
+        point = 0x10000 + ((cast[u32](window.high_surrogate) - 0xD800) << 10) + (cast[u32](unit) - 0xDC00)
+    }
+    window.high_surrogate = 0
+    // Control characters are keys, which KeyDown already said
+    if point < 0x20 || point == 0x7F {
+        return void
+    }
+    add_event(window, .Text(point))
 }

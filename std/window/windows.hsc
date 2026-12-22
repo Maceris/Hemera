@@ -230,6 +230,18 @@ package window
     ) -> i32 : ---
     GetMonitorInfoW #foreign(USER32) : fn(monitor : rawptr, info : ptr[mut MonitorInfo]) -> i32 : ---
 
+    OpenClipboard #foreign(USER32)    : fn(owner : rawptr) -> i32  : ---
+    CloseClipboard #foreign(USER32)   : fn() -> i32                : ---
+    EmptyClipboard #foreign(USER32)   : fn() -> i32                : ---
+    GetClipboardData #foreign(USER32) : fn(format : u32) -> rawptr : ---
+    SetClipboardData #foreign(USER32) : fn(format : u32, memory #escaping : rawptr) -> rawptr : ---
+    GlobalAlloc #foreign(KERNEL32)    : fn(flags : u32, size : usize) -> rawptr               : ---
+    GlobalFree #foreign(KERNEL32)     : fn(memory : rawptr) -> rawptr                         : ---
+    GlobalLock #foreign(KERNEL32)     : fn(memory : rawptr) -> rawptr                         : ---
+    GlobalUnlock #foreign(KERNEL32)   : fn(memory : rawptr) -> i32                            : ---
+    GlobalSize #foreign(KERNEL32)     : fn(memory : rawptr) -> usize                          : ---
+    Sleep #foreign(KERNEL32) : fn(milliseconds : u32) : ---
+
     /** shcore.dll, for a display's scale. */
     SHCORE :: #library("shcore")
 
@@ -258,6 +270,13 @@ package window
         flags   : u32,
     }
     #assert size_of(MonitorInfo) == 40
+
+    /** The clipboard's format for text: UTF-16, with a terminator (CF_UNICODETEXT). */
+    CF_UNICODETEXT : u32 : 13
+    /** GlobalAlloc's flag for memory that's locked to be read, as the clipboard's is (GMEM_MOVEABLE). */
+    GMEM_MOVEABLE : u32 : 0x0002
+    /** How many times the clipboard's asked for, a millisecond apart, while another program has it open. */
+    CLIPBOARD_TRIES :: 20
 
     /** The window class's name, "hemera.window", as UTF-16 with a terminator. */
     CLASS_NAME :: u16.[0x68, 0x65, 0x6D, 0x65, 0x72, 0x61, 0x2E, 0x77, 0x69, 0x6E, 0x64, 0x6F, 0x77, 0]
@@ -717,6 +736,27 @@ package window
     }
 
     /**
+     * Convert UTF-16 to a new string.
+     *
+     * @param units The units, without a terminator; what isn't UTF-16 becomes U+FFFD.
+     * @param allocator Where the string comes from.
+     * @return UTF-8, "" with no memory for no units; None when there wasn't the memory.
+     */
+    text_of_utf16 :: fn(units : u16[], allocator : runtime.Allocator) -> string? {
+        nowhere : mut u8[]
+        length :: runtime.utf16_to_utf8(units, nowhere)
+        if length == 0 {
+            return ""
+        }
+        bytes, error :: runtime.new_array(u8, length, allocator)
+        if error != null {
+            return null
+        }
+        _ = runtime.utf16_to_utf8(units, bytes)
+        return string_of_bytes(bytes)
+    }
+
+    /**
      * Give where a window's drawing area's top left is on the desktop.
      *
      * @param handle The window.
@@ -1062,16 +1102,6 @@ package window
     }
 
     /**
-     * Give a button's bit in Window.buttons_held.
-     *
-     * @param button The button.
-     * @return Its bit, by its value.
-     */
-    button_bit :: fn(button : Button) -> u8 {
-        return cast[u8](1) << cast[u8](button)
-    }
-
-    /**
      * Handle WM_SIZE: Minimized, Restored, or Resized when the size changed.
      *
      * @param window The Window.
@@ -1389,6 +1419,89 @@ package window
         }
     }
 
+    /**
+     * Open the clipboard, trying again for a moment while another program has it.
+     *
+     * @return Whether it's open, for CloseClipboard.
+     */
+    open_clipboard :: fn() -> bool {
+        for each in 0..<CLIPBOARD_TRIES {
+            if OpenClipboard(null) != 0 {
+                return true
+            }
+            Sleep(1)
+        }
+        return false
+    }
+
+    /**
+     * Give the clipboard's CF_UNICODETEXT, which Windows makes from the older text formats too.
+     *
+     * @param allocator Where the text comes from.
+     * @return The text up to its terminator, as UTF-8; None when there's none, or no memory for it.
+     */
+    system_clipboard_text :: fn(allocator : runtime.Allocator) -> string? {
+        if !open_clipboard() {
+            return null
+        }
+        defer _ = CloseClipboard()
+        memory :: GetClipboardData(CF_UNICODETEXT)
+        if memory == null {
+            return null
+        }
+        data :: GlobalLock(memory)
+        if data == null {
+            return null
+        }
+        defer _ = GlobalUnlock(memory)
+        // Its size too, as another program may have left out the terminator
+        units :: view_of(cast[ptr[u16]](data), GlobalSize(memory) / 2)
+        length := units.count
+        for unit, i in units {
+            if unit == 0 {
+                length = i
+                break
+            }
+        }
+        return text_of_utf16(units[0..<min(length, units.count)], allocator)
+    }
+
+    /**
+     * Put text on the clipboard as CF_UNICODETEXT, in memory that becomes the system's.
+     *
+     * @param text The text, UTF-8.
+     * @return Whether it's there.
+     */
+    system_set_clipboard_text :: fn(text : string) -> bool {
+        // A UTF-8 byte is at most one UTF-16 unit, and a terminator
+        room :: text.count + 1
+        memory :: GlobalAlloc(GMEM_MOVEABLE, room * 2)
+        if memory == null {
+            return false
+        }
+        data :: GlobalLock(memory)
+        if data == null {
+            _ = GlobalFree(memory)
+            return false
+        }
+        units :: view_of(cast[ptr[mut u16]](data), room)
+        converted :: runtime.utf8_to_utf16(text, units)
+        if converted < units.count {
+            units[converted] = 0
+        }
+        _ = GlobalUnlock(memory)
+        if !open_clipboard() {
+            _ = GlobalFree(memory)
+            return false
+        }
+        defer _ = CloseClipboard()
+        if EmptyClipboard() == 0 || SetClipboardData(CF_UNICODETEXT, memory) == null {
+            _ = GlobalFree(memory)
+            return false
+        }
+        return true
+    }
+
     /** What list_monitor adds the displays to. */
     MonitorList :: struct {
         /** The displays so far, from the allocator monitors was given. */
@@ -1582,33 +1695,6 @@ package window
             return null
         }
         return cast[ptr[mut Window]](cast[rawptr](found))
-    }
-
-    /**
-     * Handle WM_CHAR's UTF-16 unit: a Text event for a printable character, once both halves of a surrogate pair
-     * have come.
-     *
-     * @param window The Window.
-     * @param unit The unit.
-     */
-    typed :: fn(window : ptr[mut Window], unit : u16) {
-        if unit >= 0xD800 && unit < 0xDC00 {
-            window.high_surrogate = unit
-            return void
-        }
-        point : u32 = unit
-        if unit >= 0xDC00 && unit < 0xE000 {
-            if window.high_surrogate == 0 {
-                return void
-            }
-            point = 0x10000 + ((cast[u32](window.high_surrogate) - 0xD800) << 10) + (cast[u32](unit) - 0xDC00)
-        }
-        window.high_surrogate = 0
-        // Control characters are keys, which KeyDown already said
-        if point < 0x20 || point == 0x7F {
-            return void
-        }
-        add_event(window, .Text(point))
     }
 
     /**

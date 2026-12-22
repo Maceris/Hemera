@@ -40,6 +40,8 @@ queues_the_windows_input #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome 
     g :: imgui.create_context()
     defer imgui.destroy_context(g)
     io :: &g.io
+    // On macOS Dear ImGui takes Command for Ctrl, once the backend's given it each as itself
+    io.config_mac_osx_behaviors = false
     win :: new(window.Window)
     defer free(win)
     bd :: init(io, win)

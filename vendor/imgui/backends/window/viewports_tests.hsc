@@ -2,6 +2,7 @@ package imgui_impl_window
 
 import intrinsics from "base:intrinsics"
 import runtime from "base:runtime"
+import strings from "std:strings"
 import testing from "std:testing"
 import time from "std:time"
 import window from "std:window"
@@ -256,7 +257,7 @@ frames_until_no_platform_windows :: fn(f : ptr[mut ViewportsFixture]) -> bool {
     }
 }
 
-/** Whether a native window's title is a text, by GetWindowTextW; false off Windows. */
+/** Whether a native window's title is a text, by GetWindowTextW, or its NSWindow's title; false elsewhere. */
 native_title_is :: fn(handle : rawptr, expected : string) -> bool {
     #if OS == .Windows {
         units : u16[64]
@@ -273,11 +274,18 @@ native_title_is :: fn(handle : rawptr, expected : string) -> bool {
         return true
     }
     #else {
-        return false
+        #if OS == .Mac {
+            title :: window.text_of_ns_string(window.send(handle, "title"), context.allocator) or_else ""
+            defer strings.free_string(title)
+            return title == expected
+        }
+        #else {
+            return false
+        }
     }
 }
 
-/** A native window's layered alpha, 0 to 255; 255 when it isn't layered, or off Windows. */
+/** A native window's layered alpha, or its NSWindow's, 0 to 255; 255 when it isn't layered, or elsewhere. */
 native_alpha :: fn(handle : rawptr) -> u8 {
     #if OS == .Windows {
         key : u32 = 0
@@ -289,7 +297,12 @@ native_alpha :: fn(handle : rawptr) -> u8 {
         return alpha
     }
     #else {
-        return 255
+        #if OS == .Mac {
+            return cast[u8](window.give_double(handle, "alphaValue") * 255 + 0.5)
+        }
+        #else {
+            return 255
+        }
     }
 }
 
@@ -355,7 +368,12 @@ a_window_outside_the_main_one_gets_a_platform_window #test :: fn(t : ptr[mut tes
     // Under the mouse at its center, the viewport the mouse would be over is its
     at :: window.screen_position(win)
     center :: window.Point.{x = at.x + 100, y = at.y + 75}
-    testing.expect_eq(t, viewport_id_at(platform_io, center), viewport.id, "its viewport is the one at its center")
+    if window.window_at(center) == win {
+        testing.expect_eq(t, viewport_id_at(platform_io, center), viewport.id, "its viewport is the one at its center")
+    }
+    else {
+        testing.note(t, "another program's window covers it, as the lock screen does")
+    }
     testing.expect_eq(t, viewport_id_at(platform_io, null), cast[imgui.ImGuiID](0), "none where the mouse is nowhere")
 
     // Moved and resized
@@ -490,7 +508,7 @@ a_platform_windows_events_reach_dear_imgui #test :: fn(t : ptr[mut testing.T]) -
 /**
  * Capture the mouse for a native window, as a button going down in it does, or release it.
  *
- * @param handle The window, on this thread; null to release the capture. Off Windows, nothing's done.
+ * @param handle The window, on this thread; null to release the capture. Off Windows and macOS, nothing's done.
  */
 set_native_capture :: fn(handle : rawptr) {
     #if OS == .Windows {
@@ -502,30 +520,50 @@ set_native_capture :: fn(handle : rawptr) {
         }
     }
     #else {
-        _ = handle
+        #if OS == .Mac {
+            // AppKit has no call for it: a window has the capture while a button's held that went down in it
+            match window.record_of(handle) {
+                case Some(record) => record.window.buttons_held = 1
+                case None => window.set_captured(null)
+            }
+        }
+        #else {
+            _ = handle
+        }
     }
 }
 
 /**
- * The native window that has the mouse captured, by GetCapture; null when none of this thread's has, or off Windows.
+ * The native window that has the mouse captured: by GetCapture, null when none of this thread's has; on macOS, the one
+ * it was passed to; null elsewhere.
  */
 native_capture :: fn() -> rawptr {
     #if OS == .Windows {
         return GetCapture()
     }
     #else {
-        return null
+        #if OS == .Mac {
+            return window.captured()
+        }
+        #else {
+            return null
+        }
     }
 }
 
-/** Whether a native window is shown, by IsWindowVisible; false off Windows. */
+/** Whether a native window is shown, by IsWindowVisible, or its NSWindow's isVisible; false elsewhere. */
 native_visible :: fn(handle : rawptr) -> bool {
     #if OS == .Windows {
         return IsWindowVisible(handle) != 0
     }
     #else {
-        _ = handle
-        return false
+        #if OS == .Mac {
+            return window.give_bool(handle, "isVisible")
+        }
+        #else {
+            _ = handle
+            return false
+        }
     }
 }
 

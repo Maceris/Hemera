@@ -25,6 +25,10 @@ from linux_tests import ASSERTION_REPORT, REPORTS, RUN_WITH, SCENARIO_OF, SCENAR
 # Tests of Linux alone: under Valgrind, and linking Linux's C library
 LINUX_ONLY = {"ctgrind", "ctgrind_leak", "libc"}
 
+# Tests of macOS alone, as linux_tests.py's TESTS has them: std/window over AppKit, on the logged-in user's screen, whose
+# locking covers windows, which skips what needs them seen
+MAC_ONLY = [("window_macos", ["--test"], 0)]
+
 # Tests left out, named in HEMERA_MAC_SKIP, separated by commas
 NOT_YET = set(filter(None, os.environ.get("HEMERA_MAC_SKIP", "").split(",")))
 
@@ -84,7 +88,7 @@ def main() -> int:
         return 2
     target = [f"--arch={machine}", "--vendor=apple", "--os=macosx", f"--sysroot={sysroot}"]
     only = [name for name in os.environ.get("HEMERA_MAC_TESTS", "").split(",") if name]
-    tests = [test for test in TESTS if (not only or test[0] in only) and test[0] not in LINUX_ONLY and test[0] not in NOT_YET]
+    tests = [test for test in [*TESTS, *MAC_ONLY] if (not only or test[0] in only) and test[0] not in LINUX_ONLY and test[0] not in NOT_YET]
     ssh = ["ssh", "-i", key, "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", host]
     folder = "hemera-tests"
     if run(ssh + [f"mkdir -p ~/{folder}"]).returncode != 0:

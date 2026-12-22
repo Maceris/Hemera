@@ -419,6 +419,17 @@ TEST(Hosted, ReadsWindowInput)
 }
 
 /*
+ * std/window's clipboard on Windows: text put there comes back, whatever its characters, and what other programs put
+ * there is read, all on a clipboard of the test's own rather than the user's.
+ */
+TEST(Hosted, CopiesAndPastesText)
+{
+	const HostedOutput checked = run_hosted("window_clipboard", hemera::TargetStackCheck::Off, 0, "", false, false, false, {}, true);
+	// Skipped where the process may not open a clipboard, so only a failure is one
+	EXPECT_NE(checked.output.find("0 failed"), std::string::npos) << checked.output;
+}
+
+/*
  * #foreign functions marked #variadic_after, called with C's variadic arguments in registers and on the stack
  * (docs/directives.md, #variadic_after).
  */
