@@ -1,8 +1,10 @@
 package ui_retained_bindings_tests
 
 import runtime from "base:runtime"
+import gamepad from "std:gamepad"
 import testing from "std:testing"
 import imgui from "vendor:imgui"
+import imgui_impl_window from "vendor:imgui/backends/window"
 import imgui_test_driver as driver from "vendor:imgui/test_driver"
 import ui_retained as ui from "vendor:ui_retained"
 import ui_retained_automation as auto from "vendor:ui_retained/automation"
@@ -224,6 +226,69 @@ picking_steps :: fn(ctx : ptr[mut driver.ImGuiTestContext]) -> testing.Outcome {
 
 keys_are_picked #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     return drive(t, picking_steps)
+}
+
+/** Have a pad be some way for two frames, as the window backend gives ImGui it. */
+hold_pad :: fn(ctx : ptr[mut driver.ImGuiTestContext], pushed : ptr[mut u32], state : gamepad.State) {
+    imgui_impl_window.feed_gamepad(&ctx.ui_context.io, state, pushed)
+    driver.yield(ctx, 2)
+}
+
+pad_steps :: fn(ctx : ptr[mut driver.ImGuiTestContext]) -> testing.Outcome {
+    app :: begin_shown(ctx)
+    made :: app.bindings or_return .Error(.Failed)
+    t :: &ctx.t
+    io :: &ctx.ui_context.io
+    io.config_flags |= imgui.ImGuiConfigFlags_NavEnableKeyboard | imgui.ImGuiConfigFlags_NavEnableGamepad
+    io.backend_flags |= imgui.ImGuiBackendFlags_HasGamepad
+    pushed : u32 = 0
+    still :: gamepad.State.{}
+    a :: gamepad.State.{buttons = gamepad.button_bit(.FaceDown)}
+    testing.expect_eq(t, hint_of(app, "menu/roll"), "Space", "the keyboard's to begin with")
+    runtime.array_reset(&app.log)
+    hold_pad(ctx, &pushed, a)
+    hold_pad(ctx, &pushed, a)
+    testing.expect_eq(t, string_of_bytes(app.log), "roll ", "once, however long it's held")
+    testing.expect(t, bindings.is_down(made, "game.roll"), "and it's held")
+    testing.expect_eq(t, hint_of(app, "menu/roll"), "Face Down", "it's the pad's that are shown now")
+    testing.expect_eq(t, hint_of(app, "menu/hold.1"), "1", "but for what has none")
+    hold_pad(ctx, &pushed, still)
+    testing.expect(t, !bindings.is_down(made, "game.roll"), "let go of")
+    hold_pad(ctx, &pushed, gamepad.State.{buttons = gamepad.button_bit(.LeftShoulder)})
+    testing.expect(t, bindings.is_down(made, "game.peek"), "what the program asks about")
+    hold_pad(ctx, &pushed, still)
+
+    // A trigger and a stick are picked like a button, and are one from then on
+    testing.expect(t, bindings.pick(made, "game.hold-1", true), "there's one")
+    driver.yield(ctx, 2)
+    hold_pad(ctx, &pushed, gamepad.State.{right_trigger = 0.05, left_x = 0.2})
+    testing.expect(t, made.view.picking, "within their dead zones they aren't pressed")
+    runtime.array_reset(&app.log)
+    hold_pad(ctx, &pushed, gamepad.State.{right_trigger = 0.5})
+    testing.expect(t, !made.view.picking, "picked")
+    testing.expect_eq(t, hint_of(app, "menu/hold.1"), "Right Trigger", "and shown")
+    testing.expect_eq(t, string_of_bytes(app.log), "", "nothing's run by it")
+    hold_pad(ctx, &pushed, still)
+    hold_pad(ctx, &pushed, gamepad.State.{right_trigger = 0.2})
+    hold_pad(ctx, &pushed, gamepad.State.{right_trigger = 1})
+    hold_pad(ctx, &pushed, still)
+    testing.expect_eq(t, string_of_bytes(app.log), "hold:1 ", "one pull is one press")
+    _ = bindings.pick(made, "game.hold-2", true)
+    driver.yield(ctx, 2)
+    hold_pad(ctx, &pushed, gamepad.State.{left_x = -0.1, left_y = 0.9})
+    hold_pad(ctx, &pushed, still)
+    second :: bindings.input_at(made, bindings.find_input(made, "game.hold-2"))
+    testing.expect_eq(t, second.pad_label, "Left Stick Up", "a way a stick goes")
+
+    // The keyboard's again, once a key's pressed
+    expect_press(ctx, app, "1", "hold:1 ")
+    testing.expect_eq(t, hint_of(app, "menu/roll"), "Space", "as they were")
+    testing.expect_eq(t, hint_of(app, "menu/hold.1"), "1", "and what has both")
+    return .Ok
+}
+
+a_pad_plays #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    return drive(t, pad_steps)
 }
 
 // Without Ctrl, which a Mac calls something else

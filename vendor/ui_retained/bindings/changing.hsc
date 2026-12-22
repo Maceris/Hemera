@@ -112,7 +112,8 @@ conflict_of :: fn(bindings : ptr[Bindings], input : ptr[Input]) -> string {
 }
 
 /**
- * Says which keys inputs have: ui_retained.KeysFn, given the Bindings. The keyboard's if it has them, else the pad's.
+ * Says which keys inputs have: ui_retained.KeysFn, given the Bindings. The keyboard's if it has them, else the pad's;
+ * the other way round while the player's on a pad (Bindings.on_pad).
  */
 keys_for_ui :: fn(user : rawptr, id : string, call : string) -> string? {
     bindings :: cast[ptr[mut Bindings]](user)
@@ -128,7 +129,8 @@ keys_for_ui :: fn(user : rawptr, id : string, call : string) -> string? {
             continue
         }
         found = true
-        label :: if each.key_label.count > 0 { each.key_label } else { each.pad_label }
+        pads_first :: bindings.on_pad && each.pad_label.count > 0
+        label :: if each.key_label.count > 0 && !pads_first { each.key_label } else { each.pad_label }
         if label.count > 0 {
             return label
         }

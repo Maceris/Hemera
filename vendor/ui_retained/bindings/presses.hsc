@@ -72,6 +72,7 @@ update :: fn(bindings : ptr[mut Bindings], g : ptr[mut imgui.ImGuiContext]) {
         return void
     }
     ui :: bindings.ui
+    note_device(bindings, g)
     if bindings.picked_for.count > 0 {
         let_go(bindings)
         pick_key(bindings, g)
@@ -138,6 +139,19 @@ update :: fn(bindings : ptr[mut Bindings], g : ptr[mut imgui.ImGuiContext]) {
         call :: each.call or_continue
         surface :: ui_retained.handle_of(ui, place_of(ui, each))
         _ = ui_retained_markup.run_prepared(call, ui_retained.Event.{node = surface})
+    }
+}
+
+/** See whether the player's on a pad or not, by what went down this frame; as it was if nothing did. */
+note_device :: fn(bindings : ptr[mut Bindings], g : ptr[mut imgui.ImGuiContext]) {
+    if g.io.mouse_wheel != 0 || g.io.mouse_wheel_h != 0 {
+        bindings.on_pad = false
+    }
+    for row in KEYS {
+        if !is_wheel(row.key) && went_down_at_all(g, cast[imgui.ImGuiKey](row.key)) {
+            bindings.on_pad = is_pad(row.key)
+            return void
+        }
     }
 }
 

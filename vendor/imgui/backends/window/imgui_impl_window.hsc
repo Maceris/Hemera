@@ -2,6 +2,7 @@ package imgui_impl_window
 
 import intrinsics from "base:intrinsics"
 import runtime from "base:runtime"
+import gamepad from "std:gamepad"
 import strings from "std:strings"
 import time from "std:time"
 import window from "std:window"
@@ -14,12 +15,13 @@ import imgui from "vendor:imgui"
  * A platform backend, as imgui_impl_* backends are: a window's events fed to Dear ImGui's input queue (the mouse's
  * position, its leaving, buttons and both wheels, keys and their modifiers, typed text, focus), and each frame the
  * window's size, the time since the last, the mouse cursor's shape, the mouse's position when asked, the viewport the
- * mouse is over, and the displays. With io.config_flags' ImGuiConfigFlags_ViewportsEnable, it makes a std/window window
- * for each viewport Dear ImGui takes out of the main one (platform_io's platform_* handlers), and new_frame reads those
- * windows' events itself: the application reads only its own window's. Copying and pasting use the system's clipboard.
+ * mouse is over, the displays, and the gamepads (gamepads.hsc, over std/gamepad). With io.config_flags'
+ * ImGuiConfigFlags_ViewportsEnable, it makes a std/window window for each viewport Dear ImGui takes out of the main one
+ * (platform_io's platform_* handlers), and new_frame reads those windows' events itself: the application reads only its
+ * own window's. Copying and pasting use the system's clipboard.
  *
  * What upstream's Win32 backend has that std/window doesn't give, so this hasn't:
- * - Gamepads, native key codes, and the mouse's source (mouse, touch or pen): it's always the mouse.
+ * - Native key codes, and the mouse's source (mouse, touch or pen): it's always the mouse.
  * - The non-client area's mouse moves.
  * Upstream's workarounds for a Shift or Windows key let go of without a WM_KEYUP are std/window's: it gives the KeyUp.
  *
@@ -69,6 +71,10 @@ Data :: struct {
     focused_window : rawptr,
     /** Which of the left and right modifier keys are down, by their KeyDowns and KeyUps: a bit each, by side_bit. */
     sides_down : u8,
+    /** The pads new_frame reads, the backend's own: a test or a script puts one there with gamepad.make_up. */
+    gamepads : ptr[mut gamepad.Gamepads],
+    /** Which of the sticks' directions and triggers are down, a bit each, by their order in feed_gamepad. */
+    pushed : u32,
 }
 
 /**
@@ -108,6 +114,7 @@ init :: fn(io : ptr[mut imgui.ImGuiIO], win #escaping : ptr[mut window.Window]) 
 
     bd.win = win
     bd.time = time.monotonic()
+    bd.gamepads = gamepad.open()
 
     // Update monitor a first time during init
     update_monitors(io)
@@ -140,10 +147,12 @@ shutdown :: fn(io : ptr[mut imgui.ImGuiIO], bd : ptr[mut Data]) {
     io.backend_platform_user_data = null
     io.backend_flags &= ~(imgui.ImGuiBackendFlags_HasMouseCursors
         | imgui.ImGuiBackendFlags_HasSetMousePos
+        | imgui.ImGuiBackendFlags_HasGamepad
         | imgui.ImGuiBackendFlags_PlatformHasViewports
         | imgui.ImGuiBackendFlags_HasMouseHoveredViewport
         | imgui.ImGuiBackendFlags_HasParentViewport)
     imgui.platform_io_clear_platform_handlers(platform_io)
+    gamepad.close(bd.gamepads)
     free(bd)
 }
 
@@ -429,8 +438,8 @@ update_monitors :: fn(io : ptr[mut imgui.ImGuiIO]) {
  * Begin a frame for the backend, before imgui.new_frame: the platform windows' events are read (as upstream's window
  * procedure has them), io's display size is the window's, the displays are read again if they changed, and io's delta
  * time is the time since the last frame began; the mouse is moved where io.want_set_mouse_pos asks, its position given
- * while the program has the keys but the mouse is over none of its windows, and the viewport it's over; and the
- * windows' cursor is the one Dear ImGui last asked for.
+ * while the program has the keys but the mouse is over none of its windows, and the viewport it's over; the windows'
+ * cursor is the one Dear ImGui last asked for; and its gamepad keys are as the pads are (update_gamepads).
  *
  * @param io The io init was given.
  * @param bd The state init made.
@@ -472,6 +481,9 @@ new_frame :: fn(io : ptr[mut imgui.ImGuiIO], bd : ptr[mut Data]) {
         bd.last_mouse_cursor = mouse_cursor
         update_mouse_cursor(io, bd, mouse_cursor)
     }
+
+    // Update game controllers (if enabled and available)
+    update_gamepads(io, bd)
 }
 
 /**

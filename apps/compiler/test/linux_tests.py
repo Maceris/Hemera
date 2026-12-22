@@ -173,6 +173,8 @@ TESTS = [
     ("half_conversions", [], 42),
     # std/window over X11, on an X server of its own (UNDER_XVFB)
     ("window_linux", ["--test"], 0),
+    # Skips a pad of the kernel's own making unless it's run by one who may write to /dev/uinput
+    ("gamepad", ["--test"], 0),
     ("testing_owned", [], 42),
 ]
 

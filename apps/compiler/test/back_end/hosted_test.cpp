@@ -419,6 +419,16 @@ TEST(Hosted, ReadsWindowInput)
 }
 
 /*
+ * std/gamepad: pads that are made up, dead zones, XInput's states as State, and XInput found and asked, whether or not
+ * there's a pad.
+ */
+TEST(Hosted, ReadsGamepads)
+{
+	const HostedOutput checked = run_hosted("gamepad", hemera::TargetStackCheck::Off, 0, "", false, false, false, {}, true);
+	EXPECT_NE(checked.output.find("4 tests: 4 passed, 0 failed"), std::string::npos) << checked.output;
+}
+
+/*
  * std/window's clipboard on Windows: text put there comes back, whatever its characters, and what other programs put
  * there is read, all on a clipboard of the test's own rather than the user's.
  */

@@ -89,6 +89,11 @@ Bindings :: struct {
     view : View,
     /** Whether nothing's pressed or held, whatever the player does: the program's to set, for a cutscene. */
     suspended : bool,
+    /**
+     * Whether the player last pressed a pad's button rather than a key or the mouse's, as the last update found: the UI
+     * shows an input's pad button then, where it has one, and its key otherwise.
+     */
+    on_pad : bool,
     /** Whether changes has changed since it was loaded or the program last set this to false: for when to save it. */
     unsaved : bool,
     // ---- Its own

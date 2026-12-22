@@ -38,7 +38,10 @@
  * - The player changes one by pressing another: pick, for a screen over Bindings.view (changing.hsc), whose buttons run
  *   register_actions' actions. vendor:ui_retained/bindings/screen is one that's ready.
  * - The keys are shown where they matter: in tooltips, on a button with keys=#true and by key_of('undo') in markup
- *   (vendor:ui_retained/markup), and in the command palette. bindings_of finds a UI's bindings.
+ *   (vendor:ui_retained/markup), and in the command palette. bindings_of finds a UI's bindings. A player who last
+ *   pressed a pad's button is shown those.
+ * - A pad is read by vendor:imgui/backends/window, or whatever else gives ImGui its gamepad keys. A stick's direction
+ *   and a trigger are buttons like the rest, down once they're past their dead zone.
  *
  * The inspector's breakpoints on actions hold events and scripts, not what a key runs.
  */
