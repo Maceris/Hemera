@@ -49,6 +49,8 @@ MAX_PROBLEMS :: 100
 HIDDEN : u32 : 1
 DISABLED : u32 : 2
 CHECKED : u32 : 4
+/** Instance.given_states: it has a script. */
+SCRIPTED : u32 : 8
 
 /** An Instance; a scratch one for a bad index. Good until the next is made. */
 instance_at :: fn(markup : ptr[mut Markup], index : u32) -> ptr[mut Instance] {
@@ -464,6 +466,7 @@ apply :: fn(markup : ptr[mut Markup], index : u32, is_new : bool) {
     instance_at(markup, index).given_states = states
     if is_new {
         self :: markup.self or_return void
+        apply_script(markup, index, decl.script, node)
         for call, i in decl.calls {
             kind :: match i {
                 case 0 => ui_retained.EventKind.Clicked
@@ -476,6 +479,24 @@ apply :: fn(markup : ptr[mut Markup], index : u32, is_new : bool) {
                 _ = ui_retained.bind_filled(ui, node, kind, call.action, fill_params, self)
             }
         }
+    }
+}
+
+/** Say what script a node has, if it has one or had. */
+apply_script :: fn(markup : ptr[mut Markup], index : u32, script : string, node : ui_retained.Handle) {
+    instance :: instance_at(markup, index)
+    if script.count == 0 && (instance.given_states & SCRIPTED) == 0 {
+        return void
+    }
+    instance.given_states = if script.count > 0 {
+        instance.given_states | SCRIPTED
+    }
+    else {
+        instance.given_states & ~SCRIPTED
+    }
+    match markup.start_script {
+        case Some(start) => start(markup.start_script_user, node, script)
+        case None => {}
     }
 }
 

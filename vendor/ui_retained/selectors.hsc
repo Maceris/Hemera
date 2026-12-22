@@ -34,6 +34,22 @@ find :: fn(ui : ptr[mut Ui], selector : string) -> Found {
     return found
 }
 
+/** Add a node's selector to into: its path of ids, which names it alone. Nothing if it's gone. */
+append_path :: fn(ui : ptr[mut Ui], node : Handle, into : ptr[mut u8[..]]) {
+    index :: index_of(ui, node)
+    if index == NO_NODE {
+        return void
+    }
+    above :: node_at(ui, index).parent
+    if above != NO_NODE {
+        append_path(ui, handle_of(ui, above), into)
+        runtime.array_add(into, '/')
+    }
+    for byte in string_bytes(node_at(ui, index).id) {
+        runtime.array_add(into, byte)
+    }
+}
+
 /** Whether a node's the one a selector's last step names, and the nodes it's in its other steps. */
 fits :: fn(ui : ptr[mut Ui], index : u32, selector : u8[]) -> bool {
     // The last step starts after the last "/"
@@ -92,6 +108,54 @@ step_fits :: fn(made : ptr[Node], bytes : u8[]) -> bool {
         case None => {}
     }
     return strings.equal(made.id, step)
+}
+
+/** What a node can be asked or waited to be. All but Absent need the selector to name exactly one node. */
+Condition :: enum {
+    /** In the tree, hidden or not. */
+    Present,
+    /** Nowhere in the tree. */
+    Absent,
+    /** Shown: laid out, neither it nor what it's in hidden. */
+    Shown,
+    /** In the tree and not shown. */
+    Hidden,
+    /** Shown and usable. */
+    Enabled,
+    /** Shown and not usable. */
+    Disabled,
+    /** A Checkbox, checked. */
+    Checked,
+    /** A Checkbox, not checked. */
+    Unchecked,
+    /** The one the keyboard acts on: a TextInput being edited, or a control under the navigation cursor. */
+    Focused,
+}
+
+/** Whether a selector's node is as a condition says, now. */
+holds :: fn(ui : ptr[mut Ui], selector : string, condition : Condition) -> bool {
+    found :: find(ui, selector)
+    if condition == .Absent {
+        return found.count == 0
+    }
+    if found.count != 1 {
+        return false
+    }
+    node :: get(ui, found.node) or_return false
+    disabled :: (node.states & States_Disabled) != 0
+    // Laid out, and with a rectangle, so submitted
+    shown :: node.shown && node.rect.max.x > node.rect.min.x
+    return match condition {
+        case .Present => true
+        case .Absent => false
+        case .Shown => shown
+        case .Hidden => !node.shown && !ui.dirty
+        case .Enabled => shown && !disabled
+        case .Disabled => shown && disabled
+        case .Checked => node.spec.kind == .Checkbox && node.checked
+        case .Unchecked => node.spec.kind == .Checkbox && !node.checked
+        case .Focused => (node.states & States_Focused) != 0
+    }
 }
 
 /** A kind's name in selectors. */

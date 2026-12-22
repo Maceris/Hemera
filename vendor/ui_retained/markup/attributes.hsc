@@ -48,6 +48,7 @@ ATTRIBUTES :: Attribute.[
     Attribute.{name = "visible", elements = EVERY},
     Attribute.{name = "enabled", elements = EVERY},
     Attribute.{name = "tooltip", elements = 0x7fe},
+    Attribute.{name = "script", elements = EVERY},
     Attribute.{name = "padding", elements = PADDED},
     Attribute.{name = "padding-x", elements = PADDED},
     Attribute.{name = "padding-y", elements = PADDED},
@@ -202,6 +203,12 @@ compile_attribute :: fn(compiler : ptr[mut Compiler], decl : ptr[mut Decl], name
         case "modal" => decl.placement.modal = bool_of_value(compiler, value)
         case "closes" => decl.placement.closes = bool_of_value(compiler, value)
         case "focus" => decl.placement.focus = bool_of_value(compiler, value)
+        case "script" => {
+            decl.script = keep(compiler.code, text_of_value(value))
+            if compiler.markup.start_script is_none {
+                report(compiler, "the program runs no scripts")
+            }
+        }
         case "attach" => decl.attach = keep(compiler.code, text_of_value(value))
         case "at-x" => float.at_x = align_of_value(compiler, value)
         case "at-y" => float.at_y = align_of_value(compiler, value)

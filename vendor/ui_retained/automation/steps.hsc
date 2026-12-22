@@ -17,52 +17,14 @@ Steps :: struct #scoped {
     patience : f32 = 2,
 }
 
-/** What a node can be waited to be. All but Absent need the selector to name exactly one node. */
-Condition :: enum {
-    /** In the tree, hidden or not. */
-    Present,
-    /** Nowhere in the tree. */
-    Absent,
-    /** Shown: laid out, neither it nor what it's in hidden. */
-    Shown,
-    /** In the tree and not shown. */
-    Hidden,
-    /** Shown and usable. */
-    Enabled,
-    /** Shown and not usable. */
-    Disabled,
-    /** A Checkbox, checked. */
-    Checked,
-    /** A Checkbox, not checked. */
-    Unchecked,
-    /** The one the keyboard acts on: a TextInput being edited, or a control under the navigation cursor. */
-    Focused,
-}
+/**
+ * What a node can be waited to be (ui_retained.Condition). All but Absent need the selector to name exactly one node.
+ */
+Condition :: alias ui_retained.Condition
 
 /** Whether a selector's node is as a condition says, now. */
 holds :: fn(steps : ptr[Steps], selector : string, condition : Condition) -> bool {
-    found :: ui_retained.find(steps.ui, selector)
-    if condition == .Absent {
-        return found.count == 0
-    }
-    if found.count != 1 {
-        return false
-    }
-    node :: ui_retained.get(steps.ui, found.node) or_return false
-    disabled :: (node.states & ui_retained.States_Disabled) != 0
-    // Laid out, and with a rectangle, so submitted
-    shown :: node.shown && node.rect.max.x > node.rect.min.x
-    return match condition {
-        case .Present => true
-        case .Absent => false
-        case .Shown => shown
-        case .Hidden => !node.shown && !steps.ui.dirty
-        case .Enabled => shown && !disabled
-        case .Disabled => shown && disabled
-        case .Checked => node.spec.kind == .Checkbox && node.checked
-        case .Unchecked => node.spec.kind == .Checkbox && !node.checked
-        case .Focused => (node.states & ui_retained.States_Focused) != 0
-    }
+    return ui_retained.holds(steps.ui, selector, condition)
 }
 
 /** Run a frame, adding its seconds to waited; false, with none run, once that's past the steps' patience. */

@@ -1,0 +1,15 @@
+// A conversation, over the program's Smithy (scripts.hsc); smithy.lua is what's said.
+
+surface smithy x=center y=center width=420 script="smithy.lua#visit" {
+    row width=grow align-y=center {
+        label "The smithy" class=title width=grow
+        label "{gold} gold" id=gold
+    }
+    column class=panel width=grow {
+        label "" id=said width=grow
+        for answer in=answers key="answer.id" {
+            button "{answer.text}" id=answer width=grow on-click="talk.answer(id: answer.id)"
+        }
+    }
+    label "{day}" id=day class=muted
+}

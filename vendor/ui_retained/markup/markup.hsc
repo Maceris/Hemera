@@ -31,6 +31,17 @@ View :: struct {
  */
 TranslateFn :: alias fn(user : rawptr, key : string) -> string?
 
+/**
+ * Runs the script markup gives a node with script="..", for as long as the node's there. It's called as the node's
+ * made, before what's in it is, and again each time the markup's loaded, so it's to leave a script that's running as it
+ * is.
+ *
+ * @param user Markup.start_script_user.
+ * @param node The node.
+ * @param script What the markup says, good for the call; empty if the node no longer has one.
+ */
+ScriptFn :: alias fn(user : rawptr, node : ui_retained.Handle, script : string)
+
 /** One markup file's worth of a UI. Made by make; at one address for its life. */
 Markup :: struct {
     /** The UI its surfaces are in. */
@@ -45,6 +56,10 @@ Markup :: struct {
     translate : TranslateFn?,
     /** Given to translate. */
     translate_user : rawptr,
+    /** Runs nodes' scripts; null if the program runs none. vendor:ui_retained/scripts sets it. */
+    start_script : ScriptFn?,
+    /** Given to start_script. */
+    start_script_user : rawptr,
     // ---- Its own
     /** It, for what's kept that points to it. */
     self : ptr[mut Markup]?,

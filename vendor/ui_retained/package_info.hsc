@@ -16,6 +16,7 @@
  *   a parent.
  * - A tree can also be written in files, over the program's own data, and loaded again as they're edited:
  *   vendor:ui_retained/markup.
+ * - Lua scripts can call its actions, change its nodes, and wait for what a user does: vendor:ui_retained/scripts.
  *
  * frame does a frame's work, between imgui.new_frame and imgui.render. A frame that changes nothing allocates nothing.
  */

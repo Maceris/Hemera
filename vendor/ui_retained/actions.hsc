@@ -50,12 +50,19 @@ error_message :: fn(error : ptr[ActionError]) -> string {
 Call :: struct #scoped {
     /** The program's own state, as Actions.app has it. */
     app : rawptr,
+    /** What the action was registered with, for its function; null if nothing. */
+    data : rawptr,
     /** The action's name. */
     name : string,
     /** The UI the call came from; null for one made with call_action. */
     ui : ptr[mut Ui]?,
     /** What the user did, for a call from a UI: its node's handle is dead if an earlier event removed the node. */
     event : Event,
+    /**
+     * Where the action's result goes, a value of Action.result; null for a caller that doesn't want it, or an action
+     * that gives none.
+     */
+    result : rawptr,
 }
 
 /** An action's function without its parameters' type: run_typed's shape. */
@@ -83,6 +90,14 @@ Action :: struct {
     enabled : (fn(app : rawptr) -> bool)?,
     /** Whether what it does can be undone: for the program's own use, in Actions.ran. */
     undoable : bool,
+    /** Given to its function as Call.data. */
+    data : rawptr,
+    /** The type of what it gives back, for a script; null for nothing. */
+    result : type?,
+    /** Makes a result with its type's defaults on the heap; null with no result. */
+    new_result : (fn() -> rawptr)?,
+    /** Frees one, not deeply; null with no result. */
+    free_result : (fn(result : rawptr))?,
 }
 
 /** A program's actions. The zero value has none. */
@@ -127,6 +142,22 @@ run_typed :: fn[P](call : ptr[mut Call], params : rawptr, function : rawptr) -> 
     return box.run(call, cast[ptr[P]](params))
 }
 
+/** A typed function that gives a result, boxed for the registry. */
+TypedFunctionWithResult :: struct[P, R] {
+    run : fn(call : ptr[mut Call], params : ptr[P], result : ptr[mut R]) -> ActionError?,
+}
+
+/** Run a boxed typed function that gives a result; run_action always gives it a place for one. */
+run_typed_with_result :: fn[P, R](call : ptr[mut Call], params : rawptr, function : rawptr) -> ActionError? {
+    box :: cast[ptr[TypedFunctionWithResult[P, R]]](function)
+    return box.run(call, cast[ptr[P]](params), cast[ptr[mut R]](call.result))
+}
+
+/** A T's defaults on the heap, for free_typed. */
+new_typed :: fn[T]() -> rawptr {
+    return new(T)
+}
+
 /** A copy of a T on the heap, for free_typed. */
 copy_typed :: fn[T](value : rawptr) -> rawptr {
     copied :: new(T)
@@ -151,6 +182,8 @@ free_typed :: fn[T](value : rawptr) {
  * @param enabled Whether it can run now, given Actions.app: asked each frame by nodes bound to it, which are disabled
  *     when it can't, so it's to be quick and change nothing. Null if it always can.
  * @param undoable Kept as Action.undoable.
+ * @param data Given to run as Call.data: for a package's own actions, whose state isn't in Actions.app. It must outlive
+ *     the registry.
  * @return Its index, good for the registry's life.
  * @error NO_NAME The name is empty.
  * @error TAKEN Another action has the name.
@@ -160,14 +193,10 @@ register :: fn[P](
     name : string,
     run : (fn(call : ptr[mut Call], params : ptr[P]) -> ActionError?),
     enabled : (fn(app : rawptr) -> bool)? = null,
-    undoable : bool = false
+    undoable : bool = false,
+    data #escaping : rawptr = null
 ) -> Result[u32, ActionFault] {
-    if name.count == 0 {
-        return .Error(.NO_NAME)
-    }
-    if find_action(actions, name) != NO_ACTION {
-        return .Error(.TAKEN)
-    }
+    check_name(actions, name)?
     function :: new(TypedFunction[P])
     function.run = run
     // new gives the defaults
@@ -185,9 +214,69 @@ register :: fn[P](
             free_function = free_typed[TypedFunction[P]],
             enabled = enabled,
             undoable = undoable,
+            data = data,
         }
     )
     return .Ok(cast[u32](actions.list.count - 1))
+}
+
+/**
+ * Register an action that gives something back, which a script calling it gets: "local id = graph.add_node{}". Other
+ * callers ignore it.
+ *
+ * @tparam P Its parameters' type, as register's.
+ * @tparam R What it gives back: any type a script can be given (vendor:lua/host's convert.hsc).
+ * @param actions The registry.
+ * @param name Its name, as register's.
+ * @param run What it does: as register's, and given the result to fill in, which starts as R's defaults. Strings and
+ *     arrays in it are only read, so they're to be the program's own, and last until its next call.
+ * @param enabled As register's.
+ * @param undoable As register's.
+ * @param data As register's.
+ * @return Its index, good for the registry's life.
+ * @error NO_NAME The name is empty.
+ * @error TAKEN Another action has the name.
+ */
+register_with_result :: fn[P, R](
+    actions : ptr[mut Actions],
+    name : string,
+    run : (fn(call : ptr[mut Call], params : ptr[P], result : ptr[mut R]) -> ActionError?),
+    enabled : (fn(app : rawptr) -> bool)? = null,
+    undoable : bool = false,
+    data #escaping : rawptr = null
+) -> Result[u32, ActionFault] {
+    check_name(actions, name)?
+    function :: new(TypedFunctionWithResult[P, R])
+    function.run = run
+    defaults :: new(P)
+    runtime.array_add(
+        &actions.list,
+        Action.{
+            name = copy_text(name),
+            params = P,
+            defaults = defaults,
+            run = run_typed_with_result[P, R],
+            function = function,
+            copy_params = copy_typed[P],
+            free_params = free_typed[P],
+            free_function = free_typed[TypedFunctionWithResult[P, R]],
+            enabled = enabled,
+            undoable = undoable,
+            data = data,
+            result = R,
+            new_result = new_typed[R],
+            free_result = free_typed[R],
+        }
+    )
+    return .Ok(cast[u32](actions.list.count - 1))
+}
+
+/** Whether an action can be registered with a name. */
+check_name :: fn(actions : ptr[Actions], name : string) -> Result[void, ActionFault] {
+    if name.count == 0 {
+        return .Error(.NO_NAME)
+    }
+    return if find_action(actions, name) != NO_ACTION { .Error(.TAKEN) } else { .Ok }
 }
 
 /** An action's index by its name; NO_ACTION if none has it. */
@@ -248,8 +337,23 @@ takes :: fn(actions : ptr[Actions], index : u32, params : type) -> bool {
     return at < actions.list.count && actions.list[at].params == params
 }
 
-/** Run an action and tell Actions.ran; whether it succeeded. params is a value of the action's type. */
-run_action :: fn(actions : ptr[mut Actions], index : u32, call : ptr[mut Call], params : rawptr) -> bool {
+/**
+ * Run an action and tell Actions.ran.
+ *
+ * @param actions The registry.
+ * @param index The action; one that's none's isn't run.
+ * @param call The call, whose name and data are set; its result is where the action's goes, or null to ignore it.
+ * @param params A value of the action's parameters' type.
+ * @param error Where why it failed goes, for a caller to pass on; null for none.
+ * @return Whether it ran and succeeded.
+ */
+run_action :: fn(
+    actions : ptr[mut Actions],
+    index : u32,
+    call : ptr[mut Call],
+    params : rawptr,
+    error : ptr[mut ActionError]? = null
+) -> bool {
     at :: cast[usize](index)
     if at >= actions.list.count {
         return false
@@ -257,15 +361,37 @@ run_action :: fn(actions : ptr[mut Actions], index : u32, call : ptr[mut Call], 
     // A copy: an action that registers another moves the list
     action := actions.list[at]
     call.name = action.name
+    call.data = action.data
+    ignored : rawptr = null
+    if call.result == null {
+        match action.new_result {
+            case Some(make_result) => {
+                ignored = make_result()
+                call.result = ignored
+            }
+            case None => {}
+        }
+    }
     failure :: action.run(call, params, action.function)
+    if ignored != null {
+        call.result = null
+        match action.free_result {
+            case Some(free_result) => free_result(ignored)
+            case None => {}
+        }
+    }
     // Where the error is read from: the handler takes a pointer
     why := failure or_else ActionError.{}
-    error : ptr[ActionError]? = null
+    told : ptr[ActionError]? = null
     if failure is_some {
-        error = &why
+        told = &why
+        match error {
+            case Some(target) => target^ = why
+            case None => {}
+        }
     }
     match actions.ran {
-        case Some(ran) => ran(call, &action, params, error)
+        case Some(ran) => ran(call, &action, params, told)
         case None => if failure is_some {
             runtime.log_error("action % failed: %", action.name, error_message(&why))
         }

@@ -25,6 +25,7 @@
  *   text, class, tooltip and sizes may have values in braces, like "{price:.2}"; visible, enabled and checked are
  *   conditions; on-click, on-change, on-submit and on-close are actions, whose parameters may use event.text and
  *   event.checked.
+ * - script="shop.lua#greet" is a script that runs for as long as the element's there (vendor:ui_retained/scripts).
  * - Ids are as in ui_retained; an element without one is "label-1" and so on. One right in a "for" has the element's
  *   key after it: "buy.hammer".
  * - load again keeps the nodes that are still there (instances.hsc), and so what's scrolled, open and typed.

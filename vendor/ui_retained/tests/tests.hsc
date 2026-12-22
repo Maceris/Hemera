@@ -1382,3 +1382,106 @@ set_spec_test :: fn(ctx : ptr[mut driver.ImGuiTestContext]) -> testing.Outcome {
 a_nodes_layout_can_be_changed #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     return run(t, set_spec_test)
 }
+
+// ---- For scripts: results, data, and seeing events first
+
+/** What the hooks tests do is told in these, in order. */
+Told :: struct {
+    said : u8[..],
+}
+
+Doubled :: struct {
+    value : i32 = 5,
+}
+
+DoubleIt :: struct {
+    value : i32 = 1,
+    fail : bool,
+}
+
+double_it :: fn(call : ptr[mut ui.Call], params : ptr[DoubleIt], result : ptr[mut Doubled]) -> ui.ActionError? {
+    told :: cast[ptr[mut Told]](call.data)
+    runtime.array_add(&told.said, 'a')
+    if params.fail {
+        return ui.action_error("no more than %", 3)
+    }
+    result.value += params.value * 2
+    return null
+}
+
+told_event :: fn(user : rawptr, u : ptr[mut ui.Ui], event : ui.Event) {
+    told :: cast[ptr[mut Told]](user)
+    runtime.array_add(&told.said, if ui.index_of(u, event.node) != ui.NO_NODE { 'w' } else { '?' })
+}
+
+actions_give_results #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    actions :: new(ui.Actions)
+    told :: new(Told)
+    u :: new(ui.Ui)
+    u^ = ui.make(actions)
+    defer {
+        ui.free_ui(u)
+        ui.free_actions(actions)
+        runtime.array_free(&told.said)
+        free(u)
+        free(told)
+        free(actions)
+    }
+    index :: ui.register_with_result(actions, "double", double_it, data = told) or_else ui.NO_ACTION
+    testing.expect(t, ui.register_with_result(actions, "double", double_it) is_error, "its name is taken")
+    testing.expect(t, ui.register_with_result(actions, "", double_it) is_error, "one has to have a name")
+    result := Doubled.{}
+    call := ui.Call.{ui = u, result = cast[rawptr](&result)}
+    params := DoubleIt.{value = 4}
+    testing.expect(t, ui.run_action(actions, index, &call, cast[rawptr](&params)), "it runs")
+    testing.expect_eq(t, result.value, 13, "into the caller's place, over what it held")
+    ignoring := ui.Call.{ui = u}
+    testing.expect(t, ui.run_action(actions, index, &ignoring, cast[rawptr](&params)), "or with none")
+    testing.expect(t, ignoring.result == null, "which stays none")
+    why := ui.ActionError.{}
+    params.fail = true
+    testing.expect(t, !ui.run_action(actions, index, &ignoring, cast[rawptr](&params), &why), "it fails")
+    testing.expect_eq(t, ui.error_message(&why), "no more than 3", "saying why")
+
+    // Bound to a node, and watched
+    s :: ui.add_surface(u, "s", ui.Placement.{}, ui.Spec.{}) or_else ui.Handle.{}
+    ok :: ui.add(u, s, "ok", ui.Spec.{kind = .Button}) or_else ui.Handle.{}
+    _ = ui.bind(u, ok, .Clicked, "double", DoubleIt.{})
+    u.watch = told_event
+    u.watch_user = told
+    runtime.array_reset(&told.said)
+    ui.emit(u, ok, .Clicked)
+    ui.dispatch(u)
+    testing.expect_eq(t, string_of_bytes(told.said), "wa", "whoever watches is told before the action runs")
+    runtime.array_reset(&u.events)
+    ui.emit(u, ok, .Submitted)
+    ui.emit(u, ok, .Changed)
+    _ = ui.remove(u, ok)
+    u.actions = null
+    ui.emit(u, s, .Closed)
+    ui.dispatch(u)
+    testing.expect_eq(t, string_of_bytes(told.said), "waw", "with no actions too, but not of a node that's gone")
+    return .Ok
+}
+
+paths_name_nodes #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    u :: new(ui.Ui)
+    u^ = ui.make()
+    defer {
+        ui.free_ui(u)
+        free(u)
+    }
+    s :: ui.add_surface(u, "s", ui.Placement.{}, ui.Spec.{}) or_else ui.Handle.{}
+    row :: ui.add(u, s, "row", ui.Spec.{}) or_else ui.Handle.{}
+    go :: ui.add(u, row, "go", ui.Spec.{kind = .Button}) or_else ui.Handle.{}
+    path : u8[..]
+    defer runtime.array_free(&path)
+    ui.append_path(u, go, &path)
+    testing.expect_eq(t, string_of_bytes(path), "s/row/go", "from its surface")
+    testing.expect_eq(t, ui.find(u, string_of_bytes(path)).node.index, go.index, "and names it")
+    runtime.array_reset(&path)
+    _ = ui.remove(u, row)
+    ui.append_path(u, go, &path)
+    testing.expect_eq(t, path.count, 0, "nothing for one that's gone")
+    return .Ok
+}

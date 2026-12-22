@@ -172,12 +172,17 @@ happened :: fn(ui : ptr[Ui], node : Handle, kind : EventKind) -> bool {
     return false
 }
 
+/**
+ * Told of an event as it's dispatched, before its action runs, so its node is there: for what waits for events, like
+ * scripts. It may change nodes, but not remove any.
+ */
+WatchFn :: alias fn(user : rawptr, ui : ptr[mut Ui], event : Event)
+
 /** Run the actions bound to the frame's events, in order. One whose node an earlier one removed isn't run. */
 dispatch :: fn(ui : ptr[mut Ui]) {
     // What an action emits waits for the next frame: two that emit each other would never end
     count :: ui.events.count
     ui.dispatched = count
-    actions :: ui.actions or_return void
     for i in cast[usize](0)..<count {
         if i >= ui.events.count {
             break
@@ -187,6 +192,11 @@ dispatch :: fn(ui : ptr[mut Ui]) {
         if index == NO_NODE {
             continue
         }
+        match ui.watch {
+            case Some(watch) => watch(ui.watch_user, ui, event)
+            case None => {}
+        }
+        actions :: ui.actions or_continue
         binding :: &node_at(ui, index).bindings[kind_index(event.kind)]
         action :: binding.action
         if action == NO_ACTION || !is_enabled(actions, action) {

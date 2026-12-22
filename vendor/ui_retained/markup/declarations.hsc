@@ -86,6 +86,8 @@ Decl :: struct {
     spec : ui_retained.Spec,
     /** A Surface's. */
     placement : ui_retained.Placement,
+    /** The script that runs for as long as the node's there, for Markup.start_script; empty for none. */
+    script : string,
     /** The selector of the node a Surface is attached to; empty for none. */
     attach  : string,
     text    : Text,

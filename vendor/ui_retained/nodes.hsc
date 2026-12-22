@@ -275,6 +275,10 @@ Ui :: struct {
     actions : ptr[mut Actions]?,
     /** The last frame's events, and those emitted since. */
     events : Event[..],
+    /** Told of each event before its action runs; null for none. One at a time: scripts take it. */
+    watch : WatchFn?,
+    /** Given to watch. */
+    watch_user : rawptr,
     /** How many of events have been dispatched: they go when the next frame starts. */
     dispatched : usize,
     /** Whether something changed since the tree was laid out. */
