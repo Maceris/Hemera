@@ -917,3 +917,47 @@ by_case :: fn(code : u32, regs : ptr[mut i64[256]]) -> i64 {
     }
     return regs[at]
 }
+
+// Constants worked out at compile time are as good as literals
+RUN_COUNT : u32 : #run (128)
+RUN_HALF : usize : #run half_of(cast[usize](RUN_COUNT))
+
+half_of :: fn(n : usize) -> usize {
+    return n / 2
+}
+
+by_run_constants :: fn(at : usize) -> i32 {
+    whole : u8[RUN_COUNT]
+    half : u8[RUN_HALF]
+    sum : i32 = 0
+    for i in 0..<RUN_COUNT {
+        sum += cast[i32](whole[i])
+    }
+    if at < RUN_HALF {
+        sum += cast[i32](half[at]) + cast[i32](whole[at + RUN_HALF])
+    }
+    return sum
+}
+
+// And so is a type's size
+WORD : usize : size_of(rawptr)
+
+Extra :: struct {
+    bytes : u8[WORD],
+}
+
+by_type_sizes :: fn(extra : ptr[Extra], at : usize) -> u8 {
+    if at >= WORD {
+        return extra.bytes[WORD - 1]
+    }
+    return extra.bytes[at]
+}
+
+// The mirror of i, written with its two subtractions either way round
+reversed :: fn(from : u8[], into : mut u8[], n : usize) {
+    runtime.assert(into.count >= n && from.count == n, "from is n long, and into at least that")
+    for i in 0..<n {
+        into[i] = from[n - 1 - i]
+        into[i] = from[n - i - 1]
+    }
+}

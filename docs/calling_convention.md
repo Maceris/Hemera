@@ -460,6 +460,10 @@ function's symbol and is what its value points to:
    thread Hemera didn't start, `HOSTED_CONTEXT`.
 4. It puts foreign code's carrier register back.
 
+A `.c` function that takes or gives a struct by value has its symbol and value on an entry too, with a context or
+without one: it puts each struct back together from where C's convention passes it
+([directives.md](directives.md#foreign-library-and-link_name)), calls the body, and gives the result back the same way.
+
 The body runs where the shim was called: on the native stack, which a foreign call from a fiber already moved to,
 with `foreign_depth` still counting that call, so nothing in it yields, and foreign calls from it stay where they
 are. Hemera code calling the function by name calls its body directly, with its own context. The thread-local

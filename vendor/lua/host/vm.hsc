@@ -192,16 +192,6 @@ make_host_error :: fn(
 }
 
 /**
- * error as a failed Result of any T: what `return .Error(error)` would be, for an error bound by a match.
- *
- * Hemera: a Result literal doesn't move an owner, and a match binding can't be taken from (hemera_issues).
- */
-failed :: fn[T](error : HostError) -> Result[T, HostError] {
-    held := error
-    return .Error(compiler.take(&held))
-}
-
-/**
  * The HostErrorKind of a Lua status other than LUA_OK and LUA_YIELD: LUA_ERRSYNTAX, LUA_ERRMEM, LUA_ERRERR, or Runtime.
  */
 error_kind :: fn(status : i32) -> HostErrorKind {
@@ -383,7 +373,7 @@ protected :: fn(
     }
     error := error_at(L, -1, status, allocator)
     restore_top(L, base or_else -2)
-    return .Error(compiler.take(&error)) // Hemera: a Result literal doesn't move an owner (hemera_issues)
+    return .Error(error)
 }
 
 /**
@@ -468,10 +458,10 @@ open_vm :: fn(options : VmOptions = VmOptions.{}) -> Result[Vm, HostError] {
         case Ok => {}
         case Error(error) => {
             close_vm(vm)
-            return failed[Vm](error)
+            return .Error(error)
         }
     }
-    return .Ok(compiler.take(&vm)) // Hemera: a Result literal doesn't move an owner (hemera_issues)
+    return .Ok(vm)
 }
 
 /**

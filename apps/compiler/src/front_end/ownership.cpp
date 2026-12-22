@@ -68,6 +68,11 @@ namespace hemera {
 			const ast::Node* moved_at = nullptr;
 			// #release: released where its scope ends, so it can't be moved
 			bool release_at_end = false;
+			/*
+			 * LIVE since its address was taken while it owned nothing, so what took it may have filled it, or not: where it
+			 * meets a path on which it still owns nothing, it may own something, which releasing it covers
+			 */
+			bool filled = false;
 			TypeInfo const* type = nullptr;
 		};
 
@@ -77,7 +82,10 @@ namespace hemera {
 			if (base != nullptr && TypeInfoVariant::ARRAY == base->variant) {
 				return std::format("release its elements and it with runtime.array_release({}, ...)", slot.name);
 			}
-			if (base != nullptr && TypeInfoVariant::STRUCT == base->variant && static_cast<TypeInfoStruct const*>(base)->is_owned) {
+			const bool names_release = base != nullptr
+				&& ((TypeInfoVariant::STRUCT == base->variant && static_cast<TypeInfoStruct const*>(base)->is_owned)
+					|| (TypeInfoVariant::UNION == base->variant && static_cast<TypeInfoUnion const*>(base)->is_owned));
+			if (names_release) {
 				return std::format("release it, like defer compiler.release({}), mark it #release", slot.name);
 			}
 			return "release what it holds";
@@ -187,6 +195,7 @@ namespace hemera {
 		void walk_block(Analysis& analysis, State& state, ast::Node* block, Use last = Use::DISCARD);
 		void walk_statement(Analysis& analysis, State& state, ast::Node* statement);
 		void evaluate(Analysis& analysis, State& state, ast::Node* node, Use use);
+		void walk_match(Analysis& analysis, State& state, ast::Node* node, bool cases, Use use);
 
 		// ---------------------------------------------------------------------------------------------
 		// Owners
@@ -284,7 +293,13 @@ namespace hemera {
 				if (other == b.slots.end() || other->second.held == slot.held) {
 					continue;
 				}
-				const bool one_live = Held::LIVE == slot.held || Held::LIVE == other->second.held;
+				const Slot& live = Held::LIVE == slot.held ? slot : other->second;
+				const Slot& rest = Held::LIVE == slot.held ? other->second : slot;
+				if (Held::LIVE == live.held && live.filled && Held::UNSET == rest.held) {
+					slot = Slot(live);
+					continue;
+				}
+				const bool one_live = Held::LIVE == live.held;
 				if (one_live) {
 					report(analysis, where, std::format("{} still owns its value on one path to here, but not on another: "
 						"move or release it on both", slot.name));
@@ -308,6 +323,32 @@ namespace hemera {
 		bool is_compiler(const Declaration* declaration, std::string_view name) {
 			const Declaration* generic = declaration != nullptr && declaration->generic != nullptr ? declaration->generic : declaration;
 			return is_compiler_function(generic, name);
+		}
+
+		// Whether a union has a variant holding an owned value: one made of any other owns nothing, though its type is owned.
+		bool holds_owner(TypeInfo const* union_type, InternedString name) {
+			TypeInfo const* base = get_base_type(union_type);
+			if (base == nullptr || TypeInfoVariant::UNION != base->variant || name == nullptr) {
+				return false;
+			}
+			for (const UnionVariant& variant : static_cast<TypeInfoUnion const*>(base)->variants) {
+				if (variant.name != nullptr && *variant.name == *name) {
+					return std::any_of(variant.types.begin(), variant.types.end(), [](TypeInfo const* type) { return is_owned(type); });
+				}
+			}
+			return false;
+		}
+
+		// A variant's values, like x of .Ok(x) or Shape.Circle(x): the union holds them, as a struct literal holds its fields.
+		void evaluate_variant(Analysis& analysis, State& state, const ast::Node* where, const std::vector<ast::Node*>& values,
+			TypeInfo const* union_type, InternedString name, Use use) {
+
+			for (ast::Node* value : values) {
+				evaluate(analysis, state, value, Use::MOVE);
+			}
+			if (Use::DISCARD == use && holds_owner(union_type, name)) {
+				report(analysis, where, "this makes an owned value that nothing keeps: keep it, or release it");
+			}
 		}
 
 		// A call's arguments, each moved when its parameter takes an owned value, or keeps an any it's given.
@@ -401,6 +442,7 @@ namespace hemera {
 				use_owner(analysis, state, local, node, Use::BORROW);
 			}
 			bool ends_in_call = false;
+			bool ends_in_variant = false;
 			const ast::Node* last = node;
 			for (size_t i = start; i < node->children.size(); ++i) {
 				ast::Node* child = node->children[i];
@@ -412,7 +454,18 @@ namespace hemera {
 					arguments.assign(child->children.begin(), child->children.end());
 				}
 				ends_in_call = ast::NodeType::PAREN_GROUP == child->node_type;
-				if (ends_in_call) {
+				// Union.Variant(values), where what's called is the variant, named by the step before
+				const CheckedNode* called = ends_in_call ? found_at(analysis, last) : nullptr;
+				ends_in_variant = called != nullptr && last != node && ValueKind::VARIANT == called->kind;
+				if (ends_in_variant) {
+					bool followed = false;
+					for (size_t j = i + 1; j < node->children.size(); ++j) {
+						followed = followed || is_postfix_marker(node->children[j]);
+					}
+					evaluate_variant(analysis, state, node, arguments, called->type, last->value.value, followed ? Use::BORROW : use);
+					last = child;
+				}
+				else if (ends_in_call) {
 					bool last_call = true;
 					for (size_t j = i + 1; j < node->children.size(); ++j) {
 						last_call = last_call && ast::NodeType::PAREN_GROUP != node->children[j]->node_type;
@@ -433,7 +486,7 @@ namespace hemera {
 					last = child;
 				}
 			}
-			if (!owned_at(analysis, last) && !owned_at(analysis, node)) {
+			if (ends_in_variant || (!owned_at(analysis, last) && !owned_at(analysis, node))) {
 				return;
 			}
 			if (ends_in_call) {
@@ -465,6 +518,7 @@ namespace hemera {
 					auto slot = state.slots.find(local_of(analysis, node->children[0]));
 					if (slot != state.slots.end() && Held::UNSET == slot->second.held && state.reachable) {
 						slot->second.held = Held::LIVE;
+						slot->second.filled = true;
 					}
 				}
 				/*
@@ -501,6 +555,12 @@ namespace hemera {
 				return;
 			}
 			if (ast::NodeType::STRUCT_LITERAL == type || ast::NodeType::ARRAY_LITERAL == type) {
+				// any.[owner] points to its elements, as an any does to what it's made from
+				const CheckedNode* made = found_at(analysis, node);
+				TypeInfo const* array = ast::NodeType::ARRAY_LITERAL == type && made != nullptr ? get_base_type(made->type) : nullptr;
+				TypeInfo const* element_type = array != nullptr && TypeInfoVariant::ARRAY == array->variant
+					? get_base_type(static_cast<TypeInfoArray const*>(array)->element_type) : nullptr;
+				const Use element_use = element_type != nullptr && TypeInfoVariant::ANY == element_type->variant ? Use::BORROW : Use::MOVE;
 				for (ast::Node* child : node->children) {
 					if (ast::NodeType::LIST != child->node_type) {
 						continue;
@@ -508,12 +568,33 @@ namespace hemera {
 					for (ast::Node* element : child->children) {
 						ast::Node* value = ast::NodeType::BINARY_OPERATOR == element->node_type && is_assign(element)
 							&& element->children.size() == 2 ? element->children[1] : element;
-						evaluate(analysis, state, value, Use::MOVE);
+						evaluate(analysis, state, value, element_use);
 					}
 				}
 				if (Use::DISCARD == use && owned_at(analysis, node)) {
 					report(analysis, node, "this makes an owned value that nothing keeps: keep it, or release it");
 				}
+				return;
+			}
+			// .Ok(value): what it holds is moved into it
+			if (ast::NodeType::ENUM_SHORTHAND == type) {
+				std::vector<ast::Node*> values;
+				bool called = false;
+				for (ast::Node* child : node->children) {
+					if (ast::NodeType::PAREN_GROUP == child->node_type) {
+						called = true;
+						values.insert(values.end(), child->children.begin(), child->children.end());
+					}
+					else if (called) {
+						values.push_back(child);
+					}
+				}
+				const CheckedNode* found = found_at(analysis, node);
+				evaluate_variant(analysis, state, node, values, found != nullptr ? found->type : nullptr, node->value.value, use);
+				return;
+			}
+			if (ast::NodeType::MATCH == type) {
+				walk_match(analysis, state, node, false, use);
 				return;
 			}
 			// compute[T] { ... }: the block, left only by give, return, break or continue; it goes on from what gave
@@ -625,6 +706,7 @@ namespace hemera {
 						slot->second.name));
 				}
 				slot->second.held = Held::LIVE;
+				slot->second.filled = false;
 				slot->second.moved_at = nullptr;
 				return;
 			}
@@ -654,20 +736,39 @@ namespace hemera {
 		void walk_body_around(Analysis& analysis, State& state, ast::Node* node, const std::function<void(State&)>& around,
 			std::vector<State>& breaks) {
 
-			const State entry = state;
+			State entry = state;
 			const bool was_quiet = analysis.quiet;
-			analysis.quiet = true;
-			LoopFrame first;
-			first.scopes = analysis.scopes.size();
-			analysis.loops.push_back(first);
-			State back = entry;
-			around(back);
-			LoopFrame done = std::move(analysis.loops.back());
-			analysis.loops.pop_back();
-			for (const State& each : done.continues) {
-				back = join(analysis, back, each, node);
+			State back;
+			/*
+			 * An owner the loop fills through its address, like an array each time around adds to, owns what it may hold from
+			 * the start of the next time around, so the body is walked again from there
+			 */
+			for (bool again = true; again;) {
+				analysis.quiet = true;
+				LoopFrame first;
+				first.scopes = analysis.scopes.size();
+				analysis.loops.push_back(first);
+				back = entry;
+				around(back);
+				LoopFrame done = std::move(analysis.loops.back());
+				analysis.loops.pop_back();
+				for (const State& each : done.continues) {
+					back = join(analysis, back, each, node);
+				}
+				analysis.quiet = was_quiet;
+				again = false;
+				if (!back.reachable) {
+					break;
+				}
+				for (auto& [local, slot] : entry.slots) {
+					auto after = back.slots.find(local);
+					if (after != back.slots.end() && Held::UNSET == slot.held && Held::LIVE == after->second.held && after->second.filled) {
+						slot.held = Held::LIVE;
+						slot.filled = true;
+						again = true;
+					}
+				}
 			}
-			analysis.quiet = was_quiet;
 			// What's reported here isn't reported again after the loop
 			std::vector<const void*> settled;
 			if (back.reachable) {
@@ -844,7 +945,8 @@ namespace hemera {
 					walk_block(analysis, arm, outcome, use);
 				}
 				else if (ast::NodeType::RETURN == outcome->node_type || ast::NodeType::BREAK == outcome->node_type
-					|| ast::NodeType::CONTINUE == outcome->node_type) {
+					|| ast::NodeType::CONTINUE == outcome->node_type || ast::NodeType::GIVE == outcome->node_type
+					|| (ast::NodeType::BINARY_OPERATOR == outcome->node_type && is_assign(outcome))) {
 					walk_statement(analysis, arm, outcome);
 				}
 				else {
@@ -964,7 +1066,8 @@ namespace hemera {
 				walk_loop(analysis, state, statement);
 			}
 			else if (ast::NodeType::DEFER == type) {
-				if (!analysis.scopes.empty()) {
+				// What #release stands for: its owner's slot says it's released (release_at_end)
+				if (!analysis.scopes.empty() && !ast::is_written_release(statement)) {
 					analysis.scopes.back().defers.push_back(statement);
 				}
 			}

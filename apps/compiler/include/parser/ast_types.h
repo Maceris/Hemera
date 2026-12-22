@@ -121,6 +121,17 @@ namespace hemera::ast {
 	std::string_view name_of(NodeType type);
 
 	/// <summary>
+	/// The name called by the defer the parser writes for a #release (parser::file): base/compiler's release, whatever
+	/// the file imports. It has a dot in it, which no name in source does.
+	/// </summary>
+	inline constexpr std::string_view RELEASE_CALL = "compiler.release";
+
+	/// <summary>
+	/// Whether a statement is the defer the parser writes for a #release.
+	/// </summary>
+	bool is_written_release(const Node* statement);
+
+	/// <summary>
 	/// The bytes a string literal stands for: a quoted string's text with its escapes worked out, or a
 	/// multiline string's lines, joined by newlines.
 	/// </summary>

@@ -123,6 +123,12 @@ namespace hemera {
 	Progress evaluate_in(Walk& walk, ast::Node* expression, ConstantValue& result);
 
 	/// <summary>
+	/// Evaluates a resolved constant's value, running it if it's compile-time code, in which case the walk's work is
+	/// parked until it has run. FAILED when it has no value known at compile time, which is reported at where.
+	/// </summary>
+	Progress evaluate_constant(Walk& walk, ast::Node* where, struct Declaration* declaration, ConstantValue& result);
+
+	/// <summary>
 	/// The expression with each compile-time value parameter of the walk's instance that it names written as its value,
 	/// like .ACQUIRE for order: the same node when it names none, otherwise a copy sharing the parts that don't.
 	/// </summary>

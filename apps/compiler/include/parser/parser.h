@@ -25,6 +25,8 @@ namespace hemera::parser {
 		 * last statement's, whose operand was missing, so it can't make this statement's first token an operand of its own
 		 */
 		size_t statement_start = 0;
+		// Whether each #release is written out as the defer it stands for (file's write_releases)
+		bool write_releases = false;
 
 		ParserState(std::string_view file_path, MyVector<Token>& tokens,
 			Allocator<ast::Node> node_alloc, ast::QuoteTable* quotes = nullptr);
@@ -62,9 +64,14 @@ namespace hemera::parser {
 	 * starts one at the start of a line. A top-level item with an error anywhere in it, a statement's included, is an ERROR
 	 * node holding what was made of it, which the compiler doesn't check. A block still open at the file's end is closed
 	 * before the first declaration at the start of a line in it, as that's where a } went missing.
+	 *
+	 * With write_releases, each local marked #release is followed by the statement the mark stands for, and each
+	 * parameter's is the first of its function's body: defer compiler.release(name), whose callee is one name,
+	 * ast::RELEASE_CALL, found whatever the file imports. The compiler asks for them; what prints a tree doesn't, as they
+	 * aren't in the source.
 	 */
 	ast::Node* file(std::string_view file_path, MyVector<Token>& tokens, Allocator<ast::Node> node_alloc,
-		ast::QuoteTable* quotes = nullptr);
+		ast::QuoteTable* quotes = nullptr, bool write_releases = false);
 	bool package_statement(ParserState* state, ast::Node& parent);
 	bool imports(ParserState* state, ast::Node& parent);
 	bool top_level_block(ParserState* state, ast::Node& parent);

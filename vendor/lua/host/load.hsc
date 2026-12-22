@@ -84,7 +84,7 @@ load_chunk :: fn(
     if request.status != lua.LUA_OK {
         error := error_at(L, -1, request.status, allocator)
         restore_top(L, base)
-        return .Error(compiler.take(&error)) // Hemera: a Result literal doesn't move an owner (hemera_issues)
+        return .Error(error)
     }
     vm.host.live_refs += 1
     return .Ok(Ref.{host = vm.host, id = request.id})

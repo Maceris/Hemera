@@ -157,14 +157,13 @@ release_string_copy :: fn(copy : StringCopy) {
 /**
  * A Lua value as Hemera holds it: nil, a boolean, an integer, a float, a copy of a string, or a Ref to anything else
  * (a table, function, thread or userdata, light userdata included). It holds something to give back when it's a
- * String or a Ref; but to the compiler every Value is an owner, whichever case it holds (a union can't name its own
- * release function), so a local one is ended with release_value, which does nothing for nil, booleans and numbers:
+ * String or a Ref; but to the compiler every Value is an owner, whichever case it holds, so a local one is ended with
+ * release_value (#release does it), which does nothing for nil, booleans and numbers:
  *
- *     turn := Value.Int(7)
- *     defer release_value(turn)
+ *     turn #release := Value.Int(7)
  *     reached := post_tag(vm, "game.turn", &turn)
  */
-Value :: union {
+Value :: union #owned(release_value) {
     Nil,
     Bool(bool),
     Int(lua.lua_Integer),
@@ -210,7 +209,7 @@ copy_value :: fn(value : ptr[Value], allocator := context.allocator) -> Result[V
         case String(copy) => return string_value(copy.text, allocator)
         case Ref(ref) => {
             copied := copy_pinned(ref.host, ref.id, allocator)?
-            return .Ok(.Ref(compiler.take(&copied))) // Hemera: a Result literal doesn't move an owner (hemera_issues)
+            return .Ok(.Ref(copied))
         }
     }
 }
@@ -271,7 +270,7 @@ read_value :: fn(L : ptr[mut lua.lua_State], index : i32, allocator := context.a
         return string_value(lua_string_at(L, index), allocator)
     }
     ref := new_ref(L, index, allocator)?
-    return .Ok(.Ref(compiler.take(&ref))) // Hemera: a Result literal doesn't move an owner (hemera_issues)
+    return .Ok(.Ref(ref))
 }
 
 /**
@@ -356,10 +355,10 @@ read_values :: fn(
         case Ok => {}
         case Error(error) => {
             release_values(values)
-            return failed[Value[..]](error)
+            return .Error(error)
         }
     }
-    return .Ok(compiler.take(&values)) // Hemera: a Result literal doesn't move an owner (hemera_issues)
+    return .Ok(values)
 }
 
 /** read_values' work: the values added to values, its memory from allocator. */
@@ -386,7 +385,7 @@ read_into :: fn(
             break
         }
         value := read_value(L, index, allocator)?
-        runtime.array_add(values, compiler.take(&value)) // within the capacity reserved: no allocation
+        runtime.array_add(values, value) // within the capacity reserved: no allocation
         index += 1
     }
     return .Ok
@@ -484,7 +483,7 @@ call_unbudgeted :: fn(
     if status != lua.LUA_OK {
         error := error_at(L, -1, status, allocator)
         restore_top(L, base)
-        return .Error(compiler.take(&error)) // Hemera: a Result literal doesn't move an owner (hemera_issues)
+        return .Error(error)
     }
     results := read_values(L, base + 2, allocator)
     restore_top(L, base)

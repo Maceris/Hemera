@@ -1221,18 +1221,6 @@ freeotherarray :: fn(L : ptr[mut lua_State], t : ptr[mut Table], otherarray : ra
     }
 }
 
-/** freeotherarray, then gives thrown back: luaH_resize's cleanup when its hash part's allocation raised. */
-freeotherarray_raised :: fn(
-    L : ptr[mut lua_State],
-    t : ptr[mut Table],
-    otherarray : rawptr,
-    newasize : u32,
-    thrown : Thrown
-) -> Thrown {
-    freeotherarray(L, t, otherarray, newasize)
-    return thrown // Hemera: `.Error(thrown)` in the caller's match arm isn't seen as moving it (E4035)
-}
-
 /*
  ** Resize table 't' for the new given sizes. Both allocations (for the
  ** array part and for the hash part) can fail, so the function first
@@ -1280,7 +1268,10 @@ luaH_resize :: fn(L : ptr[mut lua_State], t : ptr[mut Table], newasize : u32, nh
         hashok := false
         match allochash(L, t, lhsize) {
             case Ok(ok) => hashok = ok
-            case Error(thrown) => return .Error(freeotherarray_raised(L, t, otherarray, newasize, thrown))
+            case Error(thrown) => {
+                freeotherarray(L, t, otherarray, newasize)
+                return .Error(thrown)
+            }
         }
         if !hashok {
             // hash allocation failed?

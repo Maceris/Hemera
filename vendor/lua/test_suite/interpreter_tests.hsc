@@ -21,10 +21,7 @@ import testing from "std:testing"
 /** One command line, and what lua.exe does with it. */
 CliCase :: struct {
     /**
-     * The arguments after the program's name, separated by single spaces (as cli.sh split them; none holds a space).
-     *
-     * Hemera: a string[] member in a constant array of structs makes hemera exit with 127 and say nothing
-     * (hemera_issues/const_struct_view_array), so the arguments are one string, split by split_command.
+     * The arguments after the program's name, separated by single spaces, for split_command (none holds a space).
      */
     command : string,
     /** lua.exe's exit code. */

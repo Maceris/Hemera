@@ -37,3 +37,26 @@ compares_optional_strings #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome 
     testing.expect(t, found("") == found("") && found("") != found("abc"), "two empty finds are equal, and differ from a found string")
     return .Ok
 }
+
+/** A handle, as a lookup would give. */
+Id :: struct {
+    index : u32,
+    generation : u32,
+}
+
+find_id :: fn(index : u32) -> Id? {
+    if index == 0 {
+        return null
+    }
+    return Id.{index = index, generation = 7}
+}
+
+compares_optional_structs #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    id := Id.{index = 3, generation = 7}
+    testing.expect(t, find_id(3) == id && !(find_id(3) != id), "an optional holding a struct equals the same struct")
+    testing.expect(t, id == find_id(3) && id != find_id(4), "either way round")
+    testing.expect(t, find_id(0) != id && !(id == find_id(0)), "one holding nothing equals no struct")
+    testing.expect(t, find_id(3) == find_id(3) && find_id(3) != find_id(4), "two optionals holding structs")
+    testing.expect(t, find_id(0) == find_id(0) && find_id(0) != find_id(3), "and holding none")
+    return .Ok
+}

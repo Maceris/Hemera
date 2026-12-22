@@ -214,12 +214,7 @@ checkpanic :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
             else {
                 // Upstream: a raise in L itself longjmps past here, leaving L1 open
                 lua_close(L1)
-                /*
-                 * Hemera: `return .Error(thrown)` doesn't count as moving thrown (E4035); a Thrown carries nothing,
-                 * so releasing it and returning a new one passes the same raise on (hemera_issues/result_move)
-                 */
-                Thrown_release(thrown)
-                return .Error(Thrown.{})
+                return .Error(thrown)
             }
             // move error message to original state
             msg := lua_tostring(L1, -1)?

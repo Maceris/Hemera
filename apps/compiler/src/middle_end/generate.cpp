@@ -2358,8 +2358,16 @@ namespace hemera {
 	static const char* carrier_to_operand(const Generator& generator);
 	static const char* operand_to_carrier(const Generator& generator);
 
+	struct ForeignSignature;
+	static std::vector<mlir::Value> raised_arguments(Generator& generator, TypeInfoFunction const* type, const ForeignSignature& signature,
+		mlir::Block* entry);
+	static void return_lowered(Generator& generator, TypeInfoFunction const* type, const ForeignSignature& signature, mlir::Block* entry,
+		mlir::Value result);
+
+	// by_value says how C passes the structs by value among its parameters and result; null when it has none.
 	static void emit_callback_shim(Generator& generator, Declaration* declaration, LLVM::LLVMFuncOp shim, LLVM::LLVMFuncOp body,
-		TypeInfoFunction const* type) {
+		TypeInfoFunction const* type,
+		const ForeignSignature* by_value) {
 
 		Declaration* carrier_declaration = base_declaration_named(generator, "runtime", "CarrierBlock");
 		Declaration* context_declaration = base_declaration_named(generator, "runtime", "Context");
@@ -2449,12 +2457,19 @@ namespace hemera {
 		mlir::Value none = LLVM::ICmpOp::create(b, l, LLVM::ICmpPredicate::eq, saved, zero_of(generator, pointer_type(generator)));
 		mlir::Value context = LLVM::SelectOp::create(b, l, none, fallback, saved);
 		std::vector<mlir::Value> arguments{ context };
-		for (mlir::BlockArgument argument : entry->getArguments()) {
-			arguments.push_back(argument);
+		if (by_value != nullptr) {
+			const std::vector<mlir::Value> raised = raised_arguments(generator, type, *by_value, entry);
+			arguments.insert(arguments.end(), raised.begin(), raised.end());
+		}
+		else {
+			arguments.insert(arguments.end(), entry->getArguments().begin(), entry->getArguments().end());
 		}
 		auto call = LLVM::CallOp::create(b, l, body, arguments);
 		assembly(generator, mlir::Type(), { callers }, operand_to_carrier(generator), "r,~{memory}");
-		if (type->output.empty()) {
+		if (by_value != nullptr) {
+			return_lowered(generator, type, *by_value, entry, type->output.empty() ? mlir::Value() : call.getResult());
+		}
+		else if (type->output.empty()) {
 			LLVM::ReturnOp::create(b, l, mlir::ValueRange{});
 		}
 		else {
@@ -3033,6 +3048,129 @@ namespace hemera {
 		return LLVM::LLVMFunctionType::get(result, parameters);
 	}
 
+	// Marks a function of the lowered type's parameters as C's convention has them: where its result is written, and copies on the stack.
+	static void mark_lowered_parameters(Generator& generator, LLVM::LLVMFuncOp lowered, TypeInfoFunction const* type,
+		const ForeignSignature& signature) {
+
+		unsigned position = 0;
+		if (CPassing::INDIRECT == signature.output.passing) {
+			lowered.setArgAttr(position++, LLVM::LLVMDialect::getStructRetAttrName(),
+				mlir::TypeAttr::get(llvm_type(generator, type->output[0].type)));
+		}
+		for (size_t i = 0; i < type->input.size(); ++i) {
+			const CValue& value = signature.inputs[i];
+			if (CPassing::STACK == value.passing) {
+				lowered.setArgAttr(position, LLVM::LLVMDialect::getByValAttrName(), mlir::TypeAttr::get(llvm_type(generator, type->input[i].type)));
+				lowered.setArgAttr(position, LLVM::LLVMDialect::getAlignAttrName(),
+					generator.builder.getI64IntegerAttr(static_cast<int64_t>(std::max<size_t>(type->input[i].type->alignment, 8))));
+			}
+			position += CPassing::PIECES == value.passing ? static_cast<unsigned>(value.pieces.size()) : 1;
+		}
+	}
+
+	// Room on the stack for a struct, rounded up to whole 8-byte pieces, so a last piece doesn't go past it.
+	static mlir::Value piece_slot(Generator& generator, TypeInfo const* type) {
+		const size_t size = (type->size + 7) / 8 * 8;
+		mlir::Value one = constant_int(generator, usize_type(generator), 1);
+		return LLVM::AllocaOp::create(generator.builder, generator.loc, pointer_type(generator), LLVM::LLVMArrayType::get(
+			integer_type(generator, 8), static_cast<unsigned>(size / 8)), one, static_cast<unsigned>(std::max<size_t>(type->alignment, 8)));
+	}
+
+	// Whether a function takes or gives a struct by value, which C's convention passes in its own way.
+	static bool has_struct_by_value(TypeInfoFunction const* type) {
+		const bool gives = std::any_of(type->output.begin(), type->output.end(),
+			[](const FunctionOutput& output) { return is_struct_value(output.type); });
+		return gives || std::any_of(type->input.begin(), type->input.end(),
+			[](const FunctionInput& input) { return !input.is_varargs && is_struct_value(input.type); });
+	}
+
+	/*
+	 * In a function C calls with structs by value, whose entry block takes them lowered (lowered_foreign_type): the
+	 * arguments as type has them, each struct put back together.
+	 */
+	static std::vector<mlir::Value> raised_arguments(Generator& generator, TypeInfoFunction const* type, const ForeignSignature& signature,
+		mlir::Block* entry) {
+
+		mlir::OpBuilder& b = generator.builder;
+		const mlir::Location l = generator.loc;
+		std::vector<mlir::Value> arguments;
+		unsigned position = CPassing::INDIRECT == signature.output.passing ? 1 : 0;
+		for (size_t i = 0; i < type->input.size(); ++i) {
+			const CValue& value = signature.inputs[i];
+			if (CPassing::DIRECT == value.passing) {
+				arguments.push_back(entry->getArgument(position++));
+				continue;
+			}
+			// Where C left a copy, or the pieces it was in registers as
+			mlir::Value at;
+			if (CPassing::PIECES == value.passing) {
+				at = piece_slot(generator, type->input[i].type);
+				for (const auto& [offset, piece] : value.pieces) {
+					LLVM::StoreOp::create(b, l, entry->getArgument(position++), offset_address(generator, at, offset));
+				}
+			}
+			else {
+				at = entry->getArgument(position++);
+			}
+			arguments.push_back(LLVM::LoadOp::create(b, l, llvm_type(generator, type->input[i].type), at));
+		}
+		return arguments;
+	}
+
+	// Returns result, null for none, from a function C calls with structs by value, as C's convention gives it back.
+	static void return_lowered(Generator& generator, TypeInfoFunction const* type, const ForeignSignature& signature, mlir::Block* entry,
+		mlir::Value result) {
+
+		mlir::OpBuilder& b = generator.builder;
+		const mlir::Location l = generator.loc;
+		if (!result) {
+			LLVM::ReturnOp::create(b, l, mlir::ValueRange{});
+			return;
+		}
+		if (CPassing::DIRECT == signature.output.passing) {
+			LLVM::ReturnOp::create(b, l, result);
+			return;
+		}
+		if (CPassing::PIECES != signature.output.passing) {
+			LLVM::StoreOp::create(b, l, result, entry->getArgument(0));
+			LLVM::ReturnOp::create(b, l, mlir::ValueRange{});
+			return;
+		}
+		mlir::Value at = piece_slot(generator, type->output[0].type);
+		LLVM::StoreOp::create(b, l, result, at);
+		std::vector<mlir::Value> pieces;
+		std::vector<mlir::Type> types;
+		for (const auto& [offset, piece] : signature.output.pieces) {
+			pieces.push_back(LLVM::LoadOp::create(b, l, piece, offset_address(generator, at, offset)));
+			types.push_back(piece);
+		}
+		if (pieces.size() == 1) {
+			LLVM::ReturnOp::create(b, l, pieces[0]);
+			return;
+		}
+		mlir::Value whole = LLVM::UndefOp::create(b, l, LLVM::LLVMStructType::getLiteral(generator.context, types));
+		for (size_t i = 0; i < pieces.size(); ++i) {
+			whole = LLVM::InsertValueOp::create(b, l, whole, pieces[i], llvm::ArrayRef<int64_t>{ static_cast<int64_t>(i) });
+		}
+		LLVM::ReturnOp::create(b, l, whole);
+	}
+
+	/*
+	 * What C calls for a .c function without a context that takes or gives a struct by value: puts the structs back
+	 * together, calls the function's body, and gives its result back as C's convention does. One with a context has its
+	 * callback shim do the same.
+	 */
+	static void emit_by_value_entry(Generator& generator, LLVM::LLVMFuncOp entry_function, LLVM::LLVMFuncOp body,
+		TypeInfoFunction const* type, const ForeignSignature& signature) {
+
+		mlir::OpBuilder& b = generator.builder;
+		mlir::OpBuilder::InsertionGuard guard(b);
+		mlir::Block* entry = entry_function.addEntryBlock(b);
+		b.setInsertionPointToEnd(entry);
+		auto call = LLVM::CallOp::create(b, generator.loc, body, raised_arguments(generator, type, signature, entry));
+		return_lowered(generator, type, signature, entry, type->output.empty() ? mlir::Value() : call.getResult());
+	}
+
 	/*
 	 * The function Hemera code calls for a #foreign function with a struct by value, of the function's own type: it
 	 * lowers each struct as signature says, calls the shim, and raises the result back into a struct. Inlined into
@@ -3050,17 +3188,10 @@ namespace hemera {
 		function.setPassthroughAttr(b.getArrayAttr({ b.getStringAttr("alwaysinline") }));
 		mlir::Block* body = function.addEntryBlock(b);
 		b.setInsertionPointToEnd(body);
-		// Each struct's copy, rounded up to whole 8-byte pieces, so a last piece doesn't read past it
-		const auto copy_of = [&](TypeInfo const* value) {
-			const size_t size = (value->size + 7) / 8 * 8;
-			mlir::Value one = constant_int(generator, usize_type(generator), 1);
-			return LLVM::AllocaOp::create(b, l, pointer_type(generator), LLVM::LLVMArrayType::get(integer_type(generator, 8),
-				static_cast<unsigned>(size / 8)), one, static_cast<unsigned>(std::max<size_t>(value->alignment, 8))).getResult();
-		};
 		std::vector<mlir::Value> operands;
 		mlir::Value result_copy;
 		if (!type->output.empty() && CPassing::DIRECT != signature.output.passing) {
-			result_copy = copy_of(type->output[0].type);
+			result_copy = piece_slot(generator, type->output[0].type);
 			if (CPassing::INDIRECT == signature.output.passing) {
 				operands.push_back(result_copy);
 			}
@@ -3072,7 +3203,7 @@ namespace hemera {
 				operands.push_back(argument);
 				continue;
 			}
-			mlir::Value copy = copy_of(type->input[i].type);
+			mlir::Value copy = piece_slot(generator, type->input[i].type);
 			LLVM::StoreOp::create(b, l, argument, copy);
 			if (CPassing::PIECES == value.passing) {
 				for (const auto& [offset, piece] : value.pieces) {
@@ -3200,21 +3331,7 @@ namespace hemera {
 		}
 		LLVM::LLVMFuncOp lowered = assembly_function(generator, shim, lowered_foreign_type(generator, type, signature));
 		lowered.setCConv(LLVM::cconv::CConv::C);
-		// Where the result is written, and the copies on the stack, as C's convention marks them
-		unsigned position = 0;
-		if (CPassing::INDIRECT == signature.output.passing) {
-			lowered.setArgAttr(position++, LLVM::LLVMDialect::getStructRetAttrName(),
-				mlir::TypeAttr::get(llvm_type(generator, type->output[0].type)));
-		}
-		for (size_t i = 0; i < type->input.size(); ++i) {
-			const CValue& value = signature.inputs[i];
-			if (CPassing::STACK == value.passing) {
-				lowered.setArgAttr(position, LLVM::LLVMDialect::getByValAttrName(), mlir::TypeAttr::get(llvm_type(generator, type->input[i].type)));
-				lowered.setArgAttr(position, LLVM::LLVMDialect::getAlignAttrName(),
-					generator.builder.getI64IntegerAttr(static_cast<int64_t>(std::max<size_t>(type->input[i].type->alignment, 8))));
-			}
-			position += CPassing::PIECES == value.passing ? static_cast<unsigned>(value.pieces.size()) : 1;
-		}
+		mark_lowered_parameters(generator, lowered, type, signature);
 		LLVM::LLVMFuncOp function = foreign_by_value_call(generator, shim + ".call", type, signature, lowered);
 		generator.functions[declaration] = function;
 		return function;
@@ -3289,7 +3406,8 @@ namespace hemera {
 	}
 
 	static void emit_callback_shim(Generator& generator, Declaration* declaration, LLVM::LLVMFuncOp shim, LLVM::LLVMFuncOp body,
-		TypeInfoFunction const* type);
+		TypeInfoFunction const* type,
+		const ForeignSignature* by_value);
 
 	static mlir::Value zero_of(Generator& generator, mlir::Type type);
 
@@ -3444,10 +3562,23 @@ namespace hemera {
 		}
 		const bool callback = is_callback(generator, type);
 		/*
+		 * A .c function that takes or gives a struct by value: what C calls, which has its name, takes them as C's
+		 * convention passes them (docs/directives.md, #foreign), and calls the body with them put back together
+		 */
+		ForeignSignature signature;
+		bool by_value = text_of(type->calling_convention) == "c" && has_struct_by_value(type);
+		if (by_value) {
+			const std::string why = foreign_signature(generator, type, signature);
+			if (!why.empty()) {
+				unsupported_in(generator, file_path_of(declaration->package_path, declaration->file_name), declaration->node, why);
+				by_value = false;
+			}
+		}
+		/*
 		 * Compile-time code: a function an earlier run compiled is called there, only declared here; any other
 		 * is defined for later runs to call too
 		 */
-		const bool shared = generator.links.library != nullptr && !exported && !callback;
+		const bool shared = generator.links.library != nullptr && !exported && !callback && !by_value;
 		if (shared && compile_time_library_has(*generator.links.library, name)) {
 			LLVM::LLVMFuncOp compiled = LLVM::LLVMFuncOp::create(generator.builder, generator.loc, name,
 				function_type(generator, type, takes_context(generator, type, declaration)), LLVM::Linkage::External);
@@ -3460,15 +3591,21 @@ namespace hemera {
 			generator.links.defines.push_back(name);
 		}
 		LLVM::LLVMFuncOp function = LLVM::LLVMFuncOp::create(generator.builder, generator.loc, name,
-			function_type(generator, type, takes_context(generator, type, declaration) && !callback),
+			by_value ? lowered_foreign_type(generator, type, signature)
+				: function_type(generator, type, takes_context(generator, type, declaration) && !callback),
 			exported || shared ? LLVM::Linkage::External : LLVM::Linkage::Internal);
 		LLVM::LLVMFuncOp shim;
-		if (callback) {
+		if (callback || by_value) {
 			// The function is its body, generated like any other; the shim, called by foreign code, has its name
 			shim = function;
 			function = LLVM::LLVMFuncOp::create(generator.builder, generator.loc, name + ".body",
-				function_type(generator, type, true), LLVM::Linkage::Internal);
-			function.setCConv(system_v_on_windows(*generator.options) ? LLVM::cconv::CConv::X86_64_SysV : LLVM::cconv::CConv::C);
+				function_type(generator, type, callback), LLVM::Linkage::Internal);
+			if (callback) {
+				function.setCConv(system_v_on_windows(*generator.options) ? LLVM::cconv::CConv::X86_64_SysV : LLVM::cconv::CConv::C);
+			}
+			if (by_value) {
+				mark_lowered_parameters(generator, shim, type, signature);
+			}
 		}
 		std::vector<mlir::Attribute> attributes;
 		if (type->never_returns) {
@@ -3513,12 +3650,17 @@ namespace hemera {
 				function.setArgAttr(0, LLVM::LLVMDialect::getByValAttrName(), mlir::TypeAttr::get(llvm_type(generator, frame)));
 			}
 		}
-		if (callback) {
+		if (callback || by_value) {
 			shim.setCConv(LLVM::cconv::CConv::C);
 			generator.functions[declaration] = shim;
 			generator.entry_bodies[declaration] = function;
 			generator.pending.push_back(declaration);
-			emit_callback_shim(generator, declaration, shim, function, type);
+			if (callback) {
+				emit_callback_shim(generator, declaration, shim, function, type, by_value ? &signature : nullptr);
+			}
+			else {
+				emit_by_value_entry(generator, shim, function, type, signature);
+			}
 			return shim;
 		}
 		generator.functions[declaration] = function;
@@ -9126,7 +9268,7 @@ namespace hemera {
 		if (by_name) {
 			LLVM::LLVMFuncOp target = function_for(generator, called);
 			auto body = generator.entry_bodies.find(called);
-			if (is_callback(generator, function) && body != generator.entry_bodies.end()) {
+			if (has_convention(function, "c") && body != generator.entry_bodies.end()) {
 				target = body->second;
 			}
 			call = LLVM::CallOp::create(generator.builder, generator.loc, target, arguments);
@@ -9139,6 +9281,10 @@ namespace hemera {
 			call.setCConv(LLVM::cconv::CConv::C);
 		}
 		else {
+			// One of C's convention takes a struct by value as C does, which only a call by name lowers
+			if (text_of(function->calling_convention) == "c" && has_struct_by_value(function)) {
+				unsupported(generator, paren, "a call through a C function value can only pass values that fit a register, so far");
+			}
 			// Through a function value: its pointer first
 			std::vector<mlir::Value> operands{ value_of(generator, callee) };
 			operands.insert(operands.end(), arguments.begin(), arguments.end());
@@ -10236,11 +10382,15 @@ namespace hemera {
 					return union_type->variants.size() == 2 && variant_named(t, "None") < 2 && variant_named(t, "None") != some
 						&& union_type->variants[some].types.size() == 1;
 				};
+				// What compares part by part, where it is, rather than as one value (values_equal)
+				const auto has_parts = [](TypeInfo const* t) {
+					return is_variant(t, TypeInfoVariant::STRUCT) || is_variant(t, TypeInfoVariant::UNION) || is_variant(t, TypeInfoVariant::MATRIX)
+						|| (is_variant(t, TypeInfoVariant::ARRAY) && ArrayType::STATIC == static_cast<TypeInfoArray const*>(base(t))->array_type);
+				};
 				const bool left_optional = optional(left_type);
 				const bool right_optional = optional(right_type);
 				// Two optionals: equal when both hold nothing, or both hold values that are equal
-				if (left_optional && right_optional && !is_variant(held_type(type), TypeInfoVariant::STRUCT)
-					&& !is_variant(held_type(type), TypeInfoVariant::UNION)) {
+				if (left_optional && right_optional && !has_parts(held_type(type))) {
 					TypeInfo* held = held_type(type);
 					mlir::Value left_address = address_of(generator, emit_expression(generator, left_node, type));
 					mlir::Value right_address = address_of(generator, emit_expression(generator, right_node, type));
@@ -10266,18 +10416,24 @@ namespace hemera {
 					TypeInfo* held_type = static_cast<TypeInfoUnion const*>(base(optional_type))->variants[value_variant(optional_type)].types[0];
 					Emitted operand = emit_expression(generator, optional_node, optional_type);
 					mlir::Value address = address_of(generator, operand);
-					mlir::Value other = emit_as(generator, other_node, held_type);
+					// Worked out whether or not the optional holds a value, as any operand is
+					const bool parts = has_parts(held_type);
+					mlir::Value other = parts ? make_slot(generator, held_type) : emit_as(generator, other_node, held_type);
+					if (parts) {
+						store_emitted(generator, emit_expression(generator, other_node, held_type), held_type, other);
+					}
 					mlir::Value slot = make_slot(generator, BUILTIN_bool);
 					store(generator, boolean(generator, false), slot);
 					emit_if(generator, tag_is(generator, address, optional_type, value_variant(optional_type), true), [&]() {
+						if (parts) {
+							mlir::Value held = address_of(generator, held_value(generator, address, optional_type));
+							store(generator, values_equal(generator, held, other, held_type), slot);
+							return false;
+						}
 						mlir::Value held = value_of(generator, held_value(generator, address, optional_type));
 						mlir::Value same;
 						if (is_variant(held_type, TypeInfoVariant::STRING) && !static_cast<TypeInfoString const*>(base(held_type))->is_raw) {
 							same = strings_equal(generator, held, other);
-						}
-						else if (is_variant(held_type, TypeInfoVariant::STRUCT) || is_variant(held_type, TypeInfoVariant::UNION)) {
-							unsupported(generator, node, std::format("comparing {} values can't be generated yet", to_string(held_type)));
-							same = boolean(generator, false);
 						}
 						else {
 							same = compare(generator, TokenType::OPERATOR_EQUAL, held, other, held_type);
@@ -11986,10 +12142,12 @@ namespace hemera {
 				continue;
 			}
 			mlir::Value slot = make_slot(generator, types[i]);
-			if (values.empty()) {
+			// Declared with ---, it holds whatever was there (docs/types.md, Notes On Types)
+			const bool uninitialized = value_node != nullptr && ast::NodeType::UNINITIALIZED == value_node->node_type;
+			if (values.empty() && !uninitialized) {
 				store_defaults(generator, types[i], slot);
 			}
-			else {
+			else if (!values.empty()) {
 				const Emitted& given = values.size() == 1 ? values[0] : values[std::min(i, values.size() - 1)];
 				store_emitted(generator, given, types[i], slot);
 			}
@@ -16207,6 +16365,130 @@ namespace hemera {
 		}
 	}
 
+	// Whether anything in the module works with half floats (f16), scalars or vectors.
+	static bool uses_halves(llvm::Module& module) {
+		for (llvm::Function& function : module) {
+			for (llvm::BasicBlock& block : function) {
+				for (llvm::Instruction& instruction : block) {
+					if (instruction.getType()->getScalarType()->isHalfTy()) {
+						return true;
+					}
+					for (llvm::Value* operand : instruction.operands()) {
+						if (operand->getType()->getScalarType()->isHalfTy()) {
+							return true;
+						}
+					}
+				}
+			}
+		}
+		return false;
+	}
+
+	/*
+	 * __extendhfsf2, __truncsfhf2 and __truncdfhf2, which LLVM calls to convert an f16 to an f32, and an f32 and an f64 to
+	 * an f16, where the processor may not have instructions for it (x86-64 without F16C, and an f64 even with it; RISC-V
+	 * without Zfh), defined only in a program that uses f16. They work on the bits alone, so a kernel built without
+	 * floating-point registers has them too, and give what an instruction would: to nearest, ties to even, to infinity
+	 * past the largest, to a subnormal or zero below the smallest, and a NaN stays one, quiet, with the top bits of its
+	 * payload.
+	 */
+	static void define_half_conversions(llvm::Module& module) {
+		if (!uses_halves(module)) {
+			return;
+		}
+		llvm::LLVMContext& context = module.getContext();
+		llvm::IRBuilder<> builder(module);
+		llvm::Type* half = builder.getHalfTy();
+		llvm::Type* single = builder.getFloatTy();
+		llvm::Type* wide = builder.getDoubleTy();
+		llvm::Type* i16 = builder.getInt16Ty();
+		llvm::Type* i32 = builder.getInt32Ty();
+		llvm::Type* i64 = builder.getInt64Ty();
+
+		llvm::Function* extend = library_function(module, "__extendhfsf2", llvm::FunctionType::get(single, { half }, false));
+		if (extend->isDeclaration()) {
+			builder.SetInsertPoint(llvm::BasicBlock::Create(context, "entry", extend));
+			llvm::Value* bits = builder.CreateZExt(builder.CreateBitCast(extend->getArg(0), i16), i32);
+			llvm::Value* sign = builder.CreateShl(builder.CreateAnd(bits, builder.getInt32(0x8000)), 16);
+			llvm::Value* exponent = builder.CreateAnd(builder.CreateLShr(bits, 10), builder.getInt32(0x1f));
+			llvm::Value* fraction = builder.CreateAnd(bits, builder.getInt32(0x3ff));
+			llvm::Value* wide_fraction = builder.CreateShl(fraction, 13);
+			llvm::Value* normal = builder.CreateOr(builder.CreateShl(builder.CreateAdd(exponent, builder.getInt32(127 - 15)), 23), wide_fraction);
+			// A subnormal is a normal number to an f32: its fraction moved up until its top bit is where the implicit one goes
+			llvm::Value* moved = fraction;
+			llvm::Value* moved_exponent = builder.getInt32(127 - 14);
+			for (uint32_t step : { 8u, 4u, 2u, 1u }) {
+				llvm::Value* fits = builder.CreateICmpULT(moved, builder.getInt32(1u << (11 - step)));
+				moved = builder.CreateSelect(fits, builder.CreateShl(moved, step), moved);
+				moved_exponent = builder.CreateSelect(fits, builder.CreateSub(moved_exponent, builder.getInt32(step)), moved_exponent);
+			}
+			llvm::Value* subnormal = builder.CreateSelect(builder.CreateICmpEQ(fraction, builder.getInt32(0)), builder.getInt32(0),
+				builder.CreateOr(builder.CreateShl(moved_exponent, 23), builder.CreateShl(builder.CreateAnd(moved, builder.getInt32(0x3ff)), 13)));
+			llvm::Value* quiet = builder.CreateSelect(builder.CreateICmpEQ(fraction, builder.getInt32(0)), builder.getInt32(0),
+				builder.getInt32(0x400000));
+			llvm::Value* special = builder.CreateOr(builder.CreateOr(builder.getInt32(0x7f800000), wide_fraction), quiet);
+			llvm::Value* magnitude = builder.CreateSelect(builder.CreateICmpEQ(exponent, builder.getInt32(0)), subnormal,
+				builder.CreateSelect(builder.CreateICmpEQ(exponent, builder.getInt32(0x1f)), special, normal));
+			builder.CreateRet(builder.CreateBitCast(builder.CreateOr(magnitude, sign), single));
+		}
+
+		for (llvm::StringRef name : { "__truncdfhf2", "__truncsfhf2" }) {
+			llvm::Type* from = name == "__truncdfhf2" ? wide : single;
+			llvm::Function* truncate = library_function(module, name, llvm::FunctionType::get(half, { from }, false));
+			if (!truncate->isDeclaration()) {
+				continue;
+			}
+			builder.SetInsertPoint(llvm::BasicBlock::Create(context, "entry", truncate));
+			llvm::Value* bits;
+			if (from == wide) {
+				bits = builder.CreateBitCast(truncate->getArg(0), i64);
+			}
+			else {
+				/*
+				 * An f32 is an f64 exactly, so both round once: its bits moved up, the exponent's bias changed, twice for an
+				 * infinity's or a NaN's, which is the largest there is. A subnormal's or zero's are only made small: it rounds to 0
+				 */
+				llvm::Value* narrow = builder.CreateZExt(builder.CreateBitCast(truncate->getArg(0), i32), i64);
+				llvm::Value* narrow_magnitude = builder.CreateAnd(narrow, builder.getInt64(0x7fffffff));
+				llvm::Value* rebias = builder.CreateSelect(builder.CreateICmpUGE(narrow_magnitude, builder.getInt64(0x7f800000)),
+					builder.getInt64(uint64_t{ 2 * (1023 - 127) } << 52), builder.getInt64(uint64_t{ 1023 - 127 } << 52));
+				bits = builder.CreateOr(builder.CreateAdd(builder.CreateShl(narrow_magnitude, 29), rebias),
+					builder.CreateShl(builder.CreateAnd(narrow, builder.getInt64(0x80000000)), 32));
+			}
+			llvm::Value* sign = builder.CreateAnd(builder.CreateLShr(bits, 48), builder.getInt64(0x8000));
+			llvm::Value* magnitude = builder.CreateAnd(bits, builder.getInt64(0x7fffffffffffffff));
+			const uint64_t smallest_normal = uint64_t{ 1023 - 14 } << 52;
+			llvm::Value* is_normal = builder.CreateICmpUGE(magnitude, builder.getInt64(smallest_normal));
+			/*
+			 * Bits to shift out, rounding by what they were: for a normal number, from its exponent and fraction, the
+			 * exponent's bias changed, so rounding up carries into it; and for a subnormal, from its significand, by enough
+			 * to leave a count of 2^-24s
+			 */
+			llvm::Value* rebiased = builder.CreateSub(magnitude, builder.getInt64(uint64_t{ 1023 - 15 } << 52));
+			llvm::Value* significand = builder.CreateOr(builder.CreateAnd(magnitude, builder.getInt64(0xfffffffffffff)),
+				builder.getInt64(uint64_t{ 1 } << 52));
+			llvm::Value* down = builder.CreateSub(builder.getInt64(1023 + 52 - 24), builder.CreateLShr(magnitude, 52));
+			llvm::Value* down_most = builder.CreateSelect(builder.CreateICmpULT(down, builder.getInt64(63)), down, builder.getInt64(63));
+			llvm::Value* source = builder.CreateSelect(is_normal, rebiased, significand);
+			llvm::Value* shift = builder.CreateSelect(is_normal, builder.getInt64(42), down_most);
+			llvm::Value* kept = builder.CreateLShr(source, shift);
+			llvm::Value* one = builder.getInt64(1);
+			llvm::Value* lost = builder.CreateAnd(source, builder.CreateSub(builder.CreateShl(one, shift), one));
+			llvm::Value* tie = builder.CreateShl(one, builder.CreateSub(shift, one));
+			llvm::Value* odd = builder.CreateICmpNE(builder.CreateAnd(kept, one), builder.getInt64(0));
+			llvm::Value* up = builder.CreateOr(builder.CreateICmpUGT(lost, tie), builder.CreateAnd(builder.CreateICmpEQ(lost, tie), odd));
+			llvm::Value* rounded = builder.CreateAdd(kept, builder.CreateZExt(up, i64));
+			// 65520, halfway from the largest to what would be next, and more: infinity
+			const uint64_t too_large = std::bit_cast<uint64_t>(65520.0);
+			llvm::Value* finite = builder.CreateSelect(builder.CreateICmpUGE(magnitude, builder.getInt64(too_large)),
+				builder.getInt64(0x7c00), rounded);
+			llvm::Value* nan = builder.CreateOr(builder.CreateAnd(builder.CreateLShr(magnitude, 42), builder.getInt64(0x3ff)),
+				builder.getInt64(0x7e00));
+			llvm::Value* result = builder.CreateSelect(builder.CreateICmpUGT(magnitude, builder.getInt64(uint64_t{ 0x7ff } << 52)), nan, finite);
+			builder.CreateRet(builder.CreateBitCast(builder.CreateTrunc(builder.CreateOr(result, sign), i16), half));
+		}
+	}
+
 	// What a walk needs from the generated fiber switches and morestack, when the program has them.
 	struct WalkSupport {
 		llvm::Function* loop_return = nullptr;
@@ -16629,6 +16911,7 @@ namespace hemera {
 			}
 		}
 		define_memory_functions(*result);
+		define_half_conversions(*result);
 		define_stack_probe(*result, options);
 		/*
 		 * A UEFI application on AArch64 is Windows' code, whose functions get SEH unwind information unless they can't

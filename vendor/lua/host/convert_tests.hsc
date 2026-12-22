@@ -96,8 +96,7 @@ TestCase :: struct {
 open_test_vm :: fn(t : ptr[mut testing.T]) -> Result[Vm, testing.Stopped] {
     match open_vm() {
         case Ok(vm) => {
-            held := vm
-            return .Ok(compiler.take(&held))
+            return .Ok(vm)
         }
         case Error(error) => {
             testing.fail(t, "a Vm opens")
@@ -867,7 +866,21 @@ edges_convert_exactly #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     run_lua(t, L, "__value = 1/0")?
     get_global(t, L, "__value")?
     testing.expect(t, read_as[f32](L, -1) is_ok, "infinity reads as f32")
+    testing.expect(t, read_as[f16](L, -1) is_ok, "infinity reads as f16")
     restore_top(L, -2)
+    // f16: 65504 is its largest, and 65520 the first that would round to an infinity
+    run_lua(t, L, "__value = 65520")?
+    get_global(t, L, "__value")?
+    expect_failure(t, read_as[f16](L, -1), .OUT_OF_RANGE, "f16: value 65520 doesn't fit f16")
+    restore_top(L, -2)
+    run_lua(t, L, "__value = 0.1")?
+    get_global(t, L, "__value")?
+    tenth : f16 = 0.1
+    testing.expect_eq(t, read_as[f16](L, -1) or_else 0.0, tenth, "rounded to the nearest f16")
+    restore_top(L, -2)
+    require_done(t, push_test(L, tenth), "an f16 pushes")?
+    set_global(t, L, "h")?
+    run_lua(t, L, "assert(h == 0.0999755859375)")?
     text :: "a\u{0}b"
     require_done(t, push_test(L, text), "pushes")?
     set_global(t, L, "s")?

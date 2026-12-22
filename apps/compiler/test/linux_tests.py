@@ -163,6 +163,8 @@ TESTS = [
     ("foreign_variadic", ["--test", "SYSROOT"], 0),
     # Structs to and from C by value, against C built for the target (C_LIBRARIES); links C too
     ("foreign_struct_by_value", ["SYSROOT", "CLIBRARY"], 42),
+    ("half_conversions", [], 42),
+    ("testing_owned", [], 42),
 ]
 
 # How a test is run, in its folder on the Linux machine, where it isn't just the program: its

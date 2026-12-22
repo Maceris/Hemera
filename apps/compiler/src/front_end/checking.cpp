@@ -986,6 +986,19 @@ namespace hemera {
 			result = local->value;
 			return Progress::DONE;
 		}
+		// What the parser writes for a #release (docs/memory.md, Owned Types)
+		if (is_text(name, ast::RELEASE_CALL)) {
+			Declaration* release = nullptr;
+			Progress progress = base_declaration(checker.walk, node, "compiler", "release", release);
+			if (progress == Progress::FAILED) {
+				result = poisoned();
+				return Progress::DONE;
+			}
+			if (progress == Progress::DONE) {
+				result = declaration_value(checker, release);
+			}
+			return progress;
+		}
 		if (is_text(name, "context")) {
 			if (!checker.has_context) {
 				result = error_at(checker, ErrorCode::E4027, node,
@@ -2989,15 +3002,29 @@ namespace hemera {
 	// The package and name of the function an #owned type names to release it, or false if it names none.
 	static bool release_name_of(Checker& checker, TypeInfo const* type, InternedString& package, InternedString& name) {
 		TypeInfo const* base = base_of(type);
-		if (base == nullptr || TypeInfoVariant::STRUCT != base->variant) {
+		if (base == nullptr) {
 			return false;
 		}
-		auto structure = static_cast<TypeInfoStruct const*>(base);
-		if (!structure->is_owned || structure->release_name == nullptr) {
+		InternedString release_package = nullptr;
+		InternedString release_name = nullptr;
+		const Declaration* declared = nullptr;
+		auto read = [&](const auto* marked) {
+			if (marked->is_owned) {
+				release_package = marked->release_package;
+				release_name = marked->release_name;
+				declared = marked->instance;
+			}
+		};
+		if (TypeInfoVariant::STRUCT == base->variant) {
+			read(static_cast<TypeInfoStruct const*>(base));
+		}
+		else if (TypeInfoVariant::UNION == base->variant) {
+			read(static_cast<TypeInfoUnion const*>(base));
+		}
+		if (release_name == nullptr) {
 			return false;
 		}
 		NameRegistry& names = checker.walk.executor.program_info->names;
-		const Declaration* declared = structure->instance;
 		if (declared == nullptr) {
 			std::scoped_lock<std::mutex> lock(names.mutex);
 			auto found = names.type_declarations.find(const_cast<TypeInfo*>(base));
@@ -3007,10 +3034,10 @@ namespace hemera {
 			return false;
 		}
 		package = declared->package_path;
-		if (structure->release_package != nullptr) {
-			package = declared->file != nullptr ? imported_package(declared->file, structure->release_package) : nullptr;
+		if (release_package != nullptr) {
+			package = declared->file != nullptr ? imported_package(declared->file, release_package) : nullptr;
 		}
-		name = structure->release_name;
+		name = release_name;
 		return package != nullptr;
 	}
 
@@ -8063,6 +8090,30 @@ namespace hemera {
 		const size_t errors_before = thread_error_count();
 		Progress progress = check_function_body(checker, function_node_, body, type, function->node);
 		/*
+		 * That every index is in bounds (docs/types.md, Bounds Checking): here, as a call forgets what's known through
+		 * pointers; what isn't proven so is proven again once every body is checked, knowing what each call may write,
+		 * and only then reported (check_pending_bounds). A proof that failed may only need the value of a constant that
+		 * compile-time code gives, so those it met are worked out, which few bodies wait for, and it's tried again.
+		 */
+		bool proven = true;
+		if (progress == Progress::DONE && thread_error_count() == errors_before) {
+			std::vector<Declaration*> wanted;
+			proven = check_bounds(*checked, body, type, checker.walk.file_path, false, &checked->nonzero_divisors, &wanted);
+			if (!proven && !wanted.empty()) {
+				for (Declaration* constant : wanted) {
+					ConstantValue value;
+					Progress evaluated = evaluate_constant(checker.walk, function->node, constant, value);
+					if (evaluated == Progress::PARKED) {
+						return evaluated;
+					}
+					if (evaluated == Progress::DONE && ConstantValue::Kind::INTEGER == value.kind) {
+						checked->computed_constants[constant] = value.integer;
+					}
+				}
+				proven = check_bounds(*checked, body, type, checker.walk.file_path, false, &checked->nonzero_divisors);
+			}
+		}
+		/*
 		 * #constant_time without a secret, maybe left behind when one moved elsewhere. Not for a generic's
 		 * instances, since #constant_time on a generic says its secret instances are what it's for
 		 */
@@ -8084,13 +8135,6 @@ namespace hemera {
 				check_function_documentation(checker.walk.file_path, parts.name, function_node_, type, true,
 					checker.walk.executor.global_data->options);
 			}
-			/*
-			 * And that every index is in bounds (docs/types.md, Bounds Checking): here, as a call forgets what's known
-			 * through pointers; what isn't proven so is proven again once every body is checked, knowing what each call
-			 * may write, and only then reported (check_pending_bounds)
-			 */
-			const bool proven = check_bounds(*checked, body, type, checker.walk.file_path, false,
-				&checked->nonzero_divisors);
 			{
 				ProgramInfo* program = checker.walk.executor.program_info;
 				std::scoped_lock<std::mutex> lock(program->stack_checks_mutex);

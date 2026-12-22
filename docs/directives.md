@@ -363,6 +363,8 @@ multi_byte_to_wide_char #foreign(KERNEL32) #link_name("MultiByteToWideChar") : f
     registers. When there aren't enough left for all of it, it's copied onto the stack, and the rest of that kind of
     register goes unused. A larger struct is copied by the caller, which passes a pointer to the copy; a larger
     result is written where the caller says, in `x8`.
+* A Hemera `.c` function, with a context or without, takes and gives structs by value the same way when C calls it, as
+  a callback does.
 * A struct by value is an error for now (E5002) on RISC-V, among a `#variadic_after` function's parameters, in a call
   through a `.c` function value, and when it holds anything else, like a `string`, a view or a vector.
 * A variadic C function is declared with `#variadic_after`, below.
@@ -527,7 +529,7 @@ handles a library gives out, which never point into the program's stack. See
 [memory.md](memory.md#unrestricted-handles).
 `#owned(release)` is used for structs whose values are resources, like files: each has one owner, which releases it
 with `release` or moves it on, and the compiler checks every path does. `#owned(release, condition)` decides for each
-instance of a generic. See [memory.md](memory.md#owned-types).
+instance of a generic. It goes on a union too. See [memory.md](memory.md#owned-types).
 `#thread_bound` is used for structs whose values can't leave the thread they were made on, like a reference count kept
 without atomics; `#thread_bound(condition)` decides for each instance. They can't be given to a `#crosses_threads`
 parameter. See [multitasking.md](multitasking.md#values-that-stay-on-their-thread).

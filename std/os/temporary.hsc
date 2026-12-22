@@ -10,8 +10,8 @@ import runtime from "base:runtime"
  *     TEMP or USERPROFILE; on Linux and macOS TMPDIR when it's set and not empty, else /tmp. A new string from
  *     allocator that the caller owns and gives back with strings.free_string. It isn't checked to be there.
  * @error OutOfMemory The path couldn't be allocated.
- * @error Unsupported The target has no such folder: SlopOS, whose programs have paths only beneath the folders they
- *     were given, or no file system.
+ * @error Unsupported The target has no such folder: one whose programs have paths only beneath the folders they were
+ *     given, or with no file system.
  * @error Other Anything else the system reported.
  */
 temporary_directory :: fn(allocator := context.allocator) -> Result[string, OsError] #unrestricted {

@@ -657,8 +657,7 @@ extra_space_is_per_thread_and_copied_from_the_main_one #test :: fn(t : ptr[mut t
         set_extra_byte(L, cast[int](i), cast[u8](i + 1))
     }
     testing.expect_eq(t, fromstate(L).extra_[0], 1, "the bytes before the state are its LX's extra_")
-    // Hemera: extra_[LUA_EXTRASPACE - 1], which the bounds prover can't see through #run
-    testing.expect_eq(t, fromstate(L).extra_[fromstate(L).extra_.count - 1], cast[u8](LUA_EXTRASPACE), "to the last")
+    testing.expect_eq(t, fromstate(L).extra_[LUA_EXTRASPACE - 1], cast[u8](LUA_EXTRASPACE), "to the last")
     L1 := test_ok(lua_newthread(L))
     testing.expect(t, lua_getextraspace(L1) != lua_getextraspace(L), "a new thread has its own")
     for i in 0..<LUA_EXTRASPACE {

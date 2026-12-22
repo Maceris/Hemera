@@ -17,7 +17,7 @@ import lua from "vendor:lua"
  *     Hemera                      Lua
  *     bool, b8 to b64             boolean
  *     integers                    integer, range-checked when read ("value 300 doesn't fit u8")
- *     f32, f64                    float; an integer is read as one too
+ *     f16, f32, f64               float; an integer is read as one too
  *     string                      string, copied in; read as a view into Lua's string, or copied
  *     enum                        string, the member's name
  *     struct                      table with a key per field; reading is strict
@@ -33,8 +33,8 @@ import lua from "vendor:lua"
  *
  * Where a conversion loses something, or refuses:
  * - u64 (and u128, usize, uint) values above i64's largest don't push (OUT_OF_RANGE); Lua has no such integers.
- * - A float read into an f32 must fit one: a finite number past f32's largest is OUT_OF_RANGE (an infinity or NaN
- *   reads as itself); within range it's rounded to the nearest f32.
+ * - A float read into an f16 or f32 must fit one: a finite number past its largest is OUT_OF_RANGE (an infinity or
+ *   NaN reads as itself); within range it's rounded to the nearest one.
  * - An enum whose members share a value pushes as the first such member's name; each name reads as its value.
  * - T? is nil for None. T?? is refused when its converter is built, as nil can't tell None from Some(None); a Value?
  *   or Ref? reads nil as None, so Some of a nil Value or Ref pushes as nil and reads back as None.
@@ -513,7 +513,7 @@ ConverterKind :: enum {
     BOOLEAN,
     /** An integer of up to 16 bytes in the target's byte order: an integer. */
     INTEGER,
-    /** f32 or f64 in the target's byte order: a float. */
+    /** f16, f32 or f64 in the target's byte order: a float. */
     FLOAT,
     /** string: a string. */
     STRING,
@@ -1169,9 +1169,8 @@ refusal_reason :: fn(base : ptr[compiler.TypeInfo]) -> string {
         if cast[ptr[compiler.TypeInfoFloat]](base).endianness != .SYSTEM {
             return "floats in a fixed byte order can't be converted"
         }
-        // Hemera: f16 conversions don't link on Windows (__extendhfsf2, hemera_issues/f16_conversion_link.hsc)
-        if base.size != 4 && base.size != 8 {
-            return "only f32 and f64 floats can be converted"
+        if base.size > 8 {
+            return "floats wider than f64 can't be converted"
         }
     }
     if variant == .STRING && cast[ptr[compiler.TypeInfoString]](base).is_raw {
@@ -1675,7 +1674,7 @@ prepare_type :: fn[T](vm : ptr[mut Vm]) -> Result[ptr[mut Converter], ConvertErr
 prepare_in :: fn[T](state : ptr[mut ConvertState]) -> Result[ptr[mut Converter], ConvertError] {
     converter :: converter_for(state, type_info_of(T))?
     if !converter.prepared {
-        record_type_defaults[T](cast[rawptr](state))
+        record_type_defaults[T](state)
         converter.prepared = true
     }
     return .Ok(converter)
@@ -1685,11 +1684,9 @@ prepare_in :: fn[T](state : ptr[mut ConvertState]) -> Result[ptr[mut Converter],
  * Record the defaults of every struct type with fields' defaults that T is or holds: prepare_type's generated part.
  *
  * @tparam T The type.
- * @param state_address The Vm's ConvertState, as a rawptr. Hemera: a generic function whose body has an #insert can't
- *     name a package's types in its parameters (hemera_issues/generic_insert_parameter_type.hsc).
+ * @param state The Vm's conversion state.
  */
-record_type_defaults :: fn[T](state_address : rawptr) {
-    state :: cast[ptr[mut ConvertState]](state_address)
+record_type_defaults :: fn[T](state : ptr[mut ConvertState]) {
     #insert prepared_defaults(type_info_of(T))
 }
 
@@ -2111,10 +2108,13 @@ write_unsigned :: fn(data : rawptr, size : usize, value : u128) {
  * Read a float of any convertible size as a Lua float.
  *
  * @param data Where it is.
- * @param size 4 or 8 bytes.
+ * @param size 2, 4 or 8 bytes.
  * @return Its value.
  */
 read_float :: fn(data : rawptr, size : usize) -> f64 {
+    if size == 2 {
+        return cast[f64](cast[ptr[f16]](data)^)
+    }
     if size == 4 {
         return cast[f64](cast[ptr[f32]](data)^)
     }
@@ -2125,13 +2125,21 @@ read_float :: fn(data : rawptr, size : usize) -> f64 {
  * Store a Lua float into a float field, rounded to it.
  *
  * @param data Where to store it.
- * @param size 4 or 8 bytes.
+ * @param size 2, 4 or 8 bytes.
  * @param number The value.
- * @return False, storing nothing, for a finite number too big for an f32 (which would become an infinity); an infinity
+ * @return False, storing nothing, for a finite number too big for the type (which would become an infinity); an infinity
  *     or NaN is stored as itself.
  */
 write_float :: fn(data : rawptr, size : usize, number : f64) -> bool {
-    if size == 4 {
+    if size == 2 {
+        rounded :: cast[f16](number)
+        // As below
+        if number - number == 0 && rounded - rounded != 0 {
+            return false
+        }
+        cast[ptr[mut f16]](data)^ = rounded
+    }
+    else if size == 4 {
         rounded :: cast[f32](number)
         // x - x is 0 for a finite x and NaN for an infinity or NaN: a finite number that rounded to an infinity
         if number - number == 0 && rounded - rounded != 0 {
@@ -2198,7 +2206,7 @@ ReadOptions :: struct {
  * @param options How strings are read; views by default.
  * @return Ok once out holds the value.
  * @error WRONG_TYPE A value of the wrong Lua type; the message has the path, what was expected and what came.
- * @error OUT_OF_RANGE A number that doesn't fit its field (a float past f32's largest included), or a sequence of a
+ * @error OUT_OF_RANGE A number that doesn't fit its field (a float past its type's largest included), or a sequence of a
  *     type that can be nil with more holes than MAX_SEQUENCE_HOLES allows.
  * @error UNKNOWN_KEY A table key that isn't a field, or a sequence's key that isn't one of its indexes from 1.
  * @error UNKNOWN_NAME A string that's no enum member or union variant.
@@ -2447,7 +2455,7 @@ read_converted :: fn(
             text :: begin_message(path)
             message_add(text, "value ")
             message_add_number(text, number)
-            message_add(text, " doesn't fit f32")
+            message_add(text, if converter.size == 2 { " doesn't fit f16" } else { " doesn't fit f32" })
             return .Error(message_error(.OUT_OF_RANGE))
         }
     }

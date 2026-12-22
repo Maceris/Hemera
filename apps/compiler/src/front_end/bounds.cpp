@@ -663,6 +663,11 @@ namespace hemera {
 			bool nonnegative = false;
 			// For a sum of two terms, like at + i, the term that's exactly it, whatever else is known
 			std::optional<Term> sum;
+			/*
+			 * For a difference that can't wrap, like n - i, what was taken: at most this term and offset, so n - i - 1 is
+			 * at least 0 too when i is proven at most n - 1. at_most_term is what it was taken from
+			 */
+			std::optional<std::pair<Term, int64_t>> taken;
 		};
 
 		Value constant(int64_t c) {
@@ -979,6 +984,8 @@ namespace hemera {
 			 * nothing recorded
 			 */
 			std::unordered_map<const ast::Node*, int>* divisors = nullptr;
+			// Where to add the constants met whose values have to be computed (computed_constant); null for nowhere
+			std::vector<Declaration*>* wanted = nullptr;
 		};
 
 		ResultBound result_of(Summaries& summaries, const Declaration* declaration);
@@ -1540,6 +1547,87 @@ namespace hemera {
 			return std::nullopt;
 		}
 
+		/*
+		 * Whether the compiler can work out what an integer constant's value is where constant_value can't read it: a call
+		 * or #run, which running it gives, or a type's size, and arithmetic on those. Not anything else, like a cast from a
+		 * float, which evaluating it would report as an error.
+		 */
+		bool is_computable(const CheckedBody* checked, const ast::Node* node, int depth) {
+			if (node == nullptr || depth > 32) {
+				return false;
+			}
+			const ast::NodeType type = node->node_type;
+			if (ast::NodeType::DIRECTIVE == type) {
+				return is_text(node->value.value, "#run") && !node->children.empty();
+			}
+			if (ast::NodeType::PAREN_GROUP == type && node->children.size() == 1) {
+				return is_computable(checked, node->children[0], depth + 1);
+			}
+			if (ast::NodeType::UNARY_OPERATOR == type) {
+				return TokenType::OPERATOR_MINUS == node->value.type && node->children.size() == 1
+					&& is_computable(checked, node->children[0], depth + 1);
+			}
+			if (ast::NodeType::BINARY_OPERATOR == type) {
+				return node->children.size() == 2 && is_computable(checked, node->children[0], depth + 1)
+					&& is_computable(checked, node->children[1], depth + 1);
+			}
+			if (ast::NodeType::IDENTIFIER == type) {
+				if (!node->children.empty() && ast::NodeType::PAREN_GROUP == node->children[0]->node_type
+					&& (is_text(node->value.value, "size_of") || is_text(node->value.value, "align_of")
+						|| is_text(node->value.value, "offset_of"))) {
+					return true;
+				}
+				// Nothing was recorded for a value that names nothing
+				if (checked == nullptr) {
+					return false;
+				}
+				const auto& all = node->children.empty() ? checked->nodes : checked->heads;
+				auto iter = all.find(node);
+				if (iter != all.end() && iter->second.declaration != nullptr && DeclarationKind::VALUE == iter->second.declaration->kind
+					&& (node->children.empty() || iter->second.next == node->children.size())
+					&& !iter->second.declaration->externally_initialized && iter->second.declaration->node != nullptr) {
+					Declaration* declaration = iter->second.declaration;
+					ast::Node* value = definition_value(declaration->node);
+					return constant_value(declaration->checked.get(), value, depth + 1).has_value()
+						|| is_computable(declaration->checked.get(), value, depth + 1);
+				}
+				auto whole = checked->nodes.find(node);
+				return whole != checked->nodes.end() && whole->second.called != nullptr;
+			}
+			return constant_value(checked, node, depth + 1).has_value();
+		}
+
+		/*
+		 * A named integer constant's value: as it's written, or as compile-time code gave it (CheckedBody::
+		 * computed_constants). One that has to be computed and hasn't been is added to those wanted.
+		 */
+		std::optional<int64_t> named_constant(Analysis& analysis, const CheckedNode& found) {
+			Declaration* declaration = found.declaration;
+			if (declaration == nullptr || DeclarationKind::VALUE != declaration->kind || declaration->externally_initialized
+				|| declaration->node == nullptr
+				|| !(is_variant(found.type, TypeInfoVariant::INTEGER) || ValueKind::UNTYPED_INTEGER == found.kind)) {
+				return std::nullopt;
+			}
+			ast::Node* value = definition_value(declaration->node);
+			if (value == nullptr) {
+				return std::nullopt;
+			}
+			if (auto written = constant_value(declaration->checked.get(), value, 0)) {
+				return written;
+			}
+			const int64_t limit = int64_t{ 1 } << 61;
+			auto computed = analysis.checked.computed_constants.find(declaration);
+			if (computed != analysis.checked.computed_constants.end()) {
+				const bool usable = std::abs(computed->second) < limit && (computed->second >= 0 || !is_unsigned(found.type));
+				return usable ? std::optional<int64_t>(computed->second) : std::nullopt;
+			}
+			if (analysis.wanted != nullptr && is_computable(declaration->checked.get(), value, 0)
+				&& std::find(analysis.wanted->begin(), analysis.wanted->end(), declaration) == analysis.wanted->end()) {
+				analysis.wanted->push_back(declaration);
+			}
+			return std::nullopt;
+		}
+
 		// ---------------------------------------------------------------------------------------------
 		// Expressions
 
@@ -1816,7 +1904,7 @@ namespace hemera {
 			return std::nullopt;
 		}
 
-		Chain evaluate_name(Analysis& analysis, ast::Node* node, const CheckedNode* found) {
+		Chain evaluate_name(Analysis& analysis, const CheckedNode* found) {
 			Chain chain;
 			if (found == nullptr || ValueKind::POISONED == found->kind) {
 				chain.pathless = true;
@@ -1852,7 +1940,7 @@ namespace hemera {
 				return chain;
 			}
 			chain.pathless = true;
-			if (auto value = constant_value(&analysis.checked, node, 0)) {
+			if (auto value = named_constant(analysis, *found)) {
 				chain.value = constant(*value);
 			}
 			// A constant string's count is its literal's length
@@ -2424,7 +2512,7 @@ namespace hemera {
 				next.type = found->type;
 				if (ast::NodeType::DOT_ACCESS == type) {
 					if (ValueKind::PACKAGE == current.kind) {
-						next = evaluate_name(analysis, arguments[0], found);
+						next = evaluate_name(analysis, found);
 					}
 					else if (ValueKind::TYPE == current.kind) {
 						// An enum's member
@@ -2680,14 +2768,14 @@ namespace hemera {
 			}
 			const CheckedNode* head = head_of(analysis, node);
 			if (node->children.empty() || head == nullptr) {
-				Chain chain = evaluate_name(analysis, node, head != nullptr ? head : whole);
+				Chain chain = evaluate_name(analysis, head != nullptr ? head : whole);
 				if (ValueKind::BUILTIN_FUNCTION == chain.kind && is_text(node->value.value, "todo")) {
 					chain.never_returns = true;
 				}
 				return chain;
 			}
 			ast::Node* name = head->next > 0 ? node->children[head->next - 1] : node;
-			Chain current = evaluate_name(analysis, name, head);
+			Chain current = evaluate_name(analysis, head);
 			if (ValueKind::BUILTIN_FUNCTION == current.kind && is_text(name->value.value, "todo")) {
 				current.never_returns = true;
 			}
@@ -2907,6 +2995,16 @@ namespace hemera {
 				&& ZERO != right.term && nonnegative(right)
 				&& proves(analysis, facts, right.term, left.term, left.offset - right.offset - right.spread)) {
 				result.at_most_term = std::make_pair(left.term, left.offset);
+				result.taken = std::make_pair(right.term, right.offset + right.spread);
+				result.nonnegative = true;
+			}
+			// And a constant from that, like n - i - 1: from 0 to n - 1, with b + 1 at most a
+			if (TokenType::OPERATOR_MINUS == op && !left.known && left.taken.has_value() && left.at_most_term.has_value()
+				&& right.known && ZERO == right.term && 0 == right.spread && right.offset >= 0
+				&& proves(analysis, facts, left.taken->first, left.at_most_term->first,
+					left.at_most_term->second - left.taken->second - right.offset)) {
+				result.at_most_term = std::make_pair(left.at_most_term->first, left.at_most_term->second - right.offset);
+				result.taken = left.taken;
 				result.nonnegative = true;
 			}
 			// A bounded value divided by a positive constant, or shifted right
@@ -4424,8 +4522,8 @@ namespace hemera {
 					value = evaluate(analysis, facts, value_node);
 				}
 			}
-			else if (names.size() == 1) {
-				// A variable without a value starts at zero
+			else if (names.size() == 1 && value_node == nullptr) {
+				// A variable without a value starts at zero; one declared --- as whatever was there
 				value = constant(0);
 			}
 			if (names.size() != 1 || is_wildcard(names[0])) {
@@ -5087,12 +5185,13 @@ namespace hemera {
 	}
 
 	bool check_bounds(const CheckedBody& checked, ast::Node* body, TypeInfoFunction const* type, const std::string& file_path,
-		bool reporting, std::unordered_map<const ast::Node*, bool>* nonzero_divisors) {
+		bool reporting, std::unordered_map<const ast::Node*, bool>* nonzero_divisors, std::vector<Declaration*>* wanted) {
 
 		Analysis analysis{ checked, type, file_path, { TermInfo{} }, {}, {}, {}, 0, {}, 0, {}, {} };
 		analysis.silent = !reporting;
 		std::unordered_map<const ast::Node*, int> divisors;
 		analysis.divisors = nonzero_divisors != nullptr ? &divisors : nullptr;
+		analysis.wanted = wanted;
 		find_address_taken(analysis, body);
 		find_deferred_writes(analysis, body, false);
 		Facts facts;

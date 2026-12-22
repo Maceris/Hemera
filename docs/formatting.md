@@ -126,8 +126,8 @@ With no path, it formats standard input to standard output. A path is a file or 
 formatted, folders inside it too, several at once. `--check` writes nothing and lists the files that would change;
 `--write` writes them. Without either, one file goes to standard output. `--threads=N` formats N files at once,
 rather than one per processor. It exits with 0 when every file was already formatted or was written, 1 when `--check`
-found one that would change, and 2 for an error, which leaves that file as it was. A file keeps its line endings, going
-by its first one.
+found one that would change, and 2 for an error, which leaves that file as it was. A file keeps its line endings, those most
+of its lines have where they're mixed.
 
 What it does:
 
@@ -144,6 +144,8 @@ What it does:
   chain is on one line as a whole, or broken throughout.
 * One space each side of `::`, `:=`, `=`, `->`, `=>`, binary operators and the `:` of `name : Type`, parameters
   included; none inside brackets or in ranges.
+* A `case`'s values that don't fit on its line go on more lines, as many to each as fit, indented one level.
+* A multiline string's lines take the rest of theirs, so the comma after one in a list is on a line of its own.
 * 4 or more similar declarations in a row (constants, struct fields, enum members) line up their `:`, `::` and `=`, as
   long as no line is padded by more than 30 spaces. A blank line or a comment on its own line ends a run.
 * Imports are sorted by location (`base:`, `std:`, `user:`, `vendor:`, then relative folders), then the location's

@@ -14,11 +14,12 @@
 namespace hemera::formatting {
 
 	std::string_view newline_of(std::string_view source) {
-		const size_t line_feed = source.find('\n');
-		if (line_feed != std::string_view::npos && line_feed > 0 && source[line_feed - 1] == '\r') {
-			return "\r\n";
+		size_t with_return = 0;
+		size_t alone = 0;
+		for (size_t at = source.find('\n'); at != std::string_view::npos; at = source.find('\n', at + 1)) {
+			++(at > 0 && '\r' == source[at - 1] ? with_return : alone);
 		}
-		return "\n";
+		return with_return > alone ? "\r\n" : "\n";
 	}
 
 	Result format_source(std::string_view source, std::string_view file_path, size_t width) {

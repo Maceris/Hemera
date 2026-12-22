@@ -110,6 +110,142 @@ hs_make_flags #foreign(STRUCTS)   : fn(on : bool, level : u8, delta : i16) -> Fl
 hs_add_long3 #foreign(STRUCTS) : fn(a : Long3, b : Long3, k : i64) -> Long3 : ---
 hs_add_vec3 #foreign(STRUCTS) : fn(a : Vec3, b : Vec3) -> Vec3 : ---
 
+// The other way: C calls these, half with a context and half without, with the structs it passes
+hs_call_point #foreign(STRUCTS) : fn(f : (fn(p : Point) -> Point #calling_convention(.c))) -> i64 : ---
+give_point #calling_convention(.c) :: fn(p : Point) -> Point {
+    return Point.{x = p.y, y = p.x + 1}
+}
+
+hs_call_bytes3 #foreign(STRUCTS) : fn(f : (fn(b : Bytes3) -> Bytes3 #calling_convention(.c) #no_context)) -> i64 : ---
+give_bytes3 #calling_convention(.c) #no_context :: fn(b : Bytes3) -> Bytes3 {
+    return Bytes3.{a = b.c, b = b.b, c = b.a}
+}
+
+hs_call_vec2 #foreign(STRUCTS) : fn(f : (fn(v : Vec2) -> Vec2 #calling_convention(.c))) -> f64 : ---
+give_vec2 #calling_convention(.c) :: fn(v : Vec2) -> Vec2 {
+    return Vec2.{x = v.y, y = v.x}
+}
+
+hs_call_vec3 #foreign(STRUCTS) : fn(
+    f : (fn(a : Vec3, b : Vec3) -> Vec3 #calling_convention(.c) #no_context)
+) -> f64 : ---
+give_vec3 #calling_convention(.c) #no_context :: fn(a : Vec3, b : Vec3) -> Vec3 {
+    return Vec3.{x = a.x + b.x, y = a.y + b.y, z = a.z + b.z}
+}
+
+hs_call_double2 #foreign(STRUCTS) : fn(f : (fn(v : Double2) -> Double2 #calling_convention(.c))) -> f64 : ---
+give_double2 #calling_convention(.c) :: fn(v : Double2) -> Double2 {
+    return Double2.{x = v.y, y = v.x}
+}
+
+hs_call_double4 #foreign(STRUCTS) : fn(
+    f : (fn(v : Double4, k : f64) -> Double4 #calling_convention(.c) #no_context)
+) -> f64 : ---
+give_double4 #calling_convention(.c) #no_context :: fn(v : Double4, k : f64) -> Double4 {
+    return Double4.{x = v.w, y = v.z, z = v.y, w = v.x * k}
+}
+
+hs_call_mixed #foreign(STRUCTS) : fn(f : (fn(m : Mixed) -> Mixed #calling_convention(.c))) -> f64 : ---
+give_mixed #calling_convention(.c) :: fn(m : Mixed) -> Mixed {
+    return Mixed.{a = m.a + 1, b = m.b * 2.0}
+}
+
+hs_call_int3 #foreign(STRUCTS) : fn(f : (fn(v : Int3) -> Int3 #calling_convention(.c) #no_context)) -> i64 : ---
+give_int3 #calling_convention(.c) #no_context :: fn(v : Int3) -> Int3 {
+    return Int3.{a = v.c, b = v.b, c = v.a}
+}
+
+hs_call_long3 #foreign(STRUCTS) : fn(
+    f : (fn(a : Long3, b : Long3, k : i64) -> Long3 #calling_convention(.c))
+) -> i64 : ---
+give_long3 #calling_convention(.c) :: fn(a : Long3, b : Long3, k : i64) -> Long3 {
+    return Long3.{a = a.a + b.a + k, b = a.b + b.b + k, c = a.c + b.c + k}
+}
+
+hs_call_flags #foreign(STRUCTS) : fn(f : (fn(v : Flags) -> Flags #calling_convention(.c) #no_context)) -> i64 : ---
+give_flags #calling_convention(.c) #no_context :: fn(v : Flags) -> Flags {
+    return Flags.{on = !v.on, level = v.level * 2, delta = v.delta - 1}
+}
+
+take_integers #calling_convention(.c) :: fn(
+    a : i64,
+    b : i64,
+    c : i64,
+    d : i64,
+    e : i64,
+    f : i64,
+    g : i64,
+    s : Int3,
+    h : i64,
+    m : Mixed,
+    p : Point
+) -> i64 {
+    spilled := s.a == 1 && s.b == 2 && s.c == 3 && h == 8 && m.a == 3 && m.b == 0.5 && p.x == 2 && p.y == 1
+    return if spilled { a + b * 10 + c * 100 + d * 1000 + e * 10000 + f * 100000 + g * 1000000 } else { 0 }
+}
+
+take_floats #calling_convention(.c) :: fn(a : Double4, b : Double4, c : Double2, d : f64, e : Vec2, f : f32) -> f64 {
+    first := a.x * 1000.0 + a.y * 100.0 + a.z * 10.0 + a.w
+    second := b.x * 1000.0 + b.y * 100.0 + b.z * 10.0 + b.w
+    return first + second * 10000.0 + c.x + c.y * 0.5 + d * 0.5 + e.x * 100000000.0 + e.y * 1000000000.0 + cast[f64](f)
+}
+
+take_integers_bare #calling_convention(.c) #no_context :: fn(
+    a : i64,
+    b : i64,
+    c : i64,
+    d : i64,
+    e : i64,
+    f : i64,
+    g : i64,
+    s : Int3,
+    h : i64,
+    m : Mixed,
+    p : Point
+) -> i64 {
+    spilled := s.a == 1 && s.b == 2 && s.c == 3 && h == 8 && m.a == 3 && m.b == 0.5 && p.x == 2 && p.y == 1
+    return if spilled { a + b * 10 + c * 100 + d * 1000 + e * 10000 + f * 100000 + g * 1000000 } else { 0 }
+}
+
+take_floats_bare #calling_convention(.c) #no_context :: fn(
+    a : Double4,
+    b : Double4,
+    c : Double2,
+    d : f64,
+    e : Vec2,
+    f : f32
+) -> f64 {
+    first := a.x * 1000.0 + a.y * 100.0 + a.z * 10.0 + a.w
+    second := b.x * 1000.0 + b.y * 100.0 + b.z * 10.0 + b.w
+    return first + second * 10000.0 + c.x + c.y * 0.5 + d * 0.5 + e.x * 100000000.0 + e.y * 1000000000.0 + cast[f64](f)
+}
+
+hs_call_integers_spill #foreign(STRUCTS) : fn(
+    f : (fn(
+        a : i64,
+        b : i64,
+        c : i64,
+        d : i64,
+        e : i64,
+        f : i64,
+        g : i64,
+        s : Int3,
+        h : i64,
+        m : Mixed,
+        p : Point
+    ) -> i64 #calling_convention(.c) #no_context)
+) -> i64 : ---
+hs_call_floats_spill #foreign(STRUCTS) : fn(
+    f : (fn(
+        a : Double4,
+        b : Double4,
+        c : Double2,
+        d : f64,
+        e : Vec2,
+        f : f32
+    ) -> f64 #calling_convention(.c) #no_context)
+) -> f64 : ---
+
 hs_integers_spill #foreign(STRUCTS) : fn(
     a : i64,
     b : i64,
@@ -279,6 +415,49 @@ main :: fn() -> int {
     )
     if everything != 1002.0 + 1111.0 + 10101.0 + 111.0 + 10101.0 + 10101.0 + 11.0 + 5.0 + 0.5 {
         return 52
+    }
+
+    // C calling Hemera's functions with them
+    if hs_call_point(give_point) != 4004 {
+        return 60
+    }
+    if hs_call_bytes3(give_bytes3) != 70605 {
+        return 61
+    }
+    if hs_call_vec2(give_vec2) != 26.5 {
+        return 62
+    }
+    if hs_call_vec3(give_vec3) != 175.625 {
+        return 63
+    }
+    if hs_call_double2(give_double2) != 21.0 {
+        return 64
+    }
+    if hs_call_double4(give_double4) != 4325.0 {
+        return 65
+    }
+    if hs_call_mixed(give_mixed) != 71.0 {
+        return 66
+    }
+    if hs_call_int3(give_int3) != 30201 {
+        return 67
+    }
+    if hs_call_long3(give_long3) != 152637 {
+        return 68
+    }
+    if hs_call_flags(give_flags) != 105995 {
+        return 69
+    }
+    if hs_call_integers_spill(take_integers_bare) != 7654321 {
+        return 70
+    }
+    if hs_call_floats_spill(take_floats_bare) != 4356781236.5 {
+        return 71
+    }
+    // By name from Hemera, it's a call like any other
+    turned :: give_point(Point.{x = 1, y = 2})
+    if turned.x != 2 || turned.y != 2 || give_bytes3(Bytes3.{a = 1, b = 2, c = 3}).a != 3 {
+        return 72
     }
     return 42
 }

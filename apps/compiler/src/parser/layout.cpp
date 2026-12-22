@@ -12,6 +12,7 @@ namespace hemera::layout {
 		constexpr Doc HARD_LINE = 3;
 		constexpr Doc LITERAL_LINE = 4;
 		constexpr Doc BREAK_PARENT = 5;
+		constexpr Doc END_LINE = 6;
 	}
 
 	size_t width_of(std::string_view text) {
@@ -30,6 +31,7 @@ namespace hemera::layout {
 		parts.push_back(Part{ Kind::HARD_LINE, false, 0, 0, 0 });
 		parts.push_back(Part{ Kind::LITERAL_LINE, false, 0, 0, 0 });
 		parts.push_back(Part{ Kind::BREAK_PARENT, true, 0, 0, 0 });
+		parts.push_back(Part{ Kind::END_LINE, false, 0, 0, 0 });
 	}
 
 	Doc Document::add(Part part) {
@@ -64,6 +66,10 @@ namespace hemera::layout {
 
 	Doc Document::break_parent() {
 		return BREAK_PARENT;
+	}
+
+	Doc Document::end_line() {
+		return END_LINE;
 	}
 
 	Doc Document::line_suffix(Doc doc) {
@@ -213,6 +219,7 @@ namespace hemera::layout {
 				break;
 			case Kind::EMPTY:
 			case Kind::SOFT_LINE:
+			case Kind::END_LINE:
 				break;
 			}
 		}
@@ -289,6 +296,8 @@ namespace hemera::layout {
 			case Kind::HARD_LINE:
 			case Kind::LITERAL_LINE:
 				return true;
+			// What it ends the line of is measured with its own line break, or as a line of its own
+			case Kind::END_LINE:
 			case Kind::EMPTY:
 			case Kind::BREAK_PARENT:
 				break;
@@ -310,6 +319,9 @@ namespace hemera::layout {
 		std::vector<Command> stack{ Command{ 0, false, doc, 0 } };
 		// Line suffixes waiting for the line's end, in the order they came
 		std::vector<Command> suffixes;
+		// Whether END_LINE ended the line, and the indent text after it starts at
+		bool line_ended = false;
+		size_t ended_indent = 0;
 
 		auto remaining = [&]() {
 			return static_cast<int64_t>(width) - column;
@@ -328,14 +340,29 @@ namespace hemera::layout {
 			stack.pop_back();
 			const Part& part = parts[command.doc];
 			switch (part.kind) {
-			case Kind::TEXT:
+			case Kind::TEXT: {
+				uint32_t spaces = 0;
+				if (line_ended) {
+					while (spaces < part.count && ' ' == texts[part.first + spaces]) {
+						++spaces;
+					}
+					if (spaces == part.count) {
+						break;
+					}
+					out.append(newline);
+					pending_indent = ended_indent;
+					pending_spaces = 0;
+					column = static_cast<int64_t>(ended_indent);
+					line_ended = false;
+				}
 				out.append(pending_indent, ' ');
 				out.append(pending_spaces, ' ');
 				pending_indent = 0;
 				pending_spaces = 0;
-				out.append(texts, part.first, part.count);
-				column += part.width;
+				out.append(texts, part.first + spaces, part.count - spaces);
+				column += part.width - spaces;
 				break;
+			}
 			case Kind::CONCAT:
 				for (uint32_t i = part.count; i > 0; --i) {
 					stack.push_back(Command{ command.indent, command.flat, children[part.first + i - 1], 0, command.forced });
@@ -417,11 +444,16 @@ namespace hemera::layout {
 					break;
 				}
 				out.append(newline);
+				line_ended = false;
 				pending_spaces = 0;
 				pending_indent = part.kind == Kind::LITERAL_LINE ? 0 : command.indent;
 				column = static_cast<int64_t>(pending_indent);
 				break;
 			}
+			case Kind::END_LINE:
+				line_ended = true;
+				ended_indent = command.indent;
+				break;
 			case Kind::EMPTY:
 			case Kind::BREAK_PARENT:
 				break;

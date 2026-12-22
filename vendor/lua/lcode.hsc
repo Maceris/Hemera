@@ -2125,7 +2125,8 @@ luaK_infix :: fn(fs : ptr[mut FuncState], op : BinOpr, v : ptr[mut expdesc]) -> 
         case .OPR_AND: luaK_goiftrue(fs, v)? // go ahead only if 'v' is true
         case .OPR_OR: luaK_goiffalse(fs, v)? // go ahead only if 'v' is false
         case .OPR_CONCAT: luaK_exp2nextreg(fs, v)? // operand must be on the stack
-        case .OPR_ADD, .OPR_SUB, .OPR_MUL, .OPR_DIV, .OPR_IDIV, .OPR_MOD, .OPR_POW, .OPR_BAND, .OPR_BOR, .OPR_BXOR, .OPR_SHL, .OPR_SHR:
+        case .OPR_ADD, .OPR_SUB, .OPR_MUL, .OPR_DIV, .OPR_IDIV, .OPR_MOD, .OPR_POW, .OPR_BAND, .OPR_BOR, .OPR_BXOR,
+            .OPR_SHL, .OPR_SHR:
             if tonumeral(v, null) == 0 {
                 _ = luaK_exp2anyreg(fs, v)?
             }

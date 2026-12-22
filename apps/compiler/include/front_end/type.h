@@ -454,6 +454,17 @@ namespace hemera {
 		/// pointer, null for None, with no tag (docs/types.md, Optional Types).
 		/// </summary>
 		bool null_is_none = false;
+		/// <summary>
+		/// From #owned(release), as a struct's (TypeInfoStruct): the function that releases one, by name, as written.
+		/// A union holding an owned value is owned without it, but names no function.
+		/// </summary>
+		bool is_owned = false;
+		InternedString release_package = nullptr;
+		InternedString release_name = nullptr;
+		/// <summary>
+		/// For an instance of a generic union, its declaration, with the generic and the arguments.
+		/// </summary>
+		const struct Declaration* instance = nullptr;
 
 		explicit TypeInfoUnion(InternedString name);
 

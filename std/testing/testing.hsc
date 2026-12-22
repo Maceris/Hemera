@@ -1,5 +1,6 @@
 package testing
 
+import compiler from "base:compiler"
 import runtime from "base:runtime"
 import hashing from "std:hashing"
 import reflection from "std:reflection"
@@ -7,7 +8,10 @@ import text_buffer from "std:text_buffer"
 
 /** How many of a test's failures are kept in full; past these, failures are only counted. */
 MAX_FAILURES :: 8
-/** How many bytes of a failure's message, of its values' text, and of its notes are kept; past these, text is cut. */
+/**
+ * How many bytes of a failure's message, of its values' text, and of its notes are kept; text that needs more is cut,
+ * and ends with "..." to say so.
+ */
 TEXT_BYTES :: 160
 /** How many notes a test can have at once (note); one past these is counted, not kept. */
 MAX_NOTES :: 4
@@ -180,21 +184,91 @@ text_of :: fn(text : ptr[Text]) -> string {
 }
 
 /**
- * Put text in fixed space, as much as fits.
+ * Put text in fixed space, as much as fits. Text built up in a buffer first needs one with room for more than
+ * TEXT_BYTES, so that what didn't fit is seen here, and marked.
  *
  * @param from The text, any length.
- * @return It in a Text, cut at TEXT_BYTES.
+ * @return It in a Text; one longer than TEXT_BYTES is cut, before a whole UTF-8 character, to end with "...".
  */
 text_from :: fn(from : string) -> Text {
     made := Text.{}
-    for character in from {
-        if made.count >= made.bytes.count {
+    kept := from.count
+    if from.count > TEXT_BYTES {
+        kept = TEXT_BYTES - CUT_MARK.count
+        // Back to where the character that doesn't fit starts, past its bytes after the first, 10xxxxxx
+        loop {
+            if kept == 0 || kept >= from.count || (cast[u8](from[kept]) & 0xC0) != 0x80 {
+                break
+            }
+            kept -= 1
+        }
+    }
+    for character, i in from {
+        if i >= kept || made.count >= made.bytes.count {
             break
         }
         made.bytes[made.count] = cast[u8](character)
         made.count += 1
     }
+    if from.count > TEXT_BYTES {
+        for character in CUT_MARK {
+            if made.count >= made.bytes.count {
+                break
+            }
+            made.bytes[made.count] = cast[u8](character)
+            made.count += 1
+        }
+    }
     return made
+}
+
+/** What text that was cut ends with. */
+CUT_MARK :: "..."
+
+/**
+ * Release what a result holds when that's an owner (docs/memory.md, Owned Types), once it's been checked; nothing for a
+ * value or an error that isn't one.
+ *
+ * @param result The result, moved in. Each owner in it is of a type that names its release function in #owned(...).
+ */
+release_result :: fn[V, E](result : Result[V, E]) {
+    #if !compiler.satisfies(compiler.Copyable(Result[V, E])) {
+        // A Result[void, E]'s Ok holds nothing
+        #if size_of(V) == 0 {
+            match moved(result) {
+                case Ok => {}
+                case Error(error) => release_value(error)
+            }
+        }
+        #else {
+            match moved(result) {
+                case Ok(value) => release_value(value)
+                case Error(error) => release_value(error)
+            }
+        }
+    }
+}
+
+/**
+ * Give back a value it's given, so what an owner holds can be moved out of it: matching a call's result gives the
+ * bindings ownership, where matching an owner itself only lends them what it holds.
+ *
+ * @param value The value, moved in when it's an owner.
+ * @return The same value, moved out.
+ */
+moved :: fn[R](value : R) -> R {
+    return value
+}
+
+/**
+ * Release a value if it's an owner, and otherwise do nothing.
+ *
+ * @param value The value, moved in when it's an owner, of a type that names its release function in #owned(...).
+ */
+release_value :: fn[V](value : V) {
+    #if !compiler.satisfies(compiler.Copyable(V)) {
+        compiler.release(value)
+    }
 }
 
 /**
@@ -241,7 +315,7 @@ record :: fn(t : ptr[mut T], message : string, detail : string, location : runti
         return void
     }
     failure := Failure.{location = location, message = text_from(message), detail = text_from(detail)}
-    storage : u8[TEXT_BYTES]
+    storage : u8[TEXT_BYTES + 1]
     notes := text_buffer.make(storage)
     for &note, i in t.notes {
         if i >= t.note_count {
@@ -276,7 +350,7 @@ record_formatted :: fn(
     detail : Text,
     location : runtime.SourceCodeLocation
 ) {
-    storage : u8[TEXT_BYTES]
+    storage : u8[TEXT_BYTES + 1]
     formatted := text_buffer.make(storage)
     text_buffer.append_format(&formatted, message, values)
     record(
@@ -333,7 +407,7 @@ append_shown :: fn(text : ptr[mut text_buffer.TextBuffer], value : any) {
  * @return The detail, cut at TEXT_BYTES.
  */
 detail_of :: fn(parts : string[], values : any[]) -> Text {
-    storage : u8[TEXT_BYTES]
+    storage : u8[TEXT_BYTES + 1]
     detail := text_buffer.make(storage)
     for part, i in parts {
         text_buffer.append(&detail, part)
@@ -620,7 +694,8 @@ expect_same_items :: fn[V](
  * Check that a result is Ok, reporting its error if it isn't.
  *
  * @param t The test's state, which a failure is recorded in.
- * @param result The result, of any Result type.
+ * @param result The result, of any Result type. One that holds an owner is moved in, and what it holds is released once
+ *     it's checked: require_ok gives an owner back.
  * @param message Why it should succeed: a format string, %1 the result.
  * @param location Where the check is; the caller's own.
  * @return True if it was Ok; false, the failure recorded, if not.
@@ -631,6 +706,7 @@ expect_ok :: fn[V, E](
     message #format(result) : string,
     location := #caller_location
 ) -> bool {
+    defer release_result(result)
     match result {
         case Ok => return true
         case Error(error) => {
@@ -650,7 +726,8 @@ expect_ok :: fn[V, E](
  * Check that a result is a particular error, reporting what it was if it isn't.
  *
  * @param t The test's state, which a failure is recorded in.
- * @param result The result, of any Result type whose error is comparable with ==.
+ * @param result The result, of any Result type whose error is comparable with ==; one that holds an owner is moved in,
+ *     and released once it's checked.
  * @param wanted The error it should be.
  * @param message Why it should fail so: a format string, %1 the result and %2 wanted.
  * @param location Where the check is; the caller's own.
@@ -663,6 +740,7 @@ expect_error :: fn[V, E](
     message #format(result, wanted) : string,
     location := #caller_location
 ) -> bool {
+    defer release_result(result)
     match result {
         case Ok => {
             record_formatted(
@@ -693,7 +771,7 @@ expect_error :: fn[V, E](
  * Check that a result is an error, any of them.
  *
  * @param t The test's state, which a failure is recorded in.
- * @param result The result, of any Result type.
+ * @param result The result, of any Result type; one that holds an owner is moved in, and released once it's checked.
  * @param message Why it should fail: a format string, %1 the result.
  * @param location Where the check is; the caller's own.
  * @return True if it was an Error; false, the failure recorded with what it held, if it was Ok.
@@ -704,6 +782,7 @@ expect_any_error :: fn[V, E](
     message #format(result) : string,
     location := #caller_location
 ) -> bool {
+    defer release_result(result)
     if result is_error {
         return true
     }
@@ -732,7 +811,8 @@ expect_any_error :: fn[V, E](
  * Check that a result is one of several errors.
  *
  * @param t The test's state, which a failure is recorded in.
- * @param result The result, of any Result type whose error is comparable with ==.
+ * @param result The result, of any Result type whose error is comparable with ==; one that holds an owner is moved in,
+ *     and released once it's checked.
  * @param errors The errors any of which will do.
  * @param message Why it should fail so: a format string, %1 the result and %2 errors.
  * @param location Where the check is; the caller's own.
@@ -745,6 +825,7 @@ expect_error_in :: fn[V, E](
     message #format(result, errors) : string,
     location := #caller_location
 ) -> bool {
+    defer release_result(result)
     match result {
         case Ok => {
             record_formatted(
@@ -864,7 +945,7 @@ note :: fn(t : ptr[mut T], format_string : string, values : any...) {
     if index >= t.notes.count {
         return void
     }
-    storage : u8[TEXT_BYTES]
+    storage : u8[TEXT_BYTES + 1]
     text := text_buffer.make(storage)
     text_buffer.append_format(&text, format_string, values)
     t.notes[index] = text_from(text_buffer.as_string(&text))
@@ -1095,7 +1176,8 @@ require_same_items :: fn[V](
  * Require a result to be Ok, giving its value, as expect_ok checks; ending the test with ? if it isn't.
  *
  * @param t The test's state, which a failure is recorded in.
- * @param result The result, of any Result type; one of Result[void, E] gives Ok with nothing.
+ * @param result The result, of any Result type; one of Result[void, E] gives Ok with nothing. One that holds an owner
+ *     is moved in: its value is given back, and an error is released once it's recorded.
  * @param message As expect_ok's.
  * @param location Where the check is; the caller's own.
  * @return The Ok value; Error(Failed), the failure recorded with the error, if it was an Error.
@@ -1114,10 +1196,14 @@ require_ok :: fn[V, E](
         return .Error(.Failed)
     }
     #else {
-        match result {
+        if result is_error {
+            _ = expect_ok(t, result, message, location)
+            return .Error(.Failed)
+        }
+        match moved(result) {
             case Ok(value) => return .Ok(value)
             case Error(error) => {
-                _ = expect_ok(t, result, message, location)
+                release_value(error)
                 return .Error(.Failed)
             }
         }

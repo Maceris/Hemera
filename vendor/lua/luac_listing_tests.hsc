@@ -309,7 +309,8 @@ PrintCode :: fn(out : ptr[mut strings.Builder], g : ptr[global_State], f : ptr[P
                 PrintConstant(out, f, c)
             case .OP_SHLI: strings.builder_append_format(out, "% % %", a, b, sc)
             case .OP_SHRI: strings.builder_append_format(out, "% % %", a, b, sc)
-            case .OP_ADD, .OP_SUB, .OP_MUL, .OP_MOD, .OP_POW, .OP_DIV, .OP_IDIV, .OP_BAND, .OP_BOR, .OP_BXOR, .OP_SHL, .OP_SHR:
+            case .OP_ADD, .OP_SUB, .OP_MUL, .OP_MOD, .OP_POW, .OP_DIV, .OP_IDIV, .OP_BAND, .OP_BOR, .OP_BXOR, .OP_SHL,
+                .OP_SHR:
                 strings.builder_append_format(out, "% % %", a, b, c)
             case .OP_MMBIN:
                 strings.builder_append_format(out, "% % %", a, b, c)

@@ -509,8 +509,7 @@ test_env :: fn(t : ptr[mut testing.T], vm : ptr[mut Vm], grants : EnvGrants, loc
     made := make_env(vm, &grants)
     match compiler.take(&made) {
         case Ok(env) => {
-            held := env
-            return compiler.take(&held)
+            return env
         }
         case Error(error) => {
             testing.fail(t, error.message, location)
@@ -788,8 +787,7 @@ test_ref :: fn(
     restore_top(L, base)
     match compiler.take(&made) {
         case Ok(ref) => {
-            held := ref
-            return compiler.take(&held)
+            return ref
         }
         case Error(error) => {
             testing.fail(t, error.message, location)
@@ -804,9 +802,7 @@ ref_value :: fn(t : ptr[mut testing.T], ref : ptr[Ref], location := #caller_loca
     copied := copy_ref(ref)
     match compiler.take(&copied) {
         case Ok(copy) => {
-            held := copy
-            value : Value = .Ref(compiler.take(&held))
-            return compiler.take(&value) // Hemera: a union literal returned isn't a move (as Result literals, hemera_issues)
+            return .Ref(copy)
         }
         case Error(error) => {
             testing.fail(t, error.message, location)

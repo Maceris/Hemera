@@ -256,7 +256,7 @@ str_reverse :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
     // Bounds: the free area has at least l bytes, and l is s's length
     runtime.assert(p.count >= l && s.count == l, "a bound upstream's callers keep")
     for i in 0..<l {
-        p[i] = s[l - 1 - i] // Hemera: upstream's l - i - 1 isn't proven in bounds, l - 1 - i is (hemera_issues)
+        p[i] = s[l - i - 1]
     }
     luaL_pushresultsize(&b, l)?
     return .Ok(1)

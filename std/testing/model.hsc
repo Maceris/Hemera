@@ -191,7 +191,7 @@ check_model :: fn(
             if model.problem.count > 0 {
                 fail(t, model.problem)
             }
-            storage : u8[TEXT_BYTES]
+            storage : u8[TEXT_BYTES + 1]
             schedule := text_buffer.make(storage)
             text_buffer.append_format(
                 &schedule,

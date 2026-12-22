@@ -606,8 +606,9 @@ Hemera's runtime, not the port:
   worth 19% in the experiment.
 * **`binary_trees`** (1.27-1.29 on Windows and macOS, 1.20 on Linux): every new block is zeroed (`lmem.hsc`, where
   C's `realloc` leaves it as it is; about 5%), besides the dispatch and bounds costs above.
-* **`strings`** (1.24 on Windows, 1.32 on Linux, 1.04 on macOS): Hemera zeroes a `luaL_Buffer` on the stack though
-  it's declared `---` (a Hemera issue, about 5%); the rest isn't broken down.
+* **`strings`** (1.24 on Windows, 1.32 on Linux, 1.04 on macOS): measured while Hemera still
+  zeroed a `luaL_Buffer` on the stack though it's declared `---`. It doesn't any more: 1.15 on Windows, within the
+  1.2x target; Linux and macOS haven't been measured again.
 
 `coro_ui` has no target: on Windows the port takes 0.28 of C's time, since C Lua yields with `longjmp`, which Windows'
 C library does by unwinding the stack, and the port's yields are returns; elsewhere it's 1.11-1.21.

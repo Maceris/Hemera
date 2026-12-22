@@ -46,6 +46,17 @@ namespace hemera {
 		return name != nullptr ? std::string(std::string_view(*name)) : std::string("_");
 	}
 
+	// A directive's arguments, like close and !copies of #owned(close, !copies).
+	static std::vector<ast::Node*> arguments_of(const ast::Node* directive) {
+		std::vector<ast::Node*> arguments;
+		for (ast::Node* argument : directive->children) {
+			if (ast::NodeType::PAREN_GROUP != argument->node_type) {
+				arguments.push_back(argument);
+			}
+		}
+		return arguments;
+	}
+
 	ast::Node* definition_value(ast::Node* definition) {
 		for (size_t i = 1; i < definition->children.size(); ++i) {
 			if (is_separator(definition->children[i])) {
@@ -103,6 +114,16 @@ namespace hemera {
 					 * field, may be checked before its body is (docs/memory.md). One with a condition, for the
 					 * instances it's true for, waits for the body, which works the condition out
 					 */
+					if (ast::NodeType::UNION == value_type) {
+						auto made = static_cast<TypeInfoUnion*>(type);
+						made->instance = declaration->generic != nullptr ? declaration : nullptr;
+						for (const ast::Node* child : value->children) {
+							if (ast::NodeType::DIRECTIVE == child->node_type && is_text(child->value.value, "#owned")
+								&& arguments_of(child).size() == 1) {
+								made->is_owned = true;
+							}
+						}
+					}
 					if (ast::NodeType::STRUCT == value_type) {
 						auto structure = static_cast<TypeInfoStruct*>(type);
 						for (const ast::Node* child : value->children) {
@@ -110,10 +131,7 @@ namespace hemera {
 								continue;
 							}
 							const std::string_view directive(*child->value.value);
-							size_t arguments = 0;
-							for (const ast::Node* argument : child->children) {
-								arguments += ast::NodeType::PAREN_GROUP != argument->node_type ? 1 : 0;
-							}
+							const size_t arguments = arguments_of(child).size();
 							if (directive == "#secret") {
 								structure->is_secret = true;
 							}
@@ -1708,6 +1726,35 @@ namespace hemera {
 		return Progress::DONE;
 	}
 
+	// #owned(release), or #owned(release, condition) for the instances it's true for, on a struct or a union.
+	template <typename Holder>
+	static Progress owned_directive(Walk& walk, ast::Node* directive, Holder* type) {
+		const std::vector<ast::Node*> arguments = arguments_of(directive);
+		ast::Node* release = arguments.empty() ? nullptr : arguments[0];
+		if (release == nullptr || ast::NodeType::IDENTIFIER != release->node_type) {
+			return type_error(walk, ErrorCode::E4014, directive, "#owned names the function that releases one, like #owned(release)");
+		}
+		type->is_owned = true;
+		type->release_name = release->value.value;
+		type->release_package = nullptr;
+		if (release->children.size() >= 2 && ast::NodeType::DOT_ACCESS == release->children[0]->node_type) {
+			type->release_package = release->value.value;
+			type->release_name = release->children[1]->value.value;
+		}
+		if (arguments.size() >= 2) {
+			ConstantValue condition;
+			Progress progress = evaluate_in(walk, arguments[1], condition);
+			if (progress != Progress::DONE) {
+				return progress;
+			}
+			if (ConstantValue::Kind::BOOLEAN != condition.kind) {
+				return type_error(walk, ErrorCode::E4014, arguments[1], "#owned's condition is a bool");
+			}
+			type->is_owned = condition.boolean;
+		}
+		return Progress::DONE;
+	}
+
 	static bool has_owned_directive(const ast::Node* node) {
 		for (const ast::Node* child : node->children) {
 			if (ast::NodeType::DIRECTIVE == child->node_type && is_text(child->value.value, "#owned")) {
@@ -1832,34 +1879,9 @@ namespace hemera {
 					}
 				}
 				else if (is_text(child->value.value, "#owned")) {
-					// #owned(release), or #owned(release, condition) for the instances it's true for
-					std::vector<ast::Node*> arguments;
-					for (ast::Node* argument : child->children) {
-						if (ast::NodeType::PAREN_GROUP != argument->node_type) {
-							arguments.push_back(argument);
-						}
-					}
-					ast::Node* release = arguments.empty() ? nullptr : arguments[0];
-					if (release == nullptr || ast::NodeType::IDENTIFIER != release->node_type) {
-						return type_error(walk, ErrorCode::E4014, child, "#owned names the function that releases one, like #owned(release)");
-					}
-					type->is_owned = true;
-					type->release_name = release->value.value;
-					type->release_package = nullptr;
-					if (release->children.size() >= 2 && ast::NodeType::DOT_ACCESS == release->children[0]->node_type) {
-						type->release_package = release->value.value;
-						type->release_name = release->children[1]->value.value;
-					}
-					if (arguments.size() >= 2) {
-						ConstantValue condition;
-						Progress progress = evaluate_in(walk, arguments[1], condition);
-						if (progress != Progress::DONE) {
-							return progress;
-						}
-						if (ConstantValue::Kind::BOOLEAN != condition.kind) {
-							return type_error(walk, ErrorCode::E4014, arguments[1], "#owned's condition is a bool");
-						}
-						type->is_owned = condition.boolean;
+					Progress progress = owned_directive(walk, child, type);
+					if (progress != Progress::DONE) {
+						return progress;
 					}
 				}
 				if (type->is_scoped && type->is_unrestricted) {
@@ -2100,7 +2122,17 @@ namespace hemera {
 		}
 		type->variants.clear();
 		for (ast::Node* child : node->children) {
-			if (ast::NodeType::IDENTIFIER == child->node_type) {
+			if (ast::NodeType::DIRECTIVE == child->node_type) {
+				if (!is_text(child->value.value, "#owned")) {
+					return type_error(walk, ErrorCode::E4014, child, std::format("a union can be #owned, but not {}",
+						name_text(child->value.value)));
+				}
+				Progress progress = owned_directive(walk, child, type);
+				if (progress != Progress::DONE) {
+					return progress;
+				}
+			}
+			else if (ast::NodeType::IDENTIFIER == child->node_type) {
 				UnionVariant variant;
 				variant.name = child->value.value;
 				type->variants.push_back(variant);
@@ -2842,7 +2874,9 @@ namespace hemera {
 	}
 
 	Progress compute_instance(Walk& walk, Declaration* instance) {
-		ast::Node* value = generic_node(instance->generic != nullptr ? instance->generic : instance);
+		// The tree its names were looked up in (resolve_instance): its own, when it inserts code, or else the generic's
+		ast::Node* value = generic_node(instance->generic != nullptr && instance->node == instance->generic->node
+			? instance->generic : instance);
 		// Bind the generic parameters to the instance's arguments, with a function's around one declared in it
 		walk.generic_types = instance->outer_generic_types;
 		walk.generic_values = instance->outer_generic_values;
@@ -2923,11 +2957,9 @@ namespace hemera {
 		if (TypeInfoVariant::ALIAS == instance->type_value->variant) {
 			return alias_body(walk, instance->node, static_cast<TypeInfoAlias*>(instance->type_value));
 		}
-		// A type with a tree of its own, whose members it inserted, lays that out
-		ast::Node* members = instance->generic != nullptr && instance->node != instance->generic->node ? generic_node(instance) : value;
 		if (TypeInfoVariant::STRUCT == instance->type_value->variant) {
-			return struct_body(walk, members, static_cast<TypeInfoStruct*>(instance->type_value));
+			return struct_body(walk, value, static_cast<TypeInfoStruct*>(instance->type_value));
 		}
-		return union_body(walk, members, static_cast<TypeInfoUnion*>(instance->type_value));
+		return union_body(walk, value, static_cast<TypeInfoUnion*>(instance->type_value));
 	}
 }

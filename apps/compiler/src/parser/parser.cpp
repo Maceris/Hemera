@@ -444,9 +444,10 @@ namespace hemera::parser {
 	}
 
 	ast::Node* file(std::string_view file_path, MyVector<Token>& tokens,
-		Allocator<ast::Node> node_alloc, ast::QuoteTable* quotes)
+		Allocator<ast::Node> node_alloc, ast::QuoteTable* quotes, bool write_releases)
 	{
 		ParserState state(file_path, tokens, node_alloc, quotes);
+		state.write_releases = write_releases;
 
 		Token current(TokenType::START_OF_FILE, 0, 0);
 		ast::Node* node = node_alloc.new_object<ast::Node>(ast::NodeType::FILE, current);
@@ -1033,6 +1034,85 @@ namespace hemera::parser {
 		return true;
 	}
 
+	static bool is_marked_release(const ast::Node* name) {
+		return ast::NodeType::IDENTIFIER == name->node_type && std::any_of(name->children.begin(), name->children.end(),
+			[](const ast::Node* child) {
+				return ast::NodeType::DIRECTIVE == child->node_type && child->value.value != nullptr
+					&& child->value.value->compare("#release") == 0;
+			});
+	}
+
+	/*
+	 * defer compiler.release(name), for a name marked #release (docs/memory.md, Owned Types). Its nodes are where the name
+	 * is, for errors about them, but take up none of the source, which the name itself is written in.
+	 */
+	static ast::Node* release_of(ParserState* state, const ast::Node* name) {
+		Token at = name->value;
+		at.offset = Token::NO_SPAN;
+		at.length = 0;
+		auto made = [&](ast::NodeType type, TokenType token, InternedString text) {
+			Token here = at;
+			here.type = token;
+			here.value = text;
+			return state->node_alloc.new_object<ast::Node>(type, here);
+		};
+		ast::Node* defer = made(ast::NodeType::DEFER, TokenType::KEYWORD_DEFER, nullptr);
+		ast::Node* call = made(ast::NodeType::IDENTIFIER, TokenType::IDENTIFIER, intern(std::string(ast::RELEASE_CALL)));
+		call->children.push_back(made(ast::NodeType::PAREN_GROUP, TokenType::SYM_LPAREN, nullptr));
+		call->children.push_back(made(ast::NodeType::IDENTIFIER, TokenType::IDENTIFIER, name->value.value));
+		defer->children.push_back(call);
+		return defer;
+	}
+
+	// The names a declaration, or a parameter, is of.
+	static std::vector<const ast::Node*> declared_names(const ast::Node* declaration) {
+		if (declaration->children.empty()) {
+			return {};
+		}
+		const ast::Node* names = declaration->children[0];
+		return ast::NodeType::LIST == names->node_type ? std::vector<const ast::Node*>(names->children.begin(), names->children.end())
+			: std::vector<const ast::Node*>{ names };
+	}
+
+	// After a declaration was added to statements, the release of each of its names marked #release.
+	static void write_releases(ParserState* state, ast::Node& statements) {
+		if (!state->write_releases || statements.children.empty()
+			|| ast::NodeType::DEFINITION != statements.children.back()->node_type) {
+			return;
+		}
+		for (const ast::Node* name : declared_names(statements.children.back())) {
+			if (is_marked_release(name)) {
+				statements.children.push_back(release_of(state, name));
+			}
+		}
+	}
+
+	// At the start of a function's body, the release of each of its parameters marked #release, the last run first.
+	static void write_parameter_releases(ParserState* state, const ast::Node* function, ast::Node* body) {
+		if (!state->write_releases) {
+			return;
+		}
+		std::vector<ast::Node*> releases;
+		for (const ast::Node* list : function->children) {
+			if (ast::NodeType::LIST != list->node_type) {
+				continue;
+			}
+			for (const ast::Node* parameter : list->children) {
+				const bool has_default = ast::NodeType::BINARY_OPERATOR == parameter->node_type && !parameter->children.empty();
+				const ast::Node* declared = has_default ? parameter->children[0] : parameter;
+				const std::vector<const ast::Node*> names = ast::NodeType::IDENTIFIER == declared->node_type
+					? std::vector<const ast::Node*>{ declared } : declared_names(declared);
+				for (const ast::Node* name : names) {
+					if (is_marked_release(name)) {
+						releases.push_back(release_of(state, name));
+					}
+				}
+			}
+			break;
+		}
+		body->children.insert(body->children.begin(), releases.begin(), releases.end());
+	}
+
 	bool function_decl(ParserState* state, ast::Node& parent) {
 		ExprResult sig = function_signature(state);
 		if (!sig.success) {
@@ -1048,6 +1128,7 @@ namespace hemera::parser {
 		if (!result.success) {
 			return false;
 		}
+		write_parameter_releases(state, sig.result, result.result);
 		parent.children.push_back(result.result);
 		return true;
 	}
@@ -1097,6 +1178,11 @@ namespace hemera::parser {
 
 		if (expect(state, TokenType::SYM_LBRACK)) {
 			if (!generic_tag(state, node, true)) {
+				return false;
+			}
+		}
+		while (expect(state, TokenType::DIRECTIVE)) {
+			if (!directive_with_arguments(state, &node).success) {
 				return false;
 			}
 		}
@@ -2150,6 +2236,9 @@ namespace hemera::parser {
 			state->statement_start = start;
 			const bool parsed = statement(state, block_node);
 			state->statement_start = enclosing_start;
+			if (parsed) {
+				write_releases(state, block_node);
+			}
 			// One that made nothing of what's there would be met again and again: skipping goes on past it
 			if (!parsed || state->current == start) {
 				skip_statement(state, start);
@@ -4024,6 +4113,7 @@ namespace hemera::parser {
 					delete_node(state->node_alloc, with_part);
 					return false;
 				}
+				write_releases(state, with_block);
 			}
 			if (!skip(state, TokenType::SYM_RBRACE)) {
 				report_error_on_last_token(state, ErrorCode::E3019,
@@ -4268,6 +4358,7 @@ namespace hemera::parser {
 				if (!statement(state, *statements)) {
 					return false;
 				}
+				write_releases(state, *statements);
 			} while (!expect(state, TokenType::KEYWORD_CASE)
 				&& !expect(state, TokenType::SYM_RBRACE)
 				&& !expect(state, TokenType::END_OF_FILE)

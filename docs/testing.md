@@ -170,6 +170,10 @@ followed by `?`: a failure ends the test there, for when what follows can't go o
 file :: testing.require_ok(t, os.open(path, .READ), "the fixture is there")? // stops if it isn't
 ```
 
+An assertion given a `Result` takes it: a value or an error in it that's an [owner](memory.md#owned-types) is released
+with its type's release function once it's been looked at, all but the value a `require_ok` gives back, which is the
+test's to release.
+
 What was found is reported under the message, the values written as `%` writes them, so any type that formats can be
 compared: `expected 5400, got 5300`. A string is written in double quotes, with its quotes, backslashes and control
 characters escaped, so an empty one, or one with a trailing space, can be seen: `expected "a", got ""`.
@@ -250,8 +254,8 @@ how many tests there were. A test that failed before skipping is reported as fai
 ### Fixed Space
 
 Nothing allocates: a test's failures go into fixed space in `T`, the first `testing.MAX_FAILURES` of them in full and
-a count of any more, each message, value and note cut at `testing.TEXT_BYTES`, and up to `testing.MAX_NOTES` notes at
-once, and a property test's cases go in `testing.Case`s on the runner's stack, a few at once while one is shrunk. So
+a count of any more, each message, value and a failure's notes together cut at `testing.TEXT_BYTES`, ending with `...`
+where they were, and up to `testing.MAX_NOTES` notes at once, and a property test's cases go in `testing.Case`s on the runner's stack, a few at once while one is shrunk. So
 tests work in freestanding code with no allocator, like a kernel's.
 
 ## Running Tests

@@ -222,7 +222,7 @@ release_script_failure :: fn(failure : ScriptFailure) {
 }
 
 /** What a run came to. Owned when it holds values, a tag or a failure: release_step gives them back. */
-Step :: union {
+Step :: union #owned(release_step) {
     /** The script awaits this token, which has no value yet; it runs again once post gives it one. */
     Awaiting(Token),
     /** The script awaits the tag (a copy of its name); it runs again once post_tag reaches it. */
@@ -253,24 +253,6 @@ release_step :: fn(step #escaping : Step) {
         case Failed(failure) => release_script_failure(failure)
         case _ => {}
     }
-}
-
-/** A Yielded step holding values. */
-yielded_step :: fn(values #escaping : Value[..]) -> Step {
-    held := values
-    return .Yielded(compiler.take(&held)) // Hemera: a union literal doesn't move an owner (hemera_issues)
-}
-
-/** A Finished step holding values. */
-finished_step :: fn(values #escaping : Value[..]) -> Step {
-    held := values
-    return .Finished(compiler.take(&held)) // Hemera: a union literal doesn't move an owner (hemera_issues)
-}
-
-/** A step as a successful Result. */
-ok_step :: fn(step #escaping : Step) -> Result[Step, HostError] {
-    held := step
-    return .Ok(compiler.take(&held)) // Hemera: a Result literal doesn't move an owner (hemera_issues)
 }
 
 /** open_scripts_state's step: the token metatable, and the tokens table, its reference into data (an i32). */
@@ -532,7 +514,7 @@ new_script :: fn(
         case Ok => {}
         case Error(error) => {
             free_slot(state, index)
-            return failed[ScriptId](error)
+            return .Error(error)
         }
     }
     _ = lua.lua_rawgeti(L, lua.LUA_REGISTRYINDEX, cast[lua.lua_Integer](request.pin))
@@ -765,15 +747,15 @@ run :: fn(vm : ptr[mut Vm], id : ScriptId, budget : i64?, allocator := context.a
         }
         make_ready(state, id.index, 0)
         values := read_results(thread, nresults, allocator)?
-        return ok_step(yielded_step(values))
+        return .Ok(.Yielded(values))
     }
     if status == lua.LUA_OK {
         record.status = .Finished
         values := read_results(thread, nresults, allocator)?
-        return ok_step(finished_step(values))
+        return .Ok(.Finished(values))
     }
     record.status = .Failed
-    return ok_step(failure_of(vm, thread, status, allocator))
+    return .Ok(failure_of(vm, thread, status, allocator))
 }
 
 /** An AwaitingTag step with a copy of name. */
@@ -809,10 +791,10 @@ read_results :: fn(
         case Ok => {}
         case Error(error) => {
             release_values(values)
-            return failed[Value[..]](error)
+            return .Error(error)
         }
     }
-    return .Ok(compiler.take(&values)) // Hemera: a Result literal doesn't move an owner (hemera_issues)
+    return .Ok(values)
 }
 
 /** read_results' work: the values from first to top of L added to values, strings copied up to STEP_STRING_BYTES. */
@@ -851,22 +833,15 @@ read_bounded :: fn(
         }
         if as_ref {
             ref := new_ref(L, index, allocator)?
-            value := value_of_ref(compiler.take(&ref))
-            runtime.array_add(values, compiler.take(&value)) // within the capacity reserved: no allocation
+            runtime.array_add(values, Value.Ref(ref)) // within the capacity reserved: no allocation
         }
         else {
             value := read_value(L, index, allocator)?
-            runtime.array_add(values, compiler.take(&value)) // within the capacity reserved: no allocation
+            runtime.array_add(values, value) // within the capacity reserved: no allocation
         }
         index += 1
     }
     return .Ok
-}
-
-/** A Ref Value holding ref. */
-value_of_ref :: fn(ref #escaping : Ref) -> Value {
-    held := ref
-    return .Ref(compiler.take(&held)) // Hemera: a union literal doesn't move an owner (hemera_issues)
 }
 
 /** A string copy from allocator: text's; "" when there's no memory for it. */
@@ -1531,10 +1506,10 @@ close_thread :: fn(
             return .Ok // the script's own failure, which run reported
         }
         error := error_at(L, -1, status, allocator)
-        return .Error(compiler.take(&error)) // Hemera: a Result literal doesn't move an owner (hemera_issues)
+        return .Error(error)
     }
     error := error_at(thread, -1, status, allocator)
-    return .Error(compiler.take(&error)) // Hemera: a Result literal doesn't move an owner (hemera_issues)
+    return .Error(error)
 }
 
 /**

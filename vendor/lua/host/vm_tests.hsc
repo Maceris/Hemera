@@ -65,8 +65,7 @@ require_ok :: fn[V](
     held := result
     match compiler.take(&held) {
         case Ok(value) => {
-            kept := value
-            return .Ok(compiler.take(&kept)) // Hemera: a Result literal doesn't move an owner (hemera_issues)
+            return .Ok(value)
         }
         case Error(error) => {
             fail_with(t, error, what, location)
@@ -103,14 +102,12 @@ require_failure :: fn[V](
     held := result
     match compiler.take(&held) {
         case Ok(value) => {
-            kept := value
-            release(kept)
+            release(value)
             testing.fail(t, what, location)
             return .Error(.Failed)
         }
         case Error(error) => {
-            kept := error
-            return .Ok(compiler.take(&kept)) // Hemera: a Result literal doesn't move an owner (hemera_issues)
+            return .Ok(error)
         }
     }
 }
@@ -160,8 +157,7 @@ call_failing :: fn(
     release_values(none)
     match compiler.take(&held) {
         case Ok(values) => {
-            kept := values
-            release_values(kept)
+            release_values(values)
             testing.fail(t, "an error")
             return .Error(.Failed)
         }
@@ -279,10 +275,9 @@ values_cross_both_ways #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     runtime.array_add(&arguments, Value.Int(-3))
     runtime.array_add(&arguments, Value.Float(0.25))
     text := require_ok(t, string_value("x\u{0}y"), "a string")?
-    runtime.array_add(&arguments, compiler.take(&text))
+    runtime.array_add(&arguments, text)
     table := ref_at(t, results, 6)?
-    table_value : Value = .Ref(compiler.take(&table))
-    runtime.array_add(&arguments, compiler.take(&table_value))
+    runtime.array_add(&arguments, Value.Ref(table))
     described := call_with(t, &vm, &function, arguments)?
     defer release_values(described)
     testing.expect(t, is_string(described, 0, "nil boolean integer float string table x\u{0}y"), "each value as itself")
@@ -430,8 +425,7 @@ refs_survive_collections_until_released #test :: fn(t : ptr[mut testing.T]) -> t
     defer release_ref(reader)
     arguments : Value[..]
     copy := require_ok(t, copy_ref(&ref), "a copy")?
-    copy_value : Value = .Ref(compiler.take(&copy))
-    runtime.array_add(&arguments, compiler.take(&copy_value))
+    runtime.array_add(&arguments, Value.Ref(copy))
     seen := call_with(t, &vm, &reader, arguments)?
     defer release_values(seen)
     testing.expect(t, is_int(seen, 0, 0), "not collected while pinned")
@@ -691,7 +685,7 @@ values_cross_from_a_suspended_thread #test :: fn(t : ptr[mut testing.T]) -> test
     // the reply pushed onto the suspended thread, and the result read once it's finished
     reply : Value[..]
     text := require_ok(t, string_value("done"), "a string")?
-    runtime.array_add(&reply, compiler.take(&text))
+    runtime.array_add(&reply, text)
     pushed := push_values(&vm, co, reply)
     release_values(reply)
     require_done(t, pushed, "pushed")?
@@ -850,8 +844,7 @@ frame_filler :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
 /** Adds the integers 0 to count - 1 to values. */
 add_ints :: fn(values : ptr[mut Value[..]], count : int) {
     for i in 0..<count {
-        item := Value.Int(cast[lua.lua_Integer](i))
-        runtime.array_add(values, compiler.take(&item)) // Hemera: a union literal to array_add (hemera_issues)
+        runtime.array_add(values, Value.Int(cast[lua.lua_Integer](i)))
     }
 }
 

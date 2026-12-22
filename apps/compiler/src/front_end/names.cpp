@@ -989,6 +989,10 @@ namespace hemera {
 	}
 
 	static Progress walk_identifier(Walk& walk, ast::Node* node, Need need) {
+		// What the parser writes for a #release, found by the checker whatever's imported
+		if (is_text(node->value.value, ast::RELEASE_CALL)) {
+			return walk_postfix(walk, node, 0, need);
+		}
 		ast::Node* qualifier = nullptr;
 		if (node->children.size() >= 2
 			&& ast::NodeType::DOT_ACCESS == node->children[0]->node_type
@@ -3272,6 +3276,10 @@ namespace hemera {
 
 	Progress evaluate_in(Walk& walk, ast::Node* expression, ConstantValue& result) {
 		return evaluate(walk, expression, result);
+	}
+
+	Progress evaluate_constant(Walk& walk, ast::Node* where, Declaration* declaration, ConstantValue& result) {
+		return evaluate_declaration(walk, where, declaration, result);
 	}
 
 	Progress named_declaration_in(Walk& walk, ast::Node* node, Declaration*& declaration) {

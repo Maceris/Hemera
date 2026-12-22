@@ -387,10 +387,6 @@ namespace hemera::ast {
 				return *this << d.text(text);
 			}
 
-			bool empty() const {
-				return items.empty();
-			}
-
 			Doc doc() const {
 				return d.concat(items);
 			}
@@ -819,7 +815,9 @@ namespace hemera::ast {
 						}
 						body << d.line();
 					}
-					body << items[i];
+					// A multiline string on lines of its own already needs no line break before it, or deeper indent
+					auto own_lines = strings_on_own_lines.find(items[i]);
+					body << (own_lines != strings_on_own_lines.end() ? d.if_break(own_lines->second, items[i]) : items[i]);
 				}
 				const Doc inside = body.doc();
 				/*
@@ -1791,6 +1789,9 @@ namespace hemera::ast {
 					else if (is_insert(child)) {
 						variants.emplace_back(child, d.concat({ host(child, directive(child)), text(",") }));
 					}
+					else if (NodeType::DIRECTIVE == child->node_type) {
+						out << " " << directive(child);
+					}
 					else if (NodeType::WHERE_CLAUSE == child->node_type) {
 						out << where_clause(child);
 					}
@@ -2346,21 +2347,22 @@ namespace hemera::ast {
 						out << nl() << directive(item);
 						continue;
 					}
-					Parts entries = parts();
+					std::vector<Doc> entry_docs;
 					const Node* body = nullptr;
 					for (const Node* part : item->children) {
 						if (NodeType::BLOCK == part->node_type) {
 							body = part;
 						}
 						else {
-							entries << (entries.empty() ? "" : ", ") << case_entry(part);
+							entry_docs.push_back(case_entry(part));
 						}
 					}
+					const Doc entries = case_entries(entry_docs);
 					// A block alone goes on the case's line, as case .A: { ... }
 					const bool one_block = body != nullptr && body->children.size() == 1 && NodeType::BLOCK == body->children[0]->node_type;
 					if (one_block) {
 						const Doc block_doc = statement(body->children[0]);
-						out << nl() << host(item, d.concat({ text("case "), entries.doc(), text(": "), block_doc }));
+						out << nl() << host(item, d.concat({ text("case "), entries, text(": "), block_doc }));
 						continue;
 					}
 					// A statement alone stays on the case's line where it fits, as case 1: x += 1 (B7)
@@ -2368,18 +2370,36 @@ namespace hemera::ast {
 						const Doc statement_doc = statement(body->children[0]);
 						if (d.flat_width(statement_doc) != SIZE_MAX) {
 							const Doc one_line = d.group(d.concat({
-								text("case "), entries.doc(), text(":"), d.indent(d.concat({ d.line(), statement_doc })),
+								text("case "), entries, text(":"), d.indent(d.concat({ d.line(), statement_doc })),
 							}));
 							out << nl() << host(item, one_line);
 							continue;
 						}
-						out << nl() << host(item, d.concat({ text("case "), entries.doc(), text(":"), d.indent(d.concat({ nl(), statement_doc })) }));
+						out << nl() << host(item, d.concat({ text("case "), entries, text(":"), d.indent(d.concat({ nl(), statement_doc })) }));
 						continue;
 					}
 					const Doc statements = body != nullptr ? statement_lines(body) : EMPTY;
-					out << nl() << host(item, d.concat({ text("case "), entries.doc(), text(":"), statements }));
+					out << nl() << host(item, d.concat({ text("case "), entries, text(":"), statements }));
 				}
 				return d.concat({ text("{"), d.indent(d.isolate(out.doc())), nl(), text("}") });
+			}
+
+			/*
+			 * A case's or arm's entries, packed onto as few lines as fit (B8), those after the first indented one level
+			 * from the case.
+			 */
+			Doc case_entries(const std::vector<Doc>& entries) {
+				if (entries.size() < 2) {
+					return entries.empty() ? EMPTY : entries[0];
+				}
+				std::vector<Doc> filled;
+				for (size_t i = 0; i < entries.size(); ++i) {
+					if (i > 0) {
+						filled.push_back(d.line());
+					}
+					filled.push_back(i + 1 < entries.size() ? d.concat({ entries[i], text(",") }) : entries[i]);
+				}
+				return d.indent(d.fill(filled));
 			}
 
 			// A case's or arm's entry: a literal, a range, Enum.Member, .Member, _, or a pattern like Some(x).
@@ -2437,9 +2457,11 @@ namespace hemera::ast {
 					}
 					Parts line = parts();
 					line << "case ";
+					std::vector<Doc> entries;
 					for (size_t i = 0; i + 1 < arm->children.size(); ++i) {
-						line << (i > 0 ? ", " : "") << case_entry(arm->children[i]);
+						entries.push_back(case_entry(arm->children[i]));
 					}
+					line << case_entries(entries);
 					line << " => " << (arm->children.empty() ? EMPTY : statement(arm->children.back()));
 					lines.emplace_back(arm, host(arm, line.doc()));
 				}
@@ -2564,18 +2586,25 @@ namespace hemera::ast {
 
 			/*
 			 * A literal as written. A multiline string, a line per token each starting with \\, starts on the
-			 * next line, its lines 4 deeper than the line it's on (L3).
+			 * next line, its lines 4 deeper than the line it's on (L3). Each takes the rest of its line, so what
+			 * comes after the string, like the comma of a list, is on the line after it. As a broken list's item,
+			 * it's on lines of its own already (strings_on_own_lines).
 			 */
+			std::unordered_map<Doc, Doc> strings_on_own_lines;
+
 			Doc literal(const Node* node) {
 				if (!is_multiline_string(node)) {
 					return text(text_of(node));
 				}
 				Parts out = parts();
-				out << nl() << string_line(text_of(node));
+				out << string_line(text_of(node));
 				for (const Node* line : node->children) {
 					out << nl() << string_line(text_of(line));
 				}
-				return d.indent(out.doc());
+				const Doc lines = out.doc();
+				const Doc on_next_line = d.concat({ d.indent(d.concat({ nl(), lines })), d.end_line() });
+				strings_on_own_lines[on_next_line] = d.concat({ lines, d.end_line() });
+				return on_next_line;
 			}
 
 			// A multiline string's line, without the line break its token's text ends with.

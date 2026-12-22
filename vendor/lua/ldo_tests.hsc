@@ -44,8 +44,7 @@ string_at :: fn(L : ptr[mut lua_State], o : StkId) -> string {
 /** Sets byte i (below LUA_EXTRASPACE) of the main thread's extra space to v. */
 note :: fn(L : ptr[mut lua_State], i : i32, v : u8) {
     at := cast[usize](cast[u32](i))
-    if at >= fromstate(mainthread(G(L))).extra_.count {
-        // Hemera: LUA_EXTRASPACE, which the bounds prover can't see through #run
+    if at >= LUA_EXTRASPACE {
         abort_state("note: past the extra space")
     }
     fromstate(mainthread(G(L))).extra_[at] = v
@@ -54,8 +53,7 @@ note :: fn(L : ptr[mut lua_State], i : i32, v : u8) {
 /** Byte i (below LUA_EXTRASPACE) of the main thread's extra space. */
 noted :: fn(L : ptr[mut lua_State], i : i32) -> u8 {
     at := cast[usize](cast[u32](i))
-    if at >= fromstate(mainthread(G(L))).extra_.count {
-        // Hemera: LUA_EXTRASPACE, which the bounds prover can't see through #run
+    if at >= LUA_EXTRASPACE {
         abort_state("noted: past the extra space")
     }
     return fromstate(mainthread(G(L))).extra_[at]

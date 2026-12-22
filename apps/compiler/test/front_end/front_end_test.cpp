@@ -1051,6 +1051,10 @@ TEST(FrontEnd, ReportsBodyErrors)
 		{ "bounds_own_min", hemera::ErrorCode::E4031 },
 		// Another package's constant, through a cast in this one, is proven past the end as a literal would be
 		{ "bounds_other_constant", hemera::ErrorCode::E4031 },
+		// A #run constant's value is proven past the end too, n - i - 1 may wrap, and a --- local's value isn't known
+		{ "bounds_run_constant", hemera::ErrorCode::E4031 },
+		{ "bounds_mirror_past", hemera::ErrorCode::E4031 },
+		{ "bounds_uninitialized", hemera::ErrorCode::E4031 },
 		// docs/types.md, Bounded Fields: what's stored past a field's #at_most, its address, and the directive misused
 		{ "bounds_at_most_store", hemera::ErrorCode::E4048 },
 		{ "bounds_at_most_grows", hemera::ErrorCode::E4048 },
@@ -1430,7 +1434,7 @@ TEST(FrontEnd, ChecksOwners)
 	FrontEndFixture fixture;
 
 	std::vector<hemera::ErrorCode> errors = process_package(fixture, scenario("owned_errors"));
-	ASSERT_EQ(errors.size(), 14) << reported(errors);
+	ASSERT_EQ(errors.size(), 18) << reported(errors);
 	for (hemera::ErrorCode error : errors) {
 		EXPECT_EQ(error, hemera::ErrorCode::E4035);
 	}
@@ -1452,6 +1456,10 @@ TEST(FrontEnd, ChecksOwners)
 		"a still owns its value on one path to here, but not on another: move or release it on both",
 		"a is used after it was moved or released, at line 88",
 		"file still owns its value where its scope ends, at line 112",
+		"a is used after it was moved or released, at line 120",
+		"slot still owns its value where its scope ends, at line 135",
+		"file is part of what it came from, only borrowed here",
+		"a is moved or released each time around this loop, so the next time around it has nothing",
 	}) {
 		EXPECT_NE(all.find(expected), std::string::npos) << expected << "\n\nin:\n" << all;
 	}

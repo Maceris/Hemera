@@ -92,6 +92,13 @@ namespace hemera::layout {
 		/// </summary>
 		Doc group(Doc doc);
 
+		/// <summary>
+		/// Ends the line it's on: text printed next, before any other line break, starts a new line at the indent here,
+		/// without its leading spaces. Nothing when a line break comes next anyway. For what takes the rest of its line, like
+		/// a multiline string's lines.
+		/// </summary>
+		Doc end_line();
+
 		/// <summary>broken where the group it's in is broken, and flat where it's flat.</summary>
 		Doc if_break(Doc broken, Doc flat = EMPTY);
 
@@ -151,6 +158,7 @@ namespace hemera::layout {
 			FILL,
 			ISOLATE,
 			FLAT,
+			END_LINE,
 		};
 
 		/*

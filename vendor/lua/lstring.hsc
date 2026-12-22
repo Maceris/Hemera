@@ -260,10 +260,8 @@ luaS_resize :: fn(L : ptr[mut lua_State], nsize : i32) -> Result[void, Thrown] {
 
 /** Replaces each string in the API string cache that will be collected (a white one) with memerrmsg, which is fixed. */
 luaS_clearcache :: fn(g : ptr[mut global_State]) {
-    for i in 0..<g.strcache.count {
-        // Hemera: STRCACHE_N, which the bounds prover can't see through #run
-        for j in 0..<g.strcache[i].count {
-            // Hemera: STRCACHE_M, as above
+    for i in 0..<STRCACHE_N {
+        for j in 0..<STRCACHE_M {
             entry := bit_cast[ptr[mut TString]](g.strcache[i][j])
             if iswhite(obj2gco(entry)) {
                 // will entry be collected?
@@ -292,13 +290,9 @@ luaS_init :: fn(L : ptr[mut lua_State]) -> Result[void, Thrown] {
     memerrmsg := luaS_newliteral(L, MEMERRMSG)?
     g.memerrmsg = memerrmsg
     luaC_fix(L, obj2gco(memerrmsg)) // it should never be collected
-    for i in 0..<g.strcache.count {
-        /*
-         * Hemera: STRCACHE_N, which the bounds prover can't see through #run
-         * fill cache with valid strings
-         */
-        for j in 0..<g.strcache[i].count {
-            // Hemera: STRCACHE_M, as above
+    for i in 0..<STRCACHE_N {
+        // fill cache with valid strings
+        for j in 0..<STRCACHE_M {
             g.strcache[i][j] = memerrmsg
         }
     }
@@ -518,14 +512,10 @@ luaS_newlstr :: fn(L : ptr[mut lua_State], str : string, l : usize) -> Result[pt
  * @return The string; raises a memory error.
  */
 luaS_new :: fn(L : ptr[mut lua_State], str : string) -> Result[ptr[mut TString], Thrown] {
-    // Hemera: % STRCACHE_N, which the bounds prover can't see through #run; the row count is the same
-    i := cast[usize](point2uint(str.data)) % G(L).strcache.count // hash
+    i := cast[usize](point2uint(str.data)) % cast[usize](STRCACHE_N) // hash
     p := &G(L).strcache[i]
-    for j in 0..<p.count {
-        /*
-         * Hemera: STRCACHE_M, as above
-         * Upstream: strcmp; Hemera strings compare by their bytes and length
-         */
+    for j in 0..<STRCACHE_M {
+        // Upstream: strcmp; Hemera strings compare by their bytes and length
         cached := bit_cast[ptr[mut TString]](p[j])
         if str == getstring(cached) {
             // hit?
@@ -533,8 +523,7 @@ luaS_new :: fn(L : ptr[mut lua_State], str : string) -> Result[ptr[mut TString],
         }
     }
     // normal route
-    for j in 1..<p.count #reverse {
-        // Hemera: STRCACHE_M, as above
+    for j in 1..<STRCACHE_M #reverse {
         p[j] = p[j - 1] // move out last element
     }
     /*

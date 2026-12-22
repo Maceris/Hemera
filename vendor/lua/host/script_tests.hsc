@@ -139,9 +139,8 @@ chunk :: fn(vm : ptr[mut Vm], source : string, name : string) -> Ref {
 
 /** A script of source (chunk name) with no arguments; the program stops if it can't be made. */
 script_of :: fn(vm : ptr[mut Vm], source : string, name : string) -> ScriptId {
-    function := chunk(vm, source, name)
+    function #release := chunk(vm, source, name)
     made := new_script(vm, &function)
-    release_ref(function) // Hemera: #release isn't run on a return from a match arm (hemera_issues)
     match compiler.take(&made) {
         case Ok(script) => return script
         case Error(error) => stop_on(error)
@@ -153,8 +152,7 @@ run_step :: fn(vm : ptr[mut Vm], id : ScriptId, budget : i64?) -> Step {
     result := run(vm, id, budget)
     match compiler.take(&result) {
         case Ok(step) => {
-            held := step
-            return compiler.take(&held)
+            return step
         }
         case Error(error) => {
             step := failed_step(error.kind, error.message, context.allocator)

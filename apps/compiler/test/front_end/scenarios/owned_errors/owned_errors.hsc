@@ -114,5 +114,42 @@ ignored_through :: fn(opener: Opener) {
     }
 }
 
+// A variant's literal takes the owner it's given, so a has nothing left
+moved_into_a_variant :: fn() -> Result[File, int] {
+    a := open(1)
+    made := Result[File, int].Ok(a)
+    close(a)
+    return made
+}
+
+Slot :: union #owned(release_slot) {
+    Empty,
+    Full(File),
+}
+
+release_slot :: fn(slot : Slot) {
+    compiler.forget(slot)
+}
+
+// A union that's #owned is released like any other owner, whichever variant it holds
+never_released_union :: fn() {
+    slot := Slot.Empty
+}
+
+// What a match on a variable binds is still the variable's, so a variant can't take it
+borrowed_into_a_variant :: fn(slot : ptr[Slot]) -> Slot {
+    match slot^ {
+        case Full(file) => return .Full(file)
+        case Empty => return .Empty
+    }
+}
+
+variants_in_a_loop :: fn(slots : ptr[mut Slot[..]]) {
+    a := open(1)
+    for i in 0..<3 {
+        runtime.array_add(slots, Slot.Full(a))
+    }
+}
+
 main :: fn() {
 }

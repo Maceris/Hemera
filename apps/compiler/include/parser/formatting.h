@@ -28,7 +28,7 @@ namespace hemera::formatting {
 	};
 
 	/// <summary>
-	/// The line ending source uses, going by its first one: "\r\n" or "\n", and "\n" for a source with none.
+	/// The line ending most of source's lines use, "\r\n" or "\n": "\n" when as many use each, or there are none.
 	/// </summary>
 	std::string_view newline_of(std::string_view source);
 

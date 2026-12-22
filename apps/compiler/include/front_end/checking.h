@@ -230,6 +230,11 @@ namespace hemera {
 		/// </summary>
 		std::unordered_map<const void*, ConstantValue> generic_constants;
 		/// <summary>
+		/// The values of the integer constants the body names that only compile-time code gives, like N :: #run f() or
+		/// S :: size_of(T): only those a bounds proof that failed without them wanted (check_bounds).
+		/// </summary>
+		std::unordered_map<const struct Declaration*, int64_t> computed_constants;
+		/// <summary>
 		/// What each compiler.satisfies worked out, by its call's node (docs/types.md, Constraints).
 		/// </summary>
 		std::unordered_map<const ast::Node*, bool> satisfied;

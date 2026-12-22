@@ -69,3 +69,28 @@ checks_a_constrained_function_at_its_instances #test :: fn(t: ptr[mut testing.T]
     testing.expect_eq(t, bumped(0.5), 1.5, "the float instance's add! adds 1 to a float")
     return .Ok
 }
+
+/** A type of this package's, which a generic function that inserts code names. */
+Table :: struct {
+    count : int,
+}
+
+counted :: fn() -> compiler.Code {
+    return #code {
+        table.count += 1
+    }
+}
+
+bump :: fn[T](table : ptr[mut Table], value : T) -> T {
+    #insert counted()
+    again : Table = table^
+    table.count += again.count
+    return value
+}
+
+names_the_packages_types_beside_insertions #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    table := Table.{count = 2}
+    testing.expect_eq(t, bump(&table, 1.5) + bump(&table, 0.5), 2.0, "each gives its value back")
+    testing.expect_eq(t, table.count, 14, "2 and 1, doubled, and 1, doubled")
+    return .Ok
+}

@@ -25,6 +25,8 @@
 #include "middle_end/reflection.h"
 #include "../string_cache_guard.h"
 
+#include "llvm/IR/InstrTypes.h"
+#include "llvm/IR/IntrinsicInst.h"
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/Module.h"
 #include "llvm/Object/COFFImportFile.h"
@@ -708,6 +710,12 @@ TEST(Hosted, RunsTestsOverCases)
 	run_hosted("test_cases", hemera::TargetStackCheck::Off);
 }
 
+// std/testing over Results that own what they hold, released once each, and a failure's text that's cut (docs/testing.md).
+TEST(Hosted, TestsOwnedResults)
+{
+	run_hosted("testing_owned", hemera::TargetStackCheck::Off);
+}
+
 // std/testing: #test functions found through reflection, their assertions, and the runner's report (docs/testing.md).
 TEST(Hosted, RunsTests)
 {
@@ -851,6 +859,58 @@ TEST(Hosted, FloatCasts)
 {
 	run_hosted("float_casts", hemera::TargetStackCheck::Off, 42);
 	run_hosted("float_casts", hemera::TargetStackCheck::Off, 42, "", false, false, false, {}, false, "", "", false, "", true);
+}
+
+/*
+ * docs/types.md, Variables: a local declared with --- has nothing written to it, where one declared without a value is
+ * zeroed. Looked at in the LLVM IR, before anything's optimized.
+ */
+TEST(Hosted, LeavesUninitializedLocalsAlone)
+{
+	hemera::reset_reporting_storage();
+	StringCacheGuard string_cache;
+	mlir::MLIRContext context;
+	context.loadDialect<mlir::BuiltinDialect>();
+	context.loadDialect<hmir::HemeraDialect>();
+	mlir::OpBuilder builder(&context);
+	mlir::ModuleOp module = mlir::ModuleOp::create(builder, builder.getUnknownLoc(), "uninitialized");
+	auto program_info = std::make_unique<hemera::ProgramInfo>(&context, &builder, &module);
+	hemera::Options options;
+	options.input = std::filesystem::canonical(scenario("uninitialized"));
+	options.builtin_paths[hemera::BuiltinPackage::STD] = std::filesystem::canonical(std_folder());
+	options.stack_check = hemera::TargetStackCheck::Off;
+	options.optimization_level = hemera::OptimizationLevel::O0;
+	hemera::kick_off_processing(program_info.get(), &options);
+	ASSERT_EQ(hemera::error_count(), 0);
+	ASSERT_TRUE(hemera::generate_program(program_info.get(), options, module));
+	llvm::LLVMContext llvm_context;
+	std::unique_ptr<llvm::Module> lowered = hemera::lower_to_llvm(module, llvm_context, options);
+	ASSERT_NE(lowered, nullptr);
+
+	const auto writes = [&](std::string_view name) {
+		int count = 0;
+		llvm::Function* function = lowered->getFunction(name);
+		EXPECT_NE(function, nullptr) << name;
+		for (llvm::BasicBlock& block : *function) {
+			for (llvm::Instruction& instruction : block) {
+				count += llvm::isa<llvm::MemSetInst>(instruction) || llvm::isa<llvm::StoreInst>(instruction) ? 1 : 0;
+			}
+		}
+		return count;
+	};
+	EXPECT_EQ(writes("left_alone"), 0);
+	EXPECT_EQ(writes("zeroed"), 1);
+	module.erase();
+}
+
+/*
+ * docs/types.md, f16: every f16 to and from f32 and f64, and what's halfway between two and either side of it, at
+ * compile time and run time, optimized or not, which x86-64 without F16C does through functions the compiler defines.
+ */
+TEST(Hosted, ConvertsHalfFloats)
+{
+	run_hosted("half_conversions", hemera::TargetStackCheck::Off, 42);
+	run_hosted("half_conversions", hemera::TargetStackCheck::Off, 42, "", false, false, false, {}, false, "", "", false, "", true);
 }
 
 /*

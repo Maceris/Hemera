@@ -360,7 +360,7 @@ draw :: fn[V](source : ptr[mut Source], location := #caller_location) -> V {
  * @param value The value.
  */
 show :: fn(source : ptr[mut Source], value : any) {
-    storage : u8[TEXT_BYTES]
+    storage : u8[TEXT_BYTES + 1]
     text := text_buffer.make(storage)
     text_buffer.append(&text, text_of(&source.shown))
     if source.shown.count > 0 {
@@ -591,7 +591,7 @@ draw_into :: fn(source : ptr[mut Source], info : ptr[compiler.TypeInfo], at : ra
  */
 unsupported :: fn(source : ptr[mut Source], info : ptr[compiler.TypeInfo]) {
     if source.unsupported.count == 0 {
-        storage : u8[TEXT_BYTES]
+        storage : u8[TEXT_BYTES + 1]
         name := text_buffer.make(storage)
         text_buffer.append_type_name(&name, info)
         source.unsupported = text_from(text_buffer.as_string(&name))
@@ -848,7 +848,7 @@ check_property :: fn(t : ptr[mut T], property : Property) -> Outcome {
             continue
         }
         if source.unsupported.count > 0 {
-            storage : u8[TEXT_BYTES]
+            storage : u8[TEXT_BYTES + 1]
             message := text_buffer.make(storage)
             text_buffer.append_format(
                 &message,
@@ -912,7 +912,7 @@ report_shrunk :: fn(
         outcome = .Error(.Failed)
     }
     add_drawn(t, text_of(&source.shown))
-    storage : u8[TEXT_BYTES]
+    storage : u8[TEXT_BYTES + 1]
     found := text_buffer.make(storage)
     text_buffer.append_format(&found, format_string, values)
     text_buffer.append_format(
@@ -943,7 +943,7 @@ add_drawn :: fn(t : ptr[mut T], drawn : string) {
         if i >= t.failure_count {
             break
         }
-        storage : u8[TEXT_BYTES]
+        storage : u8[TEXT_BYTES + 1]
         text := text_buffer.make(storage)
         text_buffer.append(&text, text_of(&failure.notes))
         if failure.notes.count > 0 {

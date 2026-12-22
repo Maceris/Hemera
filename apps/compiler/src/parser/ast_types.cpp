@@ -97,6 +97,15 @@ namespace hemera::ast {
 		return "?";
 	}
 
+	bool is_written_release(const Node* statement) {
+		if (NodeType::DEFER != statement->node_type || statement->children.empty()) {
+			return false;
+		}
+		const Node* call = statement->children[0];
+		return NodeType::IDENTIFIER == call->node_type && call->value.value != nullptr
+			&& std::string_view(*call->value.value) == RELEASE_CALL;
+	}
+
 	static void dump(const Node* node, size_t depth, std::string& out) {
 		out.append(depth * 2, ' ');
 		out += name_of(node->node_type);

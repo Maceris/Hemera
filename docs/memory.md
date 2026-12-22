@@ -613,7 +613,7 @@ main :: fn() {
 The owner of an `#owned` value is the local or parameter holding it.
 
 * **Moving.** Giving the value to another local, passing it by value, returning it, or storing it (through a pointer,
-  in a struct or array literal, or with `array_add`) moves it: the owner can't be used again until it's given a new
+  in a struct, array or variant literal like `.Ok(file)`, or with `array_add`) moves it: the owner can't be used again until it's given a new
   value. A function taking one by value owns it, and has to release it or move it on.
 * **Borrowing.** Taking its address, reading its fields, comparing it, or giving it to an `any`, as `log_info` takes
   its values, leaves it where it is. A value given to an `#escaping` `any`, like a new thread's data, is moved.
@@ -626,10 +626,10 @@ The owner of an `#owned` value is the local or parameter holding it.
   drops only what's unwrapped: with `f` giving `Result[void, E]` and `E` owned, `f()?` as a statement keeps nothing
   that needs keeping, since an error is returned.
 * **Zero owns nothing.** An owner declared without a value owns nothing until it's given one, or until its address is
-  taken, since what it's given to may fill it, like `array_add(&files, file)`.
+  taken, since what it's given to may fill it, like `array_add(&files, file)`, in a loop or not.
 
-`#release` after an owner's name releases it where its scope ends, as `defer compiler.release(name)` written there
-would. An owner marked `#release` can't be moved, since whether to release it would depend on the path taken:
+`#release` after an owner's name releases it where its scope ends, whichever way it's left, exactly as
+`defer compiler.release(name)` written there would, so its type has to name its release function. An owner marked `#release` can't be moved, since whether to release it would depend on the path taken:
 
 ```
 consume :: fn(file #release : File) -> int {
@@ -643,6 +643,9 @@ buffer #release :: make_buffer(4096)
 
 * **A struct holding an owned value** is owned too, and says so with `#owned`, with a function of its own that
   releases what it holds. An instance of a generic is owned when it holds one, like `Optional[File]`.
+* **A union with a variant that holds one** is owned too, whichever variant a value is, and can name its release
+  function the same way, `Slot :: union #owned(release_slot) { Empty, Full(File) }`, so that `#release` and
+  `compiler.release` work on it. One that names none has its variants released by a `match`, or is ended by hand.
 * **A dynamic array** holds its elements, so `File[..]` is owned. `runtime.array_release(files, close_file)` releases
   each element with the function given, then frees the array.
 * **A view** borrows its elements: going through one, `for file in files^`, doesn't move them, and moving an element

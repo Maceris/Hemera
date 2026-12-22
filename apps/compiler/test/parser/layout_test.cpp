@@ -243,6 +243,15 @@ TEST(Layout, LiteralLineHasNoIndent)
 	EXPECT_EQ(d.render(doc, 120), "a\n  kept\n    b");
 }
 
+// What ends its line has a new one started by any text after it, once, and by no other line break's.
+TEST(Layout, EndsLines)
+{
+	Document d;
+	EXPECT_EQ(d.render(d.indent(d.concat({ d.text("a"), d.end_line(), d.text(" b") })), 120), "a\n    b");
+	EXPECT_EQ(d.render(d.concat({ d.text("a"), d.end_line(), d.hard_line(), d.text("b") }), 120), "a\nb");
+	EXPECT_EQ(d.render(d.concat({ d.text("a"), d.end_line() }), 120), "a");
+}
+
 TEST(Layout, NewlineIsTheCallers)
 {
 	Document d;

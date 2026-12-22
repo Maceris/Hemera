@@ -230,7 +230,7 @@ decl_rhs = expression_with_result
 
 function_decl = function_signature , block ;
 struct_decl = KEYWORD_struct , [ generic_parameters ] , { directive_with_arguments } , [ where_clause ] , SYM_LBRACE , struct_body , SYM_RBRACE ;
-union_decl = KEYWORD_union , [ generic_parameters ] , [ where_clause ] , SYM_LBRACE , union_body , SYM_RBRACE ;
+union_decl = KEYWORD_union , [ generic_parameters ] , { directive_with_arguments } , [ where_clause ] , SYM_LBRACE , union_body , SYM_RBRACE ;
 # A generic's constraints (docs/types.md, Constraints). where is only a word here, not a keyword
 where_clause = "where" , expression_with_result ;
 enum_decl = KEYWORD_enum , { directive_with_arguments } , SYM_LBRACE , enum_body , SYM_RBRACE ;

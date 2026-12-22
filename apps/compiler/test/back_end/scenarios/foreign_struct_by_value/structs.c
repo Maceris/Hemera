@@ -66,6 +66,39 @@ double hs_floats_spill(Double4 a, Double4 b, Double2 c, double d, Vec2 e, float 
     return hs_double4(a) + hs_double4(b) * 2.0 + hs_double2(c) * 3.0 + d * 4.0 + hs_vec2(e) * 5.0 + f * 6.0;
 }
 
+/*
+ * The other way: C calling functions it's given, which take and give the same structs. Each is called with values made
+ * here, and what it gives back is checked, or passed on, here
+ */
+long long hs_call_point(Point (*f)(Point)) { Point p = { 3, 4 }; return hs_point(f(p)); }
+long long hs_call_bytes3(Bytes3 (*f)(Bytes3)) { Bytes3 b = { 5, 6, 7 }; return hs_bytes3(f(b)); }
+double hs_call_vec2(Vec2 (*f)(Vec2)) { Vec2 v = { 1.5f, 2.5f }; return hs_vec2(f(v)); }
+double hs_call_vec3(Vec3 (*f)(Vec3, Vec3)) { Vec3 a = { 1, 2, 3 }, b = { 0.5f, 0.25f, 0.125f }; return hs_vec3(f(a, b)); }
+double hs_call_double2(Double2 (*f)(Double2)) { Double2 v = { 1, 2 }; return hs_double2(f(v)); }
+double hs_call_double4(Double4 (*f)(Double4, double)) { Double4 v = { 1, 2, 3, 4 }; return hs_double4(f(v, 5)); }
+double hs_call_mixed(Mixed (*f)(Mixed)) { Mixed m = { 6, 0.5 }; return hs_mixed(f(m)); }
+long long hs_call_int3(Int3 (*f)(Int3)) { Int3 v = { 1, 2, 3 }; return hs_int3(f(v)); }
+long long hs_call_long3(Long3 (*f)(Long3, Long3, long long)) {
+    Long3 a = { 1, 2, 3 }, b = { 10, 20, 30 };
+    return hs_long3(f(a, b, 4));
+}
+long long hs_call_flags(Flags (*f)(Flags)) { Flags v = { false, 3, -4 }; return hs_flags(f(v)); }
+
+/* Past the registers, as hs_integers_spill and hs_floats_spill take them, the result only a number */
+long long hs_call_integers_spill(long long (*f)(long long, long long, long long, long long, long long, long long, long long,
+    Int3, long long, Mixed, Point)) {
+    Int3 s = { 1, 2, 3 };
+    Mixed m = { 3, 0.5 };
+    Point p = { 2, 1 };
+    return f(1, 2, 3, 4, 5, 6, 7, s, 8, m, p);
+}
+double hs_call_floats_spill(double (*f)(Double4, Double4, Double2, double, Vec2, float)) {
+    Double4 a = { 1, 2, 3, 4 }, b = { 5, 6, 7, 8 };
+    Double2 c = { 1, 2 };
+    Vec2 e = { 3, 4 };
+    return f(a, b, c, 0.5, e, 0.25f);
+}
+
 /* Everything: positions on Windows, both register files and the stack elsewhere */
 double hs_everything(Point p, Double4 d, Long3 l, Vec3 v, Bytes3 b, Int3 i, Double2 e, long long n, float f) {
     return (double)hs_point(p) + hs_double4(d) + (double)hs_long3(l) + hs_vec3(v) + (double)hs_bytes3(b)

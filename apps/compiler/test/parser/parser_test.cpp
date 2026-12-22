@@ -430,6 +430,22 @@ TEST(Formatting, Scenarios)
 	EXPECT_GE(count, 3u);
 }
 
+// A file's lines end as most of them did, so one stray ending doesn't change every other line's.
+TEST(Formatting, KeepsMostLinesEndings)
+{
+	EXPECT_EQ(hemera::formatting::newline_of("a\r\nb\r\n"), "\r\n");
+	EXPECT_EQ(hemera::formatting::newline_of("a\nb\r\nc\r\n"), "\r\n");
+	EXPECT_EQ(hemera::formatting::newline_of("a\r\nb\nc\n"), "\n");
+	EXPECT_EQ(hemera::formatting::newline_of("a\r\nb\n"), "\n");
+	EXPECT_EQ(hemera::formatting::newline_of(""), "\n");
+
+	hemera::disable_reporting_printing();
+	hemera::reset_reporting_storage();
+	StringCacheGuard string_cache;
+	const hemera::formatting::Result result = hemera::formatting::format_source("// first\n\r\npackage   p\r\n\r\nA :: 1\r\n", "p.hsc");
+	EXPECT_EQ(result.text, "// first\r\n\r\npackage p\r\n\r\nA :: 1\r\n");
+}
+
 TEST(ParserSmoke, PrintingRoundTrips)
 {
 	hemera::disable_reporting_printing();

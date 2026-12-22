@@ -838,6 +838,9 @@ namespace hemera {
 			return false;
 		}
 		if (TypeInfoVariant::UNION == type->variant) {
+			if (static_cast<TypeInfoUnion const*>(type)->is_owned) {
+				return true;
+			}
 			if (!walks_into(type, seen)) {
 				return false;
 			}

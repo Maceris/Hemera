@@ -325,8 +325,7 @@ luaU_verify :: fn(f : ptr[Proto], at : ptr[mut i32]) -> string? {
                     return "table size out of range"
                 }
             }
-            case .OP_ADDK, .OP_SUBK, .OP_MULK, .OP_MODK, .OP_POWK, .OP_DIVK, .OP_IDIVK, .OP_BANDK, .OP_BORK,
-                .OP_BXORK: {
+            case .OP_ADDK, .OP_SUBK, .OP_MULK, .OP_MODK, .OP_POWK, .OP_DIVK, .OP_IDIVK, .OP_BANDK, .OP_BORK, .OP_BXORK: {
                 if a >= ms || GETARG_B(i) >= ms {
                     return "register out of range"
                 }
