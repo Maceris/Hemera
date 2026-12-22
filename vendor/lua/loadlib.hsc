@@ -337,11 +337,8 @@ lookforfunc :: fn(L : ptr[mut lua_State], path : string, sym : string) -> Result
         return .Ok(0) // no errors
     }
     else {
-        f := lsys_sym(L, reg, sym)?
-        if f is_none {
-            return .Ok(ERRFUNC) // unable to find function
-        }
-        lua_pushcfunction(L, bit_cast[lua_CFunction](f)) // else create new function
+        f := lsys_sym(L, reg, sym)? or_return .Ok(ERRFUNC) // unable to find function
+        lua_pushcfunction(L, f) // else create new function
         return .Ok(0) // no errors
     }
 }
@@ -552,12 +549,13 @@ checkload :: fn(L : ptr[mut lua_State], stat : i32, filename : string) -> Result
 // Upstream: none; luaL_loadfilex, which reads files
 packageloadfile :: fn(L : ptr[mut lua_State], filename : string, mode #escaping : string?) -> Result[i32, Thrown] {
     g := G(L)
-    f := g.packagef.loadfile
-    if f is_none {
-        lua_pushfstring(L, "cannot open %s", filename)?
-        return .Ok(LUA_ERRFILE)
+    match g.packagef.loadfile {
+        case Some(loadfile) => return loadfile(L, g.ud_package, filename, mode)
+        case None => {
+            lua_pushfstring(L, "cannot open %s", filename)?
+            return .Ok(LUA_ERRFILE)
+        }
     }
-    return bit_cast[lua_LoadFileFunction](f)(L, g.ud_package, filename, mode)
 }
 
 /**

@@ -614,13 +614,16 @@ db_gethook :: fn(L : ptr[mut lua_State]) -> Result[i32, Thrown] {
     L1 := getthread(L, &arg)?
     buff : u8[5]
     mask := lua_gethookmask(L1)
-    hook := lua_gethook(L1)
-    if hook is_none {
-        // no hook?
-        luaL_pushfail(L)
-        return .Ok(1)
+    hook : lua_Hook = hookf
+    match lua_gethook(L1) {
+        case Some(set) => hook = set
+        case None => {
+            // no hook?
+            luaL_pushfail(L)
+            return .Ok(1)
+        }
     }
-    else if bit_cast[lua_Hook](hook) != hookf {
+    if hook != hookf {
         // external hook?
         lua_pushliteral(L, "external hook")?
     }

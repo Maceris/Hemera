@@ -118,18 +118,21 @@ luaL_openselectedlibs :: fn(L : ptr[mut lua_State], load : i32, preload : i32) -
         else if mask == LUA_OSLIBK {
             func = G(L).openos
         }
-        if func is_none {
+        match func {
             // Upstream: none; the host gave no opener (luaL_setoslibs)
-        }
-        else if (load & mask) != 0 {
-            // selected?
-            luaL_requiref(L, lib.name, bit_cast[lua_CFunction](func), 1)? // require library
-            lua_pop(L, 1)? // remove result from the stack
-        }
-        else if (preload & mask) != 0 {
-            // selected?
-            lua_pushcfunction(L, bit_cast[lua_CFunction](func))
-            lua_setfield(L, -2, lib.name)? // add library to PRELOAD table
+            case None => {}
+            case Some(opener) => {
+                if (load & mask) != 0 {
+                    // selected?
+                    luaL_requiref(L, lib.name, opener, 1)? // require library
+                    lua_pop(L, 1)? // remove result from the stack
+                }
+                else if (preload & mask) != 0 {
+                    // selected?
+                    lua_pushcfunction(L, opener)
+                    lua_setfield(L, -2, lib.name)? // add library to PRELOAD table
+                }
+            }
         }
         mask <<= 1
     }

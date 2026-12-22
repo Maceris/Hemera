@@ -260,7 +260,8 @@ add_action_binding :: fn(
         case Some(type) => result_converter = converter_for(state, type_info_of(type))?
         case None => {}
     }
-    if lacks_defaults(params_converter) || (result_converter is_some && lacks_defaults(result_converter or_else params_converter)) {
+    if lacks_defaults(params_converter)
+        || (result_converter is_some && lacks_defaults(result_converter or_else params_converter)) {
         return .Error(
             error_of(
                 &path,
@@ -417,7 +418,12 @@ call_action :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
     params :: scratch_allocate(scratch, params_converter.size, params_converter.alignment)
     result_converter :: binding.result or_else params_converter
     has_result :: binding.result is_some
-    result :: if has_result { scratch_allocate(scratch, result_converter.size, result_converter.alignment) } else { null }
+    result :: if has_result {
+        scratch_allocate(scratch, result_converter.size, result_converter.alignment)
+    }
+    else {
+        null
+    }
     if (params == null && params_converter.size > 0) || (has_result && result == null && result_converter.size > 0) {
         scratch_restore(scratch, mark)
         return raise_text(L, "not enough memory")
@@ -506,6 +512,8 @@ ScratchChunk :: struct {
 
 /** The smallest chunk a Scratch takes from its backing allocator, in bytes. */
 SCRATCH_CHUNK_BYTES :: 4096
+/** The most chunks a Scratch has: each is at least twice the last, so they'd hold more than any memory. */
+SCRATCH_CHUNKS :: 48
 
 /**
  * Memory given out from the end and taken back to a mark, as nested calls use it: an action call's (ConvertState's).
@@ -514,8 +522,13 @@ SCRATCH_CHUNK_BYTES :: 4096
 Scratch :: struct {
     /** Where its chunks come from. */
     backing : runtime.Allocator,
-    /** Its chunks, in the order they're used; those after current are empty. */
-    chunks : ScratchChunk[..],
+    /**
+     * Its chunks, in the order they're used; those after current are empty. Not a dynamic array: this is an
+     * allocator, and one that stores a count may be storing any (docs/types.md, What a Call Keeps).
+     */
+    chunks : ScratchChunk[SCRATCH_CHUNKS],
+    /** How many of chunks it has. */
+    count : usize,
     /** The chunk in use. */
     current : usize,
 }
@@ -529,7 +542,7 @@ ScratchMark :: struct {
 /** Where scratch's end is now. */
 scratch_mark :: fn(scratch : ptr[Scratch]) -> ScratchMark {
     current :: scratch.current
-    if current >= scratch.chunks.count {
+    if current >= scratch.count || current >= scratch.chunks.count {
         return ScratchMark.{}
     }
     return ScratchMark.{chunk = current, used = scratch.chunks[current].used}
@@ -537,7 +550,7 @@ scratch_mark :: fn(scratch : ptr[Scratch]) -> ScratchMark {
 
 /** Take back everything scratch gave since mark, which must be later than any mark still to be restored. */
 scratch_restore :: fn(scratch : ptr[mut Scratch], mark : ScratchMark) {
-    if mark.chunk < scratch.chunks.count {
+    if mark.chunk < scratch.count && mark.chunk < scratch.chunks.count {
         scratch.current = mark.chunk
         scratch.chunks[mark.chunk].used = mark.used
     }
@@ -557,49 +570,53 @@ scratch_allocate :: fn(scratch : ptr[mut Scratch], size : usize, alignment : usi
         return null
     }
     loop {
-        if scratch.current < scratch.chunks.count {
+        if scratch.current < scratch.count && scratch.current < scratch.chunks.count {
             chunk :: &scratch.chunks[scratch.current]
             start :: (chunk.used + alignment - 1) & ~(alignment - 1)
             if start <= chunk.size && size <= chunk.size - start {
                 chunk.used = start + size
                 memory :: chunk.data + start
-                intrinsics.mem_zero(memory, size)
+                /*
+                 * As bytes, so that what calls an allocator writes no count (docs/types.md, What a Call Keeps): through
+                 * a pointer to nothing known, it'd be any
+                 */
+                bytes :: view_of(cast[ptr[mut u8]](memory), size)
+                intrinsics.mem_zero(cast[mut rawptr](bytes.data), size)
                 return memory
             }
-            if scratch.current + 1 < scratch.chunks.count {
-                scratch.current += 1
-                scratch.chunks[scratch.current].used = 0
+            next :: scratch.current + 1
+            if next < scratch.count && next < scratch.chunks.count {
+                scratch.current = next
+                scratch.chunks[next].used = 0
                 continue
             }
         }
         // A new chunk, at least twice the last
-        last :: if scratch.chunks.count > 0 { scratch.chunks[scratch.chunks.count - 1].size } else { 0 }
+        at :: scratch.count
+        if at >= scratch.chunks.count {
+            return null
+        }
+        last :: if at > 0 { scratch.chunks[at - 1].size } else { 0 }
         wanted :: max(max(SCRATCH_CHUNK_BYTES, last * 2), size + 16)
         memory, error :: scratch.backing.function(scratch.backing.data, wanted, 16, null, 0)
         if error != null || memory.count < wanted {
             return null
         }
-        grown : runtime.AllocatorError? = null
-        push_context scratch_growing (allocator = scratch.backing) {
-            grown = runtime.array_try_add(&scratch.chunks, ScratchChunk.{data = cast[mut rawptr](memory.data), size = wanted})
-        }
-        if grown != null {
-            scratch.backing.function(scratch.backing.data, 0, 16, memory.data, wanted)
-            return null
-        }
+        scratch.chunks[at] = ScratchChunk.{data = cast[mut rawptr](memory.data), size = wanted}
+        scratch.count = at + 1
         // Every chunk before the new one is the current one or full: the new one is used from here
-        scratch.current = scratch.chunks.count - 1
+        scratch.current = at
     }
 }
 
 /** Give back every chunk scratch holds; it's empty after. */
 free_scratch :: fn(scratch : ptr[mut Scratch]) {
-    for &chunk in scratch.chunks {
-        scratch.backing.function(scratch.backing.data, 0, 16, chunk.data, chunk.size)
+    for &chunk, i in scratch.chunks {
+        if i < scratch.count {
+            scratch.backing.function(scratch.backing.data, 0, 16, chunk.data, chunk.size)
+        }
     }
-    push_context scratch_freeing (allocator = scratch.backing) {
-        runtime.array_free(&scratch.chunks)
-    }
+    scratch.count = 0
     scratch.current = 0
 }
 
@@ -626,8 +643,9 @@ scratch_function : runtime.AllocatorFn : fn(
     if memory == null {
         return empty, .OutOfMemory
     }
+    given :: view_of(cast[ptr[mut u8]](memory), size)
     if old_memory != null && old_size > 0 {
-        intrinsics.mem_copy(memory, old_memory, min(old_size, size))
+        intrinsics.mem_copy(cast[mut rawptr](given.data), old_memory, min(old_size, size))
     }
-    return view_of(cast[ptr[mut u8]](memory), size), null
+    return given, null
 }

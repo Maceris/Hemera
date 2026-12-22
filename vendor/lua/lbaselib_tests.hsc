@@ -78,8 +78,9 @@ expect_snippet_after :: fn(
     defer lua_close(L)
     lua_setwritef(L, snippet_write, capture)
     lua_setwarnf(L, snippet_warn, capture)
-    if setup is_some {
-        bit_cast[(fn(L : ptr[mut lua_State]))](setup)(L)
+    match setup {
+        case Some(function) => function(L)
+        case None => {}
     }
     test_done(luaL_openlibs(L), location)
     status := test_ok(luaL_loadbufferx(L, code, code.count, "=snippet", null), location)

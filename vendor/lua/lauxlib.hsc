@@ -1527,16 +1527,16 @@ luaL_setfuncs :: fn(L : ptr[mut lua_State], l : luaL_Reg[], nup : i32) -> Result
     luaL_checkstack(L, nup, "too many upvalues")?
     for k in 0..<l.count {
         // fill the table with given functions
-        if l[k].func is_none {
+        match l[k].func {
             // placeholder?
-            lua_pushboolean(L, 0)
-        }
-        else {
-            for i in 0..<nup {
-                // copy upvalues to the top
-                lua_pushvalue(L, -nup)
+            case None => lua_pushboolean(L, 0)
+            case Some(func) => {
+                for i in 0..<nup {
+                    // copy upvalues to the top
+                    lua_pushvalue(L, -nup)
+                }
+                lua_pushcclosure(L, func, nup)? // closure with those upvalues
             }
-            lua_pushcclosure(L, bit_cast[lua_CFunction](l[k].func), nup)? // closure with those upvalues
         }
         lua_setfield(L, -(nup + 2), l[k].name)?
     }

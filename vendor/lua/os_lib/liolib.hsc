@@ -215,7 +215,7 @@ newprefile :: fn(L : ptr[mut lua.lua_State]) -> Result[ptr[mut LStream], lua.Thr
 /** Closes the handle at index 1 with its closef, marking it closed first; closef's results. */
 aux_close :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
     p := tolstream(L)?
-    cf := bit_cast[lua.lua_CFunction](p.closef)
+    cf := p.closef or_return lua.luaL_error(L, "file is already closed") // Upstream: none; no caller closes one twice
     p.closef = null // mark stream as closed
     return cf(L) // close it
 }

@@ -241,6 +241,10 @@ for host objects. It's built only on the C API's public functions. `host/package
   Hemera casts, and `l_likely` is its condition.
 * **A view type given as a type argument keeps its `mut` in parentheses**: `Result[(mut T[]), Thrown]`; written
   `Result[mut T[], Thrown]`, the `mut` is the argument's and the view comes back read-only.
+* **An optional function is unwrapped with `match`** or `or_return`, never `bit_cast`: a cast to a function type makes a
+  value that may be any function, and with it every function type its parameters reach. From `lua_State` that's the
+  allocator's, so no bounds proof across an `array_add` would hold in any program with Lua in it (docs/types.md, What a
+  Call Keeps). For the same reason no allocator here stores a count, or writes a block but as bytes.
 * **Memory goes through `lmem.hsc`'s generic functions**: `luaM_newvector(L, n, TValue)?`, `luaM_freearray(L, v)`,
   `luaM_growvector(L, &v, n, &size, limit, "what")?`, `luaM_new(L, T)?`, `luaM_free(L, p)`. A new block
   is zeroed, unless `zeroed = false` says its maker writes all that's read of it, as tables, strings and closures do.

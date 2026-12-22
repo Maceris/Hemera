@@ -839,13 +839,10 @@ runC :: fn(L : ptr[mut lua_State], L1 : ptr[mut lua_State], code #escaping : str
             lua_pushboolean(L1, lua_toboolean(L1, getindex_aux(L, L1, pc)?))
         }
         else if inst == "tocfunction" {
-            f := lua_tocfunction(L1, getindex_aux(L, L1, pc)?)
-            if f is_some {
-                lua_pushcfunction(L1, bit_cast[lua_CFunction](f))
-            }
-            else {
+            match lua_tocfunction(L1, getindex_aux(L, L1, pc)?) {
+                case Some(f) => lua_pushcfunction(L1, f)
                 // Upstream: pushes a NULL C function, which a call would crash on
-                abort_state("tocfunction of a value that isn't a C function")
+                case None => abort_state("tocfunction of a value that isn't a C function")
             }
         }
         else if inst == "tointeger" {
