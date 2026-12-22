@@ -22,3 +22,7 @@ apps/compiler/test/back_end/scenarios/kdl/test_cases/** -text
 
 # Lua sources compared byte for byte with luac output made from them
 vendor/lua/testdata/**/*.lua text eol=lf
+
+# Pictures and the pixels they are of, byte for byte
+apps/compiler/test/back_end/scenarios/png/images/** binary
+*.png binary

@@ -507,7 +507,16 @@ TEST(Hosted, ReadsAndWritesKdl)
 	run_hosted("kdl", hemera::TargetStackCheck::Off, 0, "", false, false, false, {}, true);
 }
 
-// std/hashing: FNV-1a and wyhash against their published and reference values, and hash_combine
+/*
+ * std/encoding/png and std/encoding/zlib: every colour type and depth from files Python's zlib packed, each cut short and
+ * with each byte changed, limits, and anything written read back
+ */
+TEST(Hosted, ReadsAndWritesPng)
+{
+	run_hosted("png", hemera::TargetStackCheck::Off, 0, "", false, false, false, {}, true);
+}
+
+// std/hashing: CRC-32, Adler-32, FNV-1a and wyhash against their published and reference values, and hash_combine
 TEST(Hosted, HashesWithFnvAndWyhash)
 {
 	run_hosted("hashing", hemera::TargetStackCheck::Off, 0, "", false, false, false, {}, true);

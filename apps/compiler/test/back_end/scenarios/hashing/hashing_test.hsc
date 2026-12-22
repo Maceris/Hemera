@@ -85,3 +85,24 @@ combines_in_order #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
     testing.expect(t, hashing.hash_combine(0, 0) != 0, "even zeros spread")
     return .Ok
 }
+
+/** The published check values, those of "123456789", and in parts. */
+matches_published_checksums #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    testing.expect_eq(t, hashing.crc32(string_bytes("")), 0, "CRC-32, nothing")
+    testing.expect_eq(t, hashing.crc32(string_bytes("123456789")), 0xcbf43926, "CRC-32")
+    testing.expect_eq(
+        t,
+        hashing.crc32(string_bytes("6789"), hashing.crc32(string_bytes("12345"))),
+        0xcbf43926,
+        "CRC-32, in parts"
+    )
+    testing.expect_eq(t, hashing.adler32(string_bytes("")), 1, "Adler-32, nothing")
+    testing.expect_eq(t, hashing.adler32(string_bytes("Wikipedia")), 0x11e60398, "Adler-32")
+    testing.expect_eq(
+        t,
+        hashing.adler32(string_bytes("pedia"), hashing.adler32(string_bytes("Wiki"))),
+        0x11e60398,
+        "Adler-32, in parts"
+    )
+    return .Ok
+}

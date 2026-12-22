@@ -22,6 +22,7 @@ import logger from "std:logger"
 import memory from "std:memory"
 import mmio from "std:memory/mmio"
 import os from "std:os"
+import png from "std:encoding/png"
 import random from "std:random"
 import reflection from "std:reflection"
 import slices from "std:slices"
@@ -29,6 +30,7 @@ import strings from "std:strings"
 import text_buffer from "std:text_buffer"
 import tiers from "std:tiers"
 import time from "std:time"
+import zlib from "std:encoding/zlib"
 
 main :: fn() -> int {
     return 42
