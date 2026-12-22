@@ -31,6 +31,7 @@ Measuring :: struct #scoped {
 frame :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext]) {
     runtime.array_remove_range(&ui.events, 0, min(ui.dispatched, ui.events.count))
     ui.dispatched = 0
+    close_surfaces(ui, g)
     if ui.dirty
         || ui.display.x != g.io.display_size.x
         || ui.display.y != g.io.display_size.y
@@ -42,7 +43,10 @@ frame :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext]) {
     for i in cast[usize](0)..<ui.shown_surfaces.count {
         submit_surface(ui, g, if i < ui.shown_surfaces.count { ui.shown_surfaces[i] } else { NO_NODE })
     }
-    raise_front(ui, g)
+    submit_backdrop(ui, g)
+    order_windows(ui, g)
+    hold_focus(ui, g)
+    ui.popup_open = g.open_popup_stack.count > 0
     ui.submitting = false
     dispatch(ui)
 }
@@ -56,6 +60,7 @@ lay_out :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext]) {
     ui.display = g.io.display_size
     ui.font_size = g.font_size
     ui.font = g.font
+    drop_tooltips(ui)
     for index in cast[u32](0)..<cast[u32](ui.nodes.count) {
         made :: node_at(ui, index)
         made.shown = false
@@ -90,6 +95,7 @@ lay_out :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext]) {
             break
         }
     }
+    note_shown(ui)
 }
 
 /** The place of a surface by its order; NO_NODE past the last. */
@@ -311,7 +317,7 @@ submit_surface :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext], index : 
         return void
     }
     follow :: made.placement.attached.generation != 0
-    if follow && !follow_node(ui, made) {
+    if (is_tooltip(made) && !tooltip_due(ui, g, made)) || (follow && !follow_node(ui, made)) {
         clear_rects(ui, index)
         return void
     }
@@ -321,8 +327,11 @@ submit_surface :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext], index : 
         | imgui.ImGuiWindowFlags_NoDocking
         | imgui.ImGuiWindowFlags_NoBackground
         | imgui.ImGuiWindowFlags_NoScrollWithMouse
-    if follow {
+    if follow && !made.placement.focus {
         flags |= imgui.ImGuiWindowFlags_NoFocusOnAppearing
+    }
+    if is_tooltip(made) {
+        flags |= imgui.ImGuiWindowFlags_NoInputs
     }
     if made.placement.layer == .Background {
         flags |= imgui.ImGuiWindowFlags_NoBringToFrontOnFocus
@@ -387,60 +396,6 @@ clear_rects :: fn(ui : ptr[mut Ui], index : u32) {
 }
 
 /**
- * Bring the surfaces in front over those that aren't, if a click put one of those on top. Nothing else is moved, so
- * ImGui's popups stay over them all.
- */
-raise_front :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext]) {
-    under := false
-    for index in ui.shown_surfaces {
-        if node_at(ui, index).placement.layer == .Front {
-            under = true
-            break
-        }
-    }
-    if !under {
-        return void
-    }
-    // Whether some front surface is under one that isn't, by the order they're drawn in
-    seen := false
-    under = false
-    for window in g.windows {
-        at :: surface_of_window(ui, window.id)
-        if at == NO_NODE {
-            continue
-        }
-        if node_at(ui, at).placement.layer == .Front {
-            seen = true
-        }
-        else if seen {
-            under = true
-        }
-    }
-    if !under {
-        return void
-    }
-    for index in ui.shown_surfaces {
-        made :: node_at(ui, index)
-        if made.placement.layer == .Front {
-            match imgui.find_window_by_id(g, made.imgui_id) {
-                case Some(window) => imgui.bring_window_to_display_front(g, window)
-                case None => {}
-            }
-        }
-    }
-}
-
-/** The shown surface whose window has an ID, or NO_NODE. */
-surface_of_window :: fn(ui : ptr[mut Ui], id : imgui.ImGuiID) -> u32 {
-    for index in ui.shown_surfaces {
-        if node_at(ui, index).imgui_id == id {
-            return index
-        }
-    }
-    return NO_NODE
-}
-
-/**
  * Submit a node and what's in it, in the current window.
  *
  * @param origin What to add to its place for its place on the display.
@@ -501,7 +456,11 @@ submit_children :: fn(
 /** Whether an event of a node's is bound to an action that can't run now. */
 action_disabled :: fn(ui : ptr[mut Ui], made : ptr[Node]) -> bool {
     actions :: ui.actions or_return false
-    for binding in made.bindings {
+    for binding, kind in made.bindings {
+        // Nothing the user does to it: a menu's usable though what it does on closing isn't
+        if kind == kind_index(.Closed) {
+            continue
+        }
         if binding.action != NO_ACTION && !is_enabled(actions, binding.action) {
             return true
         }

@@ -16,10 +16,12 @@ EventKind :: enum #backed_by(u8) {
     Changed = 1,
     /** Enter was pressed in a TextInput. */
     Submitted = 2,
+    /** A surface that closes by itself did (Placement.closes): it's hidden now. Not for one hidden by set_hidden. */
+    Closed = 3,
 }
 
 /** How many kinds of event there are. */
-EVENT_KINDS :: 3
+EVENT_KINDS :: 4
 
 /** An event. */
 Event :: struct {

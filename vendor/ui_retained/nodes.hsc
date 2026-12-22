@@ -106,11 +106,22 @@ Layer :: enum #backed_by(u8) {
     Front,
 }
 
+/** When a surface that isn't hidden is shown. */
+Show :: enum #backed_by(u8) {
+    /** Always. */
+    Always,
+    /**
+     * Once the node it's attached to has been hovered for a while, or under the keyboard's or gamepad's cursor, until
+     * it isn't: a tooltip. It's over every layer, never has the mouse or the keyboard, and is removed with its node.
+     */
+    Hovered,
+}
+
 /**
  * Where a surface goes, and over what: on the display, or attached to a node, as a menu is to its button. Attached, it
  * follows the node each frame, as that's moved and scrolled; it's kept on the display (layout.Float); it's shown only
- * while the node is, and not scrolled out of its scroll areas; and appearing doesn't take the keyboard. Its Grow and
- * Percent sizes are of the node's.
+ * while the node is, and not scrolled out of its scroll areas; and appearing takes the keyboard only if focus says. Its
+ * Grow and Percent sizes are of the node's.
  */
 Placement :: struct {
     /** Where it sits across the display, if it's narrower. */
@@ -123,6 +134,24 @@ Placement :: struct {
     attached : Handle,
     /** For an attached one, which point of it goes on which of the node; to isn't used. */
     float : layout.Float,
+    /** When it's shown; Hovered is for an attached one alone. */
+    show : Show = .Always,
+    /** For Hovered, how long the node's to be hovered first, in seconds. */
+    delay : f32 = 0.5,
+    /**
+     * Whether it closes by itself, as a menu does: it's hidden, and has a Closed event, by Escape if it was the last
+     * opened, by a press of the mouse outside it and what's attached to it, or as the node it's attached to stops being
+     * shown. A press on that node doesn't close it, so a menu's button can.
+     */
+    closes : bool,
+    /**
+     * Whether, while it's shown, it and what's attached to it alone have the mouse and the keyboard: a dialog. The
+     * rest, the program's own ImGui windows too, is under a backdrop drawn as a Box of the class "backdrop". Modals
+     * shown later are over it. Not for an attached one.
+     */
+    modal : bool,
+    /** For an attached one, whether it takes the keyboard as it appears, as a menu should; others always do. */
+    focus : bool,
 }
 
 /** An event's action, as bound to a node. */
@@ -176,6 +205,12 @@ Node :: struct {
     /** A surface's place. */
     placement : Placement,
     // ---- Laid out
+    /** For a surface, when it was shown, counting up; 0 while it isn't. */
+    opened : u64,
+    /** For a modal that's shown, how many are up to it: 1 for the first shown. */
+    modal : u32,
+    /** For a tooltip, how long its node's been hovered, in seconds. */
+    hovered_for : f32,
     /** Whether it's in an Overlay, so nodes after it may be over it. */
     overlaid : bool,
     /** Whether it's shown: laid out, as neither it nor any node it's in is hidden. */
@@ -242,6 +277,14 @@ Ui :: struct {
     dirty : bool = true,
     /** The surfaces shown, an attached one after the one it's attached to: the order they're laid out and submitted. */
     shown_surfaces : u32[..],
+    /** How many surfaces have been shown, ever: Node.opened's count. */
+    openings : u64,
+    /** How many modals are shown. */
+    modals : u32,
+    /** Whether a popup of ImGui's was open when the last frame ended. */
+    popup_open : bool,
+    /** The windows submitted, as they were ordered: order_windows' own. */
+    ranked : RankedWindow[..],
     /** How often it's been laid out, for tests and tools. */
     layouts : u64,
     /** Whether nodes are being submitted. */
@@ -277,6 +320,7 @@ free_ui :: fn(ui : ptr[mut Ui]) {
     runtime.array_free(&ui.events)
     runtime.array_free(&ui.order)
     runtime.array_free(&ui.shown_surfaces)
+    runtime.array_free(&ui.ranked)
     layout.free_tree(&ui.tree)
     free_theme(&ui.theme)
 }

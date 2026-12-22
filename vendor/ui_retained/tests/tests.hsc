@@ -840,6 +840,317 @@ overlays #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     return run(t, overlays_test)
 }
 
+/** Press and let go of the mouse somewhere, and let what it closes be laid out. */
+click_at :: fn(ctx : ptr[mut driver.ImGuiTestContext], x : f32, y : f32) {
+    driver.mouse_move_to_pos(ctx, f32.[x, y])
+    driver.mouse_click(ctx)
+    driver.yield(ctx, 2)
+}
+
+/** Toggles the surface it's bound with. */
+Toggled :: struct {
+    surface : ui.Handle,
+}
+
+toggle_run :: fn(call : ptr[mut ui.Call], params : ptr[Toggled]) -> ui.ActionError? {
+    u :: &app_of(call.app).ui
+    surface :: ui.get(u, params.surface) or_return ui.action_error("it's gone")
+    _ = ui.set_hidden(u, params.surface, !surface.hidden)
+    return null
+}
+
+/**
+ * A surface "main" 600 by 300 with a button "open" and a text input "name"; a menu "menu" under the button, which
+ * toggles it; and "sub", which "menu/more" toggles, beside it. Both close by themselves, adding 1 to the count.
+ */
+make_menus :: fn(ctx : ptr[mut driver.ImGuiTestContext]) -> ptr[mut App] {
+    app :: begin(ctx)
+    u :: &app.ui
+    t :: &ctx.t
+    _ = ui.register(&app.actions, "surface.toggle", toggle_run)
+    main :: must(
+        ctx,
+        ui.add_surface(u, "main", ui.Placement.{}, ui.Spec.{width = layout.fixed(600), height = layout.fixed(300)})
+    )
+    open :: must(ctx, ui.add(u, main, "open", ui.Spec.{kind = .Button, text = "Open"}))
+    _ = must(ctx, ui.add(u, main, "name", ui.Spec.{kind = .TextInput, width = layout.fixed(400), text = "Ada"}))
+    menu :: must(
+        ctx,
+        ui.add_surface(
+            u,
+            "menu",
+            ui.Placement.{layer = .Front, attached = open, closes = true, focus = true},
+            ui.Spec.{hidden = true}
+        )
+    )
+    more :: must(ctx, ui.add(u, menu, "more", ui.Spec.{kind = .Button, text = "More"}))
+    sub :: must(
+        ctx,
+        ui.add_surface(
+            u,
+            "sub",
+            ui.Placement.{
+                layer = .Front,
+                attached = more,
+                float = layout.Float.{at_x = .End, at_y = .Start, shift_x = 20},
+                closes = true,
+            },
+            ui.Spec.{hidden = true}
+        )
+    )
+    _ = must(ctx, ui.add(u, sub, "pick", ui.Spec.{kind = .Button, text = "Pick"}))
+    testing.expect_ok(t, ui.bind(u, open, .Clicked, "surface.toggle", Toggled.{surface = menu}), "bound")
+    testing.expect_ok(t, ui.bind(u, more, .Clicked, "surface.toggle", Toggled.{surface = sub}), "bound")
+    testing.expect_ok(t, ui.bind(u, menu, .Closed, "count.add", Add.{}), "bound")
+    testing.expect_ok(t, ui.bind(u, sub, .Closed, "count.add", Add.{}), "bound")
+    return app
+}
+
+closes_menus_test :: fn(ctx : ptr[mut driver.ImGuiTestContext]) -> testing.Outcome {
+    app :: make_menus(ctx)
+    t :: &ctx.t
+    steps := auto.Steps.{ctx = ctx, ui = &app.ui}
+    auto.click(&steps, "main/open")?
+    auto.click(&steps, "menu/more")?
+    auto.wait(&steps, "sub/pick", .Enabled)?
+    auto.click(&steps, "sub/pick")?
+    testing.expect(t, auto.holds(&steps, "sub/pick", .Shown), "a press in a menu's menu closes neither")
+    testing.expect_eq(t, app.count, 0, "and nothing's said")
+    auto.press(&steps, .Escape)
+    auto.wait(&steps, "sub/pick", .Hidden)?
+    testing.expect(t, auto.holds(&steps, "menu/more", .Shown), "Escape closes the last opened alone")
+    testing.expect_eq(t, app.count, 1, "with a Closed event")
+    auto.click(&steps, "menu/more")?
+    auto.wait(&steps, "sub/pick", .Shown)?
+    click_at(ctx, 500, 250)
+    testing.expect(
+        t,
+        auto.holds(&steps, "menu/more", .Hidden) && auto.holds(&steps, "sub/pick", .Hidden),
+        "a press outside closes both"
+    )
+    testing.expect_eq(t, app.count, 3, "each once")
+
+    auto.click(&steps, "main/open")?
+    auto.wait(&steps, "menu/more", .Enabled)?
+    driver.yield(ctx, 3)
+    testing.expect(t, auto.holds(&steps, "sub/pick", .Hidden), "opened again, a menu's menu isn't")
+    window :: ctx.ui_context.nav_window or_return .Error(.Failed)
+    testing.expect_eq(
+        t,
+        window.id,
+        ui.node_at(&app.ui, ui.find(&app.ui, "menu").node.index).imgui_id,
+        "a menu has the keyboard"
+    )
+    auto.click(&steps, "menu/more")?
+    auto.click(&steps, "main/open")?
+    auto.wait(&steps, "menu/more", .Hidden)?
+    driver.yield(ctx, 3)
+    testing.expect(t, auto.holds(&steps, "menu/more", .Hidden), "a menu's button closes it, and it stays closed")
+    testing.expect(
+        t,
+        (ui.get(&app.ui, ui.find(&app.ui, "sub").node) or_return .Error(.Failed)).hidden,
+        "with what was attached to it"
+    )
+    testing.expect_eq(t, app.count, 4, "which closed by itself, as the menu, hidden by the program, didn't")
+    auto.click(&steps, "main/open")?
+    auto.click(&steps, "menu/more")?
+    auto.wait(&steps, "sub/pick", .Shown)?
+    _ = ui.set_hidden(&app.ui, ui.find(&app.ui, "menu").node, true)
+    driver.yield(ctx, 2)
+    testing.expect_eq(t, app.count, 5, "a menu's menu closes with it, however it's hidden")
+    _ = ui.set_hidden(&app.ui, ui.find(&app.ui, "menu").node, false)
+    auto.wait(&steps, "menu/more", .Shown)?
+    testing.expect(t, auto.holds(&steps, "sub/pick", .Hidden), "and doesn't come back with it")
+    return .Ok
+}
+
+closes_menus #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    return run(t, closes_menus_test)
+}
+
+gives_escape_to_one_test :: fn(ctx : ptr[mut driver.ImGuiTestContext]) -> testing.Outcome {
+    app :: make_menus(ctx)
+    u :: &app.ui
+    t :: &ctx.t
+    name :: ui.find(u, "main/name").node
+    menu :: ui.find(u, "menu").node
+    _ = must(ctx, ui.add(u, menu, "filter", ui.Spec.{kind = .TextInput, text = "all"}))
+    _ = ui.set_placement(u, menu, ui.Placement.{layer = .Front, attached = name, closes = true})
+    steps := auto.Steps.{ctx = ctx, ui = u}
+    auto.type_into(&steps, "main/name", "Grace")?
+    _ = ui.set_hidden(u, menu, false)
+    auto.wait(&steps, "menu/more", .Shown)?
+    auto.press(&steps, .Escape)
+    auto.wait(&steps, "menu/more", .Hidden)?
+    auto.wait_text(&steps, "main/name", "Grace")?
+    testing.expect(
+        t,
+        auto.holds(&steps, "main/name", .Focused),
+        "Escape closes a list without undoing what's typed beside it"
+    )
+    _ = ui.set_hidden(u, menu, false)
+    auto.type_into(&steps, "menu/filter", "some")?
+    auto.press(&steps, .Escape)
+    auto.wait_text(&steps, "menu/filter", "all")?
+    testing.expect(t, auto.holds(&steps, "menu/filter", .Shown), "but undoes what's typed in it first")
+    auto.press(&steps, .Escape)
+    auto.wait(&steps, "menu/filter", .Hidden)?
+    return .Ok
+}
+
+gives_escape_to_one #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    return run(t, gives_escape_to_one_test)
+}
+
+shows_tooltips_test :: fn(ctx : ptr[mut driver.ImGuiTestContext]) -> testing.Outcome {
+    app :: begin(ctx)
+    u :: &app.ui
+    t :: &ctx.t
+    main :: must(
+        ctx,
+        ui.add_surface(u, "main", ui.Placement.{}, ui.Spec.{width = layout.fixed(600), height = layout.fixed(300)})
+    )
+    save :: must(ctx, ui.add(u, main, "save", ui.Spec.{kind = .Button, text = "Save", disabled = true}))
+    testing.expect_ok(t, ui.set_tooltip(u, save, "Nothing to save"), "a tooltip's given")
+    steps := auto.Steps.{ctx = ctx, ui = u}
+    tip :: "//class=tooltip/text"
+    driver.mouse_move_to_pos(ctx, f32.[400, 200])
+    auto.wait(&steps, "main/save", .Shown)?
+    testing.expect(t, !auto.holds(&steps, tip, .Shown), "it isn't shown at first")
+    auto.hover(&steps, "main/save")?
+    driver.yield(ctx, 10)
+    testing.expect(t, !auto.holds(&steps, tip, .Shown), "nor at once")
+    layouts :: u.layouts
+    auto.wait(&steps, tip, .Shown)?
+    rect :: (ui.get(u, save) or_return .Error(.Failed)).rect
+    shown :: ui.get(u, ui.find(u, "//class=tooltip").node) or_return .Error(.Failed)
+    testing.expect(
+        t,
+        starts_at(shown, rect.min.x, rect.max.y + 4),
+        "but under its node, though that's disabled, after a while"
+    )
+    driver.yield(ctx, 60)
+    testing.expect(t, auto.holds(&steps, tip, .Shown), "for as long as the mouse is there")
+    driver.mouse_move_to_pos(ctx, f32.[400, 200])
+    driver.yield(ctx, 2)
+    testing.expect(t, !auto.holds(&steps, tip, .Shown), "and no longer")
+    testing.expect_eq(t, u.layouts, layouts, "with nothing laid out again")
+    testing.expect_ok(t, ui.set_tooltip(u, save, "Saved"), "it's changed")
+    testing.expect_eq(t, ui.find(u, "//text=Saved").count, 1, "in place")
+    testing.expect_eq(t, u.surfaces.count, 2, "with no second one")
+    testing.expect_ok(t, ui.remove(u, save), "its node's removed")
+    driver.yield(ctx)
+    testing.expect_eq(t, u.surfaces.count, 1, "and it goes too")
+    big :: must(
+        ctx,
+        ui.add(
+            u,
+            main,
+            "big",
+            ui.Spec.{kind = .Button, text = "Big", width = layout.fixed(200), height = layout.fixed(100)}
+        )
+    )
+    over :: layout.Float.{at_x = .Center, at_y = .Center, from_x = .Center, from_y = .Center}
+    about :: must(
+        ctx,
+        ui.add_surface(u, "about", ui.Placement.{attached = big, float = over, show = .Hovered, delay = 0.1})
+    )
+    _ = must(ctx, ui.add(u, about, "text", ui.Spec.{kind = .Label, text = "Over the mouse"}))
+    auto.hover(&steps, "main/big")?
+    auto.wait(&steps, "about/text", .Shown)?
+    steady := true
+    for each in 0..<20 {
+        driver.yield(ctx)
+        steady = steady && auto.holds(&steps, "about/text", .Shown)
+    }
+    testing.expect(t, steady, "a tooltip under the mouse doesn't take it from its node")
+    driver.mouse_down(ctx)
+    driver.yield(ctx, 2)
+    testing.expect(t, !auto.holds(&steps, "about/text", .Shown), "a press hides it")
+    driver.mouse_up(ctx)
+    testing.expect_ok(t, ui.remove(u, big), "removed")
+    driver.yield(ctx)
+    testing.expect_ok(t, ui.set_tooltip(u, main, "Main"), "one's given")
+    testing.expect_ok(t, ui.set_tooltip(u, main, ""), "and taken back")
+    testing.expect_eq(t, u.surfaces.count, 1, "by no text")
+    return .Ok
+}
+
+shows_tooltips #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    return run(t, shows_tooltips_test)
+}
+
+asks_in_a_modal_test :: fn(ctx : ptr[mut driver.ImGuiTestContext]) -> testing.Outcome {
+    app :: make_menus(ctx)
+    u :: &app.ui
+    t :: &ctx.t
+    centre :: ui.Placement.{x = .Center, y = .Center, modal = true}
+    ask :: must(ctx, ui.add_surface(u, "ask", centre, ui.Spec.{hidden = true}))
+    yes :: must(ctx, ui.add(u, ask, "yes", ui.Spec.{kind = .Button, text = "Yes"}))
+    _ = must(ctx, ui.add(u, ask, "no", ui.Spec.{kind = .Button, text = "No"}))
+    sure :: must(
+        ctx,
+        ui.add_surface(
+            u,
+            "sure",
+            ui.Placement.{x = .Center, y = .Center, modal = true, closes = true},
+            ui.Spec.{hidden = true}
+        )
+    )
+    _ = must(ctx, ui.add(u, sure, "ok", ui.Spec.{kind = .Button, text = "I'm really quite sure about it"}))
+    testing.expect_ok(t, ui.bind(u, yes, .Clicked, "surface.toggle", Toggled.{surface = sure}), "bound")
+    testing.expect_ok(t, ui.set_tooltip(u, ui.find(u, "main/open").node, "Opens"), "a tooltip under it")
+    steps := auto.Steps.{ctx = ctx, ui = u}
+    auto.type_into(&steps, "main/name", "Grace")?
+    auto.click(&steps, "main/open")?
+    auto.wait(&steps, "menu/more", .Shown)?
+    open :: (ui.get(u, ui.find(u, "main/open").node) or_return .Error(.Failed)).rect
+    _ = ui.set_hidden(u, ask, false)
+    auto.wait(&steps, "ask/no", .Enabled)?
+    driver.yield(ctx, 2)
+
+    click_at(ctx, (open.min.x + open.max.x) / 2, (open.min.y + open.max.y) / 2)
+    driver.yield(ctx, 60)
+    testing.expect(t, auto.holds(&steps, "menu/more", .Shown), "nothing under a modal's clicked, or closed")
+    testing.expect(t, !auto.holds(&steps, "//class=tooltip", .Shown), "or hovered")
+    driver.key_chars(ctx, "!")
+    driver.yield(ctx, 2)
+    testing.expect(t, auto.holds(&steps, "ask/no", .Shown), "a modal that doesn't close stays")
+    auto.wait_text(&steps, "main/name", "Grace")?
+    window :: ctx.ui_context.nav_window or_return .Error(.Failed)
+    testing.expect_eq(
+        t,
+        window.id,
+        (ui.get(u, ask) or_return .Error(.Failed)).imgui_id,
+        "and has the keyboard, though its backdrop was clicked"
+    )
+    auto.press(&steps, .Escape)
+    driver.yield(ctx, 2)
+    testing.expect(
+        t,
+        auto.holds(&steps, "menu/more", .Shown) && auto.holds(&steps, "ask/no", .Shown),
+        "Escape closes nothing under it"
+    )
+
+    auto.click(&steps, "ask/yes")?
+    auto.click(&steps, "sure/ok")?
+    testing.expect(t, auto.holds(&steps, "ask/no", .Shown), "a modal's opened over a modal")
+    click_at(ctx, 5, 5)
+    testing.expect(t, auto.holds(&steps, "sure/ok", .Hidden), "one that closes does, by a press on its backdrop")
+    testing.expect(t, auto.holds(&steps, "ask/no", .Shown), "back to the one under it")
+    auto.click(&steps, "ask/no")?
+    _ = ui.set_hidden(u, ask, true)
+    auto.wait(&steps, "ask/no", .Hidden)?
+    auto.click(&steps, "menu/more")?
+    auto.wait(&steps, "sub/pick", .Enabled)?
+    testing.expect_eq(t, u.modals, 0, "and with none, all's as it was")
+    return .Ok
+}
+
+asks_in_a_modal #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    return run(t, asks_in_a_modal_test)
+}
+
 /** The colour of a target's pixel, as im_col32 gives it. */
 pixel :: fn(target : ptr[imgui_impl_cpu.Target], x : usize, y : usize) -> u32 {
     at :: (y * target.width + x) * 4
@@ -852,6 +1163,27 @@ pixel :: fn(target : ptr[imgui_impl_cpu.Target], x : usize, y : usize) -> u32 {
         return 0
     }
     return imgui.im_col32(bytes[2], bytes[1], bytes[0], bytes[3])
+}
+
+/** Draw a UI into a 200 by 100 target; null if there was nothing to draw. */
+draw :: fn(
+    g : ptr[mut imgui.ImGuiContext],
+    u : ptr[mut ui.Ui],
+    renderer : ptr[mut imgui_impl_cpu.Renderer],
+    target : ptr[mut imgui_impl_cpu.Target]
+) -> bool? {
+    // Twice: a window's first frame may be hidden
+    for each in 0..<2 {
+        g.io.delta_time = 1.0 / 60.0
+        imgui.new_frame(g)
+        ui.frame(u, g)
+        imgui.render(g)
+        imgui_impl_cpu.target_clear(target, 200, 100, imgui.im_col32(255, 255, 255, 255))
+        draw_data :: imgui.get_draw_data(g) or_return null
+        imgui_impl_cpu.update_textures(renderer, draw_data)
+        imgui_impl_cpu.render_draw_data(target, renderer, draw_data)
+    }
+    return true
 }
 
 draws_the_theme #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
@@ -891,22 +1223,23 @@ draws_the_theme #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     _ = ui.set_disabled(&u, off, true)
     target : imgui_impl_cpu.Target
     defer imgui_impl_cpu.free_target(&target)
-    // Twice: a window's first frame may be hidden
-    for each in 0..<2 {
-        g.io.delta_time = 1.0 / 60.0
-        imgui.new_frame(g)
-        ui.frame(&u, g)
-        imgui.render(g)
-        imgui_impl_cpu.target_clear(&target, 200, 100, imgui.im_col32(255, 255, 255, 255))
-        draw_data :: imgui.get_draw_data(g) or_return .Error(.Failed)
-        imgui_impl_cpu.update_textures(&renderer, draw_data)
-        imgui_impl_cpu.render_draw_data(&target, &renderer, draw_data)
-    }
+    _ = draw(g, &u, &renderer, &target) or_return .Error(.Failed)
     testing.expect_eq(t, pixel(&target, 20, 20), imgui.im_col32(200, 0, 0, 255), "a box is its look's background")
     testing.expect_eq(t, pixel(&target, 0, 20), imgui.im_col32(0, 0, 200, 255), "bordered inside its edge")
     testing.expect_eq(t, pixel(&target, 45, 20), imgui.im_col32(10, 20, 30, 255), "the surface shows in the gap")
     testing.expect_eq(t, pixel(&target, 70, 20), imgui.im_col32(0, 99, 0, 255), "a disabled one is its state's")
     testing.expect_eq(t, pixel(&target, 150, 70), imgui.im_col32(255, 255, 255, 255), "and past the surface is nothing")
+    ui.add_rule(&u.theme, ui.Rule.{class = "backdrop", style = ui.Style.{background = ui.rgba(1, 2, 3)}})
+    _ = ui.add_surface(&u, "ask", ui.Placement.{x = .Center, y = .Center, modal = true}, size) or_return .Error(.Failed)
+    _ = draw(g, &u, &renderer, &target) or_return .Error(.Failed)
+    testing.expect_eq(
+        t,
+        pixel(&target, 20, 20),
+        imgui.im_col32(1, 2, 3, 255),
+        "a modal's backdrop is over what's there"
+    )
+    testing.expect_eq(t, pixel(&target, 150, 70), imgui.im_col32(1, 2, 3, 255), "all across the display")
+    testing.expect_eq(t, pixel(&target, 100, 50), imgui.im_col32(200, 0, 0, 255), "and under the modal")
     return .Ok
 }
 

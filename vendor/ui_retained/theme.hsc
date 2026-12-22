@@ -234,6 +234,21 @@ default_theme :: fn() -> Theme {
             },
         }
     )
+    add_rule(&theme, Rule.{class = "backdrop", style = Style.{background = rgba(0, 0, 0, 120)}})
+    add_rule(
+        &theme,
+        Rule.{
+            class = "tooltip",
+            style = Style.{
+                background = token("menu"),
+                border = token("border"),
+                border_width = 1,
+                corner = 4,
+                padding_x = 8,
+                padding_y = 5,
+            },
+        }
+    )
     add_rule(&theme, Rule.{class = "muted", style = Style.{text = token("text.muted")}})
     for kind in NodeKind.[.Button, .TextInput] {
         add_rule(
