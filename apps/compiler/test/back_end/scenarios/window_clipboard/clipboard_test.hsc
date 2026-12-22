@@ -81,7 +81,8 @@ keeps_text #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     expect_text(t, "a", "ends there")
     // What other programs put there: without a terminator, not UTF-16, in an older format, and not text
     testing.expect(t, put_bytes(13, u8.[0x41, 0, 0x42, 0]), "no terminator")
-    expect_text(t, "AB", "ends where its memory does")
+    // Windows makes the last unit the terminator as it takes it
+    expect_text(t, "A", "ends within its memory")
     testing.expect(t, put_bytes(13, u8.[0x41, 0, 0x3C, 0xD8, 0, 0]), "half a pair")
     expect_text(t, "A\u{FFFD}", "is U+FFFD")
     testing.expect(t, put_bytes(CF_TEXT, u8.[0x68, 0x69, 0]), "8-bit text")
