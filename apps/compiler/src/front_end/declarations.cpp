@@ -212,11 +212,24 @@ namespace hemera {
 	}
 
 	/*
+	 * Whether a field of a type can hold a value of another, like 9 in an i32?, 0.5 in an any or a named array in a
+	 * view, so its default is always checked as a constant of its type (checked_as_constant), whatever it's written as.
+	 */
+	static bool holds_other_types(TypeInfo const* field) {
+		return field != nullptr && (TypeInfoVariant::UNION == field->variant || TypeInfoVariant::ANY == field->variant
+			|| (TypeInfoVariant::ARRAY == field->variant
+				&& ArrayType::VIEW == static_cast<TypeInfoArray const*>(field)->array_type));
+	}
+
+	/*
 	 * A field's default that isn't an integer, a boolean or an enum member (docs/types.md, Structs): a float or a
 	 * string literal, or a function or a constant named, of any type the field takes. extra stays INTEGER otherwise.
 	 */
 	static Progress other_default(Walk& walk, ast::Node* node, TypeInfo* field_type, StructMember& extra) {
 		TypeInfo const* field = get_base_type(field_type);
+		if (holds_other_types(field)) {
+			return Progress::DONE;
+		}
 		ast::Node* literal = node;
 		const bool negated = ast::NodeType::UNARY_OPERATOR == node->node_type && TokenType::OPERATOR_MINUS == node->value.type
 			&& node->children.size() == 1;
@@ -284,13 +297,16 @@ namespace hemera {
 	 * Whether a field's default is checked as a constant of the field's type (StructMember::Default::EXPRESSION),
 	 * rather than worked out as an integer, a boolean or an enum member: anything but an integer literal, negated
 	 * or not, or a name, for a field that isn't an integer, a bool, an enum or a char, like 1.0 / 60.0 for an f32
-	 * or f32.[8, 8] for an f32[2].
+	 * or f32.[8, 8] for an f32[2]. For an optional, a union, an any or a view, everything is (holds_other_types).
 	 */
 	static bool checked_as_constant(const ast::Node* node, TypeInfo const* field_type) {
 		TypeInfo const* field = get_base_type(field_type);
 		if (field == nullptr || TypeInfoVariant::INTEGER == field->variant || TypeInfoVariant::BOOLEAN == field->variant
 			|| TypeInfoVariant::ENUM == field->variant || TypeInfoVariant::CHAR == field->variant) {
 			return false;
+		}
+		if (holds_other_types(field)) {
+			return true;
 		}
 		const ast::Node* literal = ast::NodeType::UNARY_OPERATOR == node->node_type && TokenType::OPERATOR_MINUS == node->value.type
 			&& node->children.size() == 1 ? node->children[0] : node;
@@ -338,6 +354,16 @@ namespace hemera {
 		}
 		if (std::any_of(body->nodes.begin(), body->nodes.end(), [](const auto& entry) { return entry.second.called != nullptr; })) {
 			return not_constant("call a function");
+		}
+		// An array's in constant memory, which nothing may write to, so a mut view can't be of one
+		TypeInfo const* field = get_base_type(field_type);
+		TypeInfo const* given = get_base_type(value.type);
+		if (field != nullptr && given != nullptr && TypeInfoVariant::ARRAY == field->variant && TypeInfoVariant::ARRAY == given->variant
+			&& ArrayType::VIEW == static_cast<TypeInfoArray const*>(field)->array_type
+			&& static_cast<TypeInfoArray const*>(field)->is_mutable
+			&& ArrayType::STATIC == static_cast<TypeInfoArray const*>(given)->array_type) {
+			return type_error(walk, ErrorCode::E4010, node, std::format("A {} could change this "
+				"array, and a field's default can't be changed: give the field one where the struct is made", to_string(field_type)));
 		}
 		checked = std::move(body);
 		return Progress::DONE;

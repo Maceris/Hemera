@@ -1102,6 +1102,15 @@ TEST(Hosted, DefaultsFieldsToAnyConstant)
 	run_hosted("field_defaults", hemera::TargetStackCheck::Off, 0, "", false, false, false, {}, true);
 }
 
+/*
+ * Fields' defaults that are views of arrays or anys, kept in constant memory, and optionals starting with a value, for
+ * new, literals, variables, nested structs, arrays of structs and constants (docs/types.md, Default Values)
+ */
+TEST(Hosted, DefaultsFieldsToViewsAndOptionals)
+{
+	run_hosted("pointed_defaults", hemera::TargetStackCheck::Off, 0, "", false, false, false, {}, true);
+}
+
 // #run as an array's count, multi-dimensional array types as values, a string literal's members, #file_path.
 TEST(Hosted, ComputesConstantSizes)
 {

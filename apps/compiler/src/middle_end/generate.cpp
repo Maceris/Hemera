@@ -181,6 +181,12 @@ namespace hemera {
 		/// initializer, which can't have any.
 		/// </summary>
 		mlir::Block* entry = nullptr;
+		/// <summary>
+		/// The struct field whose default is being generated, in a function that makes the struct or another constant:
+		/// what it points to can't be in the function's frame, which the struct may outlive (constant_copy). Null for
+		/// anything else.
+		/// </summary>
+		const StructMember* field_default = nullptr;
 	};
 
 	struct Generator {
@@ -1069,6 +1075,17 @@ namespace hemera {
 			}
 		}
 		return insert(generator, result, part, { index });
+	}
+
+	/*
+	 * The same, for an element at a path into whole, through structs included with using, which may have a part
+	 * with a shape of its own in it already.
+	 */
+	static mlir::Value insert_shaped(Generator& generator, mlir::Value whole, mlir::Value part, llvm::ArrayRef<int64_t> path) {
+		if (path.size() > 1) {
+			part = insert_shaped(generator, extract(generator, whole, path[0]), part, path.drop_front());
+		}
+		return insert_shaped(generator, whole, part, path[0]);
 	}
 
 	// A count and a pointer, as a string or view.
@@ -3988,7 +4005,8 @@ namespace hemera {
 
 	/*
 	 * A constant's value, made again where the builder is, like in another global's initializer: the operations it's
-	 * made by, which have no effects, and what they use, each once. False if one has a region or is an argument.
+	 * made by, which have no effects, and what they use, each once. False if one has a region or an effect, like
+	 * reading memory, or is an argument.
 	 */
 	static bool copy_constant(Generator& generator, mlir::Value constant, mlir::IRMapping& copied) {
 		if (copied.contains(constant)) {
@@ -3998,7 +4016,7 @@ namespace hemera {
 		std::vector<mlir::Operation*> waiting{ constant.getDefiningOp() };
 		while (!waiting.empty()) {
 			mlir::Operation* made_by = waiting.back();
-			if (made_by == nullptr || made_by->getNumRegions() != 0) {
+			if (made_by == nullptr || made_by->getNumRegions() != 0 || !mlir::isMemoryEffectFree(made_by)) {
 				return false;
 			}
 			if (made_by->getNumResults() != 0 && copied.contains(made_by->getResult(0))) {
@@ -4017,6 +4035,35 @@ namespace hemera {
 			}
 		}
 		return true;
+	}
+
+	// What a constant's value being generated is, for a message, with a space after it.
+	static std::string constant_being_made(Generator& generator) {
+		const StructMember* field = generator.state != nullptr ? generator.state->field_default : nullptr;
+		return field != nullptr ? std::format("{}'s default value ", text_of(field->name)) : std::string("a constant's value ");
+	}
+
+	/*
+	 * The address of a read-only global holding a copy of a constant's value, for what points to it, a view or an
+	 * any, to, in another constant's value or a field's default.
+	 */
+	static mlir::Value constant_copy(Generator& generator, mlir::Value constant, TypeInfo const* type, TypeInfo const* to) {
+		const std::string whose = constant_being_made(generator);
+		return constant_global(generator, constant.getType(), std::max<size_t>(type->alignment, 1),
+			std::format("elements.{}", generator.compile_time_globals++), [&]() {
+				mlir::IRMapping copied;
+				if (!copy_constant(generator, constant, copied)) {
+					unsupported(generator, nullptr, std::format("the {} in {}can't be a {} yet, since it isn't known before the "
+						"program runs", to_string(type), whose, to_string(to)));
+					return zero_of(generator, constant.getType());
+				}
+				return copied.lookup(constant);
+			});
+	}
+
+	// Whether what's generated is a field's default (FunctionState::field_default).
+	static bool in_field_default(Generator& generator) {
+		return generator.state != nullptr && generator.state->field_default != nullptr;
 	}
 
 	// A value converted to a type it implicitly converts to (docs/types.md, Implicit Casting), or cast to.
@@ -4078,8 +4125,14 @@ namespace hemera {
 		mlir::Type target = llvm_type(generator, to);
 		// Into an any: a pointer to a copy of it, and its type
 		if (TypeInfoVariant::ANY == destination->variant) {
-			mlir::Value slot = make_slot(generator, from);
-			store(generator, v, slot);
+			mlir::Value slot;
+			if (in_field_default(generator)) {
+				slot = constant_copy(generator, v, from, to);
+			}
+			else {
+				slot = make_slot(generator, from);
+				store(generator, v, slot);
+			}
 			mlir::Value result = LLVM::UndefOp::create(generator.builder, generator.loc, target);
 			result = insert(generator, result, slot, { 0 });
 			return insert(generator, result, type_descriptor(generator, from), { 1 });
@@ -4090,19 +4143,16 @@ namespace hemera {
 			auto array = static_cast<TypeInfoArray const*>(source);
 			if (ArrayType::STATIC == array->array_type) {
 				/*
-				 * In a constant's value, the elements are a read-only global of their own; one changed through its view
-				 * can't be
+				 * In a constant's value or a field's default, the elements are a read-only global of their own; one
+				 * changed through its view can't be
 				 */
-				if (!in_function(generator) && !static_cast<TypeInfoArray const*>(destination)->is_mutable) {
-					mlir::Value elements = constant_global(generator, v.getType(), std::max<size_t>(array->alignment, 1),
-						std::format("elements.{}", generator.compile_time_globals++), [&]() {
-							mlir::IRMapping copied;
-							if (!copy_constant(generator, v, copied)) {
-								unsupported(generator, nullptr, "a view of an array in this constant's value isn't supported yet");
-								return zero_of(generator, v.getType());
-							}
-							return copied.lookup(v);
-						});
+				if (!in_function(generator) || in_field_default(generator)) {
+					if (static_cast<TypeInfoArray const*>(destination)->is_mutable) {
+						unsupported(generator, nullptr, std::format("{}has a {} of an array, which it could change, but a "
+							"constant's can't be", constant_being_made(generator), to_string(to)));
+						return zero_of(generator, target);
+					}
+					mlir::Value elements = constant_copy(generator, v, from, to);
 					return make_view(generator, constant_int(generator, usize_type(generator), static_cast<int64_t>(array->count)), elements);
 				}
 				mlir::Value slot = make_slot(generator, from);
@@ -4123,7 +4173,18 @@ namespace hemera {
 		// Through a using, the struct it includes
 		if (TypeInfoVariant::STRUCT == source->variant && TypeInfoVariant::STRUCT == destination->variant) {
 			for (const StructMember& member : static_cast<TypeInfoStruct const*>(source)->members) {
-				if (member.is_using && base(member.member_type) == destination && in_function(generator)) {
+				if (member.is_using && base(member.member_type) == destination) {
+					if (!in_function(generator)) {
+						// In a constant's value: its element, which a #union struct's members don't have
+						llvm_type(generator, source);
+						const int64_t index = generator.member_elements[static_cast<TypeInfoStruct const*>(source)]
+							[static_cast<size_t>(&member - static_cast<TypeInfoStruct const*>(source)->members.data())];
+						if (index < 0) {
+							unsupported(generator, nullptr, "a constant #union struct as one it includes isn't supported yet");
+							return zero_of(generator, target);
+						}
+						return extract(generator, v, index);
+					}
 					mlir::Value slot = make_slot(generator, from);
 					store(generator, v, slot);
 					return load(generator, to, offset_address(generator, slot, member.offset));
@@ -4240,9 +4301,20 @@ namespace hemera {
 		if (ValueKind::TYPE == emitted.kind) {
 			return convert(generator, value_of(generator, emitted), BUILTIN_type, type);
 		}
-		// In a constant's value, only another constant whole has an address, its global's
-		if (emitted.address && (in_function(generator) || emitted.address.getDefiningOp<LLVM::AddressOfOp>())
-			&& is_array_to_view(emitted.type, type)) {
+		/*
+		 * In a constant's value, only another constant whole has an address, its global's; in a field's default, only
+		 * a constant, whole or part of it, has one that isn't in the frame
+		 */
+		const auto stays = [&]() {
+			mlir::Value address = emitted.address;
+			while (in_field_default(generator) && address.getDefiningOp<LLVM::GEPOp>()) {
+				address = address.getDefiningOp<LLVM::GEPOp>().getBase();
+			}
+			return static_cast<bool>(address.getDefiningOp<LLVM::AddressOfOp>());
+		};
+		const bool changes = is_array_to_view(emitted.type, type) && static_cast<TypeInfoArray const*>(base(type))->is_mutable;
+		if (emitted.address && is_array_to_view(emitted.type, type)
+			&& ((in_function(generator) && !in_field_default(generator)) || (stays() && !changes))) {
 			return make_view(generator, constant_int(generator, usize_type(generator),
 				static_cast<int64_t>(static_cast<TypeInfoArray const*>(base(emitted.type))->count)), emitted.address);
 		}
@@ -4273,7 +4345,23 @@ namespace hemera {
 	}
 
 	static mlir::Value emit_as(Generator& generator, ast::Node* node, TypeInfo* type) {
-		Emitted emitted = emit_expression(generator, node, type);
+		Emitted emitted;
+		/*
+		 * A literal in a field's default that's pointed to: made as a constant's value is, without the frame's memory,
+		 * so it can be in a global (constant_copy)
+		 */
+		if (in_field_default(generator) && in_function(generator)
+			&& (ast::NodeType::ARRAY_LITERAL == node->node_type || ast::NodeType::STRUCT_LITERAL == node->node_type)
+			&& (is_variant(type, TypeInfoVariant::ANY) || (is_variant(type, TypeInfoVariant::ARRAY)
+				&& ArrayType::VIEW == static_cast<TypeInfoArray const*>(base(type))->array_type))) {
+			mlir::Block* entry = generator.state->entry;
+			generator.state->entry = nullptr;
+			emitted = emit_expression(generator, node, type);
+			generator.state->entry = entry;
+		}
+		else {
+			emitted = emit_expression(generator, node, type);
+		}
 		if (ValueKind::VARIANT == emitted.kind) {
 			return make_variant(generator, emitted.type, emitted.variant, {}, {});
 		}
@@ -5233,6 +5321,7 @@ namespace hemera {
 		constant_state.checked = declaration->checked.get();
 		constant_state.context = generator.state != nullptr ? generator.state->context : mlir::Value();
 		constant_state.entry = generator.state != nullptr ? generator.state->entry : nullptr;
+		constant_state.field_default = generator.state != nullptr ? generator.state->field_default : nullptr;
 		FunctionState* outer = generator.state;
 		generator.state = &constant_state;
 		generator.inlining.insert(declaration);
@@ -10685,7 +10774,16 @@ namespace hemera {
 			if (DeclarationKind::FUNCTION == declaration->kind) {
 				return LLVM::AddressOfOp::create(generator.builder, generator.loc, function_for(generator, declaration));
 			}
-			return emit_constant_value(generator, declaration, member.member_type, nullptr);
+			FunctionState default_state;
+			default_state.declaration = generator.state != nullptr ? generator.state->declaration : nullptr;
+			default_state.context = generator.state != nullptr ? generator.state->context : mlir::Value();
+			default_state.entry = generator.state != nullptr ? generator.state->entry : nullptr;
+			default_state.field_default = &member;
+			FunctionState* outer = generator.state;
+			generator.state = &default_state;
+			mlir::Value result = emit_constant_value(generator, declaration, member.member_type, nullptr);
+			generator.state = outer;
+			return result;
 		}
 		// Anything else, like 1.0 / 60.0 or f32.[8, 8], as checking found it where the struct's declared
 		if (StructMember::Default::EXPRESSION == member.default_kind && member.default_checked != nullptr) {
@@ -10693,6 +10791,7 @@ namespace hemera {
 			default_state.checked = member.default_checked.get();
 			default_state.context = generator.state != nullptr ? generator.state->context : mlir::Value();
 			default_state.entry = generator.state != nullptr ? generator.state->entry : nullptr;
+			default_state.field_default = &member;
 			FunctionState* outer = generator.state;
 			generator.state = &default_state;
 			mlir::Value result = emit_as(generator, member.default_expression, member.member_type);
@@ -10756,6 +10855,46 @@ namespace hemera {
 				store_defaults(generator, member.member_type, offset_address(generator, address, member.offset));
 			}
 		}
+	}
+
+	static Emitted emit_union_constant(Generator& generator, ast::Node* node, TypeInfo* type, const std::vector<ast::Node*>& elements);
+
+	/*
+	 * The same as a constant's value, which has no memory to store them in: its parts may have shapes of their own
+	 * (insert_shaped).
+	 */
+	static mlir::Value constant_defaults(Generator& generator, TypeInfo* type) {
+		mlir::Value result = zero_of(generator, llvm_type(generator, type));
+		if (!has_defaults(type)) {
+			return result;
+		}
+		if (is_variant(type, TypeInfoVariant::ARRAY)) {
+			auto array = static_cast<TypeInfoArray const*>(base(type));
+			if (array->count == 0) {
+				return result;
+			}
+			mlir::Value element = constant_defaults(generator, array->element_type);
+			if (element.getType() != llvm_type(generator, array->element_type)) {
+				result = zero_of(generator, packed(generator, std::vector<mlir::Type>(array->count, element.getType())));
+			}
+			for (size_t i = 0; i < array->count; ++i) {
+				result = insert(generator, result, element, { static_cast<int64_t>(i) });
+			}
+			return result;
+		}
+		auto structure = static_cast<TypeInfoStruct const*>(base(type));
+		if (structure->is_union) {
+			return emit_union_constant(generator, nullptr, type, {}).value;
+		}
+		const std::vector<int64_t> indices = generator.member_elements[structure];
+		for (size_t i = 0; i < structure->members.size(); ++i) {
+			const StructMember& member = structure->members[i];
+			if (indices[i] >= 0 && (member.has_value || has_defaults(member.member_type))) {
+				result = insert_shaped(generator, result, member.has_value ? default_of(generator, member)
+					: constant_defaults(generator, member.member_type), indices[i]);
+			}
+		}
+		return result;
 	}
 
 	/*
@@ -10859,6 +10998,9 @@ namespace hemera {
 				if (member.has_value) {
 					write(node, default_of(generator, member), member.member_type, member.offset);
 				}
+				else if (has_defaults(member.member_type)) {
+					write(node, constant_defaults(generator, member.member_type), member.member_type, member.offset);
+				}
 			}
 		}
 		// Each integer piece (piece_layout) put together from its bytes, the first the lowest
@@ -10952,9 +11094,9 @@ namespace hemera {
 		/*
 		 * A member left out that holds defaults of its own, a struct or a static array of them, included with using
 		 * or not, starts with those, before what's given, which may set some of them, like Plain.{a = 1} for a
-		 * using Base whose a has a default. Made in memory, so only in a function's body.
+		 * using Base whose a has a default. Made in memory in a function's body, and part by part in a constant.
 		 */
-		if (in_function(generator)) {
+		{
 			std::set<std::string> named_here;
 			size_t counted = 0;
 			for (ast::Node* element : elements) {
@@ -10980,6 +11122,10 @@ namespace hemera {
 				}
 				const int64_t index = generator.member_elements[structure][i];
 				if (index < 0) {
+					continue;
+				}
+				if (!in_function(generator)) {
+					result = insert_shaped(generator, result, constant_defaults(generator, member.member_type), index);
 					continue;
 				}
 				mlir::Value made = make_slot(generator, member.member_type);
@@ -11015,7 +11161,8 @@ namespace hemera {
 				continue;
 			}
 			mlir::Value part = emit_as(generator, named ? element->children[1] : element, member_type);
-			result = path.size() == 1 ? insert_shaped(generator, result, part, path[0]) : insert(generator, result, part, path);
+			result = in_function(generator) && path.size() > 1 ? insert(generator, result, part, path)
+				: insert_shaped(generator, result, part, path);
 		}
 		// The others have their defaults, or zero
 		for (const StructMember& member : structure->members) {
@@ -11036,7 +11183,8 @@ namespace hemera {
 					continue;
 				}
 				mlir::Value part = default_of(generator, member);
-				result = path.size() == 1 ? insert_shaped(generator, result, part, path[0]) : insert(generator, result, part, path);
+				result = in_function(generator) && path.size() > 1 ? insert(generator, result, part, path)
+					: insert_shaped(generator, result, part, path);
 			}
 		}
 		if (overlapping) {

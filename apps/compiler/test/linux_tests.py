@@ -67,6 +67,7 @@ TESTS = [
     ("shared", ["--test"], 0),
     ("arena", ["--test"], 0),
     ("new_defaults", ["--test"], 0),
+    ("pointed_defaults", ["--test"], 0),
     ("optional_functions", ["--test"], 0),
     ("large_values", ["--test", "--stack-check=morestack"], 0),
     ("integer_ranges", ["--test"], 0),

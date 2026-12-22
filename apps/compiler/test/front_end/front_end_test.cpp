@@ -1557,12 +1557,13 @@ TEST(FrontEnd, ReportsEveryUnsupportedFieldDefault)
 	FrontEndFixture fixture;
 
 	std::vector<hemera::ErrorCode> errors = process_package(fixture, scenario("constant_field_defaults_unsupported"));
-	ASSERT_EQ(errors.size(), 4) << codes(errors);
+	ASSERT_EQ(errors.size(), 6) << codes(errors);
 	std::string all;
 	for (const std::string& message : *hemera::error_messages()) {
 		all += message + "\n";
 	}
-	EXPECT_EQ(std::count(errors.begin(), errors.end(), hemera::ErrorCode::E4010), 2) << all;
+	EXPECT_EQ(std::count(errors.begin(), errors.end(), hemera::ErrorCode::E4010), 3) << all;
+	EXPECT_NE(all.find("A mut u8[] could change this array"), std::string::npos) << all;
 	EXPECT_NE(all.find("can't call a function"), std::string::npos) << all;
 	EXPECT_NE(all.find("can't run code"), std::string::npos) << all;
 	EXPECT_NE(all.find("a float can't be the default of a int field"), std::string::npos) << all;

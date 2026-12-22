@@ -1794,6 +1794,12 @@ with the names that place sees. It can be:
 * Arithmetic on constants, integers or floats, like `1.0 / 60.0` or `-FLT_MAX`, worked out in the field's type.
 * An array literal of constants for a fixed array field, or a field whose type is an alias of one, like `f32.[8, 8]`.
 * A struct's literal of constants for a struct field, like `Vec.{1, 2}`.
+* For an optional field, any of these for the type it holds, so `limit : i32? = 9` starts holding 9; or `null`, which
+  it starts as anyway.
+* An array literal of constants, or a named constant array, for a view field, like `levels : u8[] = u8.[7, 8]`. The
+  array is in constant memory, which every struct with the default views, so it lasts as long as the program. A
+  `mut T[]` field can't default to one, since nothing can change it (E4010).
+* For an `any` field, any of these: the value is in constant memory, as a view's array is.
 
 It can't call a function or run code with `#run`, even one a constant could: give the field a constant that does,
 like `TABLE :: #run make_table()`, and name it. Each field whose default isn't one of these is reported (E4010), or
