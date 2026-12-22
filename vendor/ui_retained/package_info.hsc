@@ -1,0 +1,22 @@
+/**
+ * A retained-mode UI drawn through Dear ImGui (vendor:imgui): a program builds a tree of nodes once and changes it as
+ * its state changes, and each frame lays the tree out (std:ui/layout) and submits it as ImGui items, so docking,
+ * navigation, text editing and ImGui's own tools work on it, and heavy custom widgets go inside it as Immediate nodes.
+ *
+ * - Nodes (nodes.hsc) are named by Handles, which outlive what they name and then find nothing. A node's id is unique
+ *   among its siblings; its path of ids is its ImGui ID and what tests find it by (selectors.hsc).
+ * - What a user does is data (events.hsc): an Event queued while the frame's submitted, and dispatched after it to the
+ *   action bound to it, so an action may change the tree, even remove the node it came from.
+ * - Actions (actions.hsc) are registered once by name with a typed struct of parameters; buttons, and later menus, key
+ *   bindings, markup and scripts, all call the same ones.
+ * - How it looks is a Theme (theme.hsc): colours by name, and styles by kind, class and state. Nothing's inherited from
+ *   a parent.
+ *
+ * frame does a frame's work, between imgui.new_frame and imgui.render. A frame that changes nothing allocates nothing.
+ */
+package ui_retained
+
+import tiers from "std:tiers"
+
+/** The package's tier: Allocating, as vendor:imgui is. */
+PACKAGE_TIER :: tiers.Tier.Allocating

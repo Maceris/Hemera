@@ -1,0 +1,711 @@
+/**
+ * vendor:ui_retained's tests, run with hemera --test here: apart from it, so a program using it doesn't also read the
+ * test driver.
+ */
+package ui_retained_tests
+
+import runtime from "base:runtime"
+import strings from "std:strings"
+import testing from "std:testing"
+import tiers from "std:tiers"
+import layout from "std:ui/layout"
+import imgui from "vendor:imgui"
+import imgui_impl_cpu from "vendor:imgui/backends/cpu"
+import imgui_test_driver as driver from "vendor:imgui/test_driver"
+import ui_retained as ui from "vendor:ui_retained"
+import ui_retained_automation as auto from "vendor:ui_retained/automation"
+
+/** The package's tier: Allocating, as what it tests is. */
+PACKAGE_TIER :: tiers.Tier.Allocating
+
+/** A program: a UI, its actions, and what they did. */
+App :: struct {
+    ui : ui.Ui,
+    actions : ui.Actions,
+    /** The sum of what "count.add" was given. */
+    count : i32,
+    /** How many failures Actions.ran was told of. */
+    failures : i32,
+    /** Whether "count.add" can run. */
+    locked : bool,
+    /** The node "tree.remove" removes. */
+    doomed : ui.Handle,
+    /** What the Immediate node's function saw. */
+    immediate_calls : i32,
+    immediate_error : ui.TreeError?,
+    immediate_at : imgui.ImVec2,
+}
+
+Add :: struct {
+    amount : i32 = 1,
+}
+
+Nothing :: struct {}
+
+app_of :: fn(data : rawptr) -> ptr[mut App] {
+    return cast[ptr[mut App]](data)
+}
+
+add_run :: fn(call : ptr[mut ui.Call], params : ptr[Add]) -> ui.ActionError? {
+    app :: app_of(call.app)
+    if params.amount < 0 {
+        return ui.action_error("can't add %", params.amount)
+    }
+    app.count += params.amount
+    return null
+}
+
+add_enabled :: fn(app : rawptr) -> bool {
+    return !app_of(app).locked
+}
+
+remove_run :: fn(call : ptr[mut ui.Call], params : ptr[Nothing]) -> ui.ActionError? {
+    app :: app_of(call.app)
+    match ui.remove(&app.ui, app.doomed) {
+        case Ok => return null
+        case Error => return ui.action_error("it's gone")
+    }
+}
+
+/** Shows what a node says once it's edited or checked. */
+echo_run :: fn(call : ptr[mut ui.Call], params : ptr[Nothing]) -> ui.ActionError? {
+    app :: app_of(call.app)
+    echo :: ui.find(&app.ui, "main//echo").node
+    _ = ui.set_text(&app.ui, echo, ui.text_of(&app.ui, call.event.node))
+    return null
+}
+
+ran :: fn(call : ptr[mut ui.Call], action : ptr[ui.Action], params : rawptr, error : ptr[ui.ActionError]?) {
+    if error is_some {
+        app_of(call.app).failures += 1
+    }
+}
+
+gui :: fn(ctx : ptr[mut driver.ImGuiTestContext]) -> testing.Outcome {
+    ui.frame(&driver.get_vars[App](ctx).ui, ctx.ui_context)
+    return .Ok
+}
+
+free_app :: fn(app : ptr[mut App]) {
+    ui.free_ui(&app.ui)
+    ui.free_actions(&app.actions)
+}
+
+/** Run a test over an empty UI with the actions registered, in a driver context of its own. */
+run :: fn(t : ptr[mut testing.T], test : driver.ImGuiTestFunc) -> testing.Outcome {
+    return driver.run_test_with_vars(
+        t,
+        driver.ImGuiTest.{category = "ui_retained", name = "ui_retained", gui_func = gui, test_func = test},
+        App.{},
+        free_app
+    )
+}
+
+/** The app of a test, its UI made on its first use, and the steps to drive it. */
+begin :: fn(ctx : ptr[mut driver.ImGuiTestContext]) -> ptr[mut App] {
+    app :: driver.get_vars[App](ctx)
+    app.actions.app = ctx.vars
+    app.actions.ran = ran
+    app.ui = ui.make(&app.actions)
+    _ = ui.register(&app.actions, "count.add", add_run, add_enabled)
+    _ = ui.register(&app.actions, "tree.remove", remove_run)
+    _ = ui.register(&app.actions, "echo", echo_run)
+    return app
+}
+
+/** A node that must be made. */
+must :: fn(
+    ctx : ptr[mut driver.ImGuiTestContext],
+    made : Result[ui.Handle, ui.TreeError],
+    location := #caller_location
+) -> ui.Handle {
+    match made {
+        case Ok(handle) => return handle
+        case Error(why) => {
+            testing.note(&ctx.t, "%", why)
+            testing.fail(&ctx.t, "a node to be added", location)
+            return ui.Handle.{}
+        }
+    }
+}
+
+// ---- The tree
+
+handles_go_stale_test :: fn(ctx : ptr[mut driver.ImGuiTestContext]) -> testing.Outcome {
+    app :: begin(ctx)
+    u :: &app.ui
+    t :: &ctx.t
+    main :: must(ctx, ui.add_surface(u, "main"))
+    row :: must(ctx, ui.add(u, main, "row"))
+    inner :: must(ctx, ui.add(u, row, "inner", ui.Spec.{kind = .Label, text = "hi"}))
+    testing.expect_error(t, ui.add(u, main, "row"), ui.TreeError.DUPLICATE_ID, "ids are unique among siblings")
+    testing.expect_error(t, ui.add(u, main, "a/b"), ui.TreeError.BAD_ID, "a slash would break paths")
+    testing.expect_error(t, ui.add(u, main, ""), ui.TreeError.BAD_ID, "an id is something")
+    testing.expect_error(t, ui.add(u, inner, "x"), ui.TreeError.NOT_A_BOX, "a label holds nothing")
+    _ = must(ctx, ui.add(u, row, "row"))
+    testing.expect_ok(t, ui.remove(u, row), "a node's removed")
+    testing.expect(t, ui.get(u, row) is_none, "its handle finds nothing")
+    testing.expect(t, ui.get(u, inner) is_none, "nor do its children's")
+    testing.expect_error(t, ui.remove(u, row), ui.TreeError.NO_NODE, "it's removed once")
+    again :: must(ctx, ui.add(u, main, "row"))
+    testing.expect(t, ui.get(u, row) is_none, "a new node in its place isn't it")
+    testing.expect(t, ui.get(u, again) is_some, "and has a handle of its own")
+    testing.expect(t, !ui.set_text(u, inner, "x"), "a dead handle's changes say so")
+    testing.expect(t, ui.get(u, ui.Handle.{}) is_none, "the zero handle is none's")
+    return .Ok
+}
+
+handles_go_stale #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    return run(t, handles_go_stale_test)
+}
+
+removing_keeps_siblings_test :: fn(ctx : ptr[mut driver.ImGuiTestContext]) -> testing.Outcome {
+    app :: begin(ctx)
+    u :: &app.ui
+    main :: must(ctx, ui.add_surface(u, "main"))
+    for id in string.["a", "b", "c", "d"] {
+        _ = must(ctx, ui.add(u, main, id))
+    }
+    for id in string.["main/b", "main/d", "main/a"] {
+        testing.expect_ok(&ctx.t, ui.remove(u, ui.find(u, id).node), "a middle, a last and a first child are removed")
+    }
+    _ = must(ctx, ui.add(u, main, "e"))
+    testing.expect_eq(&ctx.t, ui.find(u, "main/*").count, 2, "the others are left")
+    c :: ui.find(u, "main/*").node
+    testing.expect(&ctx.t, c.index == ui.find(u, "main/c").node.index, "in their order, the new one last")
+    testing.expect_ok(&ctx.t, ui.remove_children(u, main), "all are removed")
+    testing.expect_eq(&ctx.t, ui.find(u, "main/*").count, 0, "none are left")
+    return .Ok
+}
+
+removing_keeps_siblings #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    return run(t, removing_keeps_siblings_test)
+}
+
+selects_test :: fn(ctx : ptr[mut driver.ImGuiTestContext]) -> testing.Outcome {
+    app :: begin(ctx)
+    u :: &app.ui
+    main :: must(ctx, ui.add_surface(u, "main"))
+    row :: must(ctx, ui.add(u, main, "row", ui.Spec.{class = "tools"}))
+    ok :: must(ctx, ui.add(u, row, "ok", ui.Spec.{kind = .Button, text = "Fine"}))
+    other :: must(ctx, ui.add_surface(u, "other"))
+    _ = must(ctx, ui.add(u, other, "ok", ui.Spec.{kind = .Button, text = "Also"}))
+    for selector in string.[
+        "main/row/ok",
+        "main//ok",
+        "main/*/ok",
+        "//row/ok",
+        "main//text=Fine",
+        "//class=tools/kind=button"
+    ] {
+        found :: ui.find(u, selector)
+        testing.expect(&ctx.t, found.count == 1 && found.node.index == ok.index, selector)
+    }
+    testing.expect_eq(&ctx.t, ui.find(u, "//ok").count, 2, "one that fits two finds both")
+    for selector in string.["", "ok", "row", "main/ok", "main/row/", "/main", "main/row/ok/x"] {
+        testing.expect_eq(&ctx.t, ui.find(u, selector).count, 0, "one that names nothing finds nothing")
+    }
+    return .Ok
+}
+
+selects #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    return run(t, selects_test)
+}
+
+// ---- Layout and frames
+
+places_nodes_test :: fn(ctx : ptr[mut driver.ImGuiTestContext]) -> testing.Outcome {
+    app :: begin(ctx)
+    u :: &app.ui
+    main :: must(
+        ctx,
+        ui.add_surface(
+            u,
+            "main",
+            ui.Placement.{x = .Center, y = .End},
+            ui.Spec.{
+                width = layout.fixed(400),
+                height = layout.fixed(100),
+                direction = .Row,
+                padding_x = 10,
+                padding_y = 10,
+                gap = 5,
+            }
+        )
+    )
+    left :: must(ctx, ui.add(u, main, "left", ui.Spec.{width = layout.fixed(50), height = layout.grow()}))
+    right :: must(
+        ctx,
+        ui.add(u, main, "right", ui.Spec.{kind = .Button, text = "Go", width = layout.grow(), height = layout.grow()})
+    )
+    driver.yield(ctx)
+    a :: ui.get(u, left) or_return .Error(.Failed)
+    b :: ui.get(u, right) or_return .Error(.Failed)
+    testing.expect_eq(&ctx.t, a.rect.min.x, 450, "a surface is centred on the display, its children inside its padding")
+    testing.expect_eq(&ctx.t, a.rect.min.y, 710, "and at its bottom")
+    testing.expect_eq(&ctx.t, b.rect.min.x, 505, "the next child's after a gap")
+    testing.expect_eq(&ctx.t, b.rect.max.x, 830, "and grows to the padding")
+    testing.expect_eq(&ctx.t, b.rect.max.y, 790, "both ways")
+    info :: driver.item_info(ctx, "//main/right")
+    testing.expect_eq(&ctx.t, info.id, b.imgui_id, "a node's path is its ImGui item's")
+    testing.expect_eq(&ctx.t, info.rect_full.min.x, 505, "which is where the node is")
+    return .Ok
+}
+
+places_nodes #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    return run(t, places_nodes_test)
+}
+
+wraps_labels_test :: fn(ctx : ptr[mut driver.ImGuiTestContext]) -> testing.Outcome {
+    app :: begin(ctx)
+    u :: &app.ui
+    main :: must(ctx, ui.add_surface(u, "main", ui.Placement.{}, ui.Spec.{width = layout.fixed(120)}))
+    long :: must(
+        ctx,
+        ui.add(u, main, "long", ui.Spec.{kind = .Label, text = "the quick brown fox jumps over the lazy dog"})
+    )
+    short :: must(ctx, ui.add(u, main, "short", ui.Spec.{kind = .Label, text = "one"}))
+    driver.yield(ctx)
+    line :: (ui.get(u, short) or_return .Error(.Failed)).h
+    tall :: (ui.get(u, long) or_return .Error(.Failed)).h
+    testing.expect(&ctx.t, line > 0 && tall >= 3 * line, "a label wraps to its box's width")
+    _ = ui.set_text(u, long, "one")
+    driver.yield(ctx)
+    testing.expect_eq(
+        &ctx.t,
+        (ui.get(u, long) or_return .Error(.Failed)).h,
+        line,
+        "and is laid out again when its text changes"
+    )
+    _ = ui.set_hidden(u, long, true)
+    driver.yield(ctx)
+    testing.expect_eq(
+        &ctx.t,
+        (ui.get(u, short) or_return .Error(.Failed)).rect.min.y,
+        12,
+        "a hidden node takes no room"
+    )
+    return .Ok
+}
+
+wraps_labels #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    return run(t, wraps_labels_test)
+}
+
+/** An allocator passing on to another, counting what's asked for but frees. */
+Counting :: struct {
+    under : runtime.Allocator,
+    calls : i32,
+}
+
+counted :: fn(
+    data : rawptr,
+    size : usize,
+    alignment : usize,
+    old_memory : rawptr,
+    old_size : usize,
+    location := #caller_location
+) -> (mut u8[], runtime.AllocatorError?) {
+    counting :: cast[ptr[mut Counting]](data)
+    if size > 0 {
+        counting.calls += 1
+    }
+    return counting.under.function(counting.under.data, size, alignment, old_memory, old_size, location)
+}
+
+steady_frames_test :: fn(ctx : ptr[mut driver.ImGuiTestContext]) -> testing.Outcome {
+    app :: begin(ctx)
+    u :: &app.ui
+    main :: must(ctx, ui.add_surface(u, "main"))
+    for i in 0..<40 {
+        id :: strings.format("row%", i) or_else ""
+        _ = must(
+            ctx,
+            ui.add(
+                u,
+                main,
+                id,
+                ui.Spec.{kind = if i % 2 == 0 { ui.NodeKind.Label } else { ui.NodeKind.Button }, text = "text"}
+            )
+        )
+        runtime.free_array(string_bytes(id))
+    }
+    driver.yield(ctx, 3)
+    before := u.layouts
+    order :: u.order.capacity
+    driver.yield(ctx, 20)
+    testing.expect_eq(&ctx.t, u.layouts, before, "a tree that doesn't change isn't laid out again")
+    testing.expect_eq(&ctx.t, u.order.capacity, order, "and its arrays don't grow")
+    counting :: new(Counting)
+    counting.under = context.allocator
+    push_context watched (allocator = runtime.Allocator.{function = counted, data = counting}) {
+        driver.yield(ctx, 20)
+    }
+    testing.expect_eq(&ctx.t, counting.calls, 0, "a frame that changes nothing allocates nothing")
+    push_context watched (allocator = runtime.Allocator.{function = counted, data = counting}) {
+        _ = ui.set_text(u, ui.find(u, "main/row3").node, "other")
+    }
+    testing.expect_eq(&ctx.t, counting.calls, 1, "which the count would show")
+    free(counting)
+    driver.yield(ctx)
+    before = u.layouts
+    ctx.ui_context.io.display_size = f32.[900, 700]
+    driver.yield(ctx, 2)
+    testing.expect_eq(&ctx.t, u.layouts, before + 1, "a new display size lays it out once")
+    return .Ok
+}
+
+steady_frames #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    return run(t, steady_frames_test)
+}
+
+// ---- Events and actions
+
+clicks_run_actions_test :: fn(ctx : ptr[mut driver.ImGuiTestContext]) -> testing.Outcome {
+    app :: begin(ctx)
+    u :: &app.ui
+    t :: &ctx.t
+    main :: must(ctx, ui.add_surface(u, "main"))
+    five :: must(ctx, ui.add(u, main, "five", ui.Spec.{kind = .Button, text = "Add five"}))
+    bad :: must(ctx, ui.add(u, main, "bad", ui.Spec.{kind = .Button, text = "Add less"}))
+    testing.expect_ok(t, ui.bind(u, five, .Clicked, "count.add", Add.{amount = 5}), "an action's bound")
+    testing.expect_ok(t, ui.bind(u, bad, .Clicked, "count.add", Add.{amount = -1}), "and another")
+    testing.expect_error(
+        t,
+        ui.bind(u, five, .Clicked, "count.sub", Add.{}),
+        ui.ActionFault.UNKNOWN,
+        "but not one there isn't"
+    )
+    testing.expect_error(
+        t,
+        ui.bind(u, five, .Clicked, "count.add", Nothing.{}),
+        ui.ActionFault.WRONG_PARAMS,
+        "or with another's parameters"
+    )
+    steps := auto.Steps.{ctx = ctx, ui = u}
+    auto.click(&steps, "main/five")?
+    testing.expect_eq(t, app.count, 5, "a click runs its action with its parameters")
+    auto.click(&steps, "main/five")?
+    testing.expect_eq(t, app.count, 10, "each time")
+    auto.click(&steps, "main/bad")?
+    testing.expect_eq(t, app.failures, 1, "a failure's told to Actions.ran")
+    testing.expect_eq(t, app.count, 10, "and nothing's added")
+    app.locked = true
+    auto.wait(&steps, "main/five", .Disabled)?
+    driver.mouse_click(ctx)
+    testing.expect_eq(t, app.count, 10, "a disabled action's button does nothing")
+    testing.expect_error(
+        t,
+        ui.call_action(&app.actions, "count.add", Add.{}),
+        ui.ActionFault.DISABLED,
+        "nor does a call"
+    )
+    app.locked = false
+    testing.expect_ok(t, ui.call_action(&app.actions, "count.add", Add.{}), "an action's called by name")
+    testing.expect_eq(t, app.count, 11, "with its defaults")
+    return .Ok
+}
+
+clicks_run_actions #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    return run(t, clicks_run_actions_test)
+}
+
+removes_itself_test :: fn(ctx : ptr[mut driver.ImGuiTestContext]) -> testing.Outcome {
+    app :: begin(ctx)
+    u :: &app.ui
+    main :: must(ctx, ui.add_surface(u, "main"))
+    app.doomed = must(ctx, ui.add(u, main, "gone", ui.Spec.{kind = .Button, text = "Remove me"}))
+    testing.expect_ok(&ctx.t, ui.bind(u, app.doomed, .Clicked, "tree.remove", Nothing.{}), "bound")
+    steps := auto.Steps.{ctx = ctx, ui = u}
+    auto.click(&steps, "main/gone")?
+    auto.wait(&steps, "main/gone", .Absent)?
+    testing.expect_eq(&ctx.t, app.failures, 0, "an action can remove the node it came from")
+    return .Ok
+}
+
+removes_itself #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    return run(t, removes_itself_test)
+}
+
+checks_and_types_test :: fn(ctx : ptr[mut driver.ImGuiTestContext]) -> testing.Outcome {
+    app :: begin(ctx)
+    u :: &app.ui
+    t :: &ctx.t
+    main :: must(ctx, ui.add_surface(u, "main"))
+    check :: must(ctx, ui.add(u, main, "check", ui.Spec.{kind = .Checkbox, text = "Loud"}))
+    name :: must(ctx, ui.add(u, main, "name", ui.Spec.{kind = .TextInput, text = "Ada", capacity = 8}))
+    _ = must(ctx, ui.add(u, main, "echo", ui.Spec.{kind = .Label}))
+    testing.expect_ok(t, ui.bind(u, name, .Changed, "echo", Nothing.{}), "bound")
+    testing.expect_ok(t, ui.bind(u, name, .Submitted, "count.add", Add.{}), "bound")
+    steps := auto.Steps.{ctx = ctx, ui = u}
+    auto.click(&steps, "main/check")?
+    auto.wait(&steps, "main/check", .Checked)?
+    testing.expect(t, (ui.get(u, check) or_return .Error(.Failed)).checked, "a click checks it")
+    auto.click(&steps, "main/check")?
+    auto.wait(&steps, "main/check", .Unchecked)?
+    auto.wait_text(&steps, "main/name", "Ada")?
+    auto.type_into(&steps, "main/name", "Grace")?
+    auto.wait_text(&steps, "main/echo", "Grace")?
+    testing.expect_eq(t, app.count, 0, "typing isn't submitting")
+    auto.press(&steps, .Enter)
+    testing.expect_eq(t, app.count, 1, "Enter is")
+    auto.click(&steps, "main/name")?
+    auto.wait(&steps, "main/name", .Focused)?
+    _ = ui.set_text(u, name, "new")
+    driver.yield(ctx, 3)
+    driver.key_chars(ctx, "er")
+    auto.wait_text(&steps, "main/name", "newer")?
+    auto.press(&steps, .Enter)
+    _ = ui.set_text(u, name, "caf\u{e9}s are open")
+    testing.expect(t, strings.equal(ui.text_of(u, name), "caf\u{e9}s a"), "text is cut at its capacity")
+    _ = ui.set_text(u, name, "1234567\u{e9}")
+    testing.expect(t, strings.equal(ui.text_of(u, name), "1234567"), "but never inside a character")
+    return .Ok
+}
+
+checks_and_types #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    return run(t, checks_and_types_test)
+}
+
+scrolls_into_view_test :: fn(ctx : ptr[mut driver.ImGuiTestContext]) -> testing.Outcome {
+    app :: begin(ctx)
+    u :: &app.ui
+    main :: must(ctx, ui.add_surface(u, "main"))
+    list :: must(
+        ctx,
+        ui.add(u, main, "list", ui.Spec.{kind = .Scroll, width = layout.fixed(200), height = layout.fixed(100)})
+    )
+    for i in 0..<30 {
+        id :: strings.format("item%", i) or_else ""
+        item :: must(ctx, ui.add(u, list, id, ui.Spec.{kind = .Button, text = id, width = layout.grow()}))
+        testing.expect_ok(&ctx.t, ui.bind(u, item, .Clicked, "count.add", Add.{amount = cast[i32](i)}), "bound")
+        runtime.free_array(string_bytes(id))
+    }
+    steps := auto.Steps.{ctx = ctx, ui = u}
+    auto.click(&steps, "main//item27")?
+    testing.expect_eq(&ctx.t, app.count, 27, "a button far down a list is scrolled to and clicked")
+    auto.click(&steps, "main//item1")?
+    testing.expect_eq(&ctx.t, app.count, 28, "and one far up")
+    item :: ui.get(u, ui.find(u, "main//item1").node) or_return .Error(.Failed)
+    testing.expect_eq(
+        &ctx.t,
+        item.w,
+        200 - ctx.ui_context.style.scrollbar_size,
+        "its items leave room for the scroll bar"
+    )
+    return .Ok
+}
+
+scrolls_into_view #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    return run(t, scrolls_into_view_test)
+}
+
+immediate_gui :: fn(g : ptr[mut imgui.ImGuiContext], u : ptr[mut ui.Ui], node : ui.Handle, user : rawptr) {
+    app :: app_of(user)
+    app.immediate_calls += 1
+    app.immediate_at = imgui.get_cursor_screen_pos(g)
+    match ui.add(u, node, "x") {
+        case Ok => {}
+        case Error(why) => app.immediate_error = why
+    }
+    if imgui.button(g, "Raw") {
+        ui.emit(u, node, .Clicked)
+    }
+}
+
+hosts_immediate_test :: fn(ctx : ptr[mut driver.ImGuiTestContext]) -> testing.Outcome {
+    app :: begin(ctx)
+    u :: &app.ui
+    main :: must(ctx, ui.add_surface(u, "main"))
+    view :: must(
+        ctx,
+        ui.add(
+            u,
+            main,
+            "view",
+            ui.Spec.{
+                kind = .Immediate,
+                width = layout.fixed(300),
+                height = layout.fixed(200),
+                immediate = immediate_gui,
+                user = ctx.vars,
+            }
+        )
+    )
+    testing.expect_ok(&ctx.t, ui.bind(u, view, .Clicked, "count.add", Add.{amount = 3}), "bound")
+    driver.yield(ctx)
+    testing.expect(&ctx.t, app.immediate_calls > 0, "its function's called")
+    testing.expect_eq(&ctx.t, app.immediate_at.x, 12, "with the cursor at its corner")
+    driver.item_click(ctx, "//main/view/Raw")
+    driver.yield(ctx)
+    testing.expect_eq(&ctx.t, app.count, 3, "an event it emits runs the node's action")
+    ui.emit(u, view, .Clicked)
+    testing.expect_eq(&ctx.t, app.count, 3, "one emitted outside a frame waits")
+    driver.yield(ctx)
+    testing.expect_eq(&ctx.t, app.count, 6, "for the next")
+    driver.yield(ctx)
+    testing.expect_eq(&ctx.t, app.count, 6, "and runs its action once")
+    app.locked = true
+    ui.emit(u, view, .Clicked)
+    driver.yield(ctx)
+    testing.expect_eq(&ctx.t, app.count, 6, "and not while the action's disabled")
+    return .Ok
+}
+
+hosts_immediate #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    return run(t, hosts_immediate_test)
+}
+
+// ---- Theme
+
+themes_test :: fn(ctx : ptr[mut driver.ImGuiTestContext]) -> testing.Outcome {
+    t :: &ctx.t
+    theme := ui.Theme.{}
+    defer ui.free_theme(&theme)
+    ui.set_token(&theme, "accent", ui.rgba(1, 2, 3))
+    ui.add_rule(&theme, ui.Rule.{kind = .Button, style = ui.Style.{background = ui.token("accent"), padding_x = 7}})
+    ui.add_rule(&theme, ui.Rule.{class = "big", style = ui.Style.{padding_x = 20}})
+    ui.add_rule(
+        &theme,
+        ui.Rule.{kind = .Button, states = ui.States_Hovered, style = ui.Style.{corner = 9, padding_x = 99}}
+    )
+    ui.add_rule(&theme, ui.Rule.{kind = .Label, style = ui.Style.{text = ui.token("typo")}})
+    plain :: ui.look_of(&theme, .Button, "", ui.States_None)
+    testing.expect_eq(t, plain.background, ui.rgba(1, 2, 3).colour, "a token's its colour")
+    testing.expect_eq(t, plain.padding_x, 7, "a kind's rule fits it")
+    testing.expect_eq(
+        t,
+        ui.look_of(&theme, .Button, "big", ui.States_None).padding_x,
+        20,
+        "a later rule is over an earlier one"
+    )
+    hovered :: ui.look_of(&theme, .Button, "", ui.States_Hovered | ui.States_Held)
+    testing.expect_eq(t, hovered.corner, 9, "a state's rule fits a node in others too")
+    testing.expect_eq(t, hovered.padding_x, 7, "but moves nothing")
+    testing.expect_eq(
+        t,
+        ui.look_of(&theme, .Label, "", ui.States_None).text,
+        ui.MISSING_COLOUR,
+        "a missing token shows"
+    )
+    ui.set_token(&theme, "accent", ui.rgba(4, 5, 6))
+    testing.expect_eq(
+        t,
+        ui.look_of(&theme, .Button, "", ui.States_None).background,
+        ui.rgba(4, 5, 6).colour,
+        "a token changes everywhere"
+    )
+    return .Ok
+}
+
+themes #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    return run(t, themes_test)
+}
+
+scrolls_a_surface_test :: fn(ctx : ptr[mut driver.ImGuiTestContext]) -> testing.Outcome {
+    app :: begin(ctx)
+    u :: &app.ui
+    main :: must(ctx, ui.add_surface(u, "main", ui.Placement.{}, ui.Spec.{kind = .Scroll, height = layout.fixed(100)}))
+    for id in string.["a", "b", "c"] {
+        _ = must(ctx, ui.add(u, main, id, ui.Spec.{height = layout.fixed(90)}))
+    }
+    last :: must(ctx, ui.add(u, main, "last", ui.Spec.{kind = .Button, text = "Last"}))
+    testing.expect_ok(&ctx.t, ui.bind(u, last, .Clicked, "count.add", Add.{}), "bound")
+    steps := auto.Steps.{ctx = ctx, ui = u}
+    auto.click(&steps, "main/last")?
+    testing.expect_eq(&ctx.t, app.count, 1, "a surface can be a scroll area")
+    return .Ok
+}
+
+scrolls_a_surface #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    return run(t, scrolls_a_surface_test)
+}
+
+/** The colour of a target's pixel, as im_col32 gives it. */
+pixel :: fn(target : ptr[imgui_impl_cpu.Target], x : usize, y : usize) -> u32 {
+    at :: (y * target.width + x) * 4
+    if at >= target.pixels.count {
+        return 0
+    }
+    // Blue, green, red, alpha
+    bytes :: target.pixels[at..]
+    if bytes.count < 4 {
+        return 0
+    }
+    return imgui.im_col32(bytes[2], bytes[1], bytes[0], bytes[3])
+}
+
+draws_the_theme #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    g :: imgui.create_context()
+    defer imgui.destroy_context(g)
+    renderer : imgui_impl_cpu.Renderer
+    imgui_impl_cpu.init(&renderer, &g.io)
+    defer imgui_impl_cpu.shutdown(&renderer, &g.io, &g.platform_io)
+    g.io.ini_filename = ""
+    g.io.display_size = f32.[200, 100]
+    u := ui.make()
+    defer ui.free_ui(&u)
+    ui.free_theme(&u.theme)
+    u.theme = ui.Theme.{}
+    ui.add_rule(&u.theme, ui.Rule.{class = "surface", style = ui.Style.{background = ui.rgba(10, 20, 30)}})
+    ui.add_rule(
+        &u.theme,
+        ui.Rule.{
+            class = "chip",
+            style = ui.Style.{background = ui.rgba(200, 0, 0), border = ui.rgba(0, 0, 200), border_width = 2},
+        }
+    )
+    ui.add_rule(
+        &u.theme,
+        ui.Rule.{class = "chip", states = ui.States_Disabled, style = ui.Style.{background = ui.rgba(0, 99, 0)}}
+    )
+    size :: ui.Spec.{class = "chip", width = layout.fixed(40), height = layout.fixed(40)}
+    main :: ui.add_surface(
+        &u,
+        "main",
+        ui.Placement.{},
+        ui.Spec.{width = layout.fixed(100), height = layout.fixed(50), direction = .Row, gap = 10}
+    )
+        or_return .Error(.Failed)
+    _ = ui.add(&u, main, "on", size) or_return .Error(.Failed)
+    off :: ui.add(&u, main, "off", size) or_return .Error(.Failed)
+    _ = ui.set_disabled(&u, off, true)
+    target : imgui_impl_cpu.Target
+    defer imgui_impl_cpu.free_target(&target)
+    // Twice: a window's first frame may be hidden
+    for each in 0..<2 {
+        g.io.delta_time = 1.0 / 60.0
+        imgui.new_frame(g)
+        ui.frame(&u, g)
+        imgui.render(g)
+        imgui_impl_cpu.target_clear(&target, 200, 100, imgui.im_col32(255, 255, 255, 255))
+        draw_data :: imgui.get_draw_data(g) or_return .Error(.Failed)
+        imgui_impl_cpu.update_textures(&renderer, draw_data)
+        imgui_impl_cpu.render_draw_data(&target, &renderer, draw_data)
+    }
+    testing.expect_eq(t, pixel(&target, 20, 20), imgui.im_col32(200, 0, 0, 255), "a box is its look's background")
+    testing.expect_eq(t, pixel(&target, 0, 20), imgui.im_col32(0, 0, 200, 255), "bordered inside its edge")
+    testing.expect_eq(t, pixel(&target, 45, 20), imgui.im_col32(10, 20, 30, 255), "the surface shows in the gap")
+    testing.expect_eq(t, pixel(&target, 70, 20), imgui.im_col32(0, 99, 0, 255), "a disabled one is its state's")
+    testing.expect_eq(t, pixel(&target, 150, 70), imgui.im_col32(255, 255, 255, 255), "and past the surface is nothing")
+    return .Ok
+}
+
+/** A step that should fail does, saying so, and passes nothing on: the failure's taken back. */
+gives_up_test :: fn(ctx : ptr[mut driver.ImGuiTestContext]) -> testing.Outcome {
+    app :: begin(ctx)
+    main :: must(ctx, ui.add_surface(&app.ui, "main"))
+    _ = must(ctx, ui.add(&app.ui, main, "off", ui.Spec.{kind = .Button, text = "Off", disabled = true}))
+    steps := auto.Steps.{ctx = ctx, ui = &app.ui, patience = 0.1}
+    before :: ctx.t.failure_count
+    clicked :: auto.click(&steps, "main/off")
+    missing :: auto.wait(&steps, "main/nothing", .Present)
+    gave_up :: ctx.t.failure_count == before + 2
+    ctx.t.failure_count = before
+    testing.expect(&ctx.t, gave_up && clicked is_error && missing is_error, "a step out of patience fails")
+    return .Ok
+}
+
+gives_up #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    return run(t, gives_up_test)
+}

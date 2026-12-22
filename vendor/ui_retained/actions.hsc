@@ -1,0 +1,289 @@
+package ui_retained
+
+import runtime from "base:runtime"
+import strings from "std:strings"
+import text_buffer from "std:text_buffer"
+
+/*
+ * Actions: what a program can be told to do, registered by name with a typed struct of parameters, so everything that
+ * tells it (a button now; menus, keys, markup, scripts and tests over time) calls the same function.
+ */
+
+/** No action: an index past every action's. */
+NO_ACTION : u32 : 0xffff_ffff
+
+/** Why an action failed, its message kept in the value. */
+ActionError :: struct {
+    /** The message's bytes, UTF-8. */
+    bytes : u8[200],
+    /** How many of them it has. */
+    count : usize,
+}
+
+/**
+ * An action's error, its message formatted (docs/format_strings.md).
+ *
+ * @param format The message, for people, with a % for each value; cut past 200 bytes.
+ * @param values The values.
+ */
+action_error :: fn(format : string, values : any...) -> ActionError {
+    storage : u8[200]
+    text := text_buffer.make(storage)
+    text_buffer.append_format(&text, format, values)
+    made := ActionError.{}
+    for byte, i in string_bytes(text_buffer.as_string(&text)) {
+        if i >= made.bytes.count {
+            break
+        }
+        made.bytes[i] = byte
+        made.count = i + 1
+    }
+    return made
+}
+
+/** An error's message; good while the error is. */
+error_message :: fn(error : ptr[ActionError]) -> string {
+    return if error.count <= error.bytes.count { string_of_bytes(error.bytes[0..<error.count]) } else { "" }
+}
+
+/** What an action's function gets besides its parameters; good for the call. */
+Call :: struct #scoped {
+    /** The program's own state, as Actions.app has it. */
+    app : rawptr,
+    /** The action's name. */
+    name : string,
+    /** The UI the call came from; null for one made with call_action. */
+    ui : ptr[mut Ui]?,
+    /** What the user did, for a call from a UI: its node's handle is dead if an earlier event removed the node. */
+    event : Event,
+}
+
+/** An action's function without its parameters' type: run_typed's shape. */
+ActionRun :: alias fn(call : ptr[mut Call], params : rawptr, function : rawptr) -> ActionError?
+
+/** An action, as the registry keeps it. */
+Action :: struct {
+    /** Its name, like "graph.add_node"; the registry's copy. */
+    name : string,
+    /** Its parameters' type, a struct. */
+    params : type,
+    /** Its parameters' defaults, a value of params; the registry's. */
+    defaults : rawptr,
+    /** Runs it. */
+    run : ActionRun,
+    /** Its typed function, boxed; the registry's. */
+    function : rawptr,
+    /** Frees a value of params from the heap. */
+    free_params : fn(params : rawptr),
+    /** Frees function. */
+    free_function : fn(function : rawptr),
+    /** Whether it can run now, given Actions.app; null if it always can. */
+    enabled : (fn(app : rawptr) -> bool)?,
+    /** Whether what it does can be undone: for the program's own use, in Actions.ran. */
+    undoable : bool,
+}
+
+/** A program's actions. The zero value has none. */
+Actions :: struct {
+    /** The actions, at their indexes, which never change: an action isn't removed. */
+    list : Action[..],
+    /** Given to every action as call.app. It must outlive the registry. */
+    app : rawptr,
+    /**
+     * Called after each action, failed or not, for undo and logs: the call, the action, its parameters (a value of
+     * action.params, good for the call), and why it failed. Null logs failures with runtime.log_error.
+     */
+    ran : (fn(call : ptr[mut Call], action : ptr[Action], params : rawptr, error : ptr[ActionError]?))?,
+}
+
+/** Why an action wasn't registered or bound. */
+ActionFault :: enum {
+    /** Its name is empty. */
+    NO_NAME,
+    /** The name's already an action's. */
+    TAKEN,
+    /** No action has the name. */
+    UNKNOWN,
+    /** The parameters given aren't of the action's type. */
+    WRONG_PARAMS,
+    /** The handle's node is gone. */
+    NO_NODE,
+    /** The action's enabled function says it can't run now. */
+    DISABLED,
+    /** The action ran and failed; Actions.ran was told why. */
+    FAILED,
+}
+
+/** A typed function, boxed for the registry. */
+TypedFunction :: struct[P] {
+    run : fn(call : ptr[mut Call], params : ptr[P]) -> ActionError?,
+}
+
+/** Run a boxed typed function. */
+run_typed :: fn[P](call : ptr[mut Call], params : rawptr, function : rawptr) -> ActionError? {
+    box :: cast[ptr[TypedFunction[P]]](function)
+    return box.run(call, cast[ptr[P]](params))
+}
+
+/** Free a T that new made. */
+free_typed :: fn[T](value : rawptr) {
+    free(cast[ptr[T]](value))
+}
+
+/**
+ * Register an action.
+ *
+ * @tparam P Its parameters' type, a struct whose fields' defaults are the parameters' defaults. Strings and pointers in
+ *     it are never copied deeply.
+ * @param actions The registry.
+ * @param name Its name, copied; by convention "area.verb".
+ * @param run What it does: given the call and its parameters, which are the caller's and good for the call. Null on
+ *     success.
+ * @param enabled Whether it can run now, given Actions.app: asked each frame by nodes bound to it, which are disabled
+ *     when it can't, so it's to be quick and change nothing. Null if it always can.
+ * @param undoable Kept as Action.undoable.
+ * @return Its index, good for the registry's life.
+ * @error NO_NAME The name is empty.
+ * @error TAKEN Another action has the name.
+ */
+register :: fn[P](
+    actions : ptr[mut Actions],
+    name : string,
+    run : (fn(call : ptr[mut Call], params : ptr[P]) -> ActionError?),
+    enabled : (fn(app : rawptr) -> bool)? = null,
+    undoable : bool = false
+) -> Result[u32, ActionFault] {
+    if name.count == 0 {
+        return .Error(.NO_NAME)
+    }
+    if find_action(actions, name) != NO_ACTION {
+        return .Error(.TAKEN)
+    }
+    function :: new(TypedFunction[P])
+    function.run = run
+    // new gives the defaults
+    defaults :: new(P)
+    runtime.array_add(
+        &actions.list,
+        Action.{
+            name = copy_text(name),
+            params = P,
+            defaults = defaults,
+            run = run_typed[P],
+            function = function,
+            free_params = free_typed[P],
+            free_function = free_typed[TypedFunction[P]],
+            enabled = enabled,
+            undoable = undoable,
+        }
+    )
+    return .Ok(cast[u32](actions.list.count - 1))
+}
+
+/** An action's index by its name; NO_ACTION if none has it. */
+find_action :: fn(actions : ptr[Actions], name : string) -> u32 {
+    for &action, i in actions.list {
+        if strings.equal(action.name, name) {
+            return cast[u32](i)
+        }
+    }
+    return NO_ACTION
+}
+
+/** Whether an action can run now; false for an index that's none's. */
+is_enabled :: fn(actions : ptr[Actions], index : u32) -> bool {
+    at :: cast[usize](index)
+    if at >= actions.list.count {
+        return false
+    }
+    enabled :: actions.list[at].enabled or_return true
+    return enabled(actions.app)
+}
+
+/**
+ * Run an action by its name, with no UI: as a key binding or a test does.
+ *
+ * @tparam P The action's parameters' type.
+ * @param actions The registry.
+ * @param name The action's name.
+ * @param params Its parameters.
+ * @return Ok if it ran and succeeded.
+ * @error UNKNOWN No action has the name.
+ * @error WRONG_PARAMS The action's parameters aren't a P.
+ * @error DISABLED The action can't run now, so it wasn't run.
+ * @error FAILED It ran and failed; Actions.ran was told why.
+ */
+call_action :: fn[P](actions : ptr[mut Actions], name : string, params : P) -> Result[void, ActionFault] {
+    index :: find_action(actions, name)
+    if index == NO_ACTION {
+        return .Error(.UNKNOWN)
+    }
+    given := params
+    if !takes(actions, index, P) {
+        return .Error(.WRONG_PARAMS)
+    }
+    if !is_enabled(actions, index) {
+        return .Error(.DISABLED)
+    }
+    call := Call.{app = actions.app}
+    if !run_action(actions, index, &call, &given) {
+        return .Error(.FAILED)
+    }
+    return .Ok
+}
+
+/** Whether an action's parameters are of a type. */
+takes :: fn(actions : ptr[Actions], index : u32, params : type) -> bool {
+    at :: cast[usize](index)
+    return at < actions.list.count && actions.list[at].params == params
+}
+
+/** Run an action and tell Actions.ran; whether it succeeded. params is a value of the action's type. */
+run_action :: fn(actions : ptr[mut Actions], index : u32, call : ptr[mut Call], params : rawptr) -> bool {
+    at :: cast[usize](index)
+    if at >= actions.list.count {
+        return false
+    }
+    // A copy: an action that registers another moves the list
+    action := actions.list[at]
+    call.name = action.name
+    failure :: action.run(call, params, action.function)
+    // Where the error is read from: the handler takes a pointer
+    why := failure or_else ActionError.{}
+    error : ptr[ActionError]? = null
+    if failure is_some {
+        error = &why
+    }
+    match actions.ran {
+        case Some(ran) => ran(call, &action, params, error)
+        case None => if failure is_some {
+            runtime.log_error("action % failed: %", action.name, error_message(&why))
+        }
+    }
+    return failure is_none
+}
+
+/** Free a registry; no UI may be using it. */
+free_actions :: fn(actions : ptr[mut Actions]) {
+    for &action in actions.list {
+        free_text(action.name)
+        action.free_params(action.defaults)
+        action.free_function(action.function)
+    }
+    runtime.array_free(&actions.list)
+}
+
+/** Text copied to the heap, for free_text; empty text takes no memory. */
+copy_text :: fn(text : string) -> string {
+    if text.count == 0 {
+        return ""
+    }
+    return strings.clone(text) or_else ""
+}
+
+/** Free copy_text's. */
+free_text :: fn(text : string) {
+    if text.count > 0 {
+        free_array(string_bytes(text))
+    }
+}

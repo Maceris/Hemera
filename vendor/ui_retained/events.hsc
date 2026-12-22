@@ -1,0 +1,149 @@
+package ui_retained
+
+import intrinsics from "base:intrinsics"
+import runtime from "base:runtime"
+
+/*
+ * Events: what a user did to a node, queued while the frame's submitted, and dispatched once it's all submitted to the
+ * action bound to it. They're kept until the next frame, for a program that would rather read them itself.
+ */
+
+/** What happened. */
+EventKind :: enum #backed_by(u8) {
+    /** A Button was pressed and let go over, or activated by the keyboard or a gamepad. */
+    Clicked = 0,
+    /** A Checkbox was toggled, or a TextInput's text edited: Node.checked and text_of have the new value. */
+    Changed = 1,
+    /** Enter was pressed in a TextInput. */
+    Submitted = 2,
+}
+
+/** How many kinds of event there are. */
+EVENT_KINDS :: 3
+
+/** An event. */
+Event :: struct {
+    /** The node it happened to. */
+    node : Handle,
+    /** What happened. */
+    kind : EventKind = .Clicked,
+}
+
+/**
+ * Bind an event of a node's to an action: it runs with these parameters, after the frame it happens in. A node with a
+ * bound action is disabled while the action is.
+ *
+ * @tparam P The action's parameters' type.
+ * @param ui The UI, whose actions are set.
+ * @param node The node.
+ * @param kind The event; what it was bound to before is forgotten.
+ * @param action The action's name.
+ * @param params The parameters, copied, though not deeply: what they point to must outlive the binding.
+ * @return Ok if it's bound.
+ * @error UNKNOWN No action has the name, or the UI has no actions.
+ * @error WRONG_PARAMS The action's parameters aren't a P.
+ * @error NO_NODE The node is gone.
+ */
+bind :: fn[P](
+    ui : ptr[mut Ui],
+    node : Handle,
+    kind : EventKind,
+    action : string,
+    params #escaping : P
+) -> Result[void, ActionFault] {
+    actions :: ui.actions or_return .Error(.UNKNOWN)
+    index :: find_action(actions, action)
+    if index == NO_ACTION {
+        return .Error(.UNKNOWN)
+    }
+    if !takes(actions, index, P) {
+        return .Error(.WRONG_PARAMS)
+    }
+    at :: index_of(ui, node)
+    if at == NO_NODE {
+        return .Error(.NO_NODE)
+    }
+    kept :: new(P)
+    kept^ = params
+    binding :: &node_at(ui, at).bindings[kind_index(kind)]
+    free_binding(binding)
+    binding.action = index
+    binding.params = kept
+    binding.free_params = free_typed[P]
+    return .Ok
+}
+
+/** Free a binding's parameters, if it has any. */
+free_binding :: fn(binding : ptr[mut Binding]) {
+    if binding.params == null {
+        return void
+    }
+    match binding.free_params {
+        case Some(free_params) => free_params(binding.params)
+        case None => {}
+    }
+    binding.params = null
+}
+
+/** An event kind's place in Node.bindings. */
+kind_index :: fn(kind : EventKind) -> usize {
+    return min(cast[usize](cast[u8](kind)), EVENT_KINDS - 1)
+}
+
+/**
+ * Queue an event, as if it happened to the node: for an Immediate node's function, whose events run their actions once
+ * the frame's submitted. One emitted outside a frame, or by an action, runs its action in the next.
+ */
+emit :: fn(ui : ptr[mut Ui], node : Handle, kind : EventKind) {
+    runtime.array_add(&ui.events, Event.{node = node, kind = kind})
+}
+
+/** Whether a node's event happened in the last frame, or was emitted since. */
+happened :: fn(ui : ptr[Ui], node : Handle, kind : EventKind) -> bool {
+    for event in ui.events {
+        if event.kind == kind && event.node.index == node.index && event.node.generation == node.generation {
+            return true
+        }
+    }
+    return false
+}
+
+/** Run the actions bound to the frame's events, in order. One whose node an earlier one removed isn't run. */
+dispatch :: fn(ui : ptr[mut Ui]) {
+    // What an action emits waits for the next frame: two that emit each other would never end
+    count :: ui.events.count
+    ui.dispatched = count
+    actions :: ui.actions or_return void
+    for i in cast[usize](0)..<count {
+        if i >= ui.events.count {
+            break
+        }
+        event :: ui.events[i]
+        index :: index_of(ui, event.node)
+        if index == NO_NODE {
+            continue
+        }
+        binding :: &node_at(ui, index).bindings[kind_index(event.kind)]
+        action :: binding.action
+        if action == NO_ACTION || !is_enabled(actions, action) {
+            continue
+        }
+        /*
+         * The parameters are the call's while it runs, not the node's: the action may remove the node, or bind it to
+         * something else
+         */
+        held := binding^
+        binding.params = null
+        call := Call.{app = actions.app, ui = ui, event = event}
+        _ = run_action(actions, action, &call, held.params)
+        after :: index_of(ui, event.node)
+        if after != NO_NODE {
+            back :: &node_at(ui, after).bindings[kind_index(event.kind)]
+            if back.params == null && back.action == action {
+                back.params = held.params
+                continue
+            }
+        }
+        free_binding(&held)
+    }
+}

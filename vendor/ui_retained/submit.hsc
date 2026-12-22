@@ -1,0 +1,550 @@
+package ui_retained
+
+import runtime from "base:runtime"
+import layout from "std:ui/layout"
+import imgui from "vendor:imgui"
+
+/*
+ * A frame: the tree laid out if anything changed, then each surface submitted as an ImGui window and its nodes as items
+ * at the places the layout gave them, then the events dispatched. Sizes are found before anything's submitted, so
+ * nothing's a frame late.
+ *
+ * Every item's ImGui ID is its node's path of ids, given with push_override_id and an empty label, so it doesn't change
+ * with a node's text, or with the scroll area it's in.
+ */
+
+/** What measuring a tree's text needs. */
+Measuring :: struct #scoped {
+    g : ptr[mut imgui.ImGuiContext],
+    ui : ptr[mut Ui],
+}
+
+/**
+ * Do a frame of a UI: lay it out if it changed, submit it, and run the actions of what the user did.
+ *
+ * Call it once a frame, between imgui.new_frame and imgui.render, outside any window. Actions run in it, after every
+ * node's been submitted; what they change shows next frame.
+ *
+ * @param ui The UI.
+ * @param g The ImGui context.
+ */
+frame :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext]) {
+    runtime.array_remove_range(&ui.events, 0, min(ui.dispatched, ui.events.count))
+    ui.dispatched = 0
+    if ui.dirty
+        || ui.display.x != g.io.display_size.x
+        || ui.display.y != g.io.display_size.y
+        || ui.font_size != g.font_size
+        || ui.font != g.font {
+        lay_out(ui, g)
+    }
+    ui.submitting = true
+    for i in cast[usize](0)..<ui.surfaces.count {
+        submit_surface(ui, g, surface_at(ui, i))
+    }
+    ui.submitting = false
+    dispatch(ui)
+}
+
+// ---- Layout
+
+/** Lay out every surface. */
+lay_out :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext]) {
+    ui.dirty = false
+    ui.layouts += 1
+    ui.display = g.io.display_size
+    ui.font_size = g.font_size
+    ui.font = g.font
+    for index in cast[u32](0)..<cast[u32](ui.nodes.count) {
+        made :: node_at(ui, index)
+        made.shown = false
+        made.bar = 0
+        if made.alive {
+            made.look = look_of(&ui.theme, made.spec.kind, made.class, States_None)
+        }
+    }
+    for i in cast[usize](0)..<ui.surfaces.count {
+        lay_out_surface(ui, g, surface_at(ui, i))
+    }
+}
+
+/** The place of a surface by its order; NO_NODE past the last. */
+surface_at :: fn(ui : ptr[Ui], i : usize) -> u32 {
+    return if i < ui.surfaces.count { ui.surfaces[i] } else { NO_NODE }
+}
+
+/** Lay out one surface: again, with room for scroll bars, for as long as another scroll area needs one. */
+lay_out_surface :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext], surface : u32) {
+    if node_at(ui, surface).hidden {
+        return void
+    }
+    measuring := Measuring.{g = g, ui = ui}
+    for pass in 0..=MAX_DEPTH {
+        layout.clear(&ui.tree)
+        runtime.array_reset(&ui.order)
+        // The display, which the surface sits in
+        placement :: node_at(ui, surface).placement
+        _ = layout.add(
+            &ui.tree,
+            layout.NO_NODE,
+            layout.Node.{
+                width = layout.fixed(ui.display.x),
+                height = layout.fixed(ui.display.y),
+                align_x = placement.x,
+                align_y = placement.y,
+            }
+        )
+        runtime.array_add(&ui.order, NO_NODE)
+        add_to_layout(ui, surface, 0)
+        layout.lay_out(&ui.tree, layout.Measurer.{data = &measuring, width = content_width, height = content_height})
+        again := false
+        for index, i in ui.order {
+            placed :: layout.node(&ui.tree, cast[u32](i))
+            made :: node_at(ui, index)
+            if made.spec.kind == .Scroll && made.bar == 0 && placed.content_h > placed.h + 0.5 {
+                made.bar = g.style.scrollbar_size
+                again = true
+            }
+        }
+        if !again {
+            break
+        }
+    }
+    origin :: layout.node(&ui.tree, 1)^
+    for index, i in ui.order {
+        if index == NO_NODE {
+            continue
+        }
+        placed :: layout.node(&ui.tree, cast[u32](i))
+        made :: node_at(ui, index)
+        made.shown = true
+        // A surface's own place is the display's; what's in it is from its corner
+        made.x = if index == surface { placed.x } else { placed.x - origin.x }
+        made.y = if index == surface { placed.y } else { placed.y - origin.y }
+        made.w = placed.w
+        made.h = placed.h
+        made.content_h = placed.content_h
+    }
+}
+
+/** Add a node and what's in it to the layout, but what's hidden. No deeper than MAX_DEPTH. */
+add_to_layout :: fn(ui : ptr[mut Ui], index : u32, parent : u32) {
+    made :: node_at(ui, index)
+    if made.hidden {
+        return void
+    }
+    box :: holds_children(made.spec.kind)
+    at :: layout.add(
+        &ui.tree,
+        parent,
+        layout.Node.{
+            width = made.spec.width,
+            height = made.spec.height,
+            direction = made.spec.direction,
+            padding_x = made.spec.padding_x or_else made.look.padding_x,
+            padding_y = made.spec.padding_y or_else made.look.padding_y,
+            gap = made.spec.gap or_else made.look.gap,
+            align_x = made.spec.align_x,
+            align_y = made.spec.align_y,
+            bar = made.bar,
+            measured = !box,
+            scrolls = made.spec.kind == .Scroll,
+        }
+    )
+    runtime.array_add(&ui.order, index)
+    child := made.first
+    loop {
+        if child == NO_NODE {
+            break
+        }
+        next :: node_at(ui, child).next
+        add_to_layout(ui, child, at)
+        child = next
+    }
+}
+
+/** The pool's node for a layout's. */
+measured_node :: fn(measuring : ptr[mut Measuring], at : u32) -> ptr[mut Node] {
+    ui :: measuring.ui
+    i :: cast[usize](at)
+    return node_at(ui, if i < ui.order.count { ui.order[i] } else { NO_NODE })
+}
+
+/** A look's font and size, ImGui's current ones where it has none; None only if there's no font at all. */
+font_of :: fn(g : ptr[mut imgui.ImGuiContext], look : Look) -> (font : ptr[mut imgui.ImFont]?, size : f32) {
+    font :: if look.font is_some { look.font } else { g.font }
+    return font, if look.text_size > 0 { look.text_size } else { g.font_size }
+}
+
+/** Text's size in a look, wrapped to a width; 0 for not wrapped. */
+measure_text :: fn(g : ptr[mut imgui.ImGuiContext], look : Look, text : string, wrap : f32) -> imgui.ImVec2 {
+    font, size :: font_of(g, look)
+    if text.count == 0 {
+        return f32.[0, size]
+    }
+    match font {
+        case Some(face) => return imgui.font_calc_text_size_a(face, size, imgui.FLT_MAX, wrap, text)
+        case None => return f32.[0, size]
+    }
+}
+
+/** What a node that isn't a box wants across: its text and what's around it. */
+content_width :: fn(data : rawptr, at : u32) -> layout.Width {
+    measuring :: cast[ptr[mut Measuring]](data)
+    made :: measured_node(measuring, at)
+    padding :: 2 * (made.spec.padding_x or_else made.look.padding_x)
+    text :: measure_text(measuring.g, made.look, made.text, 0)
+    match made.spec.kind {
+        case .Label => {
+            least := cast[f32](0)
+            start := cast[usize](0)
+            bytes :: string_bytes(made.text)
+            for i in cast[usize](0)..=bytes.count {
+                if i < bytes.count && bytes[i] != ' ' && bytes[i] != '\n' {
+                    continue
+                }
+                if start < i && i <= bytes.count {
+                    word :: measure_text(measuring.g, made.look, string_of_bytes(bytes[start..<i]), 0)
+                    least = max(least, word.x)
+                }
+                start = i + 1
+            }
+            return layout.Width.{want = text.x + padding, least = least + padding}
+        }
+        case .Button => return layout.Width.{want = text.x + padding, least = text.x + padding}
+        case .Checkbox => {
+            size :: text.y + (made.spec.gap or_else made.look.gap) + text.x + padding
+            return layout.Width.{want = size, least = size}
+        }
+        // Room for some twenty characters, and no less than a few
+        case .TextInput => return layout.Width.{want = text.y * 10 + padding, least = text.y * 2 + padding}
+        case _ => return layout.Width.{}
+    }
+}
+
+/** How tall a node that isn't a box is, at a width. */
+content_height :: fn(data : rawptr, at : u32, width : f32) -> f32 {
+    measuring :: cast[ptr[mut Measuring]](data)
+    made :: measured_node(measuring, at)
+    if made.spec.kind == .Immediate {
+        return 0
+    }
+    padding :: 2 * (made.spec.padding_y or_else made.look.padding_y)
+    // Half a pixel over, so rounding never wraps a line that fits exactly
+    wrap :: if made.spec.kind == .Label { max(wrap_width(made, width), 1) } else { cast[f32](0) }
+    return measure_text(measuring.g, made.look, made.text, wrap).y + padding
+}
+
+/** The width a Label's text wraps to, measured and drawn alike. */
+wrap_width :: fn(made : ptr[Node], width : f32) -> f32 {
+    return width - 2 * (made.spec.padding_x or_else made.look.padding_x) + 0.5
+}
+
+// ---- Submission
+
+/** Submit a surface: its window and everything in it. */
+submit_surface :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext], index : u32) {
+    made :: node_at(ui, index)
+    if !made.shown {
+        return void
+    }
+    flags := imgui.ImGuiWindowFlags_NoDecoration
+        | imgui.ImGuiWindowFlags_NoMove
+        | imgui.ImGuiWindowFlags_NoSavedSettings
+        | imgui.ImGuiWindowFlags_NoDocking
+        | imgui.ImGuiWindowFlags_NoBackground
+        | imgui.ImGuiWindowFlags_NoScrollWithMouse
+    if made.placement.background {
+        flags |= imgui.ImGuiWindowFlags_NoBringToFrontOnFocus
+    }
+    imgui.set_next_window_pos(g, f32.[made.x, made.y])
+    // At least a pixel: a size of 0 would fit the window to its content
+    imgui.set_next_window_size(g, f32.[max(made.w, 1), max(made.h, 1)])
+    imgui.push_style_var(g, .WindowPadding, f32.[0, 0])
+    imgui.push_style_var(g, .WindowMinSize, f32.[1, 1])
+    imgui.push_style_var_float(g, .WindowBorderSize, 0)
+    open :: imgui.begin(g, made.id, null, flags)
+    imgui.pop_style_var(g, 3)
+    if open {
+        // Its own place is the display's; its children's are from its corner
+        submit_node(ui, g, index, f32.[0, 0], made.disabled)
+    }
+    imgui.end(g)
+}
+
+/**
+ * Submit a node and what's in it, in the current window.
+ *
+ * @param origin What to add to its place for its place on the display.
+ * @param disabled Whether it's in a disabled node.
+ */
+submit_node :: fn(
+    ui : ptr[mut Ui],
+    g : ptr[mut imgui.ImGuiContext],
+    index : u32,
+    origin : imgui.ImVec2,
+    disabled : bool
+) {
+    made :: node_at(ui, index)
+    if !made.shown {
+        return void
+    }
+    low :: f32.[origin.x + made.x, origin.y + made.y]
+    made.rect = imgui.ImRect.{low, f32.[low.x + made.w, low.y + made.h]}
+    off :: disabled || made.disabled || action_disabled(ui, made)
+    // Children of a surface are placed from its corner, others from the same corner as their parent
+    inside :: if made.parent == NO_NODE { low } else { origin }
+    match made.spec.kind {
+        case .Box => {
+            states :: if off { States_Disabled } else { States_None }
+            draw_box(g, made, note_states(ui, made, states))
+            submit_children(ui, g, made.first, inside, off)
+        }
+        case .Scroll => submit_scroll(ui, g, index, inside, off)
+        case .Label => {
+            look :: note_states(ui, made, if off { States_Disabled } else { States_None })
+            draw_box(g, made, look)
+            draw_text(g, made, look, content_corner(made, look), wrap_width(made, made.w))
+        }
+        case .Button, .Checkbox => submit_control(ui, g, index, off)
+        case .TextInput => submit_input(ui, g, index, off)
+        case .Immediate => submit_immediate(ui, g, index, off)
+    }
+}
+
+/** Submit siblings, from the first. */
+submit_children :: fn(
+    ui : ptr[mut Ui],
+    g : ptr[mut imgui.ImGuiContext],
+    first : u32,
+    origin : imgui.ImVec2,
+    disabled : bool
+) {
+    child := first
+    loop {
+        if child == NO_NODE {
+            break
+        }
+        submit_node(ui, g, child, origin, disabled)
+        child = node_at(ui, child).next
+    }
+}
+
+/** Whether an event of a node's is bound to an action that can't run now. */
+action_disabled :: fn(ui : ptr[mut Ui], made : ptr[Node]) -> bool {
+    actions :: ui.actions or_return false
+    for binding in made.bindings {
+        if binding.action != NO_ACTION && !is_enabled(actions, binding.action) {
+            return true
+        }
+    }
+    return false
+}
+
+/** Record a node's states, giving how it looks in them. */
+note_states :: fn(ui : ptr[mut Ui], made : ptr[mut Node], states : States) -> Look {
+    made.states = states
+    return if states == States_None { made.look } else { look_of(&ui.theme, made.spec.kind, made.class, states) }
+}
+
+/** The top left of a node's content, inside its padding. */
+content_corner :: fn(made : ptr[Node], look : Look) -> imgui.ImVec2 {
+    return f32.[
+        made.rect.min.x + (made.spec.padding_x or_else look.padding_x),
+        made.rect.min.y + (made.spec.padding_y or_else look.padding_y)
+    ]
+}
+
+/** Draw a node's background and border. */
+draw_box :: fn(g : ptr[mut imgui.ImGuiContext], made : ptr[Node], look : Look) {
+    draw_rect(g, made.rect.min, made.rect.max, look)
+}
+
+/** Draw a rectangle filled and bordered as a look says. */
+draw_rect :: fn(g : ptr[mut imgui.ImGuiContext], low : imgui.ImVec2, high : imgui.ImVec2, look : Look) {
+    list :: imgui.get_window_draw_list(g)
+    imgui.draw_list_add_rect_filled(list, low, high, look.background, look.corner)
+    if look.border_width > 0 && (look.border & imgui.IM_COL32_A_MASK) != 0 {
+        imgui.draw_list_add_rect(list, low, high, look.border, look.corner, look.border_width)
+    }
+}
+
+/** Draw a node's text, wrapped to a width; 0 for not. */
+draw_text :: fn(g : ptr[mut imgui.ImGuiContext], made : ptr[Node], look : Look, at : imgui.ImVec2, wrap : f32) {
+    if made.text.count == 0 {
+        return void
+    }
+    font, size :: font_of(g, look)
+    imgui.draw_list_add_text_font(imgui.get_window_draw_list(g), font, size, at, look.text, made.text, wrap)
+}
+
+/** Submit a scroll area: a child window, its content placed as it's scrolled. */
+submit_scroll :: fn(
+    ui : ptr[mut Ui],
+    g : ptr[mut imgui.ImGuiContext],
+    index : u32,
+    origin : imgui.ImVec2,
+    disabled : bool
+) {
+    made :: node_at(ui, index)
+    draw_box(g, made, note_states(ui, made, if disabled { States_Disabled } else { States_None }))
+    imgui.set_cursor_screen_pos(g, made.rect.min)
+    imgui.push_style_var(g, .WindowPadding, f32.[0, 0])
+    // A surface's own ID is its window's, which nothing in it may have. No node's id has a space, so this is no node's
+    id :: if made.parent == NO_NODE { imgui.im_hash_str("scroll area", made.imgui_id) } else { made.imgui_id }
+    open :: imgui.begin_child_id(
+        g,
+        id,
+        f32.[max(made.w, 1), max(made.h, 1)],
+        0,
+        imgui.ImGuiWindowFlags_NoBackground | imgui.ImGuiWindowFlags_NoSavedSettings
+    )
+    imgui.pop_style_var(g)
+    if open {
+        corner :: imgui.get_cursor_screen_pos(g)
+        // Where its content's corner is now, against where it'd be unscrolled
+        moved :: f32.[origin.x, origin.y + corner.y - made.rect.min.y]
+        submit_children(ui, g, made.first, moved, disabled)
+        // How tall the content is, for the window to scroll by
+        imgui.set_cursor_screen_pos(g, corner)
+        imgui.dummy(g, f32.[1, max(made.content_h, 1)])
+    }
+    imgui.end_child(g)
+}
+
+/** Submit a Button or a Checkbox. */
+submit_control :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext], index : u32, disabled : bool) {
+    made :: node_at(ui, index)
+    imgui.begin_disabled(g, disabled)
+    visible :: imgui.item_add(g, made.rect, made.imgui_id)
+    hovered := false
+    held := false
+    pressed := false
+    if visible {
+        pressed = imgui.button_behavior(g, made.rect, made.imgui_id, &hovered, &held)
+    }
+    imgui.end_disabled(g)
+    checkable :: made.spec.kind == .Checkbox
+    if pressed {
+        if checkable {
+            made.checked = !made.checked
+        }
+        emit(ui, handle_of(ui, index), if checkable { EventKind.Changed } else { EventKind.Clicked })
+    }
+    states := States_None
+    if checkable && made.checked {
+        states |= States_Checked
+    }
+    if disabled {
+        states |= States_Disabled
+    }
+    else {
+        if g.nav_id == made.imgui_id && g.nav_cursor_visible {
+            states |= States_Focused
+        }
+        if hovered {
+            states |= States_Hovered
+        }
+        if held {
+            states |= States_Held
+        }
+    }
+    look :: note_states(ui, made, states)
+    status := g.last_item_data.status_flags
+    if checkable {
+        status |= imgui.ImGuiItemStatusFlags_Checkable
+        if made.checked {
+            status |= imgui.ImGuiItemStatusFlags_Checked
+        }
+    }
+    imgui.imgui_test_engine_item_info(g, made.imgui_id, made.id, status)
+    if !visible {
+        return void
+    }
+    text :: measure_text(g, look, made.text, 0)
+    if !checkable {
+        draw_box(g, made, look)
+        at :: f32.[made.rect.min.x + max((made.w - text.x) / 2, 0), made.rect.min.y + max((made.h - text.y) / 2, 0)]
+        draw_text(g, made, look, at, 0)
+        return void
+    }
+    corner :: content_corner(made, look)
+    draw_rect(g, corner, f32.[corner.x + text.y, corner.y + text.y], look)
+    if made.checked {
+        inset :: text.y / 5
+        list :: imgui.get_window_draw_list(g)
+        imgui.render_check_mark(list, f32.[corner.x + inset, corner.y + inset], look.text, text.y - 2 * inset)
+    }
+    draw_text(g, made, look, f32.[corner.x + text.y + (made.spec.gap or_else look.gap), corner.y], 0)
+}
+
+/** Submit a TextInput: ImGui's, in the node's look. */
+submit_input :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext], index : u32, disabled : bool) {
+    made :: node_at(ui, index)
+    states := States_None
+    if disabled {
+        states |= States_Disabled
+    }
+    else if g.active_id == made.imgui_id || (g.nav_id == made.imgui_id && g.nav_cursor_visible) {
+        states |= States_Focused
+    }
+    look :: note_states(ui, made, states)
+    draw_box(g, made, look)
+    font, size :: font_of(g, look)
+    imgui.push_font(g, font, size)
+    imgui.push_style_var(
+        g,
+        .FramePadding,
+        f32.[made.spec.padding_x or_else look.padding_x, made.spec.padding_y or_else look.padding_y]
+    )
+    imgui.push_style_var_float(g, .FrameBorderSize, 0)
+    // The box is drawn already, as the look has it
+    for colour in imgui.ImGuiCol.[.FrameBg, .FrameBgHovered, .FrameBgActive] {
+        imgui.push_style_color(g, colour, f32.[0, 0, 0, 0])
+    }
+    imgui.push_style_color(g, .Text, imgui.color_convert_u32_to_float4(look.text))
+    imgui.begin_disabled(g, disabled)
+    imgui.set_cursor_screen_pos(g, made.rect.min)
+    imgui.set_next_item_width(g, max(made.w, 1))
+    imgui.push_override_id(g, made.imgui_id)
+    if made.reload {
+        made.reload = false
+        match imgui.get_input_text_state(g, made.imgui_id) {
+            case Some(state) => imgui.input_text_state_reload_user_buf_and_move_to_end(state)
+            case None => {}
+        }
+    }
+    changed :: imgui.input_text(g, "", made.edit)
+    imgui.pop_id(g)
+    entered :: imgui.is_item_deactivated(g)
+        && (imgui.is_key_pressed(g, .Enter, false) || imgui.is_key_pressed(g, .KeypadEnter, false))
+    imgui.end_disabled(g)
+    imgui.pop_style_color(g, 4)
+    imgui.pop_style_var(g, 2)
+    imgui.pop_font(g)
+    handle :: handle_of(ui, index)
+    if changed {
+        emit(ui, handle, .Changed)
+    }
+    if entered {
+        emit(ui, handle, .Submitted)
+    }
+}
+
+/** Submit an Immediate node: its function's items. */
+submit_immediate :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext], index : u32, disabled : bool) {
+    made :: node_at(ui, index)
+    draw_box(g, made, note_states(ui, made, if disabled { States_Disabled } else { States_None }))
+    submit :: made.spec.immediate or_return void
+    imgui.begin_disabled(g, disabled)
+    imgui.set_cursor_screen_pos(g, made.rect.min)
+    imgui.push_override_id(g, made.imgui_id)
+    imgui.push_clip_rect(g, made.rect.min, made.rect.max, true)
+    submit(g, ui, handle_of(ui, index), made.spec.user)
+    imgui.pop_clip_rect(g)
+    imgui.pop_id(g)
+    // An item for the cursor to have moved for, which ImGui asks for, if the function made none
+    imgui.set_cursor_screen_pos(g, made.rect.min)
+    imgui.dummy(g, made.rect.max - made.rect.min)
+    imgui.end_disabled(g)
+}

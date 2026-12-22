@@ -85,6 +85,8 @@ Node :: struct {
     padding_x : f32,
     /** Room inside its edges, top and bottom, in pixels. */
     padding_y : f32,
+    /** Room kept at its right edge, inside its padding, as for a scroll bar, in pixels. */
+    bar : f32,
     /** Room between its children, in pixels. */
     gap : f32,
     /** Where its children sit across, with room left. */
@@ -265,8 +267,8 @@ fit_width :: fn(tree : ptr[mut Tree], measurer : Measurer, index : u32) {
             want += made.gap * (children - 1)
             least += made.gap * (children - 1)
         }
-        want += 2 * made.padding_x
-        least += 2 * made.padding_x
+        want += 2 * made.padding_x + made.bar
+        least += 2 * made.padding_x + made.bar
     }
     axis :: made.width
     match axis.kind {
@@ -291,7 +293,7 @@ give_widths :: fn(tree : ptr[mut Tree], index : u32) {
     if index == 0 {
         parent.w = parent.fit_w
     }
-    inner :: max(parent.w - 2 * parent.padding_x, 0)
+    inner :: max(parent.w - 2 * parent.padding_x - parent.bar, 0)
     if parent.direction == .Column {
         child := parent.first
         for step in cast[usize](0)..<tree.nodes.count {
@@ -527,7 +529,7 @@ give_heights :: fn(tree : ptr[mut Tree], index : u32) {
 place_children :: fn(tree : ptr[mut Tree], index : u32) {
     parent :: node(tree, index)
     row :: parent.direction == .Row
-    inner_w :: max(parent.w - 2 * parent.padding_x, 0)
+    inner_w :: max(parent.w - 2 * parent.padding_x - parent.bar, 0)
     inner_h :: max(parent.h - 2 * parent.padding_y, 0)
     used := cast[f32](0)
     children := cast[f32](0)

@@ -138,6 +138,23 @@ scrolls_a_column #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     return .Ok
 }
 
+keeps_room_for_a_bar #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    tree : layout.Tree
+    defer layout.free_tree(&tree)
+    words : Words
+    root :: layout.add(
+        &tree,
+        layout.NO_NODE,
+        layout.Node.{width = layout.fixed(100), padding_x = 5, bar = 10, align_x = .End}
+    )
+    wide :: layout.add(&tree, root, layout.Node.{width = layout.grow(), height = layout.fixed(1)})
+    small :: layout.add(&tree, root, layout.Node.{width = layout.fixed(20), height = layout.fixed(1)})
+    lay(&tree, &words)
+    is_at(t, &tree, wide, 5, 0, 80, 1, "a child grows to the bar, not under it")
+    is_at(t, &tree, small, 65, 1, 20, 1, "and one at the end stops before it")
+    return .Ok
+}
+
 survives_bad_indexes #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     tree : layout.Tree
     defer layout.free_tree(&tree)
