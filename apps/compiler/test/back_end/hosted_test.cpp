@@ -1014,6 +1014,13 @@ TEST(Hosted, FallsThroughCases)
 	run_hosted("fall_through", hemera::TargetStackCheck::Off, 0, "", false, false, false, {}, true);
 }
 
+// #threaded_dispatch changes only how fast a function's switches jump (docs/directives.md): an interpreter with it runs
+// random programs as the same one without it does.
+TEST(Hosted, ThreadsDispatch)
+{
+	run_hosted("threaded_dispatch", hemera::TargetStackCheck::Off, 0, "", false, false, false, {}, true);
+}
+
 // Endian-specific integers and floats in their own byte order, read and computed as their native types (docs/types.md).
 TEST(Hosted, StoresEndianSpecificTypesInTheirOrder)
 {

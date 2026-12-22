@@ -19,14 +19,16 @@ Allocator :: struct #unrestricted {
  *
  * With old_memory null, a new block of size bytes aligned to alignment; with size 0, frees old_memory; with both,
  * resizes it, keeping its alignment. Freeing and resizing pass the block's old_size and alignment as it was
- * allocated, so an allocator can find a block from them. A new block is zeroed.
+ * allocated, so an allocator can find a block from them. A new block is zeroed, unless old_size is UNZEROED.
  *
  * @param allocator_data The Allocator's data: its state, which only it knows the type of.
  * @param size The size wanted, in bytes; 0 to free.
  * @param alignment The block's alignment in bytes, a power of two: the one asked for a new block, and the one it was
  *     allocated with when it's freed or resized.
  * @param old_memory The block to free or resize, which this allocator gave, or null for a new block.
- * @param old_size old_memory's size in bytes, as it was allocated or last resized; 0 for a new block.
+ * @param old_size old_memory's size in bytes, as it was allocated or last resized. For a new block, 0, or UNZEROED
+ *     when the caller writes all of it before reading any: an allocator may then leave in it whatever was there, and
+ *     one that doesn't look at old_size, or zeroes anyway, is right too.
  * @param location Where the call was made, for an allocator that tracks or reports it; the caller's own by default.
  * @return The block, size bytes long, owned by the caller until it's freed. Empty when freeing, or on an error.
  * @return Null on success, or why it failed: OutOfMemory without the memory, InvalidArgument for an alignment
@@ -41,6 +43,12 @@ AllocatorFn :: alias fn(
     old_size : usize,
     location := #caller_location
 ) -> (mut u8[], AllocatorError?)
+
+/**
+ * An AllocatorFn's old_size for a new block that needn't be zeroed: a hint, which saves writing a block twice where its
+ * maker writes all of it. Reading a byte of it before it's written is a bug, as with a local declared `---`.
+ */
+UNZEROED : usize : ~cast[usize](0)
 
 /** Why an allocator couldn't do what it was asked. */
 AllocatorError :: enum #backed_by(u8) {

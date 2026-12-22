@@ -64,8 +64,15 @@ is_format_alignment #no_context :: fn(character : char) -> bool {
  * @return Whether it's d, x, X, b or o, for integers, or e, E, g or G, for floats.
  */
 is_format_kind #no_context :: fn(character : char) -> bool {
-    return character == 'd' || character == 'x' || character == 'X' || character == 'b' || character == 'o'
-        || character == 'e' || character == 'E' || character == 'g' || character == 'G'
+    return character == 'd'
+        || character == 'x'
+        || character == 'X'
+        || character == 'b'
+        || character == 'o'
+        || character == 'e'
+        || character == 'E'
+        || character == 'g'
+        || character == 'G'
 }
 
 /**
@@ -281,14 +288,19 @@ format_integer :: fn(sink : FormatSink, spec : FormatSpec, negative : bool, magn
 }
 
 /**
- * How many 32-bit limbs a FormatWide has: 1280 bits, enough for a double's scaled value, its gaps and the power of
- * ten they're measured against, as format_shortest_float needs them.
+ * How many 32-bit limbs a FormatWide has room for: 1280 bits, enough for a double's scaled value, its gaps and the
+ * power of ten they're measured against, as format_shortest_float needs them.
  */
 FORMAT_WIDE_LIMBS :: 40
-/** An unsigned integer of up to 1280 bits, for converting a float to decimal exactly without floating point. */
+/**
+ * An unsigned integer of up to 1280 bits, for converting a float to decimal exactly without floating point. Work on
+ * one takes time in proportion to the limbs its value needs, two or three for an everyday float.
+ */
 FormatWide :: struct {
-    /** The integer's 32-bit limbs, lowest first. */
+    /** The integer's 32-bit limbs, lowest first; those from count on aren't part of it, and may hold anything. */
     limbs : u32[FORMAT_WIDE_LIMBS],
+    /** How many limbs the integer needs: the last of them isn't 0, and 0 has none. */
+    count #at_most(limbs.count) : usize,
 }
 
 /**
@@ -298,78 +310,120 @@ FormatWide :: struct {
  * @return The same integer as a FormatWide.
  */
 format_wide_of :: fn(value : u64) -> FormatWide {
-    result : FormatWide
+    result : FormatWide = ---
     result.limbs[0] = cast[u32](value & 0xffffffff)
     result.limbs[1] = cast[u32](value >> 32)
+    result.count = if value >> 32 != 0 { 2 } else if value != 0 { 1 } else { 0 }
     return result
+}
+
+/**
+ * Add a limb above a wide integer's highest, in place.
+ *
+ * @param number The integer. One of 1280 bits already fails an assertion, which no float's digits need.
+ * @param limb The limb; not 0, so the integer's highest limb isn't.
+ */
+format_wide_push :: fn(number : ptr[mut FormatWide], limb : u32) {
+    assert(number.count < number.limbs.count, "a float's digits fit in 1280 bits")
+    number.limbs[number.count] = limb
+    number.count += 1
 }
 
 /**
  * Multiply a wide integer by a small factor, in place.
  *
  * @param number The integer, replaced by the product.
- * @param factor The factor, small, like 2 or 10, so a limb times it plus a carry fits in a u64: at most 2^32.
- *     A product too large for 1280 bits fails an assertion, which no float's digits need.
+ * @param factor The factor, at least 1 and below 2^32, so a limb times it plus a carry fits in a u64. A product too
+ *     large for 1280 bits fails an assertion, which no float's digits need.
  */
 format_wide_times :: fn(number : ptr[mut FormatWide], factor : u64) {
     carry : u64 = 0
-    for &limb in number.limbs {
-        product :: cast[u64](limb^) * factor + carry
-        limb^ = cast[u32](product & 0xffffffff)
+    for index in 0..<number.count {
+        product :: cast[u64](number.limbs[index]) * factor + carry
+        number.limbs[index] = cast[u32](product & 0xffffffff)
         carry = product >> 32
     }
-    assert(carry == 0, "a float's digits fit in 1280 bits")
+    if carry != 0 {
+        format_wide_push(number, cast[u32](carry))
+    }
 }
 
 /**
- * Shift a wide integer left, in place, by doubling it.
+ * Multiply a wide integer by a power of ten, in place.
+ *
+ * @param number The integer, replaced by number × 10^power; one too large for 1280 bits fails an assertion.
+ * @param power The power, any u64 whose product fits; it takes a multiplication for every nine.
+ */
+format_wide_times_ten :: fn(number : ptr[mut FormatWide], power : u64) {
+    rest := power
+    loop {
+        format_wide_times(number, 1000000000)
+        rest -= 9
+    }
+    while rest >= 9
+    factor : u64 = 1
+    for step in 0..<rest {
+        factor *= 10
+    }
+    format_wide_times(number, factor)
+}
+
+/**
+ * Shift a wide integer left, in place.
  *
  * @param number The integer, replaced by number × 2^bits; a result too large for 1280 bits fails an assertion.
- * @param bits How many bits; each is a doubling, so it takes time in proportion.
+ * @param bits How many bits, any u64 whose result fits.
  */
 format_wide_shift :: fn(number : ptr[mut FormatWide], bits : u64) {
-    for step in 0..<bits {
-        format_wide_times(number, 2)
+    if number.count == 0 {
+        return void
     }
+    format_wide_times(number, cast[u64](1) << (bits % 32))
+    moved :: cast[usize](bits / 32)
+    if moved == 0 {
+        return void
+    }
+    count :: number.count
+    total :: count + moved
+    assert(moved < number.limbs.count && total <= number.limbs.count, "a float's digits fit in 1280 bits")
+    for index in 0..<count #reverse {
+        to :: index + moved
+        if to < number.limbs.count {
+            number.limbs[to] = number.limbs[index]
+        }
+    }
+    for index in 0..<moved {
+        number.limbs[index] = 0
+    }
+    number.count = total
 }
 
 /**
- * Add two wide integers.
+ * Subtract a wide integer times a small factor from another, in place.
  *
- * @param a One addend, up to 2^1280 - 1; it isn't changed.
- * @param b The other addend, the same way; which is which doesn't matter.
- * @return Their sum; a carry out of the top limb is dropped, which the numbers a float needs never make.
+ * @param a The integer subtracted from, replaced by a - b × factor; it has to be at least b × factor, or the result
+ *     wraps.
+ * @param b What's taken from a, factor times; it isn't changed.
+ * @param factor The factor, below 2^32.
  */
-format_wide_add :: fn(a : FormatWide, b : FormatWide) -> FormatWide {
-    result : FormatWide
+format_wide_subtract :: fn(a : ptr[mut FormatWide], b : ptr[FormatWide], factor : u64) {
     carry : u64 = 0
-    for limb, index in a.limbs {
-        sum :: cast[u64](limb) + cast[u64](b.limbs[index]) + carry
-        result.limbs[index] = cast[u32](sum & 0xffffffff)
-        carry = sum >> 32
-    }
-    return result
-}
-
-/**
- * Subtract a wide integer from another, in place.
- *
- * @param a The integer subtracted from, replaced by a - b; it has to be at least b, or the result wraps.
- * @param b What's taken from a, at most a; it isn't changed.
- */
-format_wide_subtract :: fn(a : ptr[mut FormatWide], b : FormatWide) {
     borrow : u64 = 0
-    for &limb, index in a.limbs {
-        taken :: cast[u64](b.limbs[index]) + borrow
-        if cast[u64](limb^) >= taken {
-            limb^ = cast[u32](cast[u64](limb^) - taken)
-            borrow = 0
+    for index in 0..<a.count {
+        product := carry
+        if index < b.count {
+            product += cast[u64](b.limbs[index]) * factor
         }
-        else {
-            limb^ = cast[u32]((cast[u64](limb^) + 0x100000000) - taken)
-            borrow = 1
-        }
+        carry = product >> 32
+        // Wraps when it borrows, which its high half then shows
+        difference :: cast[u64](a.limbs[index]) - (product & 0xffffffff) - borrow
+        a.limbs[index] = cast[u32](difference & 0xffffffff)
+        borrow = (difference >> 32) & 1
     }
+    loop {
+        a.count -= 1
+    }
+    while a.count > 0 && a.limbs[a.count - 1] == 0
 }
 
 /**
@@ -379,13 +433,110 @@ format_wide_subtract :: fn(a : ptr[mut FormatWide], b : FormatWide) {
  * @param b The right side, which a is compared against.
  * @return -1, 0 or 1 as a is less than, equal to or more than b.
  */
-format_wide_compare :: fn(a : FormatWide, b : FormatWide) -> int {
-    for limb, index in a.limbs #reverse {
-        if limb != b.limbs[index] {
-            return if limb < b.limbs[index] { -1 } else { 1 }
+format_wide_compare :: fn(a : ptr[FormatWide], b : ptr[FormatWide]) -> int {
+    if a.count != b.count {
+        return if a.count < b.count { -1 } else { 1 }
+    }
+    for index in 0..<a.count #reverse {
+        if index < b.count && a.limbs[index] != b.limbs[index] {
+            return if a.limbs[index] < b.limbs[index] { -1 } else { 1 }
         }
     }
     return 0
+}
+
+/**
+ * Compare the sum of two wide integers with a third.
+ *
+ * @param a One addend; which is which doesn't matter.
+ * @param b The other.
+ * @param c What their sum is compared against.
+ * @return -1, 0 or 1 as a + b is less than, equal to or more than c.
+ */
+format_wide_compare_sum :: fn(a : ptr[FormatWide], b : ptr[FormatWide], c : ptr[FormatWide]) -> int {
+    count :: max(max(a.count, b.count), c.count)
+    carry : u64 = 0
+    // Limbs that differ below equal higher ones decide, so the highest difference seen is the answer
+    result : int = 0
+    for index in 0..<count {
+        sum := carry
+        if index < a.count {
+            sum += cast[u64](a.limbs[index])
+        }
+        if index < b.count {
+            sum += cast[u64](b.limbs[index])
+        }
+        limb : u64 = if index < c.count { cast[u64](c.limbs[index]) } else { 0 }
+        low :: sum & 0xffffffff
+        if low != limb {
+            result = if low < limb { -1 } else { 1 }
+        }
+        carry = sum >> 32
+    }
+    return if carry != 0 { 1 } else { result }
+}
+
+/**
+ * How many bits to shift a divisor and what it divides by, so format_wide_digit can divide them: the divisor's highest
+ * limb is then from 2^27 up to below 2^28, and ten times it still fits in as many limbs.
+ *
+ * @param divisor The divisor, not 0.
+ * @return The bits, 0 to 31.
+ */
+format_wide_digit_shift :: fn(divisor : ptr[FormatWide]) -> u64 {
+    length : u64 = 0
+    if divisor.count > 0 {
+        rest := divisor.limbs[divisor.count - 1]
+        loop {
+            rest >>= 1
+            length += 1
+        }
+        while rest != 0
+    }
+    return (60 - length) % 32
+}
+
+/**
+ * Divide a wide integer by another for one decimal digit, leaving the remainder in place.
+ *
+ * @param r What's divided, below ten times s; replaced by the remainder, below s.
+ * @param s The divisor, shifted as format_wide_digit_shift says, and r with it; it isn't changed.
+ * @return The quotient, 0 to 9.
+ */
+format_wide_digit :: fn(r : ptr[mut FormatWide], s : ptr[FormatWide]) -> u8 {
+    if s.count == 0 || r.count < s.count {
+        return 0
+    }
+    // From the highest limbs, the quotient or one less, as s's is at least 2^27 (Steele and White; Juckett's Dragon4)
+    top :: s.count - 1
+    digit := cast[u64](r.limbs[top]) / (cast[u64](s.limbs[top]) + 1)
+    if digit != 0 {
+        format_wide_subtract(r, s, digit)
+    }
+    if format_wide_compare(r, s) >= 0 {
+        format_wide_subtract(r, s, 1)
+        digit += 1
+    }
+    return cast[u8](digit)
+}
+
+/**
+ * Estimate a float's decimal exponent from its binary one.
+ *
+ * @param mantissa The float's mantissa, not 0.
+ * @param exponent The power of two it's multiplied by, from -1074 to 971 for an f64.
+ * @return About k, where 10^(k - 1) <= mantissa × 2^exponent < 10^k: k, or up to two less or more.
+ */
+format_decimal_exponent :: fn(mantissa : u64, exponent : i64) -> i64 {
+    length : i64 = 0
+    rest := mantissa
+    loop {
+        rest >>= 1
+        length += 1
+    }
+    while rest != 0
+    // log10(2) is about 1233 / 4096
+    return ((exponent + length - 1) * 1233) >> 12
 }
 
 /**
@@ -461,31 +612,18 @@ format_shortest_float :: fn(sink : FormatSink, bits : u64, exponent_bits : u64, 
             m_plus = format_wide_of(2)
         }
     }
-    // The decimal exponent k, value < 10^k, from log10(2) ≈ 1233 / 4096, then fixed up by a power of ten either way
-    length : i64 = 0
-    with {
-        rest := mantissa
-    }
-    loop {
-        rest >>= 1
-        length += 1
-    }
-    while rest != 0
-    k := ((exponent + length - 1) * 1233) >> 12
+    // The decimal exponent k, value < 10^k, estimated, then fixed up by a power of ten either way
+    k := format_decimal_exponent(mantissa, exponent)
     if k >= 0 {
-        for step in 0..<cast[u64](k) {
-            format_wide_times(&s, 10)
-        }
+        format_wide_times_ten(&s, cast[u64](k))
     }
     else {
-        for step in 0..<cast[u64](0 - k) {
-            format_wide_times(&r, 10)
-            format_wide_times(&m_plus, 10)
-            format_wide_times(&m_minus, 10)
-        }
+        format_wide_times_ten(&r, cast[u64](0 - k))
+        format_wide_times_ten(&m_plus, cast[u64](0 - k))
+        format_wide_times_ten(&m_minus, cast[u64](0 - k))
     }
     loop {
-        high :: format_wide_compare(format_wide_add(r, m_plus), s)
+        high :: format_wide_compare_sum(&r, &m_plus, &s)
         if high > 0 || (even && high == 0) {
             format_wide_times(&s, 10)
             k += 1
@@ -495,9 +633,11 @@ format_shortest_float :: fn(sink : FormatSink, bits : u64, exponent_bits : u64, 
     }
     // And down, while 10^(k - 1) is already past what reads back as the value
     loop {
-        tenfold := format_wide_add(r, m_plus)
+        tenfold := r
+        tenfold_plus := m_plus
         format_wide_times(&tenfold, 10)
-        below :: format_wide_compare(tenfold, s)
+        format_wide_times(&tenfold_plus, 10)
+        below :: format_wide_compare_sum(&tenfold, &tenfold_plus, &s)
         if below < 0 || (!even && below == 0) {
             format_wide_times(&r, 10)
             format_wide_times(&m_plus, 10)
@@ -507,6 +647,11 @@ format_shortest_float :: fn(sink : FormatSink, bits : u64, exponent_bits : u64, 
         }
         break
     }
+    shift :: format_wide_digit_shift(&s)
+    format_wide_shift(&r, shift)
+    format_wide_shift(&s, shift)
+    format_wide_shift(&m_plus, shift)
+    format_wide_shift(&m_minus, shift)
     // Digits, a decimal one at a time, until what's left is within a gap, then the last rounded
     digits : u8[24]
     count : usize = 0
@@ -514,21 +659,14 @@ format_shortest_float :: fn(sink : FormatSink, bits : u64, exponent_bits : u64, 
         format_wide_times(&r, 10)
         format_wide_times(&m_plus, 10)
         format_wide_times(&m_minus, 10)
-        digit : u8 = 0
-        loop {
-            format_wide_subtract(&r, s)
-            digit += 1
-        }
-        while format_wide_compare(r, s) >= 0
-        low_compared :: format_wide_compare(r, m_minus)
+        digit := format_wide_digit(&r, &s)
+        low_compared :: format_wide_compare(&r, &m_minus)
         low :: low_compared < 0 || (even && low_compared == 0)
-        high_compared :: format_wide_compare(format_wide_add(r, m_plus), s)
+        high_compared :: format_wide_compare_sum(&r, &m_plus, &s)
         high :: high_compared > 0 || (even && high_compared == 0)
         if low || high {
             // Within both gaps, the nearer digit, and at a tie, the even one
-            twice := r
-            format_wide_times(&twice, 2)
-            nearer :: format_wide_compare(twice, s)
+            nearer :: format_wide_compare_sum(&r, &r, &s)
             if high && (!low || nearer > 0 || (nearer == 0 && digit % 2 == 1)) {
                 digit += 1
             }
@@ -637,14 +775,20 @@ format_float_digit :: fn(digits : ptr[FormatFloatDigits], index : i64) -> u8 {
  * The value is mantissa × 2^exponent, held exactly as a fraction of two FormatWide integers, so no floating-point code
  * is needed and every digit is right however many are asked for.
  *
- * @param result Where the digits go; all of it is written.
+ * @param result Where the digits go; those worked out, stored and k are written, and the rest is left as it was.
  * @param mantissa The float's mantissa, its implicit leading 1 included: at most 53 bits. 0 is zero, whose digits are
  *     all 0, with k = 1.
  * @param exponent The power of two it's multiplied by, from -1074 to 971 for an f64.
  * @param fixed Whether wanted counts digits after the point, as %f does, rather than significant digits, as %e does.
  * @param wanted How many digits: after the point when fixed, and otherwise significant ones, at least 1.
  */
-format_float_digits :: fn(result : ptr[mut FormatFloatDigits], mantissa : u64, exponent : i64, fixed : bool, wanted : usize) {
+format_float_digits :: fn(
+    result : ptr[mut FormatFloatDigits],
+    mantissa : u64,
+    exponent : i64,
+    fixed : bool,
+    wanted : usize
+) {
     result.stored = 0
     result.k = 1
     if mantissa == 0 {
@@ -659,10 +803,19 @@ format_float_digits :: fn(result : ptr[mut FormatFloatDigits], mantissa : u64, e
     else {
         format_wide_shift(&s, cast[u64](0 - exponent))
     }
-    // The decimal exponent k: 10^(k - 1) <= value < 10^k, so r / s is from 0.1 up to 1 once one of them is scaled
-    k : i64 = 0
+    /*
+     * The decimal exponent k: 10^(k - 1) <= value < 10^k, so r / s is from 0.1 up to 1 once one of them is scaled by
+     * the estimate and then fixed up by a power of ten either way
+     */
+    k := format_decimal_exponent(mantissa, exponent)
+    if k >= 0 {
+        format_wide_times_ten(&s, cast[u64](k))
+    }
+    else {
+        format_wide_times_ten(&r, cast[u64](0 - k))
+    }
     loop {
-        if format_wide_compare(r, s) < 0 {
+        if format_wide_compare(&r, &s) < 0 {
             break
         }
         format_wide_times(&s, 10)
@@ -671,7 +824,7 @@ format_float_digits :: fn(result : ptr[mut FormatFloatDigits], mantissa : u64, e
     loop {
         tenfold := r
         format_wide_times(&tenfold, 10)
-        if format_wide_compare(tenfold, s) >= 0 {
+        if format_wide_compare(&tenfold, &s) >= 0 {
             break
         }
         r = tenfold
@@ -684,31 +837,23 @@ format_float_digits :: fn(result : ptr[mut FormatFloatDigits], mantissa : u64, e
         return void
     }
     count :: cast[usize](total)
-    zero :: format_wide_of(0)
+    shift :: format_wide_digit_shift(&s)
+    format_wide_shift(&r, shift)
+    format_wide_shift(&s, shift)
     for index in 0..<count {
         // Exact already, or past what any float has (FORMAT_FLOAT_DIGITS): the rest are zeros
-        if format_wide_compare(r, zero) == 0 || index >= result.digits.count {
+        if r.count == 0 || index >= result.digits.count {
             break
         }
         format_wide_times(&r, 10)
-        digit : u8 = 0
-        loop {
-            if format_wide_compare(r, s) < 0 {
-                break
-            }
-            format_wide_subtract(&r, s)
-            digit += 1
-        }
-        result.digits[index] = digit
+        result.digits[index] = format_wide_digit(&r, &s)
         result.stored = index + 1
     }
-    if format_wide_compare(r, zero) == 0 || result.stored < count {
+    if r.count == 0 || result.stored < count {
         return void
     }
     // What's left after the last digit, against half of it: up past half, and at half to the even digit
-    twice := r
-    format_wide_times(&twice, 2)
-    compared :: format_wide_compare(twice, s)
+    compared :: format_wide_compare_sum(&r, &r, &s)
     last :: format_float_digit(result, cast[i64](count) - 1)
     if compared < 0 || (compared == 0 && last % 2 == 0) {
         return void
@@ -901,7 +1046,22 @@ format_float :: fn(sink : FormatSink, spec : FormatSpec, bits : u64, exponent_bi
         spaces := spec
         spaces.zeros = false
         sign :: if not_number { "" } else if negative { "-" } else if spec.plus { "+" } else { "" }
-        body :: if not_number { if upper { "NAN" } else { "nan" } } else { if upper { "INF" } else { "inf" } }
+        body :: if not_number {
+            if upper {
+                "NAN"
+            }
+            else {
+                "nan"
+            }
+        }
+        else {
+            if upper {
+                "INF"
+            }
+            else {
+                "inf"
+            }
+        }
         format_padded(sink, spaces, sign, "", body, true)
         return void
     }
@@ -914,12 +1074,18 @@ format_float :: fn(sink : FormatSink, spec : FormatSpec, bits : u64, exponent_bi
         exponent = cast[i64](biased) - bias - cast[i64](fraction_bits)
     }
     magnitude_bits :: bits & (sign_bit - 1)
-    digits : FormatFloatDigits
+    digits : FormatFloatDigits = ---
+    sign :: if negative { "-" } else if spec.plus { "+" } else { "" }
+    if spec.width <= sign.count + 1 {
+        // Nothing to pad: a float is at least a digit
+        format_emit_text(sink, sign)
+        format_float_body(sink, spec, magnitude_bits, exponent_bits, fraction_bits, mantissa, exponent, &digits)
+        return void
+    }
     // Measured first, then padded around
     length : usize = 0
     counter :: FormatSink.{target = cast[rawptr](&length), emit = format_count_byte}
     format_float_body(counter, spec, magnitude_bits, exponent_bits, fraction_bits, mantissa, exponent, &digits)
-    sign :: if negative { "-" } else if spec.plus { "+" } else { "" }
     total :: sign.count + length
     padding :: if spec.width > total { spec.width - total } else { 0 }
     if spec.zeros && spec.align == 0 {

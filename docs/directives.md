@@ -121,7 +121,9 @@ level of a file, or among a struct's, union's or enum's members or a `match`'s o
 When the `#run` directive appears at the top level of a file, it is executed when that file gets processed (each unique file should be processed once).
 When included in the body of a function, it is executed when that function is processed.
 When included in places like the right-hand side of an expression, function arguments, etc. it will be evaluated as an expression and the result used as if it were
-a constant value.
+a constant value. Its type is the one the expression has at run time: `N :: #run 3 + 4` is still untyped, fitting any
+number type, but an `if` gives an `int`, so `LIMIT :: #run (if SMALL { 3 } else { 128 })` is one, and
+`LIMIT : u32 : #run (if SMALL { 3 } else { 128 })` a `u32`.
 
 ```
 #run println("I am processing a file")
@@ -344,9 +346,8 @@ multi_byte_to_wide_char #foreign(KERNEL32) #link_name("MultiByteToWideChar") : f
   [calling_convention.md](calling_convention.md#calls-to-foreign-code). So do calls through a `.c` function value
   without a context, like one a library hands out by name. Only x86-64, AArch64 and RISC-V are supported.
 * Each parameter and the result is a scalar that fits a register: an integer, a floating-point value, a boolean, an
-  enum, or a pointer (`cstring`s, function values and optional pointers included, null for None). On x86-64 and
-  AArch64 one can also be a struct, taken or given by value as the platform's C convention passes the same C struct
-  (see below).
+  enum, or a pointer (`cstring`s, function values and optional pointers included, null for None), or a struct, taken
+  or given by value as the platform's C convention passes the same C struct (see below).
 * A struct passed by value can hold only those scalars, with `f32` and `f64` the only floating-point ones, and structs
   and fixed arrays of them, `#packed` and `#union` ones included; it has at least one scalar. C's convention for the
   target decides where it goes, from its size and what's in it:
@@ -363,9 +364,14 @@ multi_byte_to_wide_char #foreign(KERNEL32) #link_name("MultiByteToWideChar") : f
     registers. When there aren't enough left for all of it, it's copied onto the stack, and the rest of that kind of
     register goes unused. A larger struct is copied by the caller, which passes a pointer to the copy; a larger
     result is written where the caller says, in `x8`.
+  * RISC-V (LP64D, on Linux): one or two floating-point values, or one and an integer, are each in a register of
+    their kind, while there are enough of both; any other struct of up to 16 bytes is in one or two integer registers,
+    or on the stack once they're used. A larger struct is copied by the caller, which passes a pointer to the copy; a
+    larger result is written where the caller says, a pointer it passes before the parameters. A `#union` isn't taken
+    apart: its bytes are in integer registers.
 * A Hemera `.c` function, with a context or without, takes and gives structs by value the same way when C calls it, as
   a callback does.
-* A struct by value is an error for now (E5002) on RISC-V, among a `#variadic_after` function's parameters, in a call
+* A struct by value is an error for now (E5002) among a `#variadic_after` function's parameters, in a call
   through a `.c` function value, and when it holds anything else, like a `string`, a view or a vector.
 * A variadic C function is declared with `#variadic_after`, below.
 * One the bounds proof can trust to write no memory the program holds values in is marked `#writes_nothing`, below.
@@ -426,6 +432,47 @@ HeapAlloc #foreign(KERNEL32) #writes_nothing : fn(heap : rawptr, flags : u32, si
   the proof can't see as narrowly as they are, like a wrapper of a system call that maps pages: the call is an intrinsic
   given integers, which may write anything, as `read` would into the buffer it's given an address of.
 * It's only for functions (E4014).
+
+### `#no_inline`
+
+`#no_inline` after a function's name keeps its code out of its callers: each call to it is a call. The optimizer decides
+well what to inline most of the time, but not always: a large function inlined into a small hot one can keep that one
+from being inlined in turn, or leave its callers short of registers. Put it on a function called on a slow path from a
+fast one, once a measurement says it helps.
+
+```
+grow_table #no_inline :: fn(table : ptr[mut Table]) {
+```
+
+* It changes how fast a program runs and how big it is, never what it does.
+* It's only for functions with a body (E4014).
+
+### `#threaded_dispatch`
+
+`#threaded_dispatch` after a function's name is for one that runs an interpreter's loop: each turn fetches an instruction
+and goes through a `switch` on it. The code from the loop's start to the `switch` is copied to the end of every case, each
+copy jumping straight to the next instruction's case, as C interpreters do with computed goto. That saves the jump back
+to the loop's start, and gives each case a branch of its own to predict what follows it by.
+
+```
+run #threaded_dispatch :: fn(vm : ptr[mut Vm], code : Instruction[]) {
+    loop {
+        instruction :: fetch(vm, code)
+        switch instruction.operation {
+            case .Add: // ...
+            case .Jump: // ...
+        }
+    }
+}
+```
+
+* It changes how fast a program runs and how big it is, never what it does. How much faster depends on the processor: a
+  lot on some, and hardly at all on others, so measure it.
+* It's for a `switch` of at least 8 cases over an integer or an enum, and a short start to each turn, up to about 50 of
+  the processor's instructions. A branch off that start for something rare, like calling a hook, is fine, and isn't
+  copied. A loop that isn't like that is generated as it would be without the directive.
+* The function isn't inlined, as with `#no_inline`.
+* It's only for functions with a body (E4014), and does nothing with `-O0`.
 
 ### `#test`
 

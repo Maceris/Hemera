@@ -43,6 +43,7 @@ TESTS = [
     ("mmio", ["--test"], 0),
     ("time_text", ["--test"], 0),
     ("growable", ["--test"], 0),
+    ("threaded_dispatch", ["--test"], 0),
     ("coordination", ["--test"], 0),
     ("binary", ["--test"], 0),
     ("strings", ["--test"], 0),
@@ -176,8 +177,8 @@ RUN_WITH = {
 }
 
 # Seconds a test may run before it's stopped and fails, where 120 isn't enough. canvas takes about 30 on
-# x86-64, and ten times that on AArch64 through QEMU
-TIME_LIMITS = {"canvas": 900}
+# x86-64, and ten times that on AArch64 through QEMU; wycheproof_tls close to 120 on RISC-V through it
+TIME_LIMITS = {"canvas": 900, "wycheproof_tls": 600}
 
 # Tests run under Valgrind's Memcheck, when the Linux machine has it, failing on any error it reports
 UNDER_VALGRIND = {"ctgrind", "ctgrind_leak"}
@@ -222,8 +223,8 @@ ARCHITECTURE_REPORTS = {
 # Tests of what only x86-64 does so far, left out through QEMU
 NATIVE_ONLY: set[str] = set()
 
-# Tests of what an architecture doesn't do yet, left out on it: structs by value to C on RISC-V
-NOT_ON_ARCHITECTURE = {"riscv64": {"foreign_struct_by_value"}}
+# Tests of what an architecture doesn't do yet, left out on it
+NOT_ON_ARCHITECTURE: dict[str, set[str]] = {}
 
 
 # The architectures run through user-mode QEMU: each one's C library folder on the Linux machine, and the variable
@@ -239,7 +240,8 @@ def run(command: list[str]) -> subprocess.CompletedProcess:
 
 
 # Scenarios with C of their own: the library their .c files are built into for the target, by clang and llvm-ar from
-# the PATH, which a test's CLIBRARY argument links, as --library-path to its folder
+# the PATH (with RISC-V for riscv64, which Visual Studio's clang hasn't), which a test's CLIBRARY argument links, as
+# --library-path to its folder
 C_LIBRARIES = {"foreign_struct_by_value": "hemera_test_structs"}
 
 

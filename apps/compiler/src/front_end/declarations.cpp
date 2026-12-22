@@ -2537,6 +2537,7 @@ namespace hemera {
 		ast::Node* link_name = nullptr;
 		ast::Node* variadic = nullptr;
 		ast::Node* writes_nothing = nullptr;
+		ast::Node* code_hint = nullptr;
 		bool exported = false;
 		bool foreign = false;
 		for (ast::Node* directive : name_node->children) {
@@ -2554,6 +2555,9 @@ namespace hemera {
 			}
 			else if (is_text(directive->value.value, "#writes_nothing")) {
 				writes_nothing = directive;
+			}
+			else if (is_text(directive->value.value, "#no_inline") || is_text(directive->value.value, "#threaded_dispatch")) {
+				code_hint = directive;
 			}
 			else if (is_text(directive->value.value, "#externally_initialized")) {
 				declaration->externally_initialized = true;
@@ -2591,6 +2595,11 @@ namespace hemera {
 			return type_error(walk, ErrorCode::E4014, writes_nothing, "#writes_nothing is only for functions");
 		}
 		declaration->writes_nothing = writes_nothing != nullptr;
+		// #no_inline and #threaded_dispatch say how a body's code is generated, so only a function that has one can have them
+		if (code_hint != nullptr && (foreign || DeclarationKind::FUNCTION != declaration->kind || function_body(declaration) == nullptr)) {
+			return type_error(walk, ErrorCode::E4014, code_hint, std::format("{} is only for functions with a body",
+				std::string_view(*code_hint->value.value)));
+		}
 		if (link_name != nullptr && !exported && !foreign) {
 			return type_error(walk, ErrorCode::E4014, link_name, "#link_name is only for #foreign and #export declarations");
 		}

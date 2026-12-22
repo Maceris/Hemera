@@ -918,6 +918,9 @@ TEST(FrontEnd, ReportsBodyErrors)
 		{ "variadic_after_not_foreign", hemera::ErrorCode::E4014 },
 		// #writes_nothing is a trust given to a function, about what a call to it writes
 		{ "writes_nothing_not_function", hemera::ErrorCode::E4014 },
+		// #no_inline and #threaded_dispatch say how a body's code is generated
+		{ "no_inline_not_function", hemera::ErrorCode::E4014 },
+		{ "threaded_dispatch_foreign", hemera::ErrorCode::E4014 },
 		{ "variadic_after_past_parameters", hemera::ErrorCode::E4014 },
 		{ "variadic_after_narrow", hemera::ErrorCode::E4014 },
 		{ "variadic_after_as_value", hemera::ErrorCode::E4014 },

@@ -1,5 +1,6 @@
 #include "middle_end/generate.h"
 #include "middle_end/code_values.h"
+#include "back_end/threaded_dispatch.h"
 #include "util/phase_timer.h"
 
 #include <algorithm>
@@ -2837,16 +2838,61 @@ namespace hemera {
 		return !pieces.empty();
 	}
 
+	// Whether a type is a #union, or holds one, whose members share their bytes.
+	static bool holds_union(TypeInfo const* type) {
+		TypeInfo const* held = base(type);
+		if (held != nullptr && TypeInfoVariant::ARRAY == held->variant) {
+			return holds_union(static_cast<TypeInfoArray const*>(held)->element_type);
+		}
+		if (held == nullptr || TypeInfoVariant::STRUCT != held->variant) {
+			return false;
+		}
+		auto structure = static_cast<TypeInfoStruct const*>(held);
+		return structure->is_union || std::any_of(structure->members.begin(), structure->members.end(),
+			[](const StructMember& member) { return holds_union(member.member_type); });
+	}
+
+	/*
+	 * A struct's pieces for RISC-V's calling convention with floats in registers (LP64D): one or two floats, or a float
+	 * and an integer, each in a register of its kind as itself, while there are enough of both; else its bytes in one
+	 * or two integer registers, of which the last may go on the stack. False for one of more than 16 bytes, which goes
+	 * through a pointer.
+	 */
+	static bool riscv_pieces(Generator& generator, TypeInfo const* type, const std::vector<CScalar>& scalars, size_t free_integers,
+		size_t free_floats, std::vector<std::pair<size_t, mlir::Type>>& pieces, size_t& integers, size_t& floats) {
+
+		if (type->size > 16) {
+			return false;
+		}
+		floats = static_cast<size_t>(std::count_if(scalars.begin(), scalars.end(), [](const CScalar& scalar) { return scalar.is_float; }));
+		integers = scalars.size() - floats;
+		if (scalars.size() <= 2 && floats > 0 && floats <= free_floats && integers <= free_integers && !holds_union(type)
+			&& target_abi(*generator.options) == "lp64d") {
+			for (const CScalar& scalar : scalars) {
+				pieces.emplace_back(scalar.offset, !scalar.is_float ? integer_type(generator, scalar.size)
+					: scalar.size == 4 ? mlir::Type(generator.builder.getF32Type()) : mlir::Type(generator.builder.getF64Type()));
+			}
+			return true;
+		}
+		floats = 0;
+		integers = (type->size + 7) / 8;
+		for (size_t i = 0; i < integers; ++i) {
+			pieces.emplace_back(i * 8, integer_type(generator, 8));
+		}
+		return true;
+	}
+
 	/*
 	 * A function's parameters and result as the target's C convention passes them: Microsoft's x64 one on Windows and
-	 * UEFI, System V's on other x86-64 systems, and AAPCS64 on AArch64. Empty, with why, for what isn't supported: a
+	 * UEFI, System V's on other x86-64 systems, AAPCS64 on AArch64, and RISC-V's own. Empty, with why, for what isn't supported: a
 	 * struct for another architecture, or with something in it C doesn't have, or a variadic function's.
 	 */
 	static std::string foreign_signature(Generator& generator, TypeInfoFunction const* type, ForeignSignature& signature) {
 		const ArchType architecture = generator.options->architecture;
 		const bool windows = OSType::Win32 == generator.options->os || OSType::UEFI == generator.options->os;
-		if (ArchType::x86_64 != architecture && ArchType::aarch64 != architecture) {
-			return "a #foreign function can only take and give structs by value on x86-64 and AArch64, so far";
+		const bool riscv = ArchType::riscv64 == architecture;
+		if (ArchType::x86_64 != architecture && ArchType::aarch64 != architecture && !riscv) {
+			return "a #foreign function can only take and give structs by value on x86-64, AArch64 and RISC-V, so far";
 		}
 		if (type->output.size() > 1) {
 			return "a #foreign function gives at most one value, as C's do";
@@ -2856,11 +2902,16 @@ namespace hemera {
 		// Registers used: integers and floats, or for Windows, positions
 		size_t integers = 0;
 		size_t floats = 0;
-		const size_t most_integers = ArchType::aarch64 == architecture ? 8 : windows ? 4 : 6;
-		const size_t most_floats = ArchType::aarch64 == architecture ? 8 : windows ? 4 : 8;
+		const size_t most_integers = ArchType::aarch64 == architecture || riscv ? 8 : windows ? 4 : 6;
+		// RISC-V code without floats in registers passes them as integers
+		const size_t most_floats = ArchType::aarch64 == architecture ? 8 : riscv ? (target_abi(*generator.options) == "lp64d" ? 8 : 0) : windows ? 4 : 8;
 		const auto scalar_slot = [&](bool is_float) {
 			if (windows) {
 				signature.stack_slots += integers++ < 4 ? 0 : 1;
+			}
+			else if (is_float && riscv && floats >= most_floats) {
+				// Past its own registers, in an integer one
+				signature.stack_slots += integers++ < most_integers ? 0 : 1;
 			}
 			else if (is_float) {
 				signature.stack_slots += floats++ < most_floats ? 0 : 1;
@@ -2914,7 +2965,8 @@ namespace hemera {
 					}
 				}
 			}
-			else if (system_v_pieces(generator, output, scalars, result.pieces, unused_integers, unused_floats)) {
+			else if (riscv ? riscv_pieces(generator, output, scalars, 2, 2, result.pieces, unused_integers, unused_floats)
+				: system_v_pieces(generator, output, scalars, result.pieces, unused_integers, unused_floats)) {
 				result.passing = CPassing::PIECES;
 			}
 			if (CPassing::PIECES != result.passing) {
@@ -2983,6 +3035,22 @@ namespace hemera {
 					else {
 						integers = most_integers;
 						signature.stack_slots += count;
+					}
+				}
+				else {
+					value.passing = CPassing::INDIRECT;
+					scalar_slot(false);
+				}
+			}
+			else if (riscv) {
+				size_t needs_integers = 0;
+				size_t needs_floats = 0;
+				if (riscv_pieces(generator, input.type, scalars, most_integers - std::min(integers, most_integers),
+					most_floats - std::min(floats, most_floats), value.pieces, needs_integers, needs_floats)) {
+					value.passing = CPassing::PIECES;
+					floats += needs_floats;
+					for (size_t i = 0; i < needs_integers; ++i) {
+						scalar_slot(false);
 					}
 				}
 				else {
@@ -3278,8 +3346,8 @@ namespace hemera {
 	 */
 	static mlir::Value indirect_foreign_shim(Generator& generator, TypeInfoFunction const* type, const ast::Node* where) {
 		if (!foreign_fits(generator, type)) {
-			unsupported(generator, where, "a call through a C function value can only pass values that fit a register, on x86-64 "
-				"and AArch64, so far");
+			unsupported(generator, where, "a call through a C function value can only pass values that fit a register, on x86-64, "
+				"AArch64 and RISC-V, so far");
 			return mlir::Value();
 		}
 		ForeignOffsets offsets;
@@ -3316,16 +3384,19 @@ namespace hemera {
 			else {
 				// The stack arguments as a whole, slot by slot, from above the shim's frame to its callee's
 				const bool aarch64 = ArchType::aarch64 == generator.options->architecture;
+				const bool riscv = ArchType::riscv64 == generator.options->architecture;
 				const bool windows = OSType::Win32 == generator.options->os || OSType::UEFI == generator.options->os;
-				const int64_t shadow = windows ? 32 : 0;
+				const int64_t shadow = windows && !aarch64 ? 32 : 0;
 				std::vector<std::pair<int64_t, int64_t>> stack_arguments;
 				for (size_t i = 0; i < signature.stack_slots; ++i) {
 					const int64_t slot = static_cast<int64_t>(i) * 8;
-					stack_arguments.emplace_back(aarch64 ? 32 + slot : 16 + shadow + slot, aarch64 ? slot : shadow + slot);
+					// RISC-V's frame pointer is the stack pointer at the shim's entry
+					stack_arguments.emplace_back(riscv ? slot : aarch64 ? 32 + slot : 16 + shadow + slot, shadow + slot);
 				}
 				const std::string symbol = text_of(declaration->link_name);
 				const bool cfi = control_flow_integrity(*generator.options);
 				generator.module_assembly.push_back(aarch64 ? foreign_shim_assembly_aarch64(shim, symbol, offsets, stack_arguments, cfi)
+					: riscv ? foreign_shim_assembly_riscv64(shim, symbol, offsets, stack_arguments, cfi)
 					: foreign_shim_assembly(shim, symbol, offsets, stack_arguments, windows, cfi));
 			}
 		}
@@ -3339,8 +3410,8 @@ namespace hemera {
 
 	/*
 	 * A #foreign function: its shim, which is what Hemera code calls, made once, and its library,
-	 * for the linker. On x86-64, AArch64 and RISC-V with parameters and a result that each fit a register, and on x86-64
-	 * and AArch64 with structs by value too, through foreign_by_value_for.
+	 * for the linker. On x86-64, AArch64 and RISC-V, with parameters and a result that each fit a register, or structs by
+	 * value too, through foreign_by_value_for.
 	 */
 	static LLVM::LLVMFuncOp foreign_function_for(Generator& generator, Declaration* declaration, TypeInfoFunction const* type) {
 		const std::string symbol = text_of(declaration->link_name);
@@ -3610,6 +3681,17 @@ namespace hemera {
 		std::vector<mlir::Attribute> attributes;
 		if (type->never_returns) {
 			attributes.push_back(generator.builder.getStringAttr("noreturn"));
+		}
+		/*
+		 * #threaded_dispatch is for one big loop, which stays a function of its own: inlined, its loop would be in a
+		 * function without the attribute
+		 */
+		const bool threaded = has_name_directive(declaration, "#threaded_dispatch");
+		if (threaded) {
+			attributes.push_back(generator.builder.getStringAttr(THREADED_DISPATCH_ATTRIBUTE));
+		}
+		if (threaded || has_name_directive(declaration, "#no_inline")) {
+			attributes.push_back(generator.builder.getStringAttr("noinline"));
 		}
 		const bool grows = TargetStackCheck::Morestack == generator.options->stack_check && morestack_ready(generator, declaration);
 		if ((TargetStackCheck::Trap == generator.options->stack_check || grows) && takes_context(generator, type, declaration)) {

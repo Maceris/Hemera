@@ -25,9 +25,9 @@ import intrinsics from "base:intrinsics"
      * @param old_memory A block from this allocator to resize or free, or null for none.
      * @param old_size How many bytes old_memory was allocated or last resized to; as many as fit in size are kept.
      * @param location The caller's location; unused.
-     * @return The block of size bytes, owned by the caller until it's given back here: a new one zeroed, a resized one
-     *     with old_memory's bytes that fit, then zeros (it may be old_memory itself). Empty when size is 0 or on an
-     *     error.
+     * @return The block of size bytes, owned by the caller until it's given back here: a new one zeroed, unless
+     *     old_size is UNZEROED, a resized one with old_memory's bytes that fit, then zeros (it may be old_memory
+     *     itself). Empty when size is 0 or on an error.
      * @return InvalidArgument when alignment isn't a power of two or 0, OutOfMemory when the system has no pages to
      *     map, and old_memory is then left as it was; null on success.
      */
@@ -51,8 +51,10 @@ import intrinsics from "base:intrinsics"
         }
         block : rawptr = null
         if old_memory == null {
-            block = heap_allocate(size, alignment)
-        } else {
+            // Zeroed from the block's start on, or not at all
+            block = heap_take(size, alignment, if old_size == UNZEROED { size } else { 0 })
+        }
+        else {
             block = heap_resize(old_memory, old_size, size, alignment)
         }
         if block == null {
@@ -92,8 +94,8 @@ import intrinsics from "base:intrinsics"
      *
      * @param size The bytes wanted; 0 is class 0.
      * @param alignment The alignment wanted, a power of two, or 0 for 16.
-     * @return The class, below PAGE_HEAP_CLASSES; or PAGE_HEAP_CLASSES when the block needs pages of its own: size above
-     *     PAGE_HEAP_LARGEST, alignment above PAGE_SIZE, or no class a multiple of alignment holding size.
+     * @return The class, below PAGE_HEAP_CLASSES; or PAGE_HEAP_CLASSES when the block needs pages of its own: size
+     *     above PAGE_HEAP_LARGEST, alignment above PAGE_SIZE, or no class a multiple of alignment holding size.
      */
     heap_class #no_context :: fn(size : usize, alignment : usize) -> usize {
         if size > PAGE_HEAP_LARGEST || alignment > PAGE_SIZE {
@@ -105,7 +107,8 @@ import intrinsics from "base:intrinsics"
             // The highest bit set in last, from 7 to 14, then the two bits below it
             top :: 63 - cast[usize](intrinsics.leading_zeros(cast[u64](last)))
             class = 8 + (top - 7) * 4 + ((last >> (top - 2)) & 3)
-        } else if size > 16 {
+        }
+        else if size > 16 {
             class = (size - 1) >> 4
         }
         if alignment > 16 {
@@ -294,7 +297,8 @@ import intrinsics from "base:intrinsics"
         in_place := false
         if class < PAGE_HEAP_CLASSES {
             in_place = heap_class(size, alignment) == class
-        } else if heap_class(size, alignment) >= PAGE_HEAP_CLASSES {
+        }
+        else if heap_class(size, alignment) >= PAGE_HEAP_CLASSES {
             own :: cast[ptr[PagesBlockHeader]](cast[rawptr](cast[usize](memory) - 16))
             needed :: heap_pages_total(size, alignment)
             in_place = cast[usize](memory) + size <= cast[usize](own.pages) + own.total && needed * 2 >= own.total

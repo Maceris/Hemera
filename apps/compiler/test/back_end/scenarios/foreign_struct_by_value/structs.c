@@ -20,6 +20,8 @@ typedef struct { float f[2]; int i; } Arrayed;
 typedef struct { Point p; float w; } Nested;
 typedef struct { const char* text; long long count; } Text;
 typedef struct { bool on; unsigned char level; short delta; } Flags;
+typedef struct { float f; signed char c; } Small;
+typedef union { float f; int i; } Either;
 
 long long hs_point(Point p) { return p.x * 1000LL + p.y; }
 long long hs_bytes3(Bytes3 b) { return b.a * 10000LL + b.b * 100LL + b.c; }
@@ -47,6 +49,17 @@ Long3 hs_make_long3(long long a) { Long3 v = { a, a + 1, a + 2 }; return v; }
 Arrayed hs_make_arrayed(float x, int i) { Arrayed v = { { x, x + 1.0f }, i }; return v; }
 Nested hs_make_nested(int x, float w) { Nested n = { { x, x + 1 }, w }; return n; }
 Flags hs_make_flags(bool on, unsigned char level, short delta) { Flags f = { on, level, delta }; return f; }
+
+/* A float with an integer, each in a register of its kind on RISC-V, where a union isn't taken apart */
+double hs_small(Small s) { return s.f * 10.0 + s.c; }
+double hs_either(Either e) { return e.f; }
+Small hs_make_small(float f, signed char c) { Small s = { f, c }; return s; }
+Either hs_make_either(float f) { Either e = { f }; return e; }
+
+/* The same once the floating-point registers are used up */
+double hs_small_spill(Double2 a, Double2 b, Double2 c, Double2 d, Small s, Either e, float f) {
+    return hs_double2(a) + hs_double2(b) + hs_double2(c) + hs_double2(d) + hs_small(s) * 100.0 + e.f * 1000.0 + f;
+}
 
 /* A struct given back with others taken, through where it's written first, the arguments after */
 Long3 hs_add_long3(Long3 a, Long3 b, long long k) { Long3 v = { a.a + b.a + k, a.b + b.b + k, a.c + b.c + k }; return v; }
@@ -82,6 +95,7 @@ long long hs_call_long3(Long3 (*f)(Long3, Long3, long long)) {
     Long3 a = { 1, 2, 3 }, b = { 10, 20, 30 };
     return hs_long3(f(a, b, 4));
 }
+double hs_call_small(Small (*f)(Small, Either)) { Small s = { 1.5f, -3 }; Either e = { 2.0f }; return hs_small(f(s, e)); }
 long long hs_call_flags(Flags (*f)(Flags)) { Flags v = { false, 3, -4 }; return hs_flags(f(v)); }
 
 /* Past the registers, as hs_integers_spill and hs_floats_spill take them, the result only a number */

@@ -1,6 +1,7 @@
 #include "back_end/back_end.h"
 #include "back_end/efi_image.h"
 #include "back_end/linker.h"
+#include "back_end/threaded_dispatch.h"
 
 #include <algorithm>
 #include <chrono>
@@ -64,6 +65,18 @@ namespace hemera {
 		, target_machine{ nullptr }
 	{}
 	BackendLLVM::~BackendLLVM() = default;
+
+	/*
+	 * The compiler's own passes, last in a builder's optimizations: threaded dispatch. Unoptimized code
+	 * keeps a switch as the comparisons it's generated as, so there it has nothing to thread.
+	 */
+	static void add_own_passes(llvm::PassBuilder& builder) {
+		builder.registerOptimizerLastEPCallback([](llvm::ModulePassManager& passes, llvm::OptimizationLevel level, llvm::ThinOrFullLTOPhase) {
+			if (level != llvm::OptimizationLevel::O0) {
+				passes.addPass(llvm::createModuleToFunctionPassAdaptor(ThreadedDispatchPass()));
+			}
+		});
+	}
 
 	static llvm::Triple::ArchType map_arch_type(ArchType architecture) {
 		switch (architecture) {
@@ -413,6 +426,7 @@ namespace hemera {
 					llvm::CGSCCAnalysisManager call_graph;
 					llvm::ModuleAnalysisManager modules;
 					llvm::PassBuilder builder(context, part_machine.get());
+					add_own_passes(builder);
 					builder.registerModuleAnalyses(modules);
 					builder.registerCGSCCAnalyses(call_graph);
 					builder.registerFunctionAnalyses(functions);
@@ -604,6 +618,7 @@ namespace hemera {
 		// With the target machine, so the passes cost things as the target does: what's worth inlining or
 		// vectorizing, and whether functions with different #target_features can be inlined into each other
 		llvm::PassBuilder pass_builder(module.getContext(), target_machine);
+		add_own_passes(pass_builder);
 
 		pass_builder.registerModuleAnalyses(module_analysis_manager);
 		pass_builder.registerCGSCCAnalyses(call_graph_analysis_manager);

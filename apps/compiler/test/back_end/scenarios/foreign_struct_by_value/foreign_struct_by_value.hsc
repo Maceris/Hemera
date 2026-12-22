@@ -80,6 +80,16 @@ Flags :: struct {
     delta : i16,
 }
 
+Small :: struct {
+    f : f32,
+    c : i8,
+}
+
+Either :: struct #union {
+    f : f32,
+    i : i32,
+}
+
 hs_point #foreign(STRUCTS)   : fn(p : Point) -> i64   : ---
 hs_bytes3 #foreign(STRUCTS)  : fn(b : Bytes3) -> i64  : ---
 hs_vec2 #foreign(STRUCTS)    : fn(v : Vec2) -> f64    : ---
@@ -106,6 +116,20 @@ hs_make_long3 #foreign(STRUCTS)   : fn(a : i64) -> Long3                        
 hs_make_arrayed #foreign(STRUCTS) : fn(x : f32, i : i32) -> Arrayed                 : ---
 hs_make_nested #foreign(STRUCTS)  : fn(x : i32, w : f32) -> Nested                  : ---
 hs_make_flags #foreign(STRUCTS)   : fn(on : bool, level : u8, delta : i16) -> Flags : ---
+
+hs_small #foreign(STRUCTS)       : fn(s : Small) -> f64         : ---
+hs_either #foreign(STRUCTS)      : fn(e : Either) -> f64        : ---
+hs_make_small #foreign(STRUCTS)  : fn(f : f32, c : i8) -> Small : ---
+hs_make_either #foreign(STRUCTS) : fn(f : f32) -> Either        : ---
+hs_small_spill #foreign(STRUCTS) : fn(
+    a : Double2,
+    b : Double2,
+    c : Double2,
+    d : Double2,
+    s : Small,
+    e : Either,
+    f : f32
+) -> f64 : ---
 
 hs_add_long3 #foreign(STRUCTS) : fn(a : Long3, b : Long3, k : i64) -> Long3 : ---
 hs_add_vec3 #foreign(STRUCTS) : fn(a : Vec3, b : Vec3) -> Vec3 : ---
@@ -165,6 +189,11 @@ give_long3 #calling_convention(.c) :: fn(a : Long3, b : Long3, k : i64) -> Long3
 hs_call_flags #foreign(STRUCTS) : fn(f : (fn(v : Flags) -> Flags #calling_convention(.c) #no_context)) -> i64 : ---
 give_flags #calling_convention(.c) #no_context :: fn(v : Flags) -> Flags {
     return Flags.{on = !v.on, level = v.level * 2, delta = v.delta - 1}
+}
+
+hs_call_small #foreign(STRUCTS) : fn(f : (fn(s : Small, e : Either) -> Small #calling_convention(.c))) -> f64 : ---
+give_small #calling_convention(.c) :: fn(s : Small, e : Either) -> Small {
+    return Small.{f = s.f * e.f, c = s.c - 1}
 }
 
 take_integers #calling_convention(.c) :: fn(
@@ -363,6 +392,17 @@ main :: fn() -> int {
     if !flags.on || flags.level != 200 || flags.delta != -300 {
         return 31
     }
+    if hs_small(Small.{f = 1.5, c = -4}) != 11.0 {
+        return 32
+    }
+    small :: hs_make_small(2.5, -100)
+    if small.f != 2.5 || small.c != -100 {
+        return 33
+    }
+    either := hs_make_either(0.75)
+    if either.f != 0.75 || hs_either(either) != 0.75 {
+        return 34
+    }
 
     // Given with others taken
     sum :: hs_add_long3(Long3.{a = 1, b = 2, c = 3}, Long3.{a = 10, b = 20, c = 30}, 100)
@@ -416,6 +456,10 @@ main :: fn() -> int {
     if everything != 1002.0 + 1111.0 + 10101.0 + 111.0 + 10101.0 + 10101.0 + 11.0 + 5.0 + 0.5 {
         return 52
     }
+    ones :: Double2.{x = 1, y = 1}
+    if hs_small_spill(ones, ones, ones, ones, Small.{f = 1.5, c = -4}, either, 0.5) != 44.0 + 1100.0 + 750.0 + 0.5 {
+        return 53
+    }
 
     // C calling Hemera's functions with them
     if hs_call_point(give_point) != 4004 {
@@ -453,6 +497,9 @@ main :: fn() -> int {
     }
     if hs_call_floats_spill(take_floats_bare) != 4356781236.5 {
         return 71
+    }
+    if hs_call_small(give_small) != 26.0 {
+        return 73
     }
     // By name from Hemera, it's a call like any other
     turned :: give_point(Point.{x = 1, y = 2})

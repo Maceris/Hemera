@@ -925,6 +925,8 @@ namespace hemera::parser {
 				|| directive.value.value->compare("#link_name") == 0
 				|| directive.value.value->compare("#variadic_after") == 0
 				|| directive.value.value->compare("#writes_nothing") == 0
+				|| directive.value.value->compare("#no_inline") == 0
+				|| directive.value.value->compare("#threaded_dispatch") == 0
 				|| directive.value.value->compare("#target_features") == 0
 				|| directive.value.value->compare("#constant_time") == 0
 				|| directive.value.value->compare("#test") == 0

@@ -243,14 +243,15 @@ import intrinsics from "base:intrinsics"
      * nothing added, and is resized with HeapReAlloc, in place when the heap can. One aligned to more is aligned
      * within a bigger block, with where that starts just in front of it for freeing; it's resized by a new block, a
      * copy and a free. Since freeing and resizing pass the alignment the block was allocated with, they can tell the
-     * two apart. New blocks are zeroed; a resized block's bytes past old_size aren't.
+     * two apart. New blocks are zeroed, unless old_size is UNZEROED; a resized block's bytes past old_size aren't.
      *
      * @param allocator_data Unused: the allocator has no state.
      * @param size The block's size in bytes: a new block's, or old_memory's new size; 0 only to free old_memory.
      * @param alignment The block's alignment, a power of two: a new block's, or old_memory's as it was allocated; up to
      *     HEAP_ALIGNMENT, it's HEAP_ALIGNMENT.
      * @param old_memory A block this allocator gave, to resize or free, or null for a new block.
-     * @param old_size old_memory's size in bytes, of which as many as fit are kept when it's resized; unused otherwise.
+     * @param old_size old_memory's size in bytes, of which as many as fit are kept when it's resized; for a new block,
+     *     UNZEROED leaves it as the heap gives it, and anything else is ignored.
      * @param location Where the allocation was asked for; unused.
      * @return The block, which the caller owns until it gives it back: a new one zeroed, or old_memory resized, which
      *     may have moved, with its first min(old_size, size) bytes kept. Empty when size is 0, or on an error.
@@ -273,17 +274,21 @@ import intrinsics from "base:intrinsics"
             if old_memory != null {
                 if plain {
                     HeapFree(heap, 0, old_memory)
-                } else {
+                }
+                else {
                     header :: cast[ptr[AlignedBlockHeader]](cast[rawptr](cast[usize](old_memory) - 8))
                     HeapFree(heap, 0, header.start)
                 }
             }
             return empty, null
         }
+        // A new block's bytes: zeros, or whatever was there
+        flags : u32 = if old_memory == null && old_size != UNZEROED { HEAP_ZERO_MEMORY } else { 0 }
         if plain {
             raw :: if old_memory == null {
-                HeapAlloc(heap, HEAP_ZERO_MEMORY, size)
-            } else {
+                HeapAlloc(heap, flags, size)
+            }
+            else {
                 HeapReAlloc(heap, 0, old_memory, size)
             }
             if raw == null {
@@ -294,9 +299,11 @@ import intrinsics from "base:intrinsics"
         if !is_power_of_two(alignment) {
             return empty, AllocatorError.InvalidArgument
         }
-        // HeapAlloc's block is aligned to HEAP_ALIGNMENT, so the aligned start is at most alignment bytes in, with
-        // room for the header in front of it
-        raw :: HeapAlloc(heap, if old_memory == null { HEAP_ZERO_MEMORY } else { 0 }, size + alignment)
+        /*
+         * HeapAlloc's block is aligned to HEAP_ALIGNMENT, so the aligned start is at most alignment bytes in, with
+         * room for the header in front of it
+         */
+        raw :: HeapAlloc(heap, flags, size + alignment)
         if raw == null {
             return empty, AllocatorError.OutOfMemory
         }

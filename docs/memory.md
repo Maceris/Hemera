@@ -23,6 +23,10 @@ AllocatorFn :: alias fn(
 * With `size` 0, it frees `old_memory`.
 * With both, it resizes `old_memory` to `size` bytes, keeping its alignment.
 
+A new block is zeroed. A caller that writes all of it before reading any can say so by passing `runtime.UNZEROED` as
+`old_size`, which means nothing else when `old_memory` is null: an allocator may then leave in the block whatever was
+there, as the heaps of Windows, Linux and macOS do. It's a hint, so an allocator that ignores it is still right.
+
 Freeing and resizing pass the block's `old_size` and `alignment` as it was allocated, so an allocator can find a block
 from them, like one that keeps blocks of each size and alignment apart and has no header to read. `base`'s functions
 come in pairs that keep this: `free` gives back what `new` made and `free_array` what `new_array` made, each with the
