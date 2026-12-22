@@ -168,6 +168,7 @@ kind_name :: fn(kind : NodeKind) -> string {
         case .Checkbox => "checkbox"
         case .TextInput => "text-input"
         case .Immediate => "immediate"
+        case .DockSpace => "dock-space"
     }
 }
 

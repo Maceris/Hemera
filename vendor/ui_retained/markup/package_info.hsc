@@ -18,8 +18,8 @@
  * - Everything's checked as it's loaded: elements, attributes, names, types, actions and their parameters, each with
  *   its line and column (Markup.issues). Markup with anything wrong changes nothing.
  * - Elements (declarations.hsc): surface, row, column, overlay, scroll, label, button, checkbox, text-input, spacer,
- *   and view, a function the program registered. "for item in=list key=expression" has what's in it once for each
- *   element.
+ *   dock-space, window, and view, a function the program registered. "for item in=list key=expression" has what's in it
+ *   once for each element.
  * - "template name parameters.." is an element of the markup's own, with $parameter where it's to be, one given #null
  *   as if it weren't given, and children where what it's used with goes. "children footer" is a slot, which a use gives
  *   with "slot footer { .. }". import "controls.kdl" brings another file's templates (Markup.import_file).
@@ -35,6 +35,20 @@
  *       }
  *
  *   A template can't use itself, so a menu's levels are each written.
+ * - "window id title=text" is a surface the user moves, sizes and docks. In a dock-space it starts docked: in the
+ *   middle, or in the "dock" it's in, a part split off a side of what's left there. A dock in a dock splits that, and
+ *   one with no windows takes no room. A window's id is as written, wherever it is.
+ *
+ *       dock-space {
+ *           dock left size="25%" {
+ *               window tools title=Tools
+ *               dock down size="50%" { window layers title=Layers }
+ *           }
+ *           for file in=files key="file.name" { window document title="{file.name}" }
+ *       }
+ *
+ *   The program enables ImGui's docking (ImGuiConfigFlags_DockingEnable). The user's layout is kept as the markup's
+ *   loaded again, but for windows written in another dock than before; the action dock.reset puts all back.
  * - Attributes (attributes.hsc) are ui_retained.Spec's and Placement's, dashed: min-width, align-x, shift-y, padding.
  *   text, class, tooltip and sizes may have values in braces, like "{price:.2}"; visible, enabled and checked are
  *   conditions; on-click, on-change, on-submit and on-close are actions, whose parameters may use event.text and

@@ -34,6 +34,8 @@ App :: struct {
     immediate_calls : i32,
     immediate_error : ui.TreeError?,
     immediate_at : imgui.ImVec2,
+    /** Whether the program has an ImGui window of its own, "Own". */
+    own_window : bool,
 }
 
 Add :: struct {
@@ -82,7 +84,12 @@ ran :: fn(call : ptr[mut ui.Call], action : ptr[ui.Action], params : rawptr, err
 }
 
 gui :: fn(ctx : ptr[mut driver.ImGuiTestContext]) -> testing.Outcome {
-    ui.frame(&driver.get_vars[App](ctx).ui, ctx.ui_context)
+    app :: driver.get_vars[App](ctx)
+    ui.frame(&app.ui, ctx.ui_context)
+    if app.own_window {
+        _ = imgui.begin(ctx.ui_context, "Own")
+        imgui.end(ctx.ui_context)
+    }
     return .Ok
 }
 

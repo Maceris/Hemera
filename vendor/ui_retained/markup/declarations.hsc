@@ -29,6 +29,10 @@ Element :: enum #backed_by(u8) {
     View,
     /** Not a node: what's in it, for each element of a list. */
     For,
+    DockSpace,
+    /** Not a node: an area of a dock-space, for the windows in it to start in. */
+    Dock,
+    Window,
 }
 
 /** An element's name in markup. */
@@ -49,7 +53,10 @@ ELEMENTS :: NamedElement.[
     NamedElement.{name = "text-input", element = .TextInput},
     NamedElement.{name = "spacer", element = .Spacer},
     NamedElement.{name = "view", element = .View},
-    NamedElement.{name = "for", element = .For}
+    NamedElement.{name = "for", element = .For},
+    NamedElement.{name = "dock-space", element = .DockSpace},
+    NamedElement.{name = "dock", element = .Dock},
+    NamedElement.{name = "window", element = .Window}
 ]
 
 /** An action's parameter, and what it's given. */
@@ -86,7 +93,7 @@ Decl :: struct {
     id_text : Text,
     /** What it's made with, but text and class; hidden, disabled and checked aren't used. */
     spec : ui_retained.Spec,
-    /** A Surface's. */
+    /** A Surface's or a Window's. */
     placement : ui_retained.Placement,
     /** The script that runs for as long as the node's there, for Markup.start_script; empty for none. */
     script : string,
@@ -109,6 +116,10 @@ Decl :: struct {
     list : u32 = NO_EXPR,
     /** What tells a For's elements apart; NO_EXPR for their indexes. */
     key : u32 = NO_EXPR,
+    /** A Dock's, whose number is how many its dock-space has had, itself too. */
+    area : ui_retained.DockArea,
+    /** That number; 0 for the rest. */
+    area_number : u32,
     /** Which of Frame.slots a For's element is in; its index is in the next. */
     slot : usize,
     /** What it's in, or NO_DECL. */
@@ -547,9 +558,14 @@ text_of_value :: fn(value : ptr[kdl.Value]) -> string {
 
 // ---- Elements
 
-/** Whether an element's a node by which others are known: not a "for", whose nodes are of what it's in. */
+/** Whether an element's a node by which others are known: not a "for" or "dock", whose nodes are of what it's in. */
 is_holder :: fn(element : Element) -> bool {
-    return element != .For
+    return element != .For && element != .Dock
+}
+
+/** Whether an element's a surface of the UI's: they're all siblings, whatever they're written in. */
+is_surface :: fn(element : Element) -> bool {
+    return element == .Surface || element == .Window
 }
 
 /** The Decl of the node what's in a Decl goes in, which may be itself; NO_DECL for outermost. */
@@ -573,21 +589,44 @@ name_of :: fn(element : Element) -> string {
     return ""
 }
 
+/** The name of a Decl's element. */
+holder_name :: fn(compiler : ptr[mut Compiler], index : u32) -> string {
+    return name_of(decl_at(compiler.code, index).element)
+}
+
 /** Whether an element can be in a Decl, NO_DECL for outermost; reported if not. */
 goes_in :: fn(compiler : ptr[mut Compiler], node : ptr[kdl.Node], element : Element, parent : u32) -> bool {
     if element == .For || element == .Surface {
         return true
     }
+    if element == .Dock {
+        within :: if parent == NO_DECL { Element.For } else { decl_at(compiler.code, parent).element }
+        if within != .DockSpace && within != .Dock {
+            report(compiler, "a dock goes right in a dock-space, or in another dock")
+        }
+        return within == .DockSpace || within == .Dock
+    }
     holder :: holder_of(compiler.code, parent)
+    if element == .Window {
+        fits :: holder == NO_DECL || decl_at(compiler.code, holder).element == .DockSpace
+        if !fits {
+            report(compiler, "a window is outermost, or in a dock-space, not in a %", holder_name(compiler, holder))
+        }
+        return fits
+    }
     if holder == NO_DECL {
         report(
             compiler,
-            "% isn't in a surface: only surface, template, import, for and templates of surfaces can be outermost",
+            "% isn't in a surface: only surface, window, template, import, for and templates of surfaces can be outermost",
             node.name
         )
         return false
     }
     decl :: decl_at(compiler.code, holder)
+    if decl.element == .DockSpace {
+        report(compiler, "a dock-space has docks and windows in it, not a %", node.name)
+        return false
+    }
     if !ui_retained.holds_children(decl.spec.kind) || decl.element == .Spacer {
         report(compiler, "a % can't have anything in it but surfaces", name_of(decl.element))
         return false
@@ -718,17 +757,32 @@ compile_element :: fn(
             decl.spec.width = layout.grow()
             decl.spec.height = layout.grow()
         }
+        case .DockSpace => {
+            decl.spec.kind = .DockSpace
+            decl.spec.width = layout.grow()
+            decl.spec.height = layout.grow()
+        }
+        case .Dock => decl.area_number = count
+        case .Window => {
+            decl.placement.window = true
+            decl.placement.x = .Center
+            decl.placement.y = .Center
+            decl.placement.dock_area = area_of(code, parent)
+        }
         case _ => {}
     }
     locals :: compiler.locals.count
     if element == .For {
         compile_for(compiler, node, &decl)
     }
+    else if element == .Dock {
+        compile_dock(compiler, node, &decl)
+    }
     else {
         compile_attributes(compiler, node, &decl)
     }
     compiler.attribute = ""
-    if decl.id.count == 0 && !decl.id_text.given && element != .For {
+    if decl.id.count == 0 && !decl.id_text.given && is_holder(element) {
         decl.id = made_up_id(compiler, node.name, count)
     }
     decl.dynamic = decl.dynamic || element == .For || decl.text.dynamic || decl.class.dynamic || decl.tooltip.dynamic
@@ -737,7 +791,7 @@ compile_element :: fn(
     decl.dynamic = decl.dynamic || decl.checked.expr != NO_EXPR
     // Its place is kept for it before what's in it is added
     runtime.array_add(&code.decls, decl)
-    compile_children(compiler, &node.children, index, if element == .For { depth } else { depth + 1 })
+    compile_children(compiler, &node.children, index, if is_holder(element) { depth + 1 } else { depth })
     loop {
         if compiler.locals.count <= locals {
             break
@@ -768,6 +822,57 @@ count_element :: fn(code : ptr[mut Code], parent : u32, element : Element) -> u3
     counts :: &decl_at(code, holder).counts
     counts[kind] += 1
     return counts[kind]
+}
+
+/** The number of the dock area what's in a Decl starts in: that of the "dock" it's in, or 0. */
+area_of :: fn(code : ptr[mut Code], parent : u32) -> u32 {
+    at := parent
+    loop {
+        if at == NO_DECL {
+            return 0
+        }
+        if decl_at(code, at).element != .For {
+            return decl_at(code, at).area_number
+        }
+        at = decl_at(code, at).parent
+    }
+}
+
+/** Read `dock left size="25%"`. */
+compile_dock :: fn(compiler : ptr[mut Compiler], node : ptr[kdl.Node], decl : ptr[mut Decl]) {
+    decl.area.of = area_of(compiler.code, decl.parent)
+    if decl.area_number > ui_retained.MAX_DOCK_AREAS {
+        report(compiler, "a dock-space has more than % docks", ui_retained.MAX_DOCK_AREAS)
+    }
+    for &property in node.properties {
+        if !strings.equal(property.name, "size") {
+            compiler.where = property.position
+            report(compiler, "dock has no attribute %", property.name)
+        }
+    }
+    compiler.where = node.position
+    side := kdl.Value.{}
+    for &argument in node.arguments {
+        side = substitute(compiler, argument)
+    }
+    size := kdl.Value.{}
+    match kdl.property(node, "size") {
+        case Some(value) => size = substitute(compiler, value)
+        case None => {}
+    }
+    known := node.arguments.count == 1
+    match text_of_value(&side) {
+        case "left" => decl.area.side = .Left
+        case "right" => decl.area.side = .Right
+        case "up" => decl.area.side = .Up
+        case "down" => decl.area.side = .Down
+        case _ => known = false
+    }
+    axis :: parse_size(text_of_value(&size)) or_else layout.Axis.{}
+    decl.area.share = axis.value / 100
+    if !known || axis.kind != .Percent || axis.offset != 0 || !(axis.value > 0 && axis.value < 100) {
+        report(compiler, "dock should have a side, and a part of what's there, like: dock left size=\"25%%\"")
+    }
 }
 
 /** Read `for name index in="list" key="expression"`. */
@@ -870,7 +975,7 @@ check_ids :: fn(compiler : ptr[mut Compiler], first : u32) {
             break
         }
         decl :: decl_at(code, each)
-        if !decl.id_text.dynamic && decl.element != .For && decl.id.count > 0 {
+        if !decl.id_text.dynamic && decl.id.count > 0 {
             match maps.map_get(&lines, decl.id) {
                 case Some(line) => {
                     compiler.where = kdl.Position.{line = decl.line, column = 1}

@@ -43,6 +43,7 @@ frame :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext]) {
     for i in cast[usize](0)..<ui.shown_surfaces.count {
         submit_surface(ui, g, if i < ui.shown_surfaces.count { ui.shown_surfaces[i] } else { NO_NODE })
     }
+    keep_docks(ui, g)
     submit_backdrop(ui, g)
     order_windows(ui, g)
     hold_focus(ui, g)
@@ -83,8 +84,9 @@ lay_out :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext]) {
             if surface.shown || surface.hidden {
                 continue
             }
-            if surface.placement.attached.generation != 0 {
-                target :: get(ui, surface.placement.attached) or_continue
+            placed_by :: if surface.placement.window { surface.placement.dock } else { surface.placement.attached }
+            if placed_by.generation != 0 {
+                target :: get(ui, placed_by) or_continue
                 if !target.shown {
                     continue
                 }
@@ -107,6 +109,9 @@ surface_at :: fn(ui : ptr[Ui], i : usize) -> u32 {
 /** Lay out one surface: again, with room for scroll bars, for as long as another scroll area needs one. */
 lay_out_surface :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext], surface : u32) {
     measuring := Measuring.{g = g, ui = ui}
+    // A window's is ImGui's to say, once it has
+    given :: node_at(ui, surface).window_size
+    room :: if given.x > 0 { given } else { ui.display }
     for pass in 0..=MAX_DEPTH {
         layout.clear(&ui.tree)
         runtime.array_reset(&ui.order)
@@ -116,8 +121,8 @@ lay_out_surface :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext], surface
             &ui.tree,
             layout.NO_NODE,
             layout.Node.{
-                width = layout.fixed(ui.display.x),
-                height = layout.fixed(ui.display.y),
+                width = layout.fixed(room.x),
+                height = layout.fixed(room.y),
                 align_x = placement.x,
                 align_y = placement.y,
             }
@@ -195,6 +200,8 @@ add_to_layout :: fn(ui : ptr[mut Ui], index : u32, parent : u32, float : layout.
         return void
     }
     box :: holds_children(made.spec.kind)
+    // A window fills the size it's given
+    given :: made.parent == NO_NODE && made.window_size.x > 0
     made.overlaid = overlaid
     // Scrolling is down a column
     direction :: if made.spec.kind == .Scroll { layout.Direction.Column } else { made.spec.direction }
@@ -202,8 +209,8 @@ add_to_layout :: fn(ui : ptr[mut Ui], index : u32, parent : u32, float : layout.
         &ui.tree,
         parent,
         layout.Node.{
-            width = made.spec.width,
-            height = made.spec.height,
+            width = if given { layout.fixed(made.window_size.x) } else { made.spec.width },
+            height = if given { layout.fixed(max(made.window_size.y, 0)) } else { made.spec.height },
             direction = direction,
             padding_x = made.spec.padding_x or_else made.look.padding_x,
             padding_y = made.spec.padding_y or_else made.look.padding_y,
@@ -295,7 +302,7 @@ content_width :: fn(data : rawptr, at : u32) -> layout.Width {
 content_height :: fn(data : rawptr, at : u32, width : f32) -> f32 {
     measuring :: cast[ptr[mut Measuring]](data)
     made :: measured_node(measuring, at)
-    if made.spec.kind == .Immediate {
+    if made.spec.kind == .Immediate || made.spec.kind == .DockSpace {
         return 0
     }
     padding :: 2 * (made.spec.padding_y or_else made.look.padding_y)
@@ -315,6 +322,10 @@ wrap_width :: fn(made : ptr[Node], width : f32) -> f32 {
 submit_surface :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext], index : u32) {
     made :: node_at(ui, index)
     if !made.shown {
+        return void
+    }
+    if made.placement.window {
+        submit_window(ui, g, index)
         return void
     }
     follow :: made.placement.attached.generation != 0
@@ -421,7 +432,11 @@ submit_node :: fn(
     match made.spec.kind {
         case .Box => {
             states :: if off { States_Disabled } else { States_None }
-            draw_box(g, made, note_states(ui, made, states))
+            look :: note_states(ui, made, states)
+            if !made.placement.window {
+                // ImGui draws a window's, under its frame
+                draw_box(g, made, look)
+            }
             submit_children(ui, g, made.first, inside, off)
         }
         case .Scroll => submit_scroll(ui, g, index, inside, off)
@@ -433,6 +448,7 @@ submit_node :: fn(
         case .Button, .Checkbox => submit_control(ui, g, index, off)
         case .TextInput => submit_input(ui, g, index, off)
         case .Immediate => submit_immediate(ui, g, index, off)
+        case .DockSpace => submit_dock_space(ui, g, index, off)
     }
 }
 

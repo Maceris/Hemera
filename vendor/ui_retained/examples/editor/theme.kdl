@@ -1,0 +1,9 @@
+token surface "#1f2329"
+token menu "#2a2f37"
+token accent "#4f8fd6"
+token border "#3a414c"
+
+style box class=main background="#16191d"
+style box class=bar background=menu
+style box class=dialog background=menu border=border corner=8 padding=14 gap=10
+style label class=heading text-size=20

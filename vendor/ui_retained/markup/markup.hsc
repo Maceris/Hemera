@@ -3,6 +3,7 @@ package ui_retained_markup
 import compiler from "base:compiler"
 import runtime from "base:runtime"
 import kdl from "std:encoding/kdl"
+import maps from "std:maps"
 import strings from "std:strings"
 import ui_retained from "vendor:ui_retained"
 
@@ -278,24 +279,54 @@ load :: fn(markup : ptr[mut Markup], text : string) -> bool {
     return true
 }
 
-/** Report surfaces with the id of one that isn't this markup's. */
+/** Report surfaces with the id of one that isn't this markup's, or of one elsewhere in it. */
 check_surfaces :: fn(compiler : ptr[mut Compiler]) {
     markup :: compiler.markup
     ui :: markup.ui
-    each := compiler.code.first
-    loop {
-        if each == NO_DECL {
-            break
-        }
+    // By id, those there's only one of
+    alone : maps.HashMap[string, u32, maps.hash_string]
+    defer maps.map_free(&alone)
+    compiler.attribute = ""
+    for i in cast[usize](0)..<compiler.code.decls.count {
+        each :: cast[u32](i)
         decl :: decl_at(compiler.code, each)
+        if !is_surface(decl.element) || decl.nested || decl.id.count == 0 {
+            continue
+        }
+        if !in_a_for(compiler.code, decl.parent) {
+            match maps.map_get(&alone, decl.id) {
+                case Some(other) => {
+                    // check_ids has said so of siblings
+                    if decl_at(compiler.code, other).parent != decl.parent {
+                        line :: decl_at(compiler.code, other).line
+                        compiler.where = kdl.Position.{line = decl.line, column = 1}
+                        compiler.file = decl.file
+                        report(compiler, "the id % is already that of line %'s", decl.id, line)
+                    }
+                }
+                case None => maps.map_put(&alone, decl.id, each)
+            }
+        }
         existing :: ui_retained.handle_of(ui, ui_retained.child_named(ui, ui_retained.NO_NODE, decl.id))
-        named :: decl.element == .Surface && decl.id.count > 0
-        if named && existing.generation != 0 && owner_of(&markup.instances, &markup.by_node, existing) == NO_INSTANCE {
+        if existing.generation != 0 && owner_of(&markup.instances, &markup.by_node, existing) == NO_INSTANCE {
             compiler.where = kdl.Position.{line = decl.line, column = 1}
             compiler.file = decl.file
             report(compiler, "there's already a surface %, not from here", decl.id)
         }
-        each = decl_at(compiler.code, each).next
+    }
+}
+
+/** Whether a Decl is a "for", or is in one, however deep. */
+in_a_for :: fn(code : ptr[mut Code], index : u32) -> bool {
+    at := index
+    loop {
+        if at == NO_DECL {
+            return false
+        }
+        if decl_at(code, at).element == .For {
+            return true
+        }
+        at = decl_at(code, at).parent
     }
 }
 

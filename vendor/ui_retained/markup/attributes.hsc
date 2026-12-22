@@ -23,14 +23,18 @@ Attribute :: struct {
     elements : u32,
 }
 
-/** Every element but For. */
-EVERY : u32 : 0x7ff
+/** Every element but For and Dock. */
+EVERY : u32 : 0x57ff
 /** Those that hold others. */
-BOXES : u32 : 0x1f
+BOXES : u32 : 0x401f
+/** Those in the layout of others. */
+PLACED : u32 : 0x17fe
+/** Surface and Window. */
+SURFACES : u32 : 0x4001
 /** Those with text. */
 TEXTS : u32 : 0x1e0
-/** Those with padding: all but Spacer, View and For. */
-PADDED : u32 : 0x1ff
+/** Those with padding: BOXES and TEXTS. */
+PADDED : u32 : 0x41ff
 
 ATTRIBUTES :: Attribute.[
     Attribute.{name = "id", elements = EVERY},
@@ -41,8 +45,8 @@ ATTRIBUTES :: Attribute.[
     Attribute.{name = "max-width", elements = EVERY},
     Attribute.{name = "min-height", elements = EVERY},
     Attribute.{name = "max-height", elements = EVERY},
-    Attribute.{name = "anchor-x", elements = 0x7fe},
-    Attribute.{name = "anchor-y", elements = 0x7fe},
+    Attribute.{name = "anchor-x", elements = PLACED},
+    Attribute.{name = "anchor-y", elements = PLACED},
     Attribute.{name = "shift-x", elements = EVERY},
     Attribute.{name = "shift-y", elements = EVERY},
     Attribute.{name = "visible", elements = EVERY},
@@ -56,19 +60,20 @@ ATTRIBUTES :: Attribute.[
     Attribute.{name = "align-x", elements = BOXES},
     Attribute.{name = "align-y", elements = BOXES},
     Attribute.{name = "text", elements = TEXTS},
+    Attribute.{name = "title", elements = 0x4000},
     Attribute.{name = "checked", elements = 0x80},
     Attribute.{name = "capacity", elements = 0x100},
     Attribute.{name = "on-click", elements = 0x40},
     Attribute.{name = "on-change", elements = 0x180},
     Attribute.{name = "on-submit", elements = 0x100},
-    Attribute.{name = "on-close", elements = 1},
-    Attribute.{name = "x", elements = 1},
-    Attribute.{name = "y", elements = 1},
-    Attribute.{name = "layer", elements = 1},
+    Attribute.{name = "on-close", elements = SURFACES},
+    Attribute.{name = "x", elements = SURFACES},
+    Attribute.{name = "y", elements = SURFACES},
+    Attribute.{name = "layer", elements = SURFACES},
     Attribute.{name = "modal", elements = 1},
-    Attribute.{name = "closes", elements = 1},
+    Attribute.{name = "closes", elements = SURFACES},
     Attribute.{name = "closes-on-click", elements = 1},
-    Attribute.{name = "focus", elements = 1},
+    Attribute.{name = "focus", elements = SURFACES},
     Attribute.{name = "attach", elements = 1},
     Attribute.{name = "at-x", elements = 1},
     Attribute.{name = "at-y", elements = 1},
@@ -90,7 +95,7 @@ compile_attributes :: fn(compiler : ptr[mut Compiler], node : ptr[kdl.Node], dec
             report(compiler, "a % takes only one value without a name", node.name)
             break
         }
-        if decl.element == .Surface {
+        if is_surface(decl.element) {
             decl.id = id_of_value(compiler, &given)
         }
         else if decl.element == .View {
@@ -103,8 +108,8 @@ compile_attributes :: fn(compiler : ptr[mut Compiler], node : ptr[kdl.Node], dec
             report(compiler, "a % takes no value without a name", node.name)
         }
     }
-    if decl.element == .Surface && !decl.nested && node.arguments.count == 0 && kdl.property(node, "id") is_none {
-        report(compiler, "a surface needs an id, like: surface \"menu\"")
+    if is_surface(decl.element) && !decl.nested && node.arguments.count == 0 && kdl.property(node, "id") is_none {
+        report(compiler, "a % needs an id, like: % \"menu\"", name_of(decl.element), name_of(decl.element))
     }
     if decl.element == .View && node.arguments.count == 0 {
         report(compiler, "a view needs the name of one the program registered")
@@ -141,8 +146,8 @@ compile_attribute :: fn(compiler : ptr[mut Compiler], decl : ptr[mut Decl], name
         case "id" => {
             if value.kind == .String && strings.find(value.text, "{") is_some {
                 decl.id_text = compile_text(compiler, value.text)
-                if decl.element == .Surface {
-                    report(compiler, "a surface's id can't have values in it")
+                if is_surface(decl.element) {
+                    report(compiler, "a %'s id can't have values in it", name_of(decl.element))
                 }
             }
             else {
@@ -166,6 +171,7 @@ compile_attribute :: fn(compiler : ptr[mut Compiler], decl : ptr[mut Decl], name
         case "enabled" => decl.enabled = condition_of_value(compiler, value)
         case "checked" => decl.checked = condition_of_value(compiler, value)
         case "tooltip" => decl.tooltip = text_of_attribute(compiler, value)
+        case "title" => decl.text = text_of_attribute(compiler, value)
         case "text" => {
             if decl.text.given {
                 report(compiler, "it's given twice")

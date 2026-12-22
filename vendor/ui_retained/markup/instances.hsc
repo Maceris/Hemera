@@ -112,6 +112,13 @@ update :: fn(markup : ptr[mut Markup], index : u32, parent : ui_retained.Handle,
         update_for(markup, index, parent, after)
         return void
     }
+    if decl.element == .Dock {
+        if instance_at(markup, index).children.count == 0 {
+            add_children(markup, index, decl)
+        }
+        update_children(markup, index, parent, after)
+        return void
+    }
     node := instance_at(markup, index).node
     is_new := node.generation == 0
     if is_new {
@@ -127,22 +134,27 @@ update :: fn(markup : ptr[mut Markup], index : u32, parent : ui_retained.Handle,
     if is_new || decl.dynamic {
         apply(markup, index, is_new)
         if is_new {
-            child := decl.first
-            loop {
-                if child == NO_DECL {
-                    break
-                }
-                made :: new_instance(markup, child, index)
-                runtime.array_add(&instance_at(markup, index).children, made)
-                child = decl_at(&markup.code, child).next
-            }
+            add_children(markup, index, decl)
         }
         inner := ui_retained.Handle.{}
         update_children(markup, index, node, &inner)
     }
-    if decl.element != .Surface {
+    if !is_surface(decl.element) {
         _ = ui_retained.move_after(ui, node, after^)
         after^ = node
+    }
+}
+
+/** Make an Instance in another for each Decl in its Decl. */
+add_children :: fn(markup : ptr[mut Markup], index : u32, decl : ptr[Decl]) {
+    child := decl.first
+    loop {
+        if child == NO_DECL {
+            break
+        }
+        made :: new_instance(markup, child, index)
+        runtime.array_add(&instance_at(markup, index).children, made)
+        child = decl_at(&markup.code, child).next
     }
 }
 
@@ -220,15 +232,7 @@ element_for :: fn(markup : ptr[mut Markup], index : u32, i : usize, key : string
     decl_index :: instance_at(markup, index).decl
     made :: new_instance(markup, decl_index, index, true)
     instance_at(markup, made).key = ui_retained.copy_text(key)
-    child := decl_at(&markup.code, decl_index).first
-    loop {
-        if child == NO_DECL {
-            break
-        }
-        inner :: new_instance(markup, child, made)
-        runtime.array_add(&instance_at(markup, made).children, inner)
-        child = decl_at(&markup.code, child).next
-    }
+    add_children(markup, made, decl_at(&markup.code, decl_index))
     // The one that was there goes last: it may yet be wanted further on
     children = &instance_at(markup, index).children
     last :: children.count
@@ -244,7 +248,8 @@ element_for :: fn(markup : ptr[mut Markup], index : u32, i : usize, key : string
 
 /**
  * Write an Instance's id into markup.id: as written, with the keys of the "for" elements it's right in after it. A
- * surface in an element has the element's path before it, with dots, as surfaces' ids are all siblings.
+ * surface in an element has the element's path before it, with dots, as surfaces' ids are all siblings; a window in a
+ * dock space, which the user may take out of it, doesn't, but has the keys of every "for" it's in.
  *
  * @param parent The node it's in; none's for outermost.
  */
@@ -268,16 +273,22 @@ write_id :: fn(markup : ptr[mut Markup], index : u32, parent : ui_retained.Handl
         runtime.array_add(&markup.id, '.')
     }
     append_text(&markup.id, decl.id)
-    append_keys(markup, instance.parent)
+    append_keys(markup, instance.parent, decl.element == .Window)
 }
 
-/** Add the keys of the "for" elements from index out to the first that's in a node, outermost first. */
-append_keys :: fn(markup : ptr[mut Markup], index : u32) {
-    if index == NO_INSTANCE || !instance_at(markup, index).is_element {
+/** Add the keys of the "for" elements from index out to the first that's in a node, or if all, all; outermost first. */
+append_keys :: fn(markup : ptr[mut Markup], index : u32, all : bool) {
+    if index == NO_INSTANCE {
+        return void
+    }
+    if !instance_at(markup, index).is_element {
+        if all {
+            append_keys(markup, instance_at(markup, index).parent, true)
+        }
         return void
     }
     loops :: instance_at(markup, instance_at(markup, index).parent).parent
-    append_keys(markup, loops)
+    append_keys(markup, loops, all)
     runtime.array_add(&markup.id, '.')
     append_id(&markup.id, instance_at(markup, index).key)
 }
@@ -336,12 +347,14 @@ make_node :: fn(markup : ptr[mut Markup], index : u32, parent : ui_retained.Hand
     write_id(markup, index, parent)
     id :: string_of_bytes(markup.id)
     if markup.old_instances.count > 0 {
-        above :: if decl.element == .Surface { ui_retained.NO_NODE } else { ui_retained.index_of(ui, parent) }
+        above :: if is_surface(decl.element) { ui_retained.NO_NODE } else { ui_retained.index_of(ui, parent) }
         existing :: ui_retained.handle_of(ui, ui_retained.child_named(ui, above, id))
         old :: owner_of(&markup.old_instances, &markup.old_by_node, existing)
         if old != NO_INSTANCE && owner_of(&markup.instances, &markup.by_node, existing) == NO_INSTANCE {
             spec :: &ui_retained.node_at(ui, existing.index).spec
-            if spec.kind == decl.spec.kind && spec.capacity == decl.spec.capacity {
+            window :: ui_retained.node_at(ui, existing.index).placement.window
+            same :: spec.kind == decl.spec.kind && window == decl.placement.window
+            if same && spec.capacity == decl.spec.capacity {
                 own(markup, index, existing)
                 _ = ui_retained.set_spec(ui, existing, decl.spec)
                 at :: cast[usize](old)
@@ -356,10 +369,10 @@ make_node :: fn(markup : ptr[mut Markup], index : u32, parent : ui_retained.Hand
         }
     }
     made := ui_retained.Handle.{}
-    if decl.element == .Surface {
+    if is_surface(decl.element) {
         match ui_retained.add_surface(ui, id, decl.placement, decl.spec) {
             case Ok(handle) => made = handle
-            case Error(why) => problem(markup, decl, "the surface % can't be made: %", id, why)
+            case Error(why) => problem(markup, decl, "the % % can't be made: %", name_of(decl.element), id, why)
         }
     }
     else {
@@ -410,10 +423,14 @@ apply :: fn(markup : ptr[mut Markup], index : u32, is_new : bool) {
     frame :: &markup.frame
     decl :: decl_at(code, instance_at(markup, index).decl)
     node :: instance_at(markup, index).node
-    if decl.element == .Surface {
+    if is_surface(decl.element) {
         apply_surface(markup, index, node, is_new)
     }
-    if decl.text.dynamic || is_new && ui_retained.holds_children(decl.spec.kind) == false {
+    if is_new && decl.element == .DockSpace {
+        apply_docks(markup, decl, node)
+    }
+    titled :: decl.element == .Window || !ui_retained.holds_children(decl.spec.kind)
+    if decl.text.dynamic || is_new && titled {
         render(code, decl.text, frame, &markup.text)
         text :: string_of_bytes(markup.text)
         if decl.element != .TextInput {
@@ -433,7 +450,7 @@ apply :: fn(markup : ptr[mut Markup], index : u32, is_new : bool) {
     if decl.class.dynamic || is_new {
         render(code, decl.class, frame, &markup.text)
         class :: string_of_bytes(markup.text)
-        plain :: if decl.element == .Surface { "surface" } else { "" }
+        plain :: if is_surface(decl.element) { name_of(decl.element) } else { "" }
         _ = ui_retained.set_class(ui, node, if class.count > 0 { class } else { plain })
     }
     if decl.tooltip.dynamic || is_new {
@@ -514,6 +531,32 @@ apply_script :: fn(markup : ptr[mut Markup], index : u32, script : string, node 
     }
 }
 
+/** Say how a dock space is split, from the "dock"s in it. */
+apply_docks :: fn(markup : ptr[mut Markup], decl : ptr[Decl], node : ui_retained.Handle) {
+    areas : ui_retained.DockArea[..]
+    defer runtime.array_free(&areas)
+    add_docks(markup, decl, &areas)
+    if !ui_retained.set_dock_areas(markup.ui, node, areas) {
+        problem(markup, decl, "its docks can't be used")
+    }
+}
+
+/** Add the areas of the "dock"s in a Decl, in the order they're numbered. */
+add_docks :: fn(markup : ptr[mut Markup], decl : ptr[Decl], areas : ptr[mut ui_retained.DockArea[..]]) {
+    child := decl.first
+    loop {
+        if child == NO_DECL {
+            return void
+        }
+        inner :: decl_at(&markup.code, child)
+        if inner.element == .Dock {
+            runtime.array_add(areas, inner.area)
+            add_docks(markup, inner, areas)
+        }
+        child = inner.next
+    }
+}
+
 /** Set a surface's place, and find the node it's attached to if that's gone. */
 apply_surface :: fn(markup : ptr[mut Markup], index : u32, node : ui_retained.Handle, is_new : bool) {
     ui :: markup.ui
@@ -521,7 +564,10 @@ apply_surface :: fn(markup : ptr[mut Markup], index : u32, node : ui_retained.Ha
     if decl.attach.count == 0 {
         if is_new {
             placed := decl.placement
-            if decl.nested && !placed.modal {
+            if decl.element == .Window {
+                placed.dock = node_around(markup, index)
+            }
+            else if decl.nested && !placed.modal {
                 placed.attached = node_around(markup, index)
             }
             _ = ui_retained.set_placement(ui, node, placed)

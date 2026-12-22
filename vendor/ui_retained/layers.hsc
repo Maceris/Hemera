@@ -31,7 +31,7 @@ RankedWindow :: struct {
 
 /** Whether a surface is modal: attached ones never are. */
 is_modal :: fn(made : ptr[Node]) -> bool {
-    return made.placement.modal && made.placement.attached.generation == 0
+    return made.placement.modal && made.placement.attached.generation == 0 && !made.placement.window
 }
 
 /** Whether a surface shows only while the node it's attached to is hovered. */
@@ -51,9 +51,10 @@ surface_of :: fn(ui : ptr[mut Ui], index : u32) -> u32 {
     }
 }
 
-/** The surface with the node another's attached to, or NO_NODE. */
+/** The surface with the node another's attached to, or for a window, with its dock space; or NO_NODE. */
 attached_to :: fn(ui : ptr[mut Ui], index : u32) -> u32 {
-    target :: index_of(ui, node_at(ui, index).placement.attached)
+    placement :: &node_at(ui, index).placement
+    target :: index_of(ui, if placement.window { placement.dock } else { placement.attached })
     return if target == NO_NODE { NO_NODE } else { surface_of(ui, target) }
 }
 
@@ -226,6 +227,7 @@ close :: fn(ui : ptr[mut Ui], index : u32) {
 can_close :: fn(ui : ptr[mut Ui], index : u32) -> bool {
     made :: node_at(ui, index)
     return made.placement.closes
+        && !made.placement.window
         && made.shown
         && made.rect.max.x > made.rect.min.x
         && !is_tooltip(made)
@@ -387,7 +389,14 @@ order_windows :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext]) {
     // The lowest rank that's over a higher
     wrong : u32 = 0xffff_ffff
     for window in g.windows {
-        index :: surface_of_window(ui, window.id)
+        if window.dock_is_active && (window.flags & imgui.ImGuiWindowFlags_ChildWindow) != 0 {
+            // Docked: it goes with what it's docked in
+            continue
+        }
+        index := surface_of_window(ui, window.id)
+        if index == NO_NODE && (window.flags & imgui.ImGuiWindowFlags_DockNodeHost) != 0 {
+            index = window_docked_in(ui, g, window.id)
+        }
         if index == NO_NODE && (window.id != backdrop || ui.modals == 0) {
             continue
         }
@@ -419,6 +428,22 @@ order_windows :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext]) {
             case None => {}
         }
     }
+}
+
+/** A surface that's docked in the window ImGui makes to hold several that float together; NO_NODE for none. */
+window_docked_in :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext], host : imgui.ImGuiID) -> u32 {
+    for index in ui.shown_surfaces {
+        made :: node_at(ui, index)
+        if !made.placement.window {
+            continue
+        }
+        window :: imgui.find_window_by_id(g, made.imgui_id) or_continue
+        root :: window.root_window_dock_tree or_continue
+        if window.active && root.id == host {
+            return index
+        }
+    }
+    return NO_NODE
 }
 
 /** Give the keyboard back to the top modal, if anything but its group or a popup of ImGui's has it. */

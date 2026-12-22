@@ -37,6 +37,12 @@ NodeKind :: enum #backed_by(u8) {
     TextInput,
     /** Whatever a function of the program's submits, in the node's rectangle. */
     Immediate,
+    /**
+     * Where windows are docked: surfaces whose Placement.dock it is, and any others the user drops there, the
+     * program's own ImGui windows too. set_dock_areas says how it's split to start with. ImGui's io.config_flags is to
+     * have ImGuiConfigFlags_DockingEnable. Its size is to be other than fit.
+     */
+    DockSpace,
 }
 
 /**
@@ -135,7 +141,10 @@ Placement :: struct {
     layer : Layer = .Normal,
     /** The node it's attached to, of any other surface; none's for the display. x and y aren't used then. */
     attached : Handle,
-    /** For an attached one, which point of it goes on which of the node; to isn't used. */
+    /**
+     * For an attached one, which point of it goes on which of the node; to isn't used. For a window, its shift is from
+     * where x and y put it.
+     */
     float : layout.Float,
     /** When it's shown; Hovered is for an attached one alone. */
     show : Show = .Always,
@@ -159,8 +168,26 @@ Placement :: struct {
      * shown later are over it. Not for an attached one.
      */
     modal : bool,
-    /** For an attached one, whether it takes the keyboard as it appears, as a menu should; others always do. */
+    /**
+     * For an attached one or a window, whether it takes the keyboard as it appears, as a menu should, and for a docked
+     * window, is its area's open tab; others always do.
+     */
     focus : bool,
+    /**
+     * Whether it's a window: with a title, its node's text, or its id if that's empty; and moved, sized, and docked in
+     * dock spaces and other windows, by the user. Its place and its spec's size are only where it starts, and ImGui
+     * keeps where it's put in its settings, by its id. closes gives it a button that hides it, with a Closed event;
+     * Escape and presses outside it don't. Its layer is what it's over while it floats. It's not for one that's
+     * attached or modal, and it's what the surface was made as: set_placement doesn't change it.
+     */
+    window : bool,
+    /** For a window, the DockSpace it starts in, and is shown only while that is; none's to start by itself. */
+    dock : Handle,
+    /**
+     * Which of the dock space's areas it starts in: set_dock_areas numbers them. If the user has moved the windows that
+     * start there, it's with them.
+     */
+    dock_area : u32,
 }
 
 /** An event's action, as bound to a node. */
@@ -217,7 +244,15 @@ Node :: struct {
     bindings : Binding[EVENT_KINDS],
     /** A surface's place. */
     placement : Placement,
+    /** A DockSpace's own; null for the rest. */
+    dock : ptr[mut Dock]?,
+    /** Whether a window's to be put in the area it starts in, wherever it is. */
+    put_back : bool,
+    /** Whether a window's to be brought to the front. */
+    raise : bool,
     // ---- Laid out
+    /** The size ImGui last gave a window's content, in pixels; 0 until it's been submitted. */
+    window_size : imgui.ImVec2,
     /** For a surface, when it was shown, counting up; 0 while it isn't. */
     opened : u64,
     /** For a modal that's shown, how many are up to it: 1 for the first shown. */
@@ -278,6 +313,10 @@ Ui :: struct {
     free : u32 = NO_NODE,
     /** The surfaces, in the order they were made. */
     surfaces : u32[..],
+    /** The DockSpaces. */
+    dock_spaces : u32[..],
+    /** Whether it's been said that ImGui's docking isn't enabled. */
+    dock_warned : bool,
     /** How nodes look; call invalidate after changing it. */
     theme : Theme,
     /** The actions events are dispatched to; null until set, and it must outlive the UI. */
@@ -334,6 +373,7 @@ free_ui :: fn(ui : ptr[mut Ui]) {
     }
     runtime.array_free(&ui.nodes)
     runtime.array_free(&ui.surfaces)
+    runtime.array_free(&ui.dock_spaces)
     runtime.array_free(&ui.events)
     runtime.array_free(&ui.order)
     runtime.array_free(&ui.shown_surfaces)
@@ -401,7 +441,7 @@ is_id :: fn(id : string) -> bool {
  * @param ui The UI.
  * @param id Its id, unique among surfaces, and among the program's ImGui windows' names.
  * @param placement Where it goes. Surfaces are over those made before them, until one's clicked.
- * @param spec The box: Box or Scroll; with no class, "surface".
+ * @param spec The box: Box or Scroll; with no class, "surface", or for a window, "window", whose title is its text.
  * @return Its handle.
  * @error NOT_A_BOX The spec's kind isn't Box or Scroll.
  * @error BAD_ID The id is empty or has a character ids can't.
@@ -421,7 +461,7 @@ add_surface :: fn(
     made :: node_at(ui, index)
     made.placement = placement
     if made.class.count == 0 {
-        made.class = copy_text("surface")
+        made.class = copy_text(if placement.window { "window" } else { "surface" })
     }
     runtime.array_add(&ui.surfaces, index)
     return .Ok(handle_of(ui, index))
@@ -517,6 +557,10 @@ new_node :: fn(ui : ptr[mut Ui], parent : u32, id : string, spec #escaping : Spe
     }
     else {
         made.text = copy_text(spec.text)
+    }
+    if spec.kind == .DockSpace {
+        made.dock = new(Dock)
+        runtime.array_add(&ui.dock_spaces, index)
     }
     if parent != NO_NODE {
         above :: node_at(ui, parent)
@@ -661,6 +705,15 @@ free_node :: fn(ui : ptr[mut Ui], index : u32) {
     free_text(made.text)
     free_text(made.class)
     free_array(made.edit)
+    if made.dock is_some {
+        free_dock(made)
+        for each, i in ui.dock_spaces {
+            if each == index {
+                runtime.array_remove(&ui.dock_spaces, i)
+                break
+            }
+        }
+    }
     for &binding in made.bindings {
         free_binding(binding)
     }
@@ -850,13 +903,24 @@ move_after :: fn(ui : ptr[mut Ui], handle : Handle, after : Handle) -> Result[vo
     return .Ok
 }
 
-/** Change where a surface goes. False if it's gone, or isn't a surface. */
+/**
+ * Change where a surface goes, but not whether it's a window; one given another dock or
+ * area is put there. False if it's gone, or isn't a surface.
+ */
 set_placement :: fn(ui : ptr[mut Ui], handle : Handle, placement : Placement) -> bool {
     index :: index_of(ui, handle)
     if index == NO_NODE || node_at(ui, index).parent != NO_NODE {
         return false
     }
-    node_at(ui, index).placement = placement
+    made :: node_at(ui, index)
+    window :: made.placement.window
+    was :: made.placement.dock
+    if window && was.generation != 0 {
+        same :: was.index == placement.dock.index && was.generation == placement.dock.generation
+        made.put_back = made.put_back || !same || made.placement.dock_area != placement.dock_area
+    }
+    made.placement = placement
+    made.placement.window = window
     ui.dirty = true
     return true
 }

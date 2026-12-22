@@ -261,7 +261,7 @@ states_of :: fn(compiler : ptr[mut Compiler], text : string) -> ui_retained.Stat
 
 /** A kind of node by its name in selectors. */
 kind_named :: fn(name : string) -> ui_retained.NodeKind? {
-    for kind in ui_retained.NodeKind.[.Box, .Scroll, .Label, .Button, .Checkbox, .TextInput, .Immediate] {
+    for kind in ui_retained.NodeKind.[.Box, .Scroll, .Label, .Button, .Checkbox, .TextInput, .Immediate, .DockSpace] {
         if strings.equal(ui_retained.kind_name(kind), name) {
             return kind
         }

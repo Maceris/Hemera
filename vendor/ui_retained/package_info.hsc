@@ -6,8 +6,10 @@
  * - Nodes (nodes.hsc) are named by Handles, which outlive what they name and then find nothing. A node's id is unique
  *   among its siblings; its path of ids is its ImGui ID and what tests find it by (selectors.hsc).
  * - Each root node is a surface, a window of its own: placed on the display, or attached to a node as a menu is to its
- *   button, in one of three layers (Placement). It may be modal, close by
- *   itself as a menu does, or be shown by hovering as a tooltip is (layers.hsc).
+ *   button, in one of three layers (Placement). It may be modal, close by itself as a menu does, or be shown by
+ *   hovering as a tooltip is (layers.hsc).
+ * - A surface may instead be a window with a title, that the user moves, sizes and docks: into a DockSpace node, which
+ *   set_dock_areas splits to start with, or into another window (docking.hsc). ImGui's settings keep where they're put.
  * - What a user does is data (events.hsc): an Event queued while the frame's submitted, and dispatched after it to the
  *   action bound to it, so an action may change the tree, even remove the node it came from.
  * - Actions (actions.hsc) are registered once by name with a typed struct of parameters; buttons, markup, key bindings

@@ -249,6 +249,35 @@ default_theme :: fn() -> Theme {
             },
         }
     )
+    // Windows, whose frames and tabs ImGui draws, from colours alone
+    add_rule(
+        &theme,
+        Rule.{
+            class = "window",
+            style = Style.{
+                background = token("surface"),
+                border = token("border"),
+                padding_x = 8,
+                padding_y = 8,
+                gap = 6,
+            },
+        }
+    )
+    add_rule(&theme, Rule.{class = "title-bar", style = Style.{background = token("menu")}})
+    add_rule(&theme, Rule.{class = "tab", style = Style.{background = token("menu"), border = token("border")}})
+    add_rule(&theme, Rule.{class = "tab", states = States_Checked, style = Style.{background = token("control")}})
+    add_rule(
+        &theme,
+        Rule.{
+            class = "tab",
+            states = States_Checked | States_Focused,
+            style = Style.{background = token("control.hovered"), border = token("accent")},
+        }
+    )
+    add_rule(
+        &theme,
+        Rule.{class = "tab", states = States_Hovered, style = Style.{background = token("control.hovered")}}
+    )
     add_rule(&theme, Rule.{class = "muted", style = Style.{text = token("text.muted")}})
     for kind in NodeKind.[.Button, .TextInput] {
         add_rule(

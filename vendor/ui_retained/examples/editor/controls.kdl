@@ -1,0 +1,19 @@
+// Components any UI can import: import "controls.kdl". They need the actions of register_surface_actions.
+
+// A button that opens a menu under it, with whatever it's used with in it. A menu's item is a button.
+template menu text {
+    button $text class=menu-button on-click="surface.toggle" {
+        surface menu class=menu at-y=end visible=#false closes=#true closes-on-click=#true focus=#true { children }
+    }
+}
+
+// A dialog over everything while open, an expression, is true. on-close is to make it false. Its buttons are a slot.
+template dialog name title open on-close {
+    surface $name class=dialog modal=#true closes=#true x=center y=center width=320 visible=$open on-close=$on-close {
+        label $title class=heading
+        children
+        row width=grow align-x=end gap=8 {
+            children buttons { button OK id=ok class=primary on-click="surface.close" }
+        }
+    }
+}

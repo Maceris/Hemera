@@ -1349,6 +1349,7 @@ nothing_is_leaked #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
             "surface s {",
             "template t a b=\"$$\" { label \"$a {'q'}\" }\nsurface s { t 1; t 2 b=3; t; row { t \"{gold}\" } }",
             "import \"parts.kdl\"\nsurface s { for a in=tools key=\"a.id\" { row { surface x { part \"{a.id}\" } } } }",
+            DOCKS, "window w; surface s { dock-space { dock left size=\"20%\" { dock up; window w { row } } } }",
             "import \"bad.kdl\"\nimport \"broken.kdl\"\nsurface s { bad }", SHOP
         ] {
             _ = markup.load(m, text)

@@ -18,6 +18,12 @@ SurfaceParams :: struct {
     surface : string,
 }
 
+/** dock.reset's parameters. */
+DockParams :: struct {
+    /** The DockSpace's selector; empty for the UI's only one. */
+    node : string,
+}
+
 /** action.run's parameters. */
 RunParams :: struct {
     /** The action's name, for one that's in a program's data. It's run with its parameters' defaults. */
@@ -29,7 +35,8 @@ RunParams :: struct {
  *
  * - surface.open(surface: ""), surface.close(surface: "") and surface.toggle(surface: ""): show or hide a surface. One
  *   that's hidden by them has a Closed event, as if it closed by itself, so what it's bound to runs, the next frame.
- *   They fail if there's no such surface.
+ *   They fail if there's no such surface. Opening a window brings it to the front, or opens its tab, open or not.
+ * - dock.reset(node: ""): put the windows of a dock space, by its selector, back where they start.
  * - action.run(name: ""): run another action, as a menu made from data does. It fails if there's none of the name, or
  *   it can't run now, or it fails.
  *
@@ -42,6 +49,7 @@ register_surface_actions :: fn(actions : ptr[mut Actions]) -> Result[void, Actio
     _ = register(actions, "surface.open", open_surface)?
     _ = register(actions, "surface.close", close_surface)?
     _ = register(actions, "surface.toggle", toggle_surface)?
+    _ = register(actions, "dock.reset", reset_dock_named)?
     _ = register(actions, "action.run", run_named)?
     return .Ok
 }
@@ -56,6 +64,18 @@ close_surface :: fn(call : ptr[mut Call], params : ptr[SurfaceParams]) -> Action
 
 toggle_surface :: fn(call : ptr[mut Call], params : ptr[SurfaceParams]) -> ActionError? {
     return change_surfaces(call, params.surface, true, true)
+}
+
+reset_dock_named :: fn(call : ptr[mut Call], params : ptr[DockParams]) -> ActionError? {
+    ui :: call.ui or_return action_error("it's to be run by a UI")
+    found :: find(ui, if params.node.count > 0 { params.node } else { "//kind=dock-space" })
+    if found.count != 1 || !reset_dock(ui, found.node) {
+        return action_error(
+            "% isn't one dock space",
+            if params.node.count > 0 { params.node } else { "//kind=dock-space" }
+        )
+    }
+    return null
 }
 
 run_named :: fn(call : ptr[mut Call], params : ptr[RunParams]) -> ActionError? {
@@ -86,12 +106,13 @@ change_surface :: fn(ui : ptr[mut Ui], index : u32, opens : bool, closes : bool)
     if index == NO_NODE || node_at(ui, index).parent != NO_NODE {
         return false
     }
-    if node_at(ui, index).hidden {
-        if opens {
-            _ = set_hidden(ui, handle_of(ui, index), false)
-        }
+    hidden :: node_at(ui, index).hidden
+    if opens && (hidden || !closes) {
+        _ = set_hidden(ui, handle_of(ui, index), false)
+        // It may be behind others, or a tab that isn't open
+        _ = raise_window(ui, handle_of(ui, index))
     }
-    else if closes {
+    else if closes && !hidden {
         close(ui, index)
     }
     return true

@@ -1,0 +1,45 @@
+// An editor, over the program's Editor (editor.hsc): menus from data, and documents and tools in windows to dock.
+
+import "controls.kdl"
+
+surface main class=main layer=background width="100%" height="100%" padding=0 gap=0 {
+    row class=bar width=grow padding=4 gap=4 {
+        for menu in=menus key="menu.name" {
+            menu "{menu.name}" {
+                for item in=menu.items key="item.name" {
+                    button "{item.name}" id=item class=item width=grow on-click="action.run(name: item.action)"
+                }
+            }
+        }
+        spacer height=fit
+        button "Reset layout" id=reset class=menu-button on-click="dock.reset"
+    }
+    dock-space id=docks {
+        dock left size="22%" {
+            window layers title=Layers {
+                for layer in=layers key="layer.name" {
+                    checkbox "{layer.name}" id=layer checked="layer.shown" on-change="layer.show(name: layer.name, shown: event.checked)"
+                }
+            }
+            dock down size="45%" {
+                window colours title=Colours { label "Nothing's selected." class=muted }
+            }
+        }
+        dock down size="25%" {
+            window log title="Log ({log.count})" closes=#true {
+                scroll width=grow height=grow {
+                    for line in=log { label "{line}" }
+                }
+            }
+        }
+        for document in=documents key="document.name" {
+            window document title="{document.name}" {
+                label "{document.text}" width=grow height=grow
+            }
+        }
+    }
+}
+
+dialog about title="About the editor" open=about on-close="app.about(shown: false)" {
+    label "Its menus, documents and layers are the program's data; the dialog and the menus are templates from controls.kdl." width=grow
+}
