@@ -662,7 +662,8 @@ is_minimized :: fn(window : ptr[Window]) -> bool {
 }
 
 /**
- * Give a window's native handles, for a graphics API to draw into it.
+ * Give a window's native handles, for a graphics API to draw into it. Vulkan's surfaces are made on a window with
+ * vendor:vulkan/window. Once a graphics API draws into it, present mustn't be used.
  *
  * @param window The window.
  * @return Its handles, good until it's closed.

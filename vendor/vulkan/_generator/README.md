@@ -29,6 +29,26 @@ with `--library-path`, or a build package's `TargetOptions.library_paths` (docs/
 hemera --library-path=C:/VulkanSDK/1.3.268.0/Lib examples/vulkan_info
 ```
 
+A Linux program links `libvulkan.so`, and one built elsewhere takes it from its `--sysroot`, beside libc
+(docs/compilation.md, Linking C on Linux); a copy of the system's `libvulkan.so.1` under that name does. A macOS
+program links `libvulkan.dylib`, from the Vulkan SDK for macOS, whose installer can put it in `/usr/local/lib`: built
+elsewhere, from a `--library-path` with a copy of it. It loads it from beside itself, its bundle's `Frameworks` or
+`/usr/local/lib` (docs/compilation.md, macOS Programs). macOS has no Vulkan of its own: the SDK brings a driver over
+Metal, which the loader only gives an instance made with `VK_KHR_portability_enumeration` and its flag.
+
+## Windows
+
+`vendor:vulkan/window` makes a surface on a `std:window` window, on Windows, Linux and macOS:
+
+```
+surfaces := vulkan_window.Surfaces.{}
+result :: vulkan_window.create_surface(&surfaces, instance, win, null, &surface)
+```
+
+The instance needs `VK_KHR_surface` and `vulkan_window.SURFACE_EXTENSION`. `close_surfaces` comes last, after the
+surfaces and the instance are destroyed. On Linux it needs `libxcb.so.1` where the program runs, which every driver
+for X11 does too.
+
 ## Platforms
 
 Every platform extension is in the package on every OS; there's nothing to choose or define, as C's

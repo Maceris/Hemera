@@ -923,9 +923,20 @@ namespace hemera {
 		}
 		// libSystem is C's library, its maths and threads included, and the system's calls
 		args.push_back("-lSystem");
+		bool others = false;
 		for (const std::string& library : libraries) {
 			if (library != "c" && library != "m" && library != "pthread" && library != "System") {
 				args.push_back(std::format("-l{}", library));
+				others = true;
+			}
+		}
+		if (others && !options.typed_library) {
+			/*
+			 * Where dyld looks for a library whose install name starts with @rpath, as most that aren't the system's do (the
+			 * Vulkan loader): beside the program, in its bundle, then where installers put them
+			 */
+			for (const char* folder : { "@executable_path", "@executable_path/../Frameworks", "/usr/local/lib" }) {
+				args.insert(args.end(), { "-rpath", folder });
 			}
 		}
 		if (options.typed_library) {

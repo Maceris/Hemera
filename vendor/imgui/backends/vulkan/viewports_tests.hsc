@@ -7,6 +7,7 @@ import window from "std:window"
 import imgui from "vendor:imgui"
 import imgui_impl_cpu from "vendor:imgui/backends/cpu"
 import vulkan as vk from "vendor:vulkan"
+import vulkan_window from "vendor:vulkan/window"
 
 /*
  * The renderer's viewport functions (imgui_impl_vulkan_viewports.hsc), driven as an application with a platform
@@ -33,8 +34,8 @@ MockPlatformWindow :: struct {
 
 /** The mock platform's state, in io.backend_platform_user_data. */
 MockPlatform :: struct {
-    /** Whether a platform window is a hidden std/window window, so a surface can be made on it. */
-    open_windows : bool,
+    /** What surfaces are made with, when a platform window is a hidden std/window window they can be made on. */
+    surfaces : ptr[mut vulkan_window.Surfaces]?,
     /** The main viewport's platform window: a record only, at (0, 0), as big as the display. */
     main : MockPlatformWindow,
     /** How many platform windows are open, besides the main one. */
@@ -59,11 +60,12 @@ mock_platform_window :: fn(viewport : ptr[imgui.ImGuiViewport]) -> ptr[mut MockP
  * Install the mock platform on a context before its first frame: ImGuiConfigFlags_ViewportsEnable, the platform's
  * handlers and ImGuiBackendFlags_PlatformHasViewports, one monitor of 1920 × 1080, and the main viewport's window.
  *
- * @param open_windows Whether its platform windows are hidden std/window windows, which surfaces can be made on.
+ * @param surfaces What surfaces are made with, for platform windows that are hidden std/window windows, which they can
+ *     be made on; it outlives the mock. Null for windows that are records only.
  */
-mock_platform_install :: fn(g : ptr[mut imgui.ImGuiContext], open_windows : bool) {
+mock_platform_install :: fn(g : ptr[mut imgui.ImGuiContext], surfaces #escaping : ptr[mut vulkan_window.Surfaces]?) {
     bd :: new(MockPlatform)
-    bd.open_windows = open_windows
+    bd.surfaces = surfaces
     bd.main.size = g.io.display_size
     g.io.backend_platform_user_data = cast[rawptr](bd)
     g.io.config_flags |= imgui.ImGuiConfigFlags_ViewportsEnable
@@ -107,7 +109,7 @@ mock_create_window :: fn(g : ptr[mut imgui.ImGuiContext], viewport : ptr[mut img
     record :: new(MockPlatformWindow)
     record.pos = viewport.pos
     record.size = viewport.size
-    if bd.open_windows {
+    if bd.surfaces is_some {
         match window.open(window.Options.{title = "imgui_impl_vulkan viewport", visible = false}) {
             case Ok(opened) => {
                 // Options' size is at 100% scale; set_size is in pixels
@@ -186,7 +188,7 @@ mock_set_window_title :: fn(g : ptr[mut imgui.ImGuiContext], viewport : ptr[mut 
 
 /**
  * Platform_CreateVkSurface: a surface on the viewport's hidden window, made with the instance and allocator the
- * renderer gives; VK_ERROR_INITIALIZATION_FAILED for a viewport with none, and off Windows.
+ * renderer gives; VK_ERROR_INITIALIZATION_FAILED for a viewport with none.
  */
 mock_create_vk_surface :: fn(
     g : ptr[mut imgui.ImGuiContext],
@@ -197,33 +199,25 @@ mock_create_vk_surface :: fn(
 ) -> i32 {
     failed :: cast[i32](cast[u32](vk.VkResult.VK_ERROR_INITIALIZATION_FAILED))
     opened :: mock_platform_window(viewport).opened or_return failed
-    #if OS == .Windows {
-        match window.native_handle(opened) {
-            case Win32(handle) => {
-                info := vk.VkWin32SurfaceCreateInfoKHR.{hinstance = handle.instance, hwnd = handle.window}
-                allocator : ptr[vk.VkAllocationCallbacks]? = if vk_allocator == null {
-                    null
-                }
-                else {
-                    cast[ptr[vk.VkAllocationCallbacks]](vk_allocator)
-                }
-                err :: vk.vkCreateWin32SurfaceKHR(
-                    cast[vk.VkInstance](vk_instance),
-                    &info,
-                    allocator,
-                    cast[ptr[mut vk.VkSurfaceKHR]](out_vk_surface)
-                )
-                if err == .VK_SUCCESS {
-                    mock_platform(g).surface_count += 1
-                }
-                return cast[i32](cast[u32](err))
-            }
-            case _ => return failed
-        }
+    bd :: mock_platform(g)
+    surfaces :: bd.surfaces or_return failed
+    allocator : ptr[vk.VkAllocationCallbacks]? = if vk_allocator == null {
+        null
     }
-    #else {
-        return failed
+    else {
+        cast[ptr[vk.VkAllocationCallbacks]](vk_allocator)
     }
+    err :: vulkan_window.create_surface(
+        surfaces,
+        cast[vk.VkInstance](vk_instance),
+        opened,
+        allocator,
+        cast[ptr[mut vk.VkSurfaceKHR]](out_vk_surface)
+    )
+    if err == .VK_SUCCESS {
+        bd.surface_count += 1
+    }
+    return cast[i32](cast[u32](err))
 }
 
 // [SECTION] Frames
@@ -404,7 +398,7 @@ vulkan_viewports_without_a_surface #test :: fn(t : ptr[mut testing.T]) -> testin
 viewports_without_a_surface :: fn(t : ptr[mut testing.T], device : ptr[mut TestDevice]) -> testing.Outcome {
     g :: new_viewports_context()
     defer imgui.destroy_context(g)
-    mock_platform_install(g, false)
+    mock_platform_install(g, null)
     defer mock_platform_shutdown(g)
     info := InitInfo.{
         ApiVersion = vk.VK_API_VERSION_1_3,
@@ -461,11 +455,15 @@ viewports_test :: fn(t : ptr[mut testing.T], dynamic : bool) -> testing.Outcome 
     return end_test_device(t, device, viewports_render(t, device, dynamic))
 }
 
-viewports_render :: fn(t : ptr[mut testing.T], device : ptr[mut TestDevice], dynamic : bool) -> testing.Outcome {
+viewports_render :: fn(
+    t : ptr[mut testing.T],
+    device #escaping : ptr[mut TestDevice],
+    dynamic : bool
+) -> testing.Outcome {
     // The Vulkan side: the mock's platform windows are windows, with surfaces
     g :: new_viewports_context()
     defer imgui.destroy_context(g)
-    mock_platform_install(g, true)
+    mock_platform_install(g, &device.surfaces)
     defer mock_platform_shutdown(g)
     info := InitInfo.{
         ApiVersion = vk.VK_API_VERSION_1_3,
@@ -497,7 +495,7 @@ viewports_render :: fn(t : ptr[mut testing.T], device : ptr[mut TestDevice], dyn
     defer free_cpu_ui(cpu)
     cpu.g.style.window_rounding = 0.0
     cpu.g.style.colors[cast[usize](imgui.ImGuiCol.WindowBg)][3] = 1.0
-    mock_platform_install(cpu.g, false)
+    mock_platform_install(cpu.g, null)
     defer mock_platform_shutdown(cpu.g)
     cpu.g.io.backend_flags |= imgui.ImGuiBackendFlags_RendererHasViewports
     cpu_target := imgui_impl_cpu.Target.{}

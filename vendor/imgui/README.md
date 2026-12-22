@@ -38,7 +38,7 @@ Update these and this table together whenever a sync lands, so the next one know
 | `backends/vulkan` | `imgui_impl_vulkan`, imported from `vendor:imgui/backends/vulkan` | A renderer over `vendor:vulkan`, upstream's `backends/imgui_impl_vulkan.cpp` ported as the library is (The Vulkan Backend, below); `build/` is the build package that links its tests and example against the Vulkan loader |
 | `examples/spike` | `spike` | A program that draws two windows through the CPU backend into an image |
 | `examples/window` | `imgui_window` | The same, in a window, shown with std/window's `present`, its input through the window backend, with the demo window beside it |
-| `examples/vulkan` | `imgui_vulkan` | `examples/example_win32_vulkan/main.cpp`: the demo and upstream's example windows in a std/window window, drawn by the Vulkan backend through the `h_*` swap chain helpers, its input through the window backend; built by `backends/vulkan/build` (`--targets=example`), with the validation layer in a debug build |
+| `examples/vulkan` | `imgui_vulkan` | `examples/example_win32_vulkan/main.cpp`: the demo and upstream's example windows in a std/window window, on Windows, Linux and macOS, drawn by the Vulkan backend through the `h_*` swap chain helpers, its input through the window backend; built by `backends/vulkan/build` (`--targets=example`), with the validation layer in a debug build |
 | `demo` | `imgui_demo`, imported from `vendor:imgui/demo` | `imgui_demo.cpp`, a file to each section (`demo_window_widgets_basic.hsc`): `show_demo_window(g, &state, &open)`, its statics in the caller's `DemoState` (Upstream's Statics); its package doc says what's ported |
 | `test_suite` | `imgui_test_suite` | The test engine's `imgui_test_suite`, a file to each of its files (`imgui_tests_core.hsc`), over `test_driver`; `suite_app.hsc` is the suite app's windows, `suite_helpers.hsc` what its tests share, with the suite's `LICENSE.txt` |
 | `test_driver` | `imgui_test_driver`, imported from `vendor:imgui/test_driver` | The port's own driver for tests of Dear ImGui programs, which the suite and any other package's tests run on; its mock viewports' `LICENSE.txt` |
@@ -483,7 +483,11 @@ viewports, ported from `shared/imgui_app.cpp` (MIT).
 * **Tests** need a Vulkan device: `test_device.hsc` opens one with no window, with the validation layer when it's
   installed, and a test fails on anything the layer reports. Without a device they skip. They're built through the
   build package, `hemera build --targets=tests` in `backends/vulkan`, which finds `vulkan-1.lib` from `VULKAN_SDK`,
-  and run as `build/bin/imgui_impl_vulkan_tests`.
+  and run as `build/bin/imgui_impl_vulkan_tests`. They pass on Windows, on Linux under X11 and on macOS, over MoltenVK
+  and KosmicKrisp; for a system other than the one that builds them, the command line gives the target and where its
+  loader is (vendor/vulkan/_generator/README.md, Linking).
+* **Surfaces**: a platform backend's `platform_create_vk_surface` is the program's, as upstream's example has it;
+  `vendor:vulkan/window` makes one on any std/window window, as `examples/vulkan` does.
 
 ## Tools
 

@@ -2,7 +2,8 @@
  * The Vulkan backend's build package: its GPU tests and its example (examples/vulkan), each linked against the
  * Vulkan loader. Windows programs link the loader's import library, vulkan-1.lib, from the Vulkan SDK's Lib folder,
  * which this finds from the VULKAN_SDK environment variable the SDK's installer sets. Other programs link the
- * system's libvulkan where the linker finds it, as with --sysroot for a Linux program built elsewhere.
+ * system's libvulkan where the linker finds it, as with --sysroot for a Linux program built elsewhere, or
+ * --library-path for a macOS one.
  *
  *     hemera vendor/imgui/backends/vulkan/build --targets=tests     builds build/bin/imgui_impl_vulkan_tests, which runs them
  *     hemera vendor/imgui/backends/vulkan/build --targets=example   builds build/bin/imgui_vulkan

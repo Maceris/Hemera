@@ -7,6 +7,7 @@ import memory from "std:memory"
 import os from "std:os"
 import testing from "std:testing"
 import vulkan as vk from "vendor:vulkan"
+import vulkan_window from "vendor:vulkan/window"
 
 /*
  * A Vulkan device for the backend's tests, with no window: an instance with the validation layer when it's installed,
@@ -56,7 +57,9 @@ TestDevice :: struct {
      * Whether the instance has VK_KHR_surface and the system's surface extension, and the device VK_KHR_swapchain:
      * only when TestDeviceOptions.surface asked.
      */
-    surface        : bool,
+    surface : bool,
+    /** What the surfaces made on it need, closed once the instance is destroyed. */
+    surfaces       : vulkan_window.Surfaces,
     device         : vk.VkDevice,
     queue          : vk.VkQueue,
     command_pool   : vk.VkCommandPool,
@@ -73,8 +76,7 @@ TestDevice :: struct {
 TestDeviceOptions :: struct {
     /**
      * Whether it can present to a window: the instance with VK_KHR_surface and the system's surface extension
-     * (VK_KHR_win32_surface; there's none elsewhere yet, as std:window is Windows only), the device with
-     * VK_KHR_swapchain. Without them the test is skipped.
+     * (vulkan_window.SURFACE_EXTENSION), the device with VK_KHR_swapchain. Without them the test is skipped.
      */
     surface : bool,
 }
@@ -234,16 +236,6 @@ open_test_device :: fn(t : ptr[mut testing.T]) -> Result[ptr[mut TestDevice], te
     return open_test_device_with(t, TestDeviceOptions.{})
 }
 
-/** The system's surface extension, which std:window's windows need; "" where there's none. */
-surface_extension :: fn() -> string {
-    #if OS == .Windows {
-        return "VK_KHR_win32_surface"
-    }
-    #else {
-        return ""
-    }
-}
-
 /**
  * Open a device for a test, as open_test_device does, with what options ask for besides.
  *
@@ -262,9 +254,11 @@ open_test_device_with :: fn(
     defer memory.free_arena(frame)
     from_frame :: memory.arena_allocator(frame)
     if options.surface
-        && (surface_extension() == ""
-            || !has_instance_extension("VK_KHR_surface")
-            || !has_instance_extension(surface_extension())) {
+        && (!has_instance_extension("VK_KHR_surface")
+            || !has_instance_extension(
+                c_string.to_string(vulkan_window.SURFACE_EXTENSION, cast[usize](vk.VK_MAX_EXTENSION_NAME_SIZE))
+                    or_else ""
+            )) {
         _ = testing.skip(t, "no Vulkan surface extension for this system's windows")
         return .Error(.Skipped)
     }
@@ -274,9 +268,15 @@ open_test_device_with :: fn(
     device.validation = has_instance_layer("VK_LAYER_KHRONOS_validation")
     application :: memory.new_value(vk.VkApplicationInfo.{apiVersion = vk.VK_API_VERSION_1_3}, from_frame)
     layers :: memory.new_value(cstring.["VK_LAYER_KHRONOS_validation"], from_frame)
-    extensions :: memory.new_value(cstring.[vk.VK_EXT_DEBUG_UTILS_EXTENSION_NAME, "", ""], from_frame)
+    extensions :: memory.new_value(cstring.["", "", "", ""], from_frame)
     extension_count : u32 = 0
     create := vk.VkInstanceCreateInfo.{pApplicationInfo = application}
+    // Without it the loader leaves out drivers that aren't all of Vulkan, as those over Metal
+    if has_instance_extension("VK_KHR_portability_enumeration") {
+        extensions[0] = vk.VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME
+        extension_count = 1
+        create.flags = vk.VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR
+    }
     messenger_info := vk.VkDebugUtilsMessengerCreateInfoEXT.{
         messageSeverity = vk.VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT
             | vk.VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT,
@@ -288,7 +288,8 @@ open_test_device_with :: fn(
     if device.validation {
         create.enabledLayerCount = 1
         create.ppEnabledLayerNames = &layers[0]
-        extension_count = 1
+        extensions[extension_count] = vk.VK_EXT_DEBUG_UTILS_EXTENSION_NAME
+        extension_count += 1
         /*
          * The messenger below hears nothing of vkCreateInstance and vkDestroyInstance, which reports what the test
          * left alive on the instance (a surface): one in the create info's chain does. It hears validation only: the
@@ -301,9 +302,7 @@ open_test_device_with :: fn(
     }
     if options.surface {
         extensions[extension_count] = vk.VK_KHR_SURFACE_EXTENSION_NAME
-        #if OS == .Windows {
-            extensions[extension_count + 1] = vk.VK_KHR_WIN32_SURFACE_EXTENSION_NAME
-        }
+        extensions[extension_count + 1] = vulkan_window.SURFACE_EXTENSION
         extension_count += 2
         device.surface = true
     }
@@ -385,11 +384,19 @@ open_test_device_with :: fn(
             )
         }
     }
-    device_extensions :: memory.new_value(cstring.[vk.VK_KHR_SWAPCHAIN_EXTENSION_NAME], from_frame)
+    device_extensions :: memory.new_value(cstring.["", ""], from_frame)
+    device_extension_count : u32 = 0
     if options.surface {
-        device_info.enabledExtensionCount = 1
-        device_info.ppEnabledExtensionNames = &device_extensions[0]
+        device_extensions[0] = vk.VK_KHR_SWAPCHAIN_EXTENSION_NAME
+        device_extension_count = 1
     }
+    // A device that has it must be made with it
+    if has_device_extension(device.physical_device, "VK_KHR_portability_subset") {
+        device_extensions[device_extension_count] = vk.VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME
+        device_extension_count += 1
+    }
+    device_info.enabledExtensionCount = device_extension_count
+    device_info.ppEnabledExtensionNames = &device_extensions[0]
     created :: vk.vkCreateDevice(device.physical_device, &device_info, null, &device.device)
     if created != .VK_SUCCESS {
         close_test_device(device)
@@ -416,8 +423,8 @@ open_test_device_with :: fn(
 /**
  * The index of a physical device's first queue family with graphics, or None.
  *
- * @param presents Whether the family must also present to the system's windows (on Windows,
- *     vkGetPhysicalDeviceWin32PresentationSupportKHR); none does where there's no surface extension.
+ * @param presents Whether the family must also present to the system's windows, where that can be asked without one
+ *     (family_presents).
  */
 graphics_queue_family :: fn(physical_device : vk.VkPhysicalDevice, presents : bool = false) -> u32? {
     count : u32 = 0
@@ -437,13 +444,18 @@ graphics_queue_family :: fn(physical_device : vk.VkPhysicalDevice, presents : bo
     return null
 }
 
-/** Whether a queue family presents to the system's windows; false where there's no surface extension. */
+/**
+ * Whether a queue family presents to the system's windows (vkGetPhysicalDeviceWin32PresentationSupportKHR); taken to
+ * off Windows, where a test's surface is asked once it's made.
+ */
 family_presents :: fn(physical_device : vk.VkPhysicalDevice, family : u32) -> bool {
     #if OS == .Windows {
         return cast[bool](vk.vkGetPhysicalDeviceWin32PresentationSupportKHR(physical_device, family))
     }
     #else {
-        return false
+        _ = physical_device
+        _ = family
+        return true
     }
 }
 
@@ -455,6 +467,7 @@ family_presents :: fn(physical_device : vk.VkPhysicalDevice, family : u32) -> bo
 close_test_device :: fn(device : ptr[mut TestDevice]) {
     end_test_device_objects(device)
     end_test_instance(device)
+    vulkan_window.close_surfaces(&device.surfaces)
     free(device)
 }
 

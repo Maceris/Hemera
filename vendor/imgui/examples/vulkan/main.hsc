@@ -12,12 +12,14 @@ import imgui_impl_vulkan from "vendor:imgui/backends/vulkan"
 import imgui_impl_window from "vendor:imgui/backends/window"
 import imgui_demo from "vendor:imgui/demo"
 import vulkan as vk from "vendor:vulkan"
+import vulkan_window from "vendor:vulkan/window"
 
 /*
  * Dear ImGui: standalone example application for Windows API + Vulkan, from upstream's
  * examples/example_win32_vulkan/main.cpp, Copyright (c) 2014-2026 Omar Cornut, under the MIT license in LICENSE.txt,
- * over std/window (the window, its events and its native handles) and backends/window (the platform backend) in
- * place of Win32 and imgui_impl_win32. Built through the Vulkan backend's build package:
+ * over std/window (the window and its events), vendor:vulkan/window (its surface) and backends/window (the platform
+ * backend) in place of Win32 and imgui_impl_win32, so it runs on Windows, Linux and macOS. Built through the Vulkan
+ * backend's build package:
  *
  *     hemera vendor/imgui/backends/vulkan/build --targets=example     builds build/bin/imgui_vulkan
  *
@@ -50,10 +52,12 @@ DEBUG_REPORT_MESSAGE_LIMIT :: 65536
  */
 App :: struct {
     /** Vulkan's allocation callbacks; None for its own, as upstream's example leaves it. */
-    allocator       : ptr[vk.VkAllocationCallbacks]?,
-    instance        : vk.VkInstance,
+    allocator : ptr[vk.VkAllocationCallbacks]?,
+    instance : vk.VkInstance,
+    /** What the windows' surfaces need, closed once the instance is destroyed. */
+    surfaces : vulkan_window.Surfaces,
     physical_device : vk.VkPhysicalDevice,
-    device          : vk.VkDevice,
+    device : vk.VkDevice,
     /** The queue family drawn and presented with; 0xFFFFFFFF until one is picked. */
     queue_family : u32 = 0xFFFFFFFF,
     queue : vk.VkQueue,
@@ -384,6 +388,7 @@ cleanup_vulkan :: fn(app : ptr[mut App]) {
 
     vk.vkDestroyDevice(app.device, app.allocator)
     vk.vkDestroyInstance(app.instance, app.allocator)
+    vulkan_window.close_surfaces(&app.surfaces)
 }
 
 /** Destroy a window's Vulkan side: what setup_vulkan_window made, then its surface. */
@@ -522,14 +527,16 @@ frame_present :: fn(app : ptr[mut App], wd : ptr[mut imgui_impl_vulkan.HWindow])
  * imgui_impl_win32.cpp
  */
 /**
- * platform_io.platform_create_vk_surface: make a Vulkan surface on a viewport's Win32 window, its
- * platform_handle_raw (HWND), for the renderer's secondary viewports.
+ * platform_io.platform_create_vk_surface: make a Vulkan surface on a viewport's window, for the renderer's secondary
+ * viewports. Upstream makes a Win32 one on its platform_handle_raw (HWND); vendor:vulkan/window makes the system's.
  *
+ * @param g The context, whose io.user_data is the App.
+ * @param viewport The viewport, whose window the window backend made.
  * @param vk_instance The VkInstance (a pointer-like handle).
  * @param vk_allocator The VkAllocationCallbacks, or null.
  * @param out_vk_surface Where the VkSurfaceKHR goes.
- * @return vkCreateWin32SurfaceKHR's VkResult, as an integer: 0 on success; VK_ERROR_EXTENSION_NOT_PRESENT off
- *     Windows.
+ * @return create_surface's VkResult, as an integer: 0 on success; VK_ERROR_INITIALIZATION_FAILED for a viewport with
+ *     no window.
  */
 create_vk_surface :: fn(
     g : ptr[mut imgui.ImGuiContext],
@@ -538,44 +545,24 @@ create_vk_surface :: fn(
     vk_allocator : rawptr,
     out_vk_surface : ptr[mut u64]
 ) -> i32 {
-    #if OS == .Windows {
-        create_info := vk.VkWin32SurfaceCreateInfoKHR.{}
-        create_info.hwnd = viewport.platform_handle_raw
-        create_info.hinstance = GetModuleHandleW(null)
-        allocator : ptr[vk.VkAllocationCallbacks]? = if vk_allocator == null {
-            null
-        }
-        else {
-            cast[ptr[vk.VkAllocationCallbacks]](vk_allocator)
-        }
-        // The surface is a u64 as platform_io's callback has it, upstream's ImU64; so is the handle
-        return cast[i32](cast[u32](vk.vkCreateWin32SurfaceKHR(
-            cast[vk.VkInstance](vk_instance),
-            &create_info,
-            allocator,
-            cast[ptr[mut vk.VkSurfaceKHR]](out_vk_surface)
-        )))
+    app :: cast[ptr[mut App]](g.io.user_data)
+    win :: imgui_impl_window.window_from_viewport(viewport) or_else {
+        return cast[i32](cast[u32](vk.VkResult.VK_ERROR_INITIALIZATION_FAILED))
     }
-    #else {
-        return cast[i32](cast[u32](vk.VkResult.VK_ERROR_EXTENSION_NOT_PRESENT))
+    allocator : ptr[vk.VkAllocationCallbacks]? = if vk_allocator == null {
+        null
     }
-}
-
-/*
- * Upstream calls the Win32 API directly here. std has no GetModuleHandle (std/window gives a window's own module, but
- * this has only the viewport), so the example declares the one function itself, on Windows only.
- */
-#if OS == .Windows {
-    /** kernel32.dll, where GetModuleHandleW is. */
-    KERNEL32 :: #library("kernel32")
-
-    /**
-     * The handle of a module the program has loaded.
-     *
-     * @param module_name Its name, UTF-16, zero-terminated; null for the program's own.
-     * @return Its HMODULE (an HINSTANCE), or null when it isn't loaded.
-     */
-    GetModuleHandleW #foreign(KERNEL32) : fn(module_name : ptr[u16]?) -> rawptr : ---
+    else {
+        cast[ptr[vk.VkAllocationCallbacks]](vk_allocator)
+    }
+    // The surface is a u64 as platform_io's callback has it, upstream's ImU64; so is the handle
+    return cast[i32](cast[u32](vulkan_window.create_surface(
+        &app.surfaces,
+        cast[vk.VkInstance](vk_instance),
+        win,
+        allocator,
+        cast[ptr[mut vk.VkSurfaceKHR]](out_vk_surface)
+    )))
 }
 
 /**
@@ -589,7 +576,7 @@ main :: fn() -> int {
      * Create application window
      * Make process DPI aware and obtain main monitor scale: std/window opens a DPI-aware window, sized at its scale
      */
-    win :: match window.open(window.Options.{title = "Dear ImGui Win32+Vulkan Example", width = 1280, height = 800}) {
+    win :: match window.open(window.Options.{title = "Dear ImGui Vulkan Example", width = 1280, height = 800}) {
         case Ok(made) => made
         case Error(error) => {
             eprintf("couldn't open a window: %\n", error)
@@ -609,20 +596,12 @@ main :: fn() -> int {
     extensions : cstring[..]
     defer runtime.array_free(&extensions)
     runtime.array_add(&extensions, vk.VK_KHR_SURFACE_EXTENSION_NAME)
-    runtime.array_add(&extensions, vk.VK_KHR_WIN32_SURFACE_EXTENSION_NAME)
+    runtime.array_add(&extensions, vulkan_window.SURFACE_EXTENSION)
     setup_vulkan(app, &extensions)
 
     // Create Window Surface
     surface : vk.VkSurfaceKHR
-    native :: match window.native_handle(win) {
-        case Win32(handle) => handle
-        case _ => {
-            eprintln("Failed to create Vulkan surface.")
-            return 1
-        }
-    }
-    create_info := vk.VkWin32SurfaceCreateInfoKHR.{hwnd = native.window, hinstance = native.instance}
-    if vk.vkCreateWin32SurfaceKHR(app.instance, &create_info, null, &surface) != .VK_SUCCESS {
+    if vulkan_window.create_surface(&app.surfaces, app.instance, win, app.allocator, &surface) != .VK_SUCCESS {
         eprintln("Failed to create Vulkan surface.")
         return 1
     }
@@ -648,6 +627,8 @@ main :: fn() -> int {
     )
     g :: imgui.create_context()
     io :: imgui.get_io(g)
+    // For create_vk_surface
+    io.user_data = cast[rawptr](app)
     // Enable Keyboard Controls
     io.config_flags |= imgui.ImGuiConfigFlags_NavEnableKeyboard
     // Enable Gamepad Controls

@@ -22,8 +22,8 @@ from pathlib import Path
 import linux_tests
 from linux_tests import ASSERTION_REPORT, REPORTS, RUN_WITH, SCENARIO_OF, SCENARIOS, TESTS, TIME_LIMITS, run
 
-# Tests of Linux alone: under Valgrind, and linking Linux's C library
-LINUX_ONLY = {"ctgrind", "ctgrind_leak", "libc"}
+# Tests of Linux alone: under Valgrind, linking Linux's C library, and std/window over X11
+LINUX_ONLY = {"ctgrind", "ctgrind_leak", "libc", "window_linux"}
 
 # Tests of macOS alone, as linux_tests.py's TESTS has them: std/window over AppKit, on the logged-in user's screen, whose
 # locking covers windows, which skips what needs them seen

@@ -569,6 +569,28 @@ places_and_sizes_round_trip #test :: fn(t : ptr[mut testing.T]) -> testing.Outco
     return .Ok
 }
 
+/*
+ * A layer that's not the view's own, as vendor:vulkan/window gives it a CAMetalLayer, follows the display's scale.
+ * There may be only one display, so the window's told of a change from a scale it's never had.
+ */
+rescales_a_layer_given_to_it #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    win :: opened()
+    defer window.close(win)
+    view :: view_of_window(win)
+    layer :: window.send(window.objc_getClass("CAMetalLayer"), "layer")
+    testing.require(t, layer != null, "a layer of another kind")?
+    _ = window.send_object(view, "setLayer:", layer)
+    window.send_bool(view, "setWantsLayer:", true)
+    testing.require(t, window.send(view, "layer") == layer, "the view has it")?
+    scale :: window.scale(win)
+    win.scale = scale + 1
+    _ = window.message[window.SendDouble]()(layer, window.sel_registerName("setContentsScale:"), cast[f64](scale) + 1)
+    _ = window.send_object(handle_of(win), "windowDidChangeBackingProperties:", null)
+    testing.expect_eq(t, window.scale(win), scale, "the window's scale again")
+    testing.expect_eq(t, window.give_double(layer, "contentsScale"), cast[f64](scale), "and the layer's")
+    return .Ok
+}
+
 sets_the_title #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     win :: opened()
     defer window.close(win)

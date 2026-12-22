@@ -215,6 +215,11 @@ package window
             return void
         }
         record.window.scale = scale
+        /*
+         * AppKit keeps the view's own layer at the display's scale, but not one a graphics API was given in its place
+         * (a CAMetalLayer): its pixels are the display's only once it's told
+         */
+        _ = message[SendDouble]()(send(record.view, "layer"), sel_registerName("setContentsScale:"), cast[f64](scale))
         add_event(record.window, .ScaleChanged(scale))
         note_size(record)
         add_event(record.window, .DisplaysChanged)

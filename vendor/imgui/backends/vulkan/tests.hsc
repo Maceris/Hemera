@@ -11,6 +11,7 @@ import imgui from "vendor:imgui"
 import imgui_impl_cpu from "vendor:imgui/backends/cpu"
 import imgui_demo from "vendor:imgui/demo"
 import vulkan as vk from "vendor:vulkan"
+import vulkan_window from "vendor:vulkan/window"
 
 /*
  * The backend's GPU tests, on test_device.hsc's device: frames built with Dear ImGui, rendered by this backend into
@@ -1287,26 +1288,6 @@ shutdown_leaves_nothing :: fn(t : ptr[mut testing.T], device : ptr[mut TestDevic
 
 // [SECTION] The swap chain helpers, on a window
 
-/** A window's surface, from its native handle: vkCreateWin32SurfaceKHR on Windows; None elsewhere, or when it fails. */
-create_window_surface :: fn(device : ptr[TestDevice], opened : ptr[window.Window]) -> vk.VkSurfaceKHR? {
-    #if OS == .Windows {
-        match window.native_handle(opened) {
-            case Win32(handle) => {
-                info := vk.VkWin32SurfaceCreateInfoKHR.{hinstance = handle.instance, hwnd = handle.window}
-                surface : vk.VkSurfaceKHR
-                if vk.vkCreateWin32SurfaceKHR(device.instance, &info, null, &surface) != .VK_SUCCESS {
-                    return null
-                }
-                return surface
-            }
-            case _ => return null
-        }
-    }
-    #else {
-        return null
-    }
-}
-
 /** What the helpers' test keeps for its frames, as upstream's example keeps it in globals. */
 WindowTest :: struct {
     wd : HWindow,
@@ -1439,6 +1420,8 @@ vulkan_helpers_present_to_a_window #test :: fn(t : ptr[mut testing.T]) -> testin
         return testing.skip(t, "no window: there's no display")
     }
     defer window.close(opened)
+    // Options' size is at 100% scale; this is in pixels
+    window.set_size(opened, window.Size.{width = 320, height = 240})
     device :: open_test_device_with(t, TestDeviceOptions.{surface = true})?
     return end_test_device(t, device, present_to_a_window(t, device, opened))
 }
@@ -1453,7 +1436,12 @@ present_to_a_window :: fn(
     }
     defer memory.free_arena(frame)
     from_frame :: memory.arena_allocator(frame)
-    surface :: create_window_surface(device, opened) or_return testing.require(t, false, "the window has a surface")
+    surface : vk.VkSurfaceKHR
+    require_vk(
+        t,
+        vulkan_window.create_surface(&device.surfaces, device.instance, opened, null, &surface),
+        "create_surface"
+    )?
     defer vk.vkDestroySurfaceKHR(device.instance, surface, null)
     supported : vk.VkBool32 = false
     require_vk(

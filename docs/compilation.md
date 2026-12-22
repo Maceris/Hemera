@@ -729,6 +729,10 @@ any folder holding a copy of its `usr/lib`, whose `.tbd` files list what libSyst
 `.Mac` are linked against the one the command line gives. dyld starts the program at its entry, which it calls as C's
 `main`, and the program exits with `main`'s result. `ld64.lld` signs it ad hoc, which Apple silicon requires of every program it runs.
 
+A library a `#library` names is linked from the SDK or a `--library-path`, by its `.tbd` or `.dylib`, and dyld loads it
+from its install name. One that starts with `@rpath`, as most outside the system do, is looked for beside the program,
+then in `../Frameworks` from it, where an application's bundle has its own, then in `/usr/local/lib`.
+
 The runtime has memory, output, the command line, clocks, random numbers, threads (through pthreads, each on a stack
 the runtime maps), callbacks from foreign code, and fault reports there, and `std/os` has files, directories, the
 environment, processes, sleeping and the CPU count. Typed libraries are dylibs ([Typed Libraries](#typed-libraries)).
