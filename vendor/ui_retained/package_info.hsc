@@ -10,10 +10,12 @@
  *   itself as a menu does, or be shown by hovering as a tooltip is (layers.hsc).
  * - What a user does is data (events.hsc): an Event queued while the frame's submitted, and dispatched after it to the
  *   action bound to it, so an action may change the tree, even remove the node it came from.
- * - Actions (actions.hsc) are registered once by name with a typed struct of parameters; buttons, and later menus, key
- *   bindings, markup and scripts, all call the same ones.
+ * - Actions (actions.hsc) are registered once by name with a typed struct of parameters; buttons, markup, key bindings
+ *   and tests all call the same ones.
  * - How it looks is a Theme (theme.hsc): colours by name, and styles by kind, class and state. Nothing's inherited from
  *   a parent.
+ * - A tree can also be written in files, over the program's own data, and loaded again as they're edited:
+ *   vendor:ui_retained/markup.
  *
  * frame does a frame's work, between imgui.new_frame and imgui.render. A frame that changes nothing allocates nothing.
  */

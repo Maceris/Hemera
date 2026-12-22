@@ -162,6 +162,10 @@ Binding :: struct {
     params : rawptr,
     /** Frees params. */
     free_params : (fn(params : rawptr))?,
+    /** Works the parameters out as the event's dispatched, in a copy of the action's defaults; null to use params. */
+    fill : ParamsFill?,
+    /** Given to fill; it must outlive the binding. */
+    fill_user : rawptr,
 }
 
 /** A node, as the pool keeps it: read it through get, change it with the functions below. */
@@ -756,6 +760,81 @@ set_class :: fn(ui : ptr[mut Ui], handle : Handle, class : string) -> bool {
         ui.dirty = true
     }
     return true
+}
+
+/**
+ * Change how a node's laid out: its spec's sizes, direction, alignment, anchors, shifts, padding and gap, and an
+ * Immediate node's function and user. The spec's other fields aren't used.
+ *
+ * @param ui The UI.
+ * @param handle The node.
+ * @param spec What it's to be laid out as.
+ * @return False if it's gone.
+ */
+set_spec :: fn(ui : ptr[mut Ui], handle : Handle, spec #escaping : Spec) -> bool {
+    index :: index_of(ui, handle)
+    if index == NO_NODE {
+        return false
+    }
+    made :: node_at(ui, index)
+    kept :: made.spec
+    made.spec = spec
+    made.spec.kind = kept.kind
+    made.spec.capacity = kept.capacity
+    made.spec.text = ""
+    made.spec.class = ""
+    ui.dirty = true
+    return true
+}
+
+/**
+ * Move a node among its siblings, which it stays one of.
+ *
+ * @param ui The UI.
+ * @param handle The node; not a surface.
+ * @param after The sibling it's to come after; none's to be first.
+ * @return Ok if it's there, moved or not.
+ * @error NO_NODE The node or the sibling is gone, they've different parents, they're the same one, or it's a surface.
+ * @error SUBMITTING An Immediate node's function is running.
+ */
+move_after :: fn(ui : ptr[mut Ui], handle : Handle, after : Handle) -> Result[void, TreeError] {
+    index :: index_of(ui, handle)
+    before :: index_of(ui, after)
+    if ui.submitting {
+        return .Error(.SUBMITTING)
+    }
+    parent :: node_at(ui, index).parent
+    if index == NO_NODE || parent == NO_NODE {
+        return .Error(.NO_NODE)
+    }
+    if before == NO_NODE {
+        if after.generation != 0 {
+            return .Error(.NO_NODE)
+        }
+        if node_at(ui, parent).first == index {
+            return .Ok
+        }
+        unlink(ui, index)
+        node_at(ui, index).next = node_at(ui, parent).first
+        node_at(ui, parent).first = index
+    }
+    else {
+        if before == index || node_at(ui, before).parent != parent {
+            return .Error(.NO_NODE)
+        }
+        if node_at(ui, before).next == index {
+            return .Ok
+        }
+        unlink(ui, index)
+        next :: node_at(ui, before).next
+        node_at(ui, index).next = next
+        node_at(ui, before).next = index
+        if next == NO_NODE {
+            node_at(ui, parent).last = index
+        }
+    }
+    ui.dirty = true
+    return .Ok
 }
 
 /** Change where a surface goes. False if it's gone, or isn't a surface. */

@@ -3104,10 +3104,10 @@ begin_child_ex :: fn(
      * _%08X somehow fixes it.
      */
     parent_name :: window_name(parent_window)
-    // Upstream formats into its temporary buffer; this is a string the port frees after begin.
+    // Good until begin has found or made the window, which copies it
     temp_window_name :: match name {
-        case Some(it) => strings.format("%/%_%{08X}", parent_name, it, id) or_else intrinsics.trap()
-        case None => strings.format("%/%{08X}", parent_name, id) or_else intrinsics.trap()
+        case Some(it) => im_format_string_to_temp_buffer(g, "%/%_%{08X}", parent_name, it, id)
+        case None => im_format_string_to_temp_buffer(g, "%/%{08X}", parent_name, id)
     }
 
     // Set style
@@ -3118,7 +3118,6 @@ begin_child_ex :: fn(
 
     // Begin into window
     ret :: begin(g, temp_window_name, null, window_flags)
-    strings.free_string(temp_window_name)
 
     // Restore style
     g.style.child_border_size = backup_border_size

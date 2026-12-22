@@ -1,0 +1,40 @@
+// A shop, over the program's Shop (markup.hsc): its fields are the names in {braces} and conditions.
+
+template price-tag amount {
+    label "{$amount:.2} gold" class="{$amount > gold ? 'dear' : 'muted'}"
+}
+
+template panel title {
+    column class=panel width=grow {
+        label $title class=heading
+        children
+    }
+}
+
+surface shop x=center y=center width=420 {
+    row width=grow align-y=center {
+        label "{keeper}'s shop" class=title width=grow
+        label "{gold:.2} gold" id=gold
+    }
+    panel Tools {
+        for tool in=tools key="tool.id" {
+            row width=grow align-y=center gap=10 {
+                label "{tool.name}" width=grow
+                price-tag "tool.price"
+                button Buy id=buy enabled="gold >= tool.price" on-click="shop.buy(id: tool.id)" tooltip="{tool.about}"
+            }
+        }
+        label "Everything's sold." class=muted visible="tools.count == 0"
+    }
+    panel Settings {
+        checkbox "Ring the bell" id=bell checked=bell on-change="shop.bell(on: event.checked)"
+        text-input "{keeper}" id=keeper width=grow on-submit="shop.rename(name: event.text)"
+        overlay width=grow height=14 {
+            row class=track width=grow height=grow
+            row class=bar width="{sold * 100 / stock}%" height=grow
+        }
+    }
+    row width=grow align-x=end {
+        button Close id=close class=primary on-click="shop.close"
+    }
+}

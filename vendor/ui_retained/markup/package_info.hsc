@@ -1,0 +1,40 @@
+/**
+ * Markup for a retained UI (vendor:ui_retained): KDL 2.0 text (std:encoding/kdl) that says what surfaces have in them,
+ * over the program's own data, and may be loaded again while the program runs.
+ *
+ *     template heading text {
+ *         label $text class=heading
+ *     }
+ *     surface shop width=300 {
+ *         heading "Gold: {gold}"
+ *         for tool in=tools key="tool.id" {
+ *             button "{tool.name}, {tool.price:.2}" id=buy enabled="gold >= tool.price" on-click="shop.buy(id: tool.id)"
+ *         }
+ *         label "Nothing to sell" visible="tools.count == 0"
+ *     }
+ *
+ * - The program's data is a struct of its own, given to make: its fields are the names expressions start with, read
+ *   through its type's description, so nothing's registered or copied (values.hsc, expressions.hsc).
+ * - Everything's checked as it's loaded: elements, attributes, names, types, actions and their parameters, each with
+ *   its line and column (Markup.issues). Markup with anything wrong changes nothing.
+ * - Elements (declarations.hsc): surface, row, column, overlay, scroll, label, button, checkbox, text-input, spacer,
+ *   and view, a function the program registered. "for item in=list key=expression" has what's in it once for each
+ *   element. "template name parameters.." is an element of the markup's own, with $parameter where it's to be, and
+ *   children where what it's used with goes.
+ * - Attributes (attributes.hsc) are ui_retained.Spec's and Placement's, dashed: min-width, align-x, shift-y, padding.
+ *   text, class, tooltip and sizes may have values in braces, like "{price:.2}"; visible, enabled and checked are
+ *   conditions; on-click, on-change, on-submit and on-close are actions, whose parameters may use event.text and
+ *   event.checked.
+ * - Ids are as in ui_retained; an element without one is "label-1" and so on. One right in a "for" has the element's
+ *   key after it: "buy.hammer".
+ * - load again keeps the nodes that are still there (instances.hsc), and so what's scrolled, open and typed.
+ * - Themes have files too (themes.hsc).
+ *
+ * Each frame is refresh, then ui_retained.frame.
+ */
+package ui_retained_markup
+
+import tiers from "std:tiers"
+
+/** The package's tier: Allocating, as vendor:ui_retained is; vendor:ui_retained/markup/watch reads files. */
+PACKAGE_TIER :: tiers.Tier.Allocating

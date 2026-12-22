@@ -70,9 +70,71 @@ bind :: fn[P](
     binding :: &node_at(ui, at).bindings[kind_index(kind)]
     free_binding(binding)
     binding.action = index
+    binding.fill = null
     binding.params = kept
     binding.free_params = free_typed[P]
     return .Ok
+}
+
+/**
+ * Works out an action's parameters as its event is dispatched: for parameters that depend on what the program's data
+ * is then, as markup's do.
+ *
+ * @param user What bind_filled was given.
+ * @param ui The UI.
+ * @param event The event, whose node is there.
+ * @param action The action, which params is a value of the parameters' type of.
+ * @param params A copy of the action's defaults, to change; what's put in it must last until the action has run.
+ * @return Whether to run the action; false once why not has been reported.
+ */
+ParamsFill :: alias fn(user : rawptr, ui : ptr[mut Ui], event : Event, action : ptr[Action], params : rawptr) -> bool
+
+/**
+ * Bind an event of a node's to an action whose parameters a function works out each time.
+ *
+ * @param ui The UI, whose actions are set.
+ * @param node The node.
+ * @param kind The event; what it was bound to before is forgotten.
+ * @param action The action's name.
+ * @param fill Works out the parameters.
+ * @param user Given to fill; it must outlive the binding.
+ * @return Ok if it's bound.
+ * @error UNKNOWN No action has the name, or the UI has no actions.
+ * @error NO_NODE The node is gone.
+ */
+bind_filled :: fn(
+    ui : ptr[mut Ui],
+    node : Handle,
+    kind : EventKind,
+    action : string,
+    fill : ParamsFill,
+    user #escaping : rawptr
+) -> Result[void, ActionFault] {
+    actions :: ui.actions or_return .Error(.UNKNOWN)
+    index :: find_action(actions, action)
+    if index == NO_ACTION {
+        return .Error(.UNKNOWN)
+    }
+    if index_of(ui, node) == NO_NODE {
+        return .Error(.NO_NODE)
+    }
+    unbind(ui, node, kind)
+    binding :: &node_at(ui, node.index).bindings[kind_index(kind)]
+    binding.action = index
+    binding.fill = fill
+    binding.fill_user = user
+    return .Ok
+}
+
+/** Forget what a node's event is bound to, if anything; nothing if the node's gone. */
+unbind :: fn(ui : ptr[mut Ui], node : Handle, kind : EventKind) {
+    at :: index_of(ui, node)
+    if at == NO_NODE {
+        return void
+    }
+    binding :: &node_at(ui, at).bindings[kind_index(kind)]
+    free_binding(binding)
+    binding^ = Binding.{}
 }
 
 /** Free a binding's parameters, if it has any. */
@@ -130,6 +192,13 @@ dispatch :: fn(ui : ptr[mut Ui]) {
         if action == NO_ACTION || !is_enabled(actions, action) {
             continue
         }
+        match binding.fill {
+            case Some(fill) => {
+                dispatch_filled(ui, actions, event, action, fill, binding.fill_user)
+                continue
+            }
+            case None => {}
+        }
         /*
          * The parameters are the call's while it runs, not the node's: the action may remove the node, or bind it to
          * something else
@@ -148,4 +217,27 @@ dispatch :: fn(ui : ptr[mut Ui]) {
         }
         free_binding(&held)
     }
+}
+
+/** Run an action with the parameters fill works out, unless it says not to. */
+dispatch_filled :: fn(
+    ui : ptr[mut Ui],
+    actions : ptr[mut Actions],
+    event : Event,
+    index : u32,
+    fill : ParamsFill,
+    user : rawptr
+) {
+    at :: cast[usize](index)
+    if at >= actions.list.count {
+        return void
+    }
+    // A copy: an action that registers another moves the list
+    action := actions.list[at]
+    params :: action.copy_params(action.defaults)
+    if fill(user, ui, event, &action, params) {
+        call := Call.{app = actions.app, ui = ui, event = event}
+        _ = run_action(actions, index, &call, params)
+    }
+    action.free_params(params)
 }

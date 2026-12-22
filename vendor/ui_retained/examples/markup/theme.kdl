@@ -1,0 +1,16 @@
+token surface "#26221d"
+token panel "#322c25"
+token accent "#b5722c"
+token accent.hovered "#cc8638"
+token control "#4a4035"
+token control.disabled "#3a332b"
+token border "#5c5044"
+token gold "#e8c170"
+token red "#d96a5b"
+
+style box class=panel background=panel corner=6 padding=10 gap=6
+style box class=track background=control corner=7
+style box class=bar background=accent corner=7
+style label class=title text=gold text-size=22
+style label class=heading text=gold
+style label class=dear text=red

@@ -73,6 +73,8 @@ Action :: struct {
     run : ActionRun,
     /** Its typed function, boxed; the registry's. */
     function : rawptr,
+    /** Copies a value of params to the heap, not deeply, for free_params. */
+    copy_params : fn(params : rawptr) -> rawptr,
     /** Frees a value of params from the heap. */
     free_params : fn(params : rawptr),
     /** Frees function. */
@@ -125,6 +127,13 @@ run_typed :: fn[P](call : ptr[mut Call], params : rawptr, function : rawptr) -> 
     return box.run(call, cast[ptr[P]](params))
 }
 
+/** A copy of a T on the heap, for free_typed. */
+copy_typed :: fn[T](value : rawptr) -> rawptr {
+    copied :: new(T)
+    copied^ = cast[ptr[T]](value)^
+    return copied
+}
+
 /** Free a T that new made. */
 free_typed :: fn[T](value : rawptr) {
     free(cast[ptr[T]](value))
@@ -171,6 +180,7 @@ register :: fn[P](
             defaults = defaults,
             run = run_typed[P],
             function = function,
+            copy_params = copy_typed[P],
             free_params = free_typed[P],
             free_function = free_typed[TypedFunction[P]],
             enabled = enabled,

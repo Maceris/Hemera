@@ -1261,3 +1261,124 @@ gives_up_test :: fn(ctx : ptr[mut driver.ImGuiTestContext]) -> testing.Outcome {
 gives_up #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     return run(t, gives_up_test)
 }
+
+// ---- Moving, and parameters worked out as they're needed
+
+move_after_test :: fn(ctx : ptr[mut driver.ImGuiTestContext]) -> testing.Outcome {
+    app :: begin(ctx)
+    u :: &app.ui
+    t :: &ctx.t
+    main :: must(ctx, ui.add_surface(u, "main"))
+    a :: must(ctx, ui.add(u, main, "a"))
+    b :: must(ctx, ui.add(u, main, "b"))
+    c :: must(ctx, ui.add(u, main, "c"))
+    inner :: must(ctx, ui.add(u, a, "inner"))
+    order :: fn(u : ptr[mut ui.Ui], parent : ui.Handle) -> u32 {
+        // Each child's id as a digit, a 1, b 2, c 3; and last must be the last
+        said : u32 = 0
+        child := ui.node_at(u, parent.index).first
+        last := ui.NO_NODE
+        loop {
+            if child == ui.NO_NODE {
+                break
+            }
+            for byte in string_bytes(ui.node_at(u, child).id) {
+                said = said * 10 + cast[u32](byte - 'a') + 1
+            }
+            last = child
+            child = ui.node_at(u, child).next
+        }
+        return if last == ui.node_at(u, parent.index).last { said } else { cast[u32](0) }
+    }
+    testing.expect_eq(t, order(u, main), 123, "in the order they're wanted")
+    testing.expect_ok(t, ui.move_after(u, c, ui.Handle.{}), "moving to first")
+    testing.expect_eq(t, order(u, main), 312, "the last is first")
+    testing.expect_ok(t, ui.move_after(u, c, b), "moving to last")
+    testing.expect_eq(t, order(u, main), 123, "in the order they're wanted")
+    testing.expect_ok(t, ui.move_after(u, a, b), "moving on by one")
+    testing.expect_eq(t, order(u, main), 213, "the first is second")
+    testing.expect_ok(t, ui.move_after(u, b, ui.Handle.{}), "it's first already")
+    testing.expect_eq(t, order(u, main), 213, "the first is second")
+    testing.expect_error(t, ui.move_after(u, a, a), .NO_NODE, "after itself")
+    testing.expect_error(t, ui.move_after(u, a, inner), .NO_NODE, "after another's child")
+    testing.expect_error(t, ui.move_after(u, main, ui.Handle.{}), .NO_NODE, "a surface")
+    _ = ui.remove(u, b)
+    testing.expect_error(t, ui.move_after(u, a, b), .NO_NODE, "after one that's gone")
+    testing.expect_eq(t, order(u, main), 13, "without the one removed")
+    return .Ok
+}
+
+nodes_move_among_their_siblings #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    return run(t, move_after_test)
+}
+
+/** Gives "count.add" what App.count is, plus 1; at 7, doesn't let it run. */
+fill_add :: fn(user : rawptr, u : ptr[mut ui.Ui], event : ui.Event, action : ptr[ui.Action], params : rawptr) -> bool {
+    given :: cast[ptr[mut Add]](params)
+    app :: app_of(user)
+    if app.count == 7 || given.amount != 1 || !strings.equal(action.name, "count.add") {
+        return false
+    }
+    given.amount = app.count + 1
+    return true
+}
+
+filled_test :: fn(ctx : ptr[mut driver.ImGuiTestContext]) -> testing.Outcome {
+    app :: begin(ctx)
+    u :: &app.ui
+    t :: &ctx.t
+    main :: must(ctx, ui.add_surface(u, "main"))
+    button :: must(ctx, ui.add(u, main, "add", ui.Spec.{kind = .Button, text = "Add"}))
+    testing.expect_error(
+        t,
+        ui.bind_filled(u, button, .Clicked, "nothing", fill_add, ctx.vars),
+        .UNKNOWN,
+        "no such action"
+    )
+    testing.expect_ok(t, ui.bind_filled(u, button, .Clicked, "count.add", fill_add, ctx.vars), "binding")
+    // 1, 3, 7, and then it isn't run
+    for each in 0..<5 {
+        ui.emit(u, button, .Clicked)
+        driver.yield(ctx)
+    }
+    testing.expect_eq(t, app.count, 7, "each worked out from the last, until one isn't run")
+    // Bound with parameters again, those are used
+    testing.expect_ok(t, ui.bind(u, button, .Clicked, "count.add", Add.{amount = 10}), "binding again")
+    ui.emit(u, button, .Clicked)
+    driver.yield(ctx)
+    testing.expect_eq(t, app.count, 17, "the bound parameters, once")
+    ui.unbind(u, button, .Clicked)
+    ui.emit(u, button, .Clicked)
+    driver.yield(ctx)
+    testing.expect_eq(t, app.count, 17, "the bound parameters, once")
+    return .Ok
+}
+
+parameters_can_be_worked_out_as_an_action_runs #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    return run(t, filled_test)
+}
+
+set_spec_test :: fn(ctx : ptr[mut driver.ImGuiTestContext]) -> testing.Outcome {
+    app :: begin(ctx)
+    u :: &app.ui
+    t :: &ctx.t
+    main :: must(ctx, ui.add_surface(u, "main", ui.Placement.{}, ui.Spec.{padding_x = 0, padding_y = 0, gap = 0}))
+    a :: must(ctx, ui.add(u, main, "a", ui.Spec.{width = layout.fixed(20), height = layout.fixed(20)}))
+    b :: must(ctx, ui.add(u, main, "b", ui.Spec.{width = layout.fixed(20), height = layout.fixed(20)}))
+    driver.yield(ctx)
+    testing.expect_eq(t, ui.node_at(u, b.index).y, 20, "under the first")
+    // As a row; its kind isn't changed by a spec's
+    made :: ui.Spec.{kind = .Button, direction = .Row, padding_x = 5, padding_y = 0, gap = 2}
+    testing.expect(t, ui.set_spec(u, main, made), "set")
+    driver.yield(ctx)
+    testing.expect_eq(t, ui.node_at(u, b.index).y, 0, "beside it")
+    testing.expect_eq(t, ui.node_at(u, b.index).x, 27, "past the padding, the first and the gap")
+    testing.expect(t, ui.node_at(u, main.index).spec.kind == .Box, "still a box")
+    _ = ui.remove(u, a)
+    testing.expect(t, !ui.set_spec(u, a, made), "it's gone")
+    return .Ok
+}
+
+a_nodes_layout_can_be_changed #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    return run(t, set_spec_test)
+}
