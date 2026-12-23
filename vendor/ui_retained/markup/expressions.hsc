@@ -620,14 +620,16 @@ parse_number :: fn(parser : ptr[mut Parser]) -> u32 {
     }
     text :: text_between(parser, start, parser.at)
     if whole {
-        match strings.parse_unsigned(text) {
-            case Some(number) => if number <= 0x7fff_ffff_ffff_ffff {
-                value :: Value.{kind = .Int, integer = bit_cast[i64](number)}
-                return add_expr(parser, Expr.{op = .Constant, value = value, type = .{kind = .Int}})
+        number : i128 = 0
+        most :: bit_cast[i128](~cast[u128](0) >> 1)
+        for byte in string_bytes(text) {
+            digit :: cast[i128](byte - '0')
+            if number > (most - digit) / 10 {
+                return fault(parser, "% is too large", text)
             }
-            case None => {}
+            number = number * 10 + digit
         }
-        return fault(parser, "% is too large", text)
+        return add_expr(parser, Expr.{op = .Constant, value = int_value(number), type = .{kind = .Int}})
     }
     value :: Value.{kind = .Float, single = true, float = math.parse[f64](text) or_else 0}
     return add_expr(parser, Expr.{op = .Constant, value = value, type = .{kind = .Float}})
@@ -688,7 +690,7 @@ evaluate :: fn(code : ptr[Code], index : u32, frame : ptr[Frame]) -> Value {
                 return Value.{}
             }
             count :: if a.kind == .Text { a.text.count } else { a.count }
-            return Value.{kind = .Int, integer = bit_cast[i64](cast[u64](count))}
+            return Value.{kind = .Int, integer = cast[i128](count)}
         }
         case .KeyOf => {
             ui :: frame.ui or_return Value.{kind = .Text}
@@ -711,10 +713,10 @@ evaluate :: fn(code : ptr[Code], index : u32, frame : ptr[Frame]) -> Value {
     b :: evaluate(code, expr.b, frame)
     match expr.op {
         case .Index => {
-            if b.kind != .Int || b.integer < 0 {
+            if b.kind != .Int || b.integer < 0 || b.integer > 0xffff_ffff {
                 return Value.{}
             }
-            return element_at(a, cast[usize](bit_cast[u64](b.integer)))
+            return element_at(a, cast[usize](b.integer))
         }
         case .Equal => return bool_value(values_equal(a, b))
         case .NotEqual => return bool_value(!values_equal(a, b))
@@ -796,8 +798,8 @@ arithmetic :: fn(op : Op, a : Value, b : Value) -> Value {
             return Value.{}
         }
         if y == -1 {
-            // The least i64 can't be divided by -1
-            return int_value(if op == .Divide { 0 - x } else { cast[i64](0) })
+            // The least i128 can't be divided by -1
+            return int_value(if op == .Divide { 0 - x } else { cast[i128](0) })
         }
         return int_value(if op == .Divide { x / y } else { x % y })
     }
@@ -814,7 +816,7 @@ arithmetic :: fn(op : Op, a : Value, b : Value) -> Value {
 }
 
 /** An Int. */
-int_value :: fn(integer : i64) -> Value {
+int_value :: fn(integer : i128) -> Value {
     return Value.{kind = .Int, integer = integer}
 }
 

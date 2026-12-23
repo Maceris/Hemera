@@ -301,11 +301,13 @@ append_value :: fn(into : ptr[mut u8[..]], value : Value, decimals : i32) {
         }
         case .Bool => text_buffer.append(&text, if value.boolean { "true" } else { "false" })
         case .Int => {
+            // Not as a float, which wouldn't have all of a large one's digits
+            text_buffer.append_format(&text, "%", value.integer)
             if decimals > 0 {
-                text_buffer.append_float(&text, float_of(value), cast[usize](decimals))
-            }
-            else {
-                text_buffer.append_signed(&text, value.integer)
+                text_buffer.append(&text, ".")
+                for each in 0..<decimals {
+                    text_buffer.append(&text, "0")
+                }
             }
         }
         case .Float => {

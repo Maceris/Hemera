@@ -46,7 +46,10 @@ Style :: struct {
     padding_y : f32?,
     /** Room between its children. Not in a rule for states. */
     gap : f32?,
-    /** Its text's size; 0 for ImGui's current size. Not in a rule for states. */
+    /**
+     * Its text's size, in pixels as they are; 0 for ImGui's current size, which ImGui's own scales are already in
+     * (style.font_scale_main and font_scale_dpi). Not in a rule for states.
+     */
     text_size : f32?,
     /** Its text's font, from the context's atlas; it must outlive the theme's use. Not in a rule for states. */
     font : ptr[mut imgui.ImFont]?,

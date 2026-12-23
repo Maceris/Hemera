@@ -727,6 +727,30 @@ attaches_a_menu #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     return run(t, attaches_a_menu_test)
 }
 
+scales_typed_text_once_test :: fn(ctx : ptr[mut driver.ImGuiTestContext]) -> testing.Outcome {
+    app :: begin(ctx)
+    u :: &app.ui
+    main :: must(ctx, ui.add_surface(u, "main"))
+    label :: must(ctx, ui.add(u, main, "label", ui.Spec.{text = "Ada", kind = .Label}))
+    name :: must(ctx, ui.add(u, main, "name", ui.Spec.{kind = .TextInput, text = "Ada", padding_y = 0}))
+    ctx.ui_context.style.font_scale_main = 2
+    driver.yield(ctx, 3)
+    // ImGui's own item is as high as its text, as the node was measured to be
+    shown :: ui.get(u, name) or_return .Error(.Failed)
+    beside :: ui.get(u, label) or_return .Error(.Failed)
+    testing.expect_eq(&ctx.t, shown.h, beside.h, "both are a line high")
+    imgui.push_font(ctx.ui_context, null, ui.size_to_push(ctx.ui_context, ctx.ui_context.font_size))
+    pushed :: ctx.ui_context.font_size
+    imgui.pop_font(ctx.ui_context)
+    testing.expect_eq(&ctx.t, pushed, ctx.ui_context.font_size, "pushed, it's the size it was")
+    ctx.ui_context.style.font_scale_main = 1
+    return .Ok
+}
+
+scales_typed_text_once #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    return run(t, scales_typed_text_once_test)
+}
+
 completes_while_typing_test :: fn(ctx : ptr[mut driver.ImGuiTestContext]) -> testing.Outcome {
     app :: begin(ctx)
     u :: &app.ui

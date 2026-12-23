@@ -117,7 +117,16 @@ push_step :: fn(
 push_plain :: fn(L : ptr[mut lua.lua_State], value : markup.Value) -> Result[void, lua.Thrown] {
     match value.kind {
         case .Bool => lua.lua_pushboolean(L, if value.boolean { 1 } else { 0 })
-        case .Int => lua.lua_pushinteger(L, value.integer)
+        case .Int => {
+            // Lua's integers are i64s: past them it's a float, as a number written in Lua is
+            small :: cast[i64](value.integer)
+            if small == value.integer {
+                lua.lua_pushinteger(L, small)
+            }
+            else {
+                lua.lua_pushnumber(L, cast[f64](value.integer))
+            }
+        }
         case .Float => lua.lua_pushnumber(L, value.float)
         case .Text => _ = lua.lua_pushlstring(L, value.text, value.text.count)?
         case _ => lua.lua_pushnil(L)

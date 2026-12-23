@@ -23,7 +23,7 @@ hash_value :: fn(hash : u64, value : Value) -> u64 {
         else {
             cast[u64](0)
         }
-        case .Int => bit_cast[u64](value.integer)
+        case .Int => cast[u64](bit_cast[u128](value.integer)) ~ cast[u64](bit_cast[u128](value.integer) >> 64)
         case .Float => bit_cast[u64](value.float)
         case .Text => hash_of(value.text)
         case _ => cast[u64](0)

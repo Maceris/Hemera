@@ -16,7 +16,7 @@ ValueKind :: enum #backed_by(u8) {
     Null,
     /** true or false. */
     Bool,
-    /** A whole number, as an i64. */
+    /** A whole number, as an i128. */
     Int,
     /** A number, as an f64. */
     Float,
@@ -43,7 +43,7 @@ Value :: struct {
     /** Whether a Float is only as exact as an f32: read from one, or a literal. It's compared and shown as one. */
     single  : bool,
     boolean : bool,
-    integer : i64,
+    integer : i128,
     float   : f64,
     /** Good while what it was read from is. */
     text : string,
@@ -101,7 +101,7 @@ optional_of :: fn(info : ptr[compiler.TypeInfo]) -> OptionalInfo? {
 /** Whether a number of this size and byte order is one values are read from. */
 is_readable_number :: fn(info : ptr[compiler.TypeInfo]) -> bool {
     if info.variant == .INTEGER {
-        return info.size <= 8 && cast[ptr[compiler.TypeInfoInteger]](info).endianness == .SYSTEM
+        return cast[ptr[compiler.TypeInfoInteger]](info).endianness == .SYSTEM
     }
     return (info.size == 4 || info.size == 8) && cast[ptr[compiler.TypeInfoFloat]](info).endianness == .SYSTEM
 }
@@ -111,7 +111,7 @@ is_readable_number :: fn(info : ptr[compiler.TypeInfo]) -> bool {
  *
  * @param given The type.
  * @param dimension Which of an array's dimensions is meant, when it's an array.
- * @return Null for a type they can't read: a number wider than 64 bits or in a fixed byte order, a cstring, a char, a
+ * @return Null for a type they can't read: a number in a fixed byte order, a cstring, a char, a
  *     union that isn't an optional, a #union or #secret struct, a function, a rawptr, any, a vector or a matrix.
  */
 type_of_info :: fn(given : ptr[compiler.TypeInfo], dimension : usize = 0) -> Type? {
@@ -266,13 +266,13 @@ read_value :: fn(given : ptr[compiler.TypeInfo], at : rawptr) -> Value {
             if !is_readable_number(info) {
                 return Value.{}
             }
-            raw :: cast[u64](reflection.read_unsigned(data, info.size))
+            raw :: reflection.read_unsigned(data, info.size)
             if cast[ptr[compiler.TypeInfoInteger]](info).is_signed {
-                shift :: 64 - cast[u64](info.size) * 8
-                return Value.{kind = .Int, integer = bit_cast[i64](raw << shift) >> shift}
+                shift :: 128 - cast[u32](info.size) * 8
+                return Value.{kind = .Int, integer = bit_cast[i128](raw << shift) >> shift}
             }
-            // One past an i64's largest reads as that
-            return Value.{kind = .Int, integer = bit_cast[i64](min(raw, 0x7fff_ffff_ffff_ffff))}
+            // One past an i128's largest, about 1.7e38, reads as that
+            return Value.{kind = .Int, integer = bit_cast[i128](min(raw, ~cast[u128](0) >> 1))}
         }
         case .FLOAT => {
             if !is_readable_number(info) {
@@ -343,7 +343,7 @@ has_member :: fn(info : ptr[compiler.TypeInfo], name : string) -> bool {
 }
 
 /**
- * Whether an action's parameter can be given values of a kind: a bool, an integer up to 64 bits, an f32 or f64, a
+ * Whether an action's parameter can be given values of a kind: a bool, an integer, an f32 or f64, a
  * string, an enum (by its member's name), or an optional of one.
  *
  * @param given The parameter's type.
@@ -374,7 +374,7 @@ takes_kind :: fn(given : ptr[compiler.TypeInfo], kind : ValueKind) -> bool {
 }
 
 /** Write the low bytes of a value. */
-write_unsigned :: fn(data : rawptr, size : usize, value : u64) {
+write_unsigned :: fn(data : rawptr, size : usize, value : u128) {
     if size == 1 {
         cast[ptr[mut u8]](data)^ = cast[u8](value & 0xff)
     }
@@ -384,8 +384,11 @@ write_unsigned :: fn(data : rawptr, size : usize, value : u64) {
     else if size == 4 {
         cast[ptr[mut u32]](data)^ = cast[u32](value & 0xffff_ffff)
     }
+    else if size == 8 {
+        cast[ptr[mut u64]](data)^ = cast[u64](value & 0xffff_ffff_ffff_ffff)
+    }
     else {
-        cast[ptr[mut u64]](data)^ = value
+        cast[ptr[mut u128]](data)^ = value
     }
 }
 
@@ -406,7 +409,7 @@ write_value :: fn(given : ptr[compiler.TypeInfo], at : rawptr, value #escaping :
     }
     match optional_of(info) {
         case Some(optional) => {
-            write_unsigned(data, optional.tag_size, if value.kind == .Null { cast[u64](0) } else { cast[u64](1) })
+            write_unsigned(data, optional.tag_size, if value.kind == .Null { cast[u128](0) } else { cast[u128](1) })
             if value.kind == .Null {
                 return true
             }
@@ -416,19 +419,19 @@ write_value :: fn(given : ptr[compiler.TypeInfo], at : rawptr, value #escaping :
         case None => {}
     }
     match info.variant {
-        case .BOOLEAN => write_unsigned(data, info.size, if value.boolean { cast[u64](1) } else { cast[u64](0) })
+        case .BOOLEAN => write_unsigned(data, info.size, if value.boolean { cast[u128](1) } else { cast[u128](0) })
         case .INTEGER => {
-            bits :: cast[u64](info.size) * 8
+            bits :: cast[u32](info.size) * 8
             if cast[ptr[compiler.TypeInfoInteger]](info).is_signed {
-                shift :: 64 - bits
+                shift :: 128 - bits
                 if (value.integer << shift) >> shift != value.integer {
                     return false
                 }
             }
-            else if value.integer < 0 || (bits < 64 && bit_cast[u64](value.integer) >> bits != 0) {
+            else if value.integer < 0 || (bits < 128 && bit_cast[u128](value.integer) >> bits != 0) {
                 return false
             }
-            write_unsigned(data, info.size, bit_cast[u64](value.integer))
+            write_unsigned(data, info.size, bit_cast[u128](value.integer))
         }
         case .FLOAT => {
             number :: float_of(value)
@@ -443,7 +446,7 @@ write_value :: fn(given : ptr[compiler.TypeInfo], at : rawptr, value #escaping :
             enum_info :: cast[ptr[compiler.TypeInfoEnum]](info)
             for member, i in enum_info.members {
                 if strings.equal(member, value.text) && i < enum_info.values.count {
-                    write_unsigned(data, info.size, cast[u64](enum_info.values[i] & 0xffff_ffff_ffff_ffff))
+                    write_unsigned(data, info.size, enum_info.values[i])
                     return true
                 }
             }

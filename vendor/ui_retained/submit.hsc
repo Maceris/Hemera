@@ -252,6 +252,13 @@ font_of :: fn(g : ptr[mut imgui.ImGuiContext], look : Look) -> (font : ptr[mut i
     return font, if look.text_size > 0 { look.text_size } else { g.font_size }
 }
 
+/** What imgui.push_font is given for text to be a size: ImGui scales it by the style's and window's own scales. */
+size_to_push :: fn(g : ptr[mut imgui.ImGuiContext], size : f32) -> f32 {
+    window :: imgui.get_current_window(g).font_window_scale
+    scale :: g.style.font_scale_main * g.style.font_scale_dpi * window
+    return if scale > 0 { size / scale } else { size }
+}
+
 /** Text's size in a look, wrapped to a width; 0 for not wrapped. */
 measure_text :: fn(g : ptr[mut imgui.ImGuiContext], look : Look, text : string, wrap : f32) -> imgui.ImVec2 {
     font, size :: font_of(g, look)
@@ -668,7 +675,7 @@ submit_input :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext], index : u3
     look :: note_states(ui, made, states)
     draw_box(g, made, look)
     font, size :: font_of(g, look)
-    imgui.push_font(g, font, size)
+    imgui.push_font(g, font, size_to_push(g, size))
     imgui.push_style_var(
         g,
         .FramePadding,
