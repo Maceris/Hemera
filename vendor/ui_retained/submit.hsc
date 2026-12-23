@@ -1,5 +1,6 @@
 package ui_retained
 
+import intrinsics from "base:intrinsics"
 import runtime from "base:runtime"
 import layout from "std:ui/layout"
 import imgui from "vendor:imgui"
@@ -264,7 +265,8 @@ font_of :: fn(g : ptr[mut imgui.ImGuiContext], look : Look) -> (font : ptr[mut i
 
 /** What imgui.push_font is given for text to be a size: ImGui scales it by the style's and window's own scales. */
 size_to_push :: fn(g : ptr[mut imgui.ImGuiContext], size : f32) -> f32 {
-    window :: imgui.get_current_window(g).font_window_scale
+    // Not get_current_window, which would have ImGui show its fallback window, current outside all others
+    window :: imgui.current_window_must(g).font_window_scale
     scale :: g.style.font_scale_main * g.style.font_scale_dpi * window
     return if scale > 0 { size / scale } else { size }
 }
@@ -417,8 +419,11 @@ submit_surface :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext], index : 
     }
     push_scale(ui, g)
     imgui.set_next_window_pos(g, f32.[made.x, made.y])
-    // At least a pixel: a size of 0 would fit the window to its content
-    imgui.set_next_window_size(g, f32.[max(made.w, 1), max(made.h, 1)])
+    /*
+     * At least a pixel: a size of 0 would fit the window to its content. And up to a whole one, as ImGui drops what's
+     * over, which would cut off the surface's last row or column
+     */
+    imgui.set_next_window_size(g, f32.[max(intrinsics.ceil(made.w), 1), max(intrinsics.ceil(made.h), 1)])
     imgui.push_style_var(g, .WindowPadding, f32.[0, 0])
     imgui.push_style_var(g, .WindowMinSize, f32.[1, 1])
     imgui.push_style_var_float(g, .WindowBorderSize, 0)

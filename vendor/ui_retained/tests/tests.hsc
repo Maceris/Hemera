@@ -809,6 +809,48 @@ scales_everything #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     return run(t, scales_everything_test)
 }
 
+/** Whether an ImGui window was on show in the last whole frame; in this one, the fallback one's open until it ends. */
+window_shown :: fn(g : ptr[mut imgui.ImGuiContext], name : string) -> bool {
+    window :: imgui.find_window_by_name(g, name) or_return false
+    return window.was_active
+}
+
+/** Scaling text reads the current window's scale, which mustn't count as putting something in ImGui's fallback one. */
+scales_without_the_fallback_window_test :: fn(ctx : ptr[mut driver.ImGuiTestContext]) -> testing.Outcome {
+    app :: begin(ctx)
+    u :: &app.ui
+    main :: must(ctx, ui.add_surface(u, "main"))
+    _ = must(ctx, ui.add(u, main, "label", ui.Spec.{kind = .Label, text = "Some text"}))
+    driver.yield(ctx, 2)
+    testing.expect(&ctx.t, !window_shown(ctx.ui_context, "Debug##Default"), "it isn't shown unscaled")
+    ui.set_scale(u, 1.5)
+    driver.yield(ctx, 2)
+    testing.expect(&ctx.t, !window_shown(ctx.ui_context, "Debug##Default"), "nor scaled")
+    return .Ok
+}
+
+scales_without_the_fallback_window #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    return run(t, scales_without_the_fallback_window_test)
+}
+
+/** ImGui's windows are whole pixels, so one that's a fraction over has to hold the last of it. */
+holds_a_fraction_of_a_pixel_test :: fn(ctx : ptr[mut driver.ImGuiTestContext]) -> testing.Outcome {
+    app :: begin(ctx)
+    u :: &app.ui
+    size := ui.Spec.{width = layout.fixed(51.25), height = layout.fixed(26.25)}
+    main :: must(ctx, ui.add_surface(u, "main", ui.Placement.{}, size))
+    driver.yield(ctx, 2)
+    made :: ui.get(u, main) or_return .Error(.Failed)
+    window :: imgui.find_window_by_name(ctx.ui_context, made.id) or_return .Error(.Failed)
+    testing.expect_eq(&ctx.t, window.size.x, 52, "its window has all its width")
+    testing.expect_eq(&ctx.t, window.size.y, 27, "and all its height")
+    return .Ok
+}
+
+holds_a_fraction_of_a_pixel #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    return run(t, holds_a_fraction_of_a_pixel_test)
+}
+
 completes_while_typing_test :: fn(ctx : ptr[mut driver.ImGuiTestContext]) -> testing.Outcome {
     app :: begin(ctx)
     u :: &app.ui
