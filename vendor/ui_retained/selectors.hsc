@@ -120,7 +120,7 @@ Condition :: enum {
     Shown,
     /** In the tree and not shown. */
     Hidden,
-    /** Shown and usable. */
+    /** Shown and usable; not one on its way out. */
     Enabled,
     /** Shown and not usable. */
     Disabled,
@@ -130,6 +130,8 @@ Condition :: enum {
     Unchecked,
     /** The one the keyboard acts on: a TextInput being edited, or a control under the navigation cursor. */
     Focused,
+    /** Shown, and nothing in the UI on its way to another look. */
+    Still,
 }
 
 /** Whether a selector's node is as a condition says, now. */
@@ -143,6 +145,7 @@ holds :: fn(ui : ptr[mut Ui], selector : string, condition : Condition) -> bool 
     }
     node :: get(ui, found.node) or_return false
     disabled :: (node.states & States_Disabled) != 0
+    leaving :: (node.states & States_Leaving) != 0
     // Laid out, and with a rectangle, so submitted
     shown :: node.shown && node.rect.max.x > node.rect.min.x
     return match condition {
@@ -150,11 +153,12 @@ holds :: fn(ui : ptr[mut Ui], selector : string, condition : Condition) -> bool 
         case .Absent => false
         case .Shown => shown
         case .Hidden => !node.shown && !ui.dirty
-        case .Enabled => shown && !disabled
+        case .Enabled => shown && !disabled && !leaving
         case .Disabled => shown && disabled
         case .Checked => node.spec.kind == .Checkbox && node.checked
         case .Unchecked => node.spec.kind == .Checkbox && !node.checked
         case .Focused => (node.states & States_Focused) != 0
+        case .Still => shown && !ui.moving && !ui.dirty
     }
 }
 

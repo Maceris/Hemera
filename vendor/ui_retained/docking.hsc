@@ -154,7 +154,7 @@ push_window_colours :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext], cla
 /** Submit a DockSpace: ImGui's, in the node's rectangle. */
 submit_dock_space :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext], index : u32, disabled : bool) {
     made :: node_at(ui, index)
-    draw_box(ui, g, made, note_states(ui, made, if disabled { States_Disabled } else { States_None }))
+    draw_box(ui, g, made, note_states(ui, g, made, if disabled { States_Disabled } else { States_None }))
     dock :: made.dock or_return void
     if (g.io.config_flags & imgui.ImGuiConfigFlags_DockingEnable) == 0 {
         if !ui.dock_warned {

@@ -62,7 +62,8 @@
  * - Ids are as in ui_retained; an element without one is "label-1" and so on. One right in a "for" has the element's
  *   key after it: "buy.hammer".
  * - load again keeps the nodes that are still there (instances.hsc), and so what's scrolled, open and typed.
- * - Themes have files too (themes.hsc).
+ * - Themes have files too (themes.hsc), which say how things move: time=0.15 on a style, and one for states=appearing,
+ *   leaving or hovered that's faded, moved or larger.
  * - A program can have its files in it (embedded.hsc), loaded by load_embedded, and check them as it's compiled, so
  *   that a name that isn't there, or an action's parameter of the wrong type, fails the build with its file and line:
  *

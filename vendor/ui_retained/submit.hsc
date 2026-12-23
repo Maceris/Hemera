@@ -31,6 +31,9 @@ Measuring :: struct #scoped {
 frame :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext]) {
     runtime.array_remove_range(&ui.events, 0, min(ui.dispatched, ui.events.count))
     ui.dispatched = 0
+    ui.frames += 1
+    ui.step = g.io.delta_time
+    ui.moving = false
     close_surfaces(ui, g)
     if ui.dirty
         || ui.display.x != g.io.display_size.x
@@ -82,7 +85,7 @@ lay_out :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext]) {
         for i in cast[usize](0)..<ui.surfaces.count {
             index :: surface_at(ui, i)
             surface :: node_at(ui, index)
-            if surface.shown || surface.hidden {
+            if surface.shown || (surface.hidden && !surface.leaving) {
                 continue
             }
             placed_by :: if surface.placement.window { surface.placement.dock } else { surface.placement.attached }
@@ -98,6 +101,10 @@ lay_out :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext]) {
         if ui.shown_surfaces.count == placed {
             break
         }
+    }
+    for &made in ui.nodes {
+        // One in what's hidden too has nobody to see it leave
+        made.leaving = made.leaving && made.shown
     }
     note_shown(ui)
 }
@@ -197,7 +204,7 @@ lay_out_surface :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext], surface
  */
 add_to_layout :: fn(ui : ptr[mut Ui], index : u32, parent : u32, float : layout.Float?, overlaid : bool) {
     made :: node_at(ui, index)
-    if made.hidden {
+    if made.hidden && !made.leaving {
         return void
     }
     box :: holds_children(made.spec.kind)
@@ -399,6 +406,10 @@ submit_surface :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext], index : 
     if is_tooltip(made) {
         flags |= imgui.ImGuiWindowFlags_NoInputs
     }
+    if made.leaving {
+        flags |= imgui.ImGuiWindowFlags_NoInputs | imgui.ImGuiWindowFlags_NoFocusOnAppearing
+        leave_focus(g, made.imgui_id)
+    }
     if made.placement.layer == .Background {
         flags |= imgui.ImGuiWindowFlags_NoBringToFrontOnFocus
     }
@@ -483,12 +494,20 @@ submit_node :: fn(
     low :: f32.[origin.x + made.x, origin.y + made.y]
     made.rect = imgui.ImRect.{low, f32.[low.x + made.w, low.y + made.h]}
     off :: disabled || made.disabled || action_disabled(ui, made)
+    before := drawn_so_far(g)
+    // It may be done with leaving once it's drawn
+    leaves :: cast[u32](if made.leaving { 1 } else { 0 })
+    ui.inert += leaves
+    defer {
+        ui.inert -= leaves
+        finish_pose(ui, made, &before)
+    }
     // Children of a surface are placed from its corner, others from the same corner as their parent
     inside :: if made.parent == NO_NODE { low } else { origin }
     match made.spec.kind {
         case .Box => {
             states :: if off { States_Disabled } else { States_None }
-            look :: note_states(ui, made, states)
+            look :: note_states(ui, g, made, states)
             if !made.placement.window {
                 // ImGui draws a window's, under its frame
                 draw_box(ui, g, made, look)
@@ -497,12 +516,12 @@ submit_node :: fn(
         }
         case .Scroll => submit_scroll(ui, g, index, inside, off)
         case .Label => {
-            look :: note_states(ui, made, if off { States_Disabled } else { States_None })
+            look :: note_states(ui, g, made, if off { States_Disabled } else { States_None })
             draw_box(ui, g, made, look)
             draw_text(g, made, look, content_corner(made, look), wrap_width(made, made.w))
         }
         case .Image => {
-            look :: note_states(ui, made, if off { States_Disabled } else { States_None })
+            look :: note_states(ui, g, made, if off { States_Disabled } else { States_None })
             draw_box(ui, g, made, look)
             inset :: f32.[look.padding_x, look.padding_y]
             draw_image(
@@ -556,10 +575,18 @@ action_disabled :: fn(ui : ptr[mut Ui], made : ptr[Node]) -> bool {
     return false
 }
 
-/** Record a node's states, giving how it looks in them. */
-note_states :: fn(ui : ptr[mut Ui], made : ptr[mut Node], states : States) -> Look {
-    made.states = states
-    return if states == States_None { made.look } else { node_look(ui, made, states) }
+/**
+ * Record a node's states, giving how it looks in them now: what's to be asked before it draws anything. One that's
+ * drawn elsewhere than it was laid out isn't clipped to its surface, unless it's in what scrolls or in a window.
+ */
+note_states :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext], made : ptr[mut Node], states : States) -> Look {
+    look :: moved_look(ui, made, if made.leaving { states | States_Leaving } else { states })
+    made.states = if ui.inert > 0 { states | States_Leaving } else { states }
+    made.lifted = !same_pose(made.pose, Pose.{}) && !is_kept_in(ui, made)
+    if made.lifted {
+        imgui.draw_list_push_clip_rect_full_screen(imgui.get_window_draw_list(g))
+    }
+    return look
 }
 
 /** The top left of a node's content, inside its padding. */
@@ -600,7 +627,7 @@ submit_scroll :: fn(
     disabled : bool
 ) {
     made :: node_at(ui, index)
-    draw_box(ui, g, made, note_states(ui, made, if disabled { States_Disabled } else { States_None }))
+    draw_box(ui, g, made, note_states(ui, g, made, if disabled { States_Disabled } else { States_None }))
     imgui.set_cursor_screen_pos(g, made.rect.min)
     imgui.push_style_var(g, .WindowPadding, f32.[0, 0])
     // A surface's own ID is its window's, which nothing in it may have. No node's id has a space, so this is no node's
@@ -621,6 +648,7 @@ submit_scroll :: fn(
         // How tall the content is, for the window to scroll by
         imgui.set_cursor_screen_pos(g, corner)
         imgui.dummy(g, f32.[1, max(made.content_h, 1)])
+        move_scrolled(ui, g, index)
     }
     imgui.end_child(g)
 }
@@ -628,7 +656,7 @@ submit_scroll :: fn(
 /** Submit a Button or a Checkbox. */
 submit_control :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext], index : u32, disabled : bool) {
     made :: node_at(ui, index)
-    imgui.begin_disabled(g, disabled)
+    imgui.begin_disabled(g, disabled || ui.inert > 0)
     if made.overlaid {
         imgui.set_next_item_allow_overlap(g)
     }
@@ -665,7 +693,7 @@ submit_control :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext], index : 
             states |= States_Held
         }
     }
-    look :: note_states(ui, made, states)
+    look :: note_states(ui, g, made, states)
     status := g.last_item_data.status_flags
     if checkable {
         status |= imgui.ImGuiItemStatusFlags_Checkable
@@ -726,7 +754,7 @@ submit_input :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext], index : u3
     else if g.active_id == made.imgui_id || (g.nav_id == made.imgui_id && g.nav_cursor_visible) {
         states |= States_Focused
     }
-    look :: note_states(ui, made, states)
+    look :: note_states(ui, g, made, states)
     draw_box(ui, g, made, look)
     font, size :: font_of(g, look)
     imgui.push_font(g, font, size_to_push(g, size))
@@ -737,7 +765,7 @@ submit_input :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext], index : u3
         imgui.push_style_color(g, colour, f32.[0, 0, 0, 0])
     }
     imgui.push_style_color(g, .Text, imgui.color_convert_u32_to_float4(look.text))
-    imgui.begin_disabled(g, disabled)
+    imgui.begin_disabled(g, disabled || ui.inert > 0)
     imgui.set_cursor_screen_pos(g, made.rect.min)
     imgui.set_next_item_width(g, max(made.w, 1))
     if made.overlaid {
@@ -771,9 +799,9 @@ submit_input :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext], index : u3
 /** Submit an Immediate node: its function's items. */
 submit_immediate :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext], index : u32, disabled : bool) {
     made :: node_at(ui, index)
-    draw_box(ui, g, made, note_states(ui, made, if disabled { States_Disabled } else { States_None }))
+    draw_box(ui, g, made, note_states(ui, g, made, if disabled { States_Disabled } else { States_None }))
     submit :: made.spec.immediate or_return void
-    imgui.begin_disabled(g, disabled)
+    imgui.begin_disabled(g, disabled || ui.inert > 0)
     imgui.set_cursor_screen_pos(g, made.rect.min)
     imgui.push_override_id(g, made.imgui_id)
     imgui.push_clip_rect(g, made.rect.min, made.rect.max, true)

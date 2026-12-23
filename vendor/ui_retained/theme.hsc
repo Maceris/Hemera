@@ -43,6 +43,26 @@ Style :: struct {
     image : string?,
     /** What the colours of its images are times: that one, an Image's own and a Button's icon. White at first. */
     tint : Paint?,
+    /** How much of it, and what's in it, is seen: 1 for all, as at first, 0 for none. It's clicked all the same. */
+    opacity : f32?,
+    /**
+     * Its size as it's drawn, times this, about its middle, what's in it along with it. This, turn and the moves lay
+     * nothing out, nor move where it's clicked (motion.hsc), so a rule for states may have them.
+     */
+    zoom : f32?,
+    /** Turned as it's drawn, clockwise, in degrees. */
+    turn : f32?,
+    /** Moved right as it's drawn. */
+    move_x : f32?,
+    /** Moved down as it's drawn. */
+    move_y : f32?,
+    /**
+     * How long it takes to change to this look, in seconds, as its states or its class do: its colours,
+     * corner, border_width, opacity, zoom, turn and moves. 0, as at first, for at once.
+     */
+    time : f32?,
+    /** How it changes to it. */
+    ease : Ease?,
     /** Its corners' radius. */
     corner : f32?,
     /** Its border's thickness. */
@@ -76,6 +96,16 @@ States_Hovered : States : 1 << 2
 States_Held : States : 1 << 3
 /** It can't be used: disabled itself, inside a node that is, or bound to an action that can't run now. */
 States_Disabled : States : 1 << 4
+/**
+ * It's just been shown, or added: what it changes from as it appears, over its look's time. A menu that fades in has a
+ * time, and an opacity of 0 for this.
+ */
+States_Appearing : States : 1 << 5
+/**
+ * It's been hidden, and is on its way to not being shown: what it changes to, over that look's time. Until it's there
+ * it keeps its room, but can't be used. One that's removed is gone at once, as is a window.
+ */
+States_Leaving : States : 1 << 6
 
 /** A style and the nodes it's for: those that fit every condition given. */
 Rule :: struct {
@@ -147,8 +177,13 @@ Look :: struct {
     border : u32,
     text : u32 = 0xffffffff,
     /** An image's name; empty for none. */
-    image        : string,
-    tint         : u32 = 0xffffffff,
+    image : string,
+    tint : u32 = 0xffffffff,
+    /** Its opacity, zoom, turn and moves. */
+    pose : Pose,
+    /** How long a change to this takes, in seconds. */
+    time         : f32,
+    ease         : Ease,
     corner       : f32,
     border_width : f32 = 1,
     padding_x    : f32,
@@ -201,6 +236,13 @@ look_of :: fn(theme : ptr[Theme], kind : NodeKind, class : string, states : Stat
             case None => {}
         }
         look.image = style.image or_else look.image
+        look.pose.opacity = style.opacity or_else look.pose.opacity
+        look.pose.zoom = style.zoom or_else look.pose.zoom
+        look.pose.turn = style.turn or_else look.pose.turn
+        look.pose.move_x = style.move_x or_else look.pose.move_x
+        look.pose.move_y = style.move_y or_else look.pose.move_y
+        look.time = style.time or_else look.time
+        look.ease = style.ease or_else look.ease
         look.corner = style.corner or_else look.corner
         look.border_width = style.border_width or_else look.border_width
         if rule.states != States_None {

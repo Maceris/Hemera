@@ -10,7 +10,18 @@ import ui_retained from "vendor:ui_retained"
  */
 
 /** The states' names, as ui_retained.Condition orders them. */
-STATE_NAMES :: string.["present", "absent", "shown", "hidden", "enabled", "disabled", "checked", "unchecked", "focused"]
+STATE_NAMES :: string.[
+    "present",
+    "absent",
+    "shown",
+    "hidden",
+    "enabled",
+    "disabled",
+    "checked",
+    "unchecked",
+    "focused",
+    "still"
+]
 
 /** The state named at an argument. */
 condition_at :: fn(L : ptr[mut lua.lua_State], index : i32) -> Result[ui_retained.Condition, lua.Thrown] {
@@ -24,7 +35,8 @@ condition_at :: fn(L : ptr[mut lua.lua_State], index : i32) -> Result[ui_retaine
         case 5 => ui_retained.Condition.Disabled
         case 6 => ui_retained.Condition.Checked
         case 7 => ui_retained.Condition.Unchecked
-        case _ => ui_retained.Condition.Focused
+        case 8 => ui_retained.Condition.Focused
+        case _ => ui_retained.Condition.Still
     })
 }
 
@@ -60,7 +72,7 @@ ui_count :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
 
 /**
  * ui.is(selector, state): whether the one node it names is "present", "shown", "hidden", "enabled", "disabled",
- * "checked", "unchecked" or "focused", as the last frame had it; or, for "absent", whether it names none.
+ * "checked", "unchecked", "focused" or "still", as the last frame had it; or, for "absent", whether it names none.
  */
 ui_is :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
     scripts :: scripts_of(L)?

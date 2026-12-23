@@ -187,7 +187,7 @@ note_shown :: fn(ui : ptr[mut Ui]) {
     for i in cast[usize](0)..<ui.surfaces.count {
         index :: surface_at(ui, i)
         made :: node_at(ui, index)
-        if !made.shown {
+        if !made.shown || made.hidden {
             made.opened = 0
             if made.placement.closes && !made.hidden && made.placement.attached.generation != 0 && !is_tooltip(made) {
                 // Laid out already without it, so there's nothing to do again
@@ -202,11 +202,13 @@ note_shown :: fn(ui : ptr[mut Ui]) {
     }
     for index in ui.shown_surfaces {
         made :: node_at(ui, index)
-        if is_modal(made) {
+        // One that's leaving stays over what it was over, but has nothing's input
+        if is_modal(made) && !made.hidden {
             ui.modals += 1
             made.modal = 0
             for other in ui.shown_surfaces {
-                if is_modal(node_at(ui, other)) && node_at(ui, other).opened <= made.opened {
+                also :: node_at(ui, other)
+                if is_modal(also) && !also.hidden && also.opened <= made.opened {
                     made.modal += 1
                 }
             }
@@ -218,8 +220,7 @@ note_shown :: fn(ui : ptr[mut Ui]) {
 
 /** Hide a surface that closes itself, saying so. */
 close :: fn(ui : ptr[mut Ui], index : u32) {
-    node_at(ui, index).hidden = true
-    ui.dirty = true
+    hide(ui, index)
     emit(ui, handle_of(ui, index), .Closed)
 }
 
@@ -229,6 +230,7 @@ can_close :: fn(ui : ptr[mut Ui], index : u32) -> bool {
     return made.placement.closes
         && !made.placement.window
         && made.shown
+        && !made.hidden
         && made.rect.max.x > made.rect.min.x
         && !is_tooltip(made)
         && group_of(ui, index) == ui.modals
@@ -361,10 +363,18 @@ tooltip_due :: fn(ui : ptr[mut Ui], g : ptr[imgui.ImGuiContext], made : ptr[mut 
 
 /** Submit the backdrop, under the top modal and over the rest: it takes the mouse from what's under it, and dims it. */
 submit_backdrop :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext]) {
-    if ui.modals == 0 {
+    // As much of it's seen as of the modal, or once there's none, of the last to leave
+    seen := cast[f32](0)
+    for index in ui.shown_surfaces {
+        made :: node_at(ui, index)
+        if is_modal(made) && (made.modal == ui.modals && !made.hidden || ui.modals == 0) {
+            seen = made.pose.opacity
+        }
+    }
+    if ui.modals == 0 && seen == 0 {
         return void
     }
-    flags :: imgui.ImGuiWindowFlags_NoDecoration
+    flags := imgui.ImGuiWindowFlags_NoDecoration
         | imgui.ImGuiWindowFlags_NoMove
         | imgui.ImGuiWindowFlags_NoSavedSettings
         | imgui.ImGuiWindowFlags_NoDocking
@@ -373,6 +383,9 @@ submit_backdrop :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext]) {
         | imgui.ImGuiWindowFlags_NoFocusOnAppearing
         | imgui.ImGuiWindowFlags_NoBringToFrontOnFocus
         | imgui.ImGuiWindowFlags_NoNav
+    if ui.modals == 0 {
+        flags |= imgui.ImGuiWindowFlags_NoInputs
+    }
     imgui.set_next_window_pos(g, f32.[0, 0])
     imgui.set_next_window_size(g, ui.display)
     imgui.push_style_var_float(g, .WindowBorderSize, 0)
@@ -380,7 +393,12 @@ submit_backdrop :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext]) {
     imgui.pop_style_var(g)
     if open {
         look :: look_of(&ui.theme, .Box, "backdrop", States_None)
-        imgui.draw_list_add_rect_filled(imgui.get_window_draw_list(g), f32.[0, 0], ui.display, look.background)
+        imgui.draw_list_add_rect_filled(
+            imgui.get_window_draw_list(g),
+            f32.[0, 0],
+            ui.display,
+            faded(look.background, seen)
+        )
     }
     imgui.end(g)
 }
@@ -519,7 +537,7 @@ hold_focus :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext]) {
     }
     for index in ui.shown_surfaces {
         made :: node_at(ui, index)
-        if is_modal(made) && made.modal == ui.modals {
+        if is_modal(made) && !made.hidden && made.modal == ui.modals {
             match imgui.find_window_by_id(g, made.imgui_id) {
                 case Some(window) => imgui.focus_window(g, window)
                 case None => {}

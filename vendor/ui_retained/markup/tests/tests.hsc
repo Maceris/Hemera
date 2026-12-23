@@ -1141,6 +1141,8 @@ themes_load #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
         \\token glass "#10203040"
         \\style button class=big background=glass text="#ffffff" corner=5 padding=3 padding-y=9 border=accent border-width=2
         \\style button class=big states="hovered held" background="#010203"
+        \\style box class=menu time=0.5 ease=in-out
+        \\style box class=menu states=appearing opacity=0 zoom=0.5 turn=-10 move-x=-4 move-y=8
     if !testing.expect(t, markup.load_theme(m, text), "a theme's loaded") {
         markup.log_issues(m)
         return .Error(.Failed)
@@ -1162,7 +1164,15 @@ themes_load #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
         "only all together"
     )
     testing.expect(t, ui.look_of(&u.theme, .Button, "primary", ui.States_None).background != 0, "over the default's")
+    begins :: ui.look_of(&u.theme, .Box, "menu", ui.States_Appearing)
+    testing.expect(t, begins.time == 0.5 && begins.ease == .InOut, "how it changes")
+    testing.expect(
+        t,
+        ui.same_pose(begins.pose, ui.Pose.{opacity = 0, zoom = 0.5, turn = -10, move_x = -4, move_y = 8}),
+        "and from what"
+    )
     cases :: Wrong.[
+        Wrong.{text = "style box ease=slow", line = 1, said = "it should be out, in"},
         Wrong.{text = "colour x", line = 1, said = "a theme has base, token and style, not colour"},
         Wrong.{text = "token x red", line = 1, said = "a token's colour should be like"},
         Wrong.{text = "token x \"#12345\"", line = 1, said = "a token's colour should be like"},

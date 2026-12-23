@@ -294,8 +294,18 @@ Node :: struct {
     // ---- Submitted
     /** Its rectangle on the display last frame, as scrolled: left, top, right, bottom. */
     rect : imgui.ImRect,
-    /** What states it was in last frame. */
+    /** What states it was in last frame; States_Leaving too for what's in one that's leaving. */
     states : States,
+    /** Its motion; null until it first has one. */
+    motion : ptr[mut Motion]?,
+    /** How it was drawn last frame, besides its colours: what its look and its motion come to. */
+    pose : Pose,
+    /** Whether it's drawn over its surface's edges, not clipped to them, as its pose has moved it. */
+    lifted : bool,
+    /** The last of the UI's frames it was drawn in; 0 for none. */
+    drawn : u64,
+    /** Whether it's hidden but still shown, on its way out (States_Leaving). */
+    leaving : bool,
 }
 
 /** No node: an index past every node's. */
@@ -378,6 +388,19 @@ Ui :: struct {
     ranked : RankedWindow[..],
     /** How often it's been laid out, for tests and tools. */
     layouts : u64,
+    /** How many frames there have been, and one. */
+    frames : u64 = 1,
+    /** How long the last frame was, in seconds: ImGui's io.delta_time. */
+    step : f32,
+    /** Whether anything was on its way to another look in the last frame, so the next is to be drawn too. */
+    moving : bool,
+    /**
+     * Whether nothing's to move or fade: each change is at once, for players who'd rather, and for tests that compare
+     * pictures. set_pose still does as it's asked.
+     */
+    still : bool,
+    /** How many nodes on their way out what's being submitted is in. */
+    inert : u32,
     /** Whether nodes are being submitted. */
     submitting : bool,
     /** What the last layout was for: the display's size. */
@@ -749,6 +772,11 @@ free_node :: fn(ui : ptr[mut Ui], index : u32) {
     free_text(made.icon)
     free_text(made.class)
     free_array(made.edit)
+    match made.motion {
+        case Some(motion) => free(motion)
+        case None => {}
+    }
+    made.motion = null
     if made.dock is_some {
         free_dock(made)
         for each, i in ui.dock_spaces {
@@ -852,7 +880,10 @@ set_edit :: fn(made : ptr[mut Node], text : string) {
     }
 }
 
-/** Show or hide a node; hidden, it and everything in it take no room. False if it's gone. */
+/**
+ * Show or hide a node; hidden, it and everything in it take no room, once it's left, if the theme has it do so
+ * (States_Leaving). False if it's gone.
+ */
 set_hidden :: fn(ui : ptr[mut Ui], handle : Handle, hidden : bool) -> bool {
     index :: index_of(ui, handle)
     if index == NO_NODE {
@@ -860,8 +891,14 @@ set_hidden :: fn(ui : ptr[mut Ui], handle : Handle, hidden : bool) -> bool {
     }
     made :: node_at(ui, index)
     if made.hidden != hidden {
-        made.hidden = hidden
-        ui.dirty = true
+        if hidden {
+            hide(ui, index)
+        }
+        else {
+            made.hidden = false
+            made.leaving = false
+            ui.dirty = true
+        }
     }
     return true
 }
@@ -889,8 +926,15 @@ set_class :: fn(ui : ptr[mut Ui], handle : Handle, class : string) -> bool {
     made :: node_at(ui, index)
     if !strings.equal(made.class, class) {
         copied :: copy_text(class)
+        was :: node_look(ui, made, made.states)
         free_text(made.class)
         made.class = copied
+        if made.motion is_none && made.drawn == ui.frames && node_look(ui, made, made.states).time > 0 {
+            // It changes from how it is, which nothing else remembers
+            motion :: motion_of(ui, made)
+            motion.shown = was
+            motion.to = was
+        }
         ui.dirty = true
     }
     return true

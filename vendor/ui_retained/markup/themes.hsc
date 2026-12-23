@@ -14,6 +14,8 @@ import ui_retained from "vendor:ui_retained"
  *     token overlay "#000000aa"
  *     style button class=primary background=accent text="#ffffff" corner=4
  *     style button class=primary states="hovered held" background=accent.hovered
+ *     style box class=menu time=0.15
+ *     style box class=menu states="appearing leaving" opacity=0 move-y=-6
  */
 
 /** A font themes can name. */
@@ -41,8 +43,8 @@ register_font :: fn(markup : ptr[mut Markup], name #escaping : string, font #esc
  *
  * What's in it is over ui_retained.default_theme, or, with "base none", over nothing. "token name colour" is a colour
  * by its name; "style kind" a rule, for the nodes of a kind if it's named, a class= and states= if they're given, those
- * separated by spaces: checked, focused, hovered, held, disabled. A colour is a token's name, or "#rrggbb" or
- * "#rrggbbaa"; image= is the name of one of the UI's images; lengths are pixels.
+ * separated by spaces: checked, focused, hovered, held, disabled, appearing, leaving. A colour is a token's name, or
+ * "#rrggbb" or "#rrggbbaa"; image= is the name of one of the UI's images; lengths are pixels.
  *
  * @param markup The markup.
  * @param text The text, KDL 2.0; not needed after.
@@ -179,6 +181,13 @@ read_style :: fn(compiler : ptr[mut Compiler], theme : ptr[mut ui_retained.Theme
             case "text" => style.text = paint_of(compiler, text)
             case "tint" => style.tint = paint_of(compiler, text)
             case "image" => style.image = keep(compiler.code, text)
+            case "opacity" => style.opacity = number_of_value(compiler, value, false)
+            case "zoom" => style.zoom = number_of_value(compiler, value, false)
+            case "turn" => style.turn = number_of_value(compiler, value, true)
+            case "move-x" => style.move_x = number_of_value(compiler, value, true)
+            case "move-y" => style.move_y = number_of_value(compiler, value, true)
+            case "time" => style.time = number_of_value(compiler, value, false)
+            case "ease" => style.ease = ease_of(compiler, text)
             case "corner" => style.corner = number_of_value(compiler, value, false)
             case "border-width" => style.border_width = number_of_value(compiler, value, false)
             case "padding" => {
@@ -234,6 +243,21 @@ paint_of :: fn(compiler : ptr[mut Compiler], text : string) -> ui_retained.Paint
     return ui_retained.Paint.{token = keep(compiler.code, text)}
 }
 
+/** How a look changes, by its name. */
+ease_of :: fn(compiler : ptr[mut Compiler], text : string) -> ui_retained.Ease {
+    match text {
+        case "out" => return .Out
+        case "linear" => return .Linear
+        case "in" => return .In
+        case "in-out" => return .InOut
+        case "back" => return .Back
+        case "bounce" => return .Bounce
+        case _ => {}
+    }
+    report(compiler, "it should be out, in, in-out, linear, back or bounce, not %", text)
+    return .Out
+}
+
 /** Read states separated by spaces. */
 states_of :: fn(compiler : ptr[mut Compiler], text : string) -> ui_retained.States {
     states := ui_retained.States_None
@@ -252,6 +276,8 @@ states_of :: fn(compiler : ptr[mut Compiler], text : string) -> ui_retained.Stat
             case "hovered" => states |= ui_retained.States_Hovered
             case "held" => states |= ui_retained.States_Held
             case "disabled" => states |= ui_retained.States_Disabled
+            case "appearing" => states |= ui_retained.States_Appearing
+            case "leaving" => states |= ui_retained.States_Leaving
             case _ => report(compiler, "there's no state called %", name)
         }
     }

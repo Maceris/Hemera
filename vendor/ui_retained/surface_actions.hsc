@@ -24,6 +24,21 @@ DockParams :: struct {
     node : string,
 }
 
+/** node.animate's parameters: animate's, that is a Pose's, a time and an ease. */
+AnimateParams :: struct {
+    /** The node's selector; empty for the node the action's from. */
+    node   : string,
+    move_x : f32,
+    move_y : f32,
+    zoom   : f32 = 1,
+    /** In degrees. */
+    turn : f32,
+    opacity : f32 = 1,
+    /** In seconds. */
+    time : f32 = 0.25,
+    ease : Ease,
+}
+
 /** action.run's parameters. */
 RunParams :: struct {
     /** The action's name, for one that's in a program's data. It's run with its parameters' defaults. */
@@ -37,6 +52,8 @@ RunParams :: struct {
  *   that's hidden by them has a Closed event, as if it closed by itself, so what it's bound to runs, the next frame.
  *   They fail if there's no such surface. Opening a window brings it to the front, or opens its tab, open or not.
  * - dock.reset(node: ""): put the windows of a dock space, by its selector, back where they start.
+ * - node.animate(node: "", move_x: 0, move_y: 0, zoom: 1, turn: 0, opacity: 1, time: 0.25, ease: 'Out'): draw a node
+ *   moved, scaled, turned or faded, and have it go back to how it is over a time (animate).
  * - action.run(name: ""): run another action, as a menu made from data does. It fails if there's none of the name, or
  *   it can't run now, or it fails.
  *
@@ -50,6 +67,7 @@ register_surface_actions :: fn(actions : ptr[mut Actions]) -> Result[void, Actio
     _ = register(actions, "surface.close", close_surface)?
     _ = register(actions, "surface.toggle", toggle_surface)?
     _ = register(actions, "dock.reset", reset_dock_named)?
+    _ = register(actions, "node.animate", animate_named)?
     _ = register(actions, "action.run", run_named)?
     return .Ok
 }
@@ -76,6 +94,26 @@ reset_dock_named :: fn(call : ptr[mut Call], params : ptr[DockParams]) -> Action
         )
     }
     return null
+}
+
+animate_named :: fn(call : ptr[mut Call], params : ptr[AnimateParams]) -> ActionError? {
+    ui :: call.ui or_return action_error("it's to be run by a UI")
+    from :: Pose.{
+        move_x = params.move_x,
+        move_y = params.move_y,
+        zoom = params.zoom,
+        turn = params.turn,
+        opacity = params.opacity,
+    }
+    node := call.event.node
+    if params.node.count > 0 {
+        found :: find(ui, params.node)
+        if found.count != 1 {
+            return action_error("% names % nodes, not one", params.node, found.count)
+        }
+        node = found.node
+    }
+    return if animate(ui, node, from, params.time, params.ease) { null } else { action_error("it's from no node") }
 }
 
 run_named :: fn(call : ptr[mut Call], params : ptr[RunParams]) -> ActionError? {
