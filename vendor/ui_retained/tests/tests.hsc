@@ -751,6 +751,64 @@ scales_typed_text_once #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     return run(t, scales_typed_text_once_test)
 }
 
+/** What an Immediate node's function found ImGui's font size to be. */
+note_font :: fn(g : ptr[mut imgui.ImGuiContext], u : ptr[mut ui.Ui], node : ui.Handle, user : rawptr) {
+    app_of(user).immediate_at.x = g.font_size
+}
+
+scales_everything_test :: fn(ctx : ptr[mut driver.ImGuiTestContext]) -> testing.Outcome {
+    app :: begin(ctx)
+    u :: &app.ui
+    t :: &ctx.t
+    main :: must(ctx, ui.add_surface(u, "main"))
+    label :: must(ctx, ui.add(u, main, "label", ui.Spec.{kind = .Label, text = "Some text"}))
+    button :: must(ctx, ui.add(u, main, "button", ui.Spec.{kind = .Button, text = "Go", padding_x = 7}))
+    wide := ui.Spec.{kind = .Immediate, width = layout.fixed(50), height = layout.fixed(20)}
+    wide.immediate = note_font
+    wide.user = ctx.vars
+    view :: must(ctx, ui.add(u, main, "view", wide))
+    menu :: must(
+        ctx,
+        ui.add_surface(u, "menu", ui.Placement.{attached = button, float = layout.Float.{shift_x = 5, shift_y = 3}})
+    )
+    _ = must(ctx, ui.add(u, menu, "item", ui.Spec.{kind = .Label, text = "Item"}))
+    testing.expect_ok(t, ui.bind(u, button, .Clicked, "count.add", Add.{}), "bound")
+    driver.yield(ctx, 2)
+    before :: ui.get(u, button) or_return .Error(.Failed)
+    was :: before^
+    text :: ui.get(u, label) or_return .Error(.Failed)
+    text_was :: text^
+    font :: app.immediate_at.x
+    layouts :: u.layouts
+    ui.set_scale(u, 2)
+    driver.yield(ctx, 2)
+    testing.expect_eq(t, u.layouts, layouts + 1, "laid out once for it")
+    now :: ui.get(u, button) or_return .Error(.Failed)
+    testing.expect_eq(t, now.h, was.h * 2, "a button's twice as high")
+    testing.expect_eq(t, now.rect.min.y, was.rect.min.y * 2, "and twice as far down")
+    testing.expect_eq(t, now.look.padding_x, 14, "its own padding's scaled")
+    text_now :: ui.get(u, label) or_return .Error(.Failed)
+    testing.expect(t, near(text_now.w, text_was.w * 2, 3), "text's twice as wide")
+    seen :: ui.get(u, view) or_return .Error(.Failed)
+    testing.expect_eq(t, seen.w, 100, "a fixed width")
+    testing.expect_eq(t, app.immediate_at.x, font * 2, "what's submitted by hand has text as large")
+    hung :: ui.get(u, menu) or_return .Error(.Failed)
+    testing.expect_eq(t, hung.rect.min.x, now.rect.min.x + 10, "a shift across")
+    testing.expect_eq(t, hung.rect.min.y, now.rect.max.y + 6, "and down")
+    steps := auto.Steps.{ctx = ctx, ui = u}
+    auto.click(&steps, "main/button")?
+    testing.expect_eq(t, app.count, 1, "it's clicked where it is")
+    testing.expect_eq(t, ctx.ui_context.font_size, font, "ImGui's own font's as it was")
+    ui.set_scale(u, 0)
+    testing.expect_eq(t, u.scale, ui.MIN_SCALE, "never nothing")
+    testing.expect_eq(t, ui.scale_to_fit(f32.[1920, 800], f32.[1280, 400]), 1.5, "the narrower way decides")
+    return .Ok
+}
+
+scales_everything #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    return run(t, scales_everything_test)
+}
+
 completes_while_typing_test :: fn(ctx : ptr[mut driver.ImGuiTestContext]) -> testing.Outcome {
     app :: begin(ctx)
     u :: &app.ui

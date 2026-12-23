@@ -57,7 +57,7 @@ NodeKind :: enum #backed_by(u8) {
  */
 ImmediateFn :: alias fn(g : ptr[mut imgui.ImGuiContext], ui : ptr[mut Ui], node : Handle, user : rawptr)
 
-/** How a node is made. Its strings are copied. */
+/** How a node is made. Its strings are copied. Its pixels are those of a UI at a scale of 1 (set_scale). */
 Spec :: struct {
     kind : NodeKind = .Box,
     /** A Label's, Button's or Checkbox's text, or what a TextInput starts with. UTF-8, shown as it is, "##" and all. */
@@ -265,7 +265,7 @@ Node :: struct {
     overlaid : bool,
     /** Whether it's shown: laid out, as neither it nor any node it's in is hidden. */
     shown : bool,
-    /** How it looks in no state. */
+    /** How it looks in no state, in the display's pixels, its spec's padding and gap over the theme's. */
     look : Look,
     /** Its left edge, in pixels from its surface's; inside a Scroll, as if that weren't scrolled. */
     x : f32,
@@ -319,6 +319,8 @@ Ui :: struct {
     dock_spaces : u32[..],
     /** Whether it's been said that ImGui's docking isn't enabled. */
     dock_warned : bool,
+    /** What its lengths and text are times: set_scale. */
+    scale : f32 = 1,
     /** How nodes look; call invalidate after changing it. */
     theme : Theme,
     /** The actions events are dispatched to; null until set, and it must outlive the UI. */
@@ -370,6 +372,8 @@ Ui :: struct {
     font_size : f32,
     /** What the last layout was for: ImGui's font. */
     font : ptr[mut imgui.ImFont]?,
+    /** What the last layout was for: how wide a scroll bar is, in the display's pixels. */
+    bar : f32,
     /** The layout's nodes. */
     tree : layout.Tree,
     /** The pool index of each of the layout's nodes. */

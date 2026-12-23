@@ -304,7 +304,10 @@ expressions_work_out #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
         Shown.{text = "{big} {small} {-small}", shown = "18446744073709551615 -5 5"},
         // A u128 is shown, compared and worked with whole, to an i128's largest, which it reads as past it
         Shown.{text = "{chips} {chips:.2}", shown = "123456789012345678901234567890 123456789012345678901234567890.00"},
-        Shown.{text = "{chips > 123456789012345678901234567889} {chips == big} {big < chips}", shown = "true false true"},
+        Shown.{
+            text = "{chips > 123456789012345678901234567889} {chips == big} {big < chips}",
+            shown = "true false true",
+        },
         Shown.{text = "{chips / 1000 % 1000} {chips / 10000000000000000000000000000.0}", shown = "567 12.345679"},
         Shown.{text = "{most} {debt}", shown = "170141183460469231731687303715884105727 -99999999999999999999"},
         Shown.{text = "{gold > 5 ? 'rich' : 'poor'}", shown = "rich"},
@@ -412,7 +415,11 @@ mistakes_are_reported #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
             line = 1,
             said = "it's either a whole number or text",
         },
-        Wrong.{text = "surface s { label \"{999999999999999999999999999999999999999}\" }", line = 1, said = "is too large"},
+        Wrong.{
+            text = "surface s { label \"{999999999999999999999999999999999999999}\" }",
+            line = 1,
+            said = "is too large",
+        },
         Wrong.{text = "surface s { label x visible=gold }", line = 1, said = "visible: it should be true or false"},
         Wrong.{text = "surface s { label x visible=\"open open\" }", line = 1, said = "there's more after the value"},
         Wrong.{

@@ -15,7 +15,7 @@
  * - Actions (actions.hsc) are registered once by name with a typed struct of parameters; buttons, markup, key bindings
  *   and tests all call the same ones. The package has a few of its own (surface_actions.hsc).
  * - How it looks is a Theme (theme.hsc): colours by name, and styles by kind, class and state. Nothing's inherited from
- *   a parent.
+ *   a parent. One factor scales it all, for any display (scale.hsc).
  * - A tree can also be written in files, over the program's own data, and loaded again as they're edited:
  *   vendor:ui_retained/markup.
  * - Lua scripts can call its actions, change its nodes, and wait for what a user does: vendor:ui_retained/scripts.

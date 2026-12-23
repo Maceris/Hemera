@@ -28,7 +28,7 @@ rgba :: fn(r : u32, g : u32, b : u32, a : u32 = 255) -> Paint {
     return Paint.{colour = imgui.im_col32(r, g, b, a)}
 }
 
-/** What a rule sets; a null field leaves what the rules before it set. Lengths are in pixels. */
+/** What a rule sets; a null field leaves what the rules before it set. Lengths are in pixels, at a scale of 1. */
 Style :: struct {
     /** What a node's rectangle is filled with. */
     background : Paint?,
@@ -47,8 +47,8 @@ Style :: struct {
     /** Room between its children. Not in a rule for states. */
     gap : f32?,
     /**
-     * Its text's size, in pixels as they are; 0 for ImGui's current size, which ImGui's own scales are already in
-     * (style.font_scale_main and font_scale_dpi). Not in a rule for states.
+     * Its text's size, in pixels, which ImGui's own scales (style.font_scale_main and font_scale_dpi) don't change; 0
+     * for ImGui's current size, which they're already in. Not in a rule for states.
      */
     text_size : f32?,
     /** Its text's font, from the context's atlas; it must outlive the theme's use. Not in a rule for states. */

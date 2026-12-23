@@ -403,7 +403,7 @@ submit_window :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext], index : u
     text_buffer.append(&name, made.id)
     // Where it starts, if ImGui doesn't know it yet
     bar :: imgui.get_frame_height(g)
-    shift :: &made.placement.float
+    shift :: scaled_float(ui, made.placement.float)
     imgui.set_next_window_pos(g, f32.[made.x + shift.shift_x, made.y + shift.shift_y], .FirstUseEver)
     // A place would undock it
     g.next_window_data.pos_undock = false

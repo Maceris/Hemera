@@ -62,13 +62,14 @@ lay_out :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext]) {
     ui.display = g.io.display_size
     ui.font_size = g.font_size
     ui.font = g.font
+    ui.bar = g.style.scrollbar_size * ui.scale
     drop_tooltips(ui)
     for index in cast[u32](0)..<cast[u32](ui.nodes.count) {
         made :: node_at(ui, index)
         made.shown = false
         made.bar = 0
         if made.alive {
-            made.look = look_of(&ui.theme, made.spec.kind, made.class, States_None)
+            made.look = node_look(ui, made, States_None)
         }
     }
     runtime.array_reset(&ui.shown_surfaces)
@@ -142,7 +143,7 @@ lay_out_surface :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext], surface
                     }
                 )
                 runtime.array_add(&ui.order, NO_NODE)
-                by := placement.float
+                by := scaled_float(ui, placement.float)
                 by.to = stand_in
                 float = by
             }
@@ -155,7 +156,7 @@ lay_out_surface :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext], surface
             placed :: layout.node(&ui.tree, cast[u32](i))
             made :: node_at(ui, index)
             if made.spec.kind == .Scroll && made.bar == 0 && placed.content_h > placed.h + 0.5 {
-                made.bar = g.style.scrollbar_size
+                made.bar = ui.bar
                 again = true
             }
         }
@@ -209,18 +210,18 @@ add_to_layout :: fn(ui : ptr[mut Ui], index : u32, parent : u32, float : layout.
         &ui.tree,
         parent,
         layout.Node.{
-            width = if given { layout.fixed(made.window_size.x) } else { made.spec.width },
-            height = if given { layout.fixed(max(made.window_size.y, 0)) } else { made.spec.height },
+            width = if given { layout.fixed(made.window_size.x) } else { scaled_axis(ui, made.spec.width) },
+            height = if given { layout.fixed(max(made.window_size.y, 0)) } else { scaled_axis(ui, made.spec.height) },
             direction = direction,
-            padding_x = made.spec.padding_x or_else made.look.padding_x,
-            padding_y = made.spec.padding_y or_else made.look.padding_y,
-            gap = made.spec.gap or_else made.look.gap,
+            padding_x = made.look.padding_x,
+            padding_y = made.look.padding_y,
+            gap = made.look.gap,
             align_x = made.spec.align_x,
             align_y = made.spec.align_y,
             anchor_x = made.spec.anchor_x,
             anchor_y = made.spec.anchor_y,
-            shift_x = made.spec.shift_x,
-            shift_y = made.spec.shift_y,
+            shift_x = scaled(ui, made.spec.shift_x),
+            shift_y = scaled(ui, made.spec.shift_y),
             float = float,
             bar = made.bar,
             measured = !box,
@@ -275,7 +276,7 @@ measure_text :: fn(g : ptr[mut imgui.ImGuiContext], look : Look, text : string, 
 content_width :: fn(data : rawptr, at : u32) -> layout.Width {
     measuring :: cast[ptr[mut Measuring]](data)
     made :: measured_node(measuring, at)
-    padding :: 2 * (made.spec.padding_x or_else made.look.padding_x)
+    padding :: 2 * made.look.padding_x
     text :: measure_text(measuring.g, made.look, made.text, 0)
     match made.spec.kind {
         case .Label => {
@@ -304,7 +305,7 @@ content_width :: fn(data : rawptr, at : u32) -> layout.Width {
             return layout.Width.{want = text.x + hint + padding, least = text.x + hint + padding}
         }
         case .Checkbox => {
-            size :: text.y + (made.spec.gap or_else made.look.gap) + text.x + padding
+            size :: text.y + made.look.gap + text.x + padding
             return layout.Width.{want = size, least = size}
         }
         // Room for some twenty characters, and no less than a few
@@ -325,7 +326,7 @@ content_height :: fn(data : rawptr, at : u32, width : f32) -> f32 {
     if made.spec.kind == .Immediate || made.spec.kind == .DockSpace {
         return 0
     }
-    padding :: 2 * (made.spec.padding_y or_else made.look.padding_y)
+    padding :: 2 * made.look.padding_y
     // Half a pixel over, so rounding never wraps a line that fits exactly
     wrap :: if made.spec.kind == .Label { max(wrap_width(made, width), 1) } else { cast[f32](0) }
     return measure_text(measuring.g, made.look, made.text, wrap).y + padding
@@ -333,7 +334,7 @@ content_height :: fn(data : rawptr, at : u32, width : f32) -> f32 {
 
 /** The width a Label's text wraps to, measured and drawn alike. */
 wrap_width :: fn(made : ptr[Node], width : f32) -> f32 {
-    return width - 2 * (made.spec.padding_x or_else made.look.padding_x) + 0.5
+    return width - 2 * made.look.padding_x + 0.5
 }
 
 // ---- Submission
@@ -345,7 +346,9 @@ submit_surface :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext], index : 
         return void
     }
     if made.placement.window {
+        push_scale(ui, g)
         submit_window(ui, g, index)
+        pop_scale(ui, g)
         return void
     }
     follow :: made.placement.attached.generation != 0
@@ -368,6 +371,7 @@ submit_surface :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext], index : 
     if made.placement.layer == .Background {
         flags |= imgui.ImGuiWindowFlags_NoBringToFrontOnFocus
     }
+    push_scale(ui, g)
     imgui.set_next_window_pos(g, f32.[made.x, made.y])
     // At least a pixel: a size of 0 would fit the window to its content
     imgui.set_next_window_size(g, f32.[max(made.w, 1), max(made.h, 1)])
@@ -381,6 +385,7 @@ submit_surface :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext], index : 
         submit_node(ui, g, index, f32.[0, 0], made.disabled)
     }
     imgui.end(g)
+    pop_scale(ui, g)
 }
 
 /** Place an attached surface by its node, as submitted; false if that isn't on show. */
@@ -402,7 +407,7 @@ follow_node :: fn(ui : ptr[mut Ui], made : ptr[mut Node]) -> bool {
         above = area.parent
     }
     made.x, made.y = layout.place_float(
-        made.placement.float,
+        scaled_float(ui, made.placement.float),
         layout.Place.{x = rect.min.x, y = rect.min.y, w = rect.max.x - rect.min.x, h = rect.max.y - rect.min.y},
         made.w,
         made.h,
@@ -508,15 +513,12 @@ action_disabled :: fn(ui : ptr[mut Ui], made : ptr[Node]) -> bool {
 /** Record a node's states, giving how it looks in them. */
 note_states :: fn(ui : ptr[mut Ui], made : ptr[mut Node], states : States) -> Look {
     made.states = states
-    return if states == States_None { made.look } else { look_of(&ui.theme, made.spec.kind, made.class, states) }
+    return if states == States_None { made.look } else { node_look(ui, made, states) }
 }
 
 /** The top left of a node's content, inside its padding. */
 content_corner :: fn(made : ptr[Node], look : Look) -> imgui.ImVec2 {
-    return f32.[
-        made.rect.min.x + (made.spec.padding_x or_else look.padding_x),
-        made.rect.min.y + (made.spec.padding_y or_else look.padding_y)
-    ]
+    return f32.[made.rect.min.x + look.padding_x, made.rect.min.y + look.padding_y]
 }
 
 /** Draw a node's background and border. */
@@ -646,12 +648,12 @@ submit_control :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext], index : 
         list :: imgui.get_window_draw_list(g)
         imgui.render_check_mark(list, f32.[corner.x + inset, corner.y + inset], look.text, text.y - 2 * inset)
     }
-    draw_text(g, made, look, f32.[corner.x + text.y + (made.spec.gap or_else look.gap), corner.y], 0)
+    draw_text(g, made, look, f32.[corner.x + text.y + look.gap, corner.y], 0)
 }
 
 /** Draw a Button's text at its near end, and its hint at its far end, half as strong; height is a line's. */
 draw_hinted :: fn(g : ptr[mut imgui.ImGuiContext], made : ptr[Node], look : Look, height : f32) {
-    padding :: made.spec.padding_x or_else look.padding_x
+    padding :: look.padding_x
     y :: made.rect.min.y + max((made.h - height) / 2, 0)
     draw_text(g, made, look, f32.[made.rect.min.x + padding, y], 0)
     font, size :: font_of(g, look)
@@ -676,11 +678,7 @@ submit_input :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext], index : u3
     draw_box(g, made, look)
     font, size :: font_of(g, look)
     imgui.push_font(g, font, size_to_push(g, size))
-    imgui.push_style_var(
-        g,
-        .FramePadding,
-        f32.[made.spec.padding_x or_else look.padding_x, made.spec.padding_y or_else look.padding_y]
-    )
+    imgui.push_style_var(g, .FramePadding, f32.[look.padding_x, look.padding_y])
     imgui.push_style_var_float(g, .FrameBorderSize, 0)
     // The box is drawn already, as the look has it, and how it shows it's focused
     for colour in imgui.ImGuiCol.[.FrameBg, .FrameBgHovered, .FrameBgActive, .NavCursor] {
