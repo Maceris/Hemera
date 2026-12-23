@@ -17,9 +17,9 @@
  *   through its type's description, so nothing's registered or copied (values.hsc, expressions.hsc).
  * - Everything's checked as it's loaded: elements, attributes, names, types, actions and their parameters, each with
  *   its line and column (Markup.issues). Markup with anything wrong changes nothing.
- * - Elements (declarations.hsc): surface, row, column, overlay, scroll, label, button, checkbox, text-input, spacer,
- *   dock-space, window, and view, a function the program registered. "for item in=list key=expression" has what's in it
- *   once for each element.
+ * - Elements (declarations.hsc): surface, row, column, overlay, scroll, label, button, checkbox, text-input, image,
+ *   spacer, dock-space, window, and view, a function the program registered. "for item in=list key=expression" has
+ *   what's in it once for each element.
  * - "template name parameters.." is an element of the markup's own, with $parameter where it's to be, one given #null
  *   as if it weren't given, and children where what it's used with goes. "children footer" is a slot, which a use gives
  *   with "slot footer { .. }". import "controls.kdl" brings another file's templates (Markup.import_file).
@@ -56,6 +56,8 @@
  * - The program's key bindings (vendor:ui_retained/bindings) are shown as they are now: key_of('game.roll') in an
  *   expression is an input's keys, a tooltip has after it the keys that do what the element's on-click does, and a
  *   button with keys=#true has them at its far end, as a menu's items do.
+ * - image "die-{face}" shows an image the program gave the UI (ui_retained.set_image), fit=contain, cover or stretch,
+ *   and a button has one before its text with icon="coin".
  * - script="shop.lua#greet" is a script that runs for as long as the element's there (vendor:ui_retained/scripts).
  * - Ids are as in ui_retained; an element without one is "label-1" and so on. One right in a "for" has the element's
  *   key after it: "buy.hammer".

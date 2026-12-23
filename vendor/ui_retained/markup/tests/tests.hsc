@@ -720,6 +720,35 @@ translate :: fn(user : rawptr, key : string) -> string? {
     return if strings.equal(key, "HELLO") { "Bonjour, {name}" } else { null }
 }
 
+images_are_named #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    app :: begin()
+    defer finish(app)
+    text ::
+        \\surface s {
+        \\    image "mood-{mood}" id=mood fit=cover width=40 padding=2
+        \\    image plain
+        \\    button Buy id=buy icon="{gold > 5 ? 'coin' : 'none'}"
+        \\}
+    if !load(t, app, text) {
+        return .Error(.Failed)
+    }
+    testing.expect_eq(t, text_at(app, "s/mood"), "mood-Busy", "an image's name, with a value")
+    testing.expect(t, node_of(app, "s/mood").spec.fit == .Cover, "how it fits")
+    testing.expect_eq(t, ui.find(&app.ui, "s/kind=image").count, 2, "found by their kind")
+    testing.expect_eq(t, node_of(app, "s/buy").icon, "coin", "a button's icon")
+    app.shop.gold = 0
+    markup.refresh(its(app))
+    testing.expect_eq(t, node_of(app, "s/buy").icon, "none", "as its value changes")
+    testing.expect(t, markup.load_theme(its(app), "style button image=\"frame\" tint=\"#ff0000\""), "a theme's")
+    look :: ui.look_of(&app.ui.theme, .Button, "", ui.States_None)
+    testing.expect_eq(t, look.image, "frame", "a background's name")
+    testing.expect_eq(t, look.tint, imgui.im_col32(255, 0, 0, 255), "and its tint")
+    for wrong in string.["surface s { image }", "surface s { image a fit=tile }", "surface s { label a icon=b }"] {
+        testing.expect(t, !markup.load(its(app), wrong), wrong)
+    }
+    return .Ok
+}
+
 texts_are_translated #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     app :: begin()
     defer finish(app)

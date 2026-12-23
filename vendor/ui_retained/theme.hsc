@@ -36,6 +36,13 @@ Style :: struct {
     border : Paint?,
     /** Its text's colour, and a check mark's. */
     text : Paint?,
+    /**
+     * The name of an image drawn over its background and under its border, stretched to its rectangle as Image.edges
+     * says; empty for none.
+     */
+    image : string?,
+    /** What the colours of its images are times: that one, an Image's own and a Button's icon. White at first. */
+    tint : Paint?,
     /** Its corners' radius. */
     corner : f32?,
     /** Its border's thickness. */
@@ -136,9 +143,12 @@ colour_in :: fn(theme : ptr[Theme], paint : Paint) -> u32 {
 
 /** A style with every field decided: how a node is drawn. Colours as imgui.im_col32 makes them. */
 Look :: struct {
-    background   : u32,
-    border       : u32,
-    text         : u32 = 0xffffffff,
+    background : u32,
+    border : u32,
+    text : u32 = 0xffffffff,
+    /** An image's name; empty for none. */
+    image        : string,
+    tint         : u32 = 0xffffffff,
     corner       : f32,
     border_width : f32 = 1,
     padding_x    : f32,
@@ -186,6 +196,11 @@ look_of :: fn(theme : ptr[Theme], kind : NodeKind, class : string, states : Stat
             case Some(paint) => look.text = colour_in(theme, paint)
             case None => {}
         }
+        match style.tint {
+            case Some(paint) => look.tint = colour_in(theme, paint)
+            case None => {}
+        }
+        look.image = style.image or_else look.image
         look.corner = style.corner or_else look.corner
         look.border_width = style.border_width or_else look.border_width
         if rule.states != States_None {
@@ -285,8 +300,14 @@ default_theme :: fn() -> Theme {
     for kind in NodeKind.[.Button, .TextInput] {
         add_rule(
             &theme,
-            Rule.{kind = kind, style = Style.{background = token("control"), corner = 4, padding_x = 10, padding_y = 5}}
+            Rule.{
+                kind = kind,
+                style = Style.{background = token("control"), corner = 4, padding_x = 10, padding_y = 5, gap = 6},
+            }
         )
+    }
+    for kind in NodeKind.[.Button, .Image] {
+        add_rule(&theme, Rule.{kind = kind, states = States_Disabled, style = Style.{tint = rgba(255, 255, 255, 110)}})
     }
     add_rule(&theme, Rule.{kind = .Checkbox, style = Style.{background = token("control"), corner = 3, gap = 6}})
     for kind in NodeKind.[.Button, .Checkbox, .TextInput] {

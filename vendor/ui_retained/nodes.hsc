@@ -2,6 +2,7 @@ package ui_retained
 
 import intrinsics from "base:intrinsics"
 import runtime from "base:runtime"
+import maps from "std:maps"
 import strings from "std:strings"
 import layout from "std:ui/layout"
 import imgui from "vendor:imgui"
@@ -43,6 +44,11 @@ NodeKind :: enum #backed_by(u8) {
      * have ImGuiConfigFlags_DockingEnable. Its size is to be other than fit.
      */
     DockSpace,
+    /**
+     * An image of the UI's (set_image), whose name is its text. Its size, where its spec says fit, is the image's, or
+     * for one way that's fixed, what keeps the image's shape.
+     */
+    Image,
 }
 
 /**
@@ -62,6 +68,10 @@ Spec :: struct {
     kind : NodeKind = .Box,
     /** A Label's, Button's or Checkbox's text, or what a TextInput starts with. UTF-8, shown as it is, "##" and all. */
     text : string,
+    /** What a Button has before its text: an image's name (set_icon); empty for none. */
+    icon : string,
+    /** How an Image's put in its rectangle. */
+    fit : ImageFit = .Contain,
     /** Its class, which the theme's rules know it by; empty for none. */
     class : string,
     /** Its width: fit, grow, fixed or percent, of std:ui/layout. */
@@ -224,12 +234,14 @@ Node :: struct {
     id : string,
     /** Its path of ids, hashed as ImGui hashes nested IDs: its ImGui ID. */
     imgui_id : imgui.ImGuiID,
-    /** What it was made with, but text, class and what follows, which are the node's own. */
+    /** What it was made with, but text, icon, class and what follows, which are the node's own. */
     spec : Spec,
     /** Its text; for a TextInput, unused: text_of reads edit. */
     text : string,
     /** What a Button has at its far end: set_hint. */
     hint : string,
+    /** A Button's image's name: set_icon. */
+    icon : string,
     /** Its class. */
     class : string,
     /** Whether it's hidden, itself. */
@@ -323,6 +335,8 @@ Ui :: struct {
     scale : f32 = 1,
     /** How nodes look; call invalidate after changing it. */
     theme : Theme,
+    /** The images nodes and the theme show, by name: set_image. */
+    images : maps.HashMap[string, Image, maps.hash_string],
     /** The actions events are dispatched to; null until set, and it must outlive the UI. */
     actions : ptr[mut Actions]?,
     /** The last frame's events, and those emitted since. */
@@ -405,6 +419,7 @@ free_ui :: fn(ui : ptr[mut Ui]) {
     runtime.array_free(&ui.ranked)
     layout.free_tree(&ui.tree)
     free_theme(&ui.theme)
+    free_images(ui)
 }
 
 /** Have the tree laid out again next frame, after changing something no function here changes, like the theme. */
@@ -564,6 +579,7 @@ new_node :: fn(ui : ptr[mut Ui], parent : u32, id : string, spec #escaping : Spe
         id = copy_text(id),
         imgui_id = imgui.im_hash_str(id, seed),
         spec = spec,
+        icon = copy_text(spec.icon),
         class = copy_text(spec.class),
         hidden = spec.hidden,
         disabled = spec.disabled,
@@ -571,6 +587,7 @@ new_node :: fn(ui : ptr[mut Ui], parent : u32, id : string, spec #escaping : Spe
     }
     // The node's own copies are what's read; the caller's go
     made.spec.text = ""
+    made.spec.icon = ""
     made.spec.class = ""
     if spec.kind == .TextInput {
         room, failure :: new_array(u8, spec.capacity + 1)
@@ -729,6 +746,7 @@ free_node :: fn(ui : ptr[mut Ui], index : u32) {
     free_text(made.id)
     free_text(made.text)
     free_text(made.hint)
+    free_text(made.icon)
     free_text(made.class)
     free_array(made.edit)
     if made.dock is_some {
@@ -879,7 +897,7 @@ set_class :: fn(ui : ptr[mut Ui], handle : Handle, class : string) -> bool {
 }
 
 /**
- * Change how a node's laid out: its spec's sizes, direction, alignment, anchors, shifts, padding and gap, and an
+ * Change how a node's laid out: its spec's sizes, direction, alignment, anchors, shifts, padding, gap and fit, and an
  * Immediate node's function and user. The spec's other fields aren't used.
  *
  * @param ui The UI.
@@ -898,6 +916,7 @@ set_spec :: fn(ui : ptr[mut Ui], handle : Handle, spec #escaping : Spec) -> bool
     made.spec.kind = kept.kind
     made.spec.capacity = kept.capacity
     made.spec.text = ""
+    made.spec.icon = ""
     made.spec.class = ""
     ui.dirty = true
     return true

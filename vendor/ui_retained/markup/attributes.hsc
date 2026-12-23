@@ -24,17 +24,17 @@ Attribute :: struct {
 }
 
 /** Every element but For and Dock. */
-EVERY : u32 : 0x57ff
+EVERY : u32 : 0xd7ff
 /** Those that hold others. */
 BOXES : u32 : 0x401f
 /** Those in the layout of others. */
-PLACED : u32 : 0x17fe
+PLACED : u32 : 0x97fe
 /** Surface and Window. */
 SURFACES : u32 : 0x4001
 /** Those with text. */
 TEXTS : u32 : 0x1e0
-/** Those with padding: BOXES and TEXTS. */
-PADDED : u32 : 0x41ff
+/** Those with padding: BOXES, TEXTS and Image. */
+PADDED : u32 : 0xc1ff
 
 ATTRIBUTES :: Attribute.[
     Attribute.{name = "id", elements = EVERY},
@@ -51,8 +51,10 @@ ATTRIBUTES :: Attribute.[
     Attribute.{name = "shift-y", elements = EVERY},
     Attribute.{name = "visible", elements = EVERY},
     Attribute.{name = "enabled", elements = EVERY},
-    Attribute.{name = "tooltip", elements = 0x7fe},
+    Attribute.{name = "tooltip", elements = 0x87fe},
     Attribute.{name = "keys", elements = 0x40},
+    Attribute.{name = "icon", elements = 0x40},
+    Attribute.{name = "fit", elements = 0x8000},
     Attribute.{name = "script", elements = EVERY},
     Attribute.{name = "padding", elements = PADDED},
     Attribute.{name = "padding-x", elements = PADDED},
@@ -84,7 +86,7 @@ ATTRIBUTES :: Attribute.[
 
 /** Read an element's arguments and properties. */
 compile_attributes :: fn(compiler : ptr[mut Compiler], node : ptr[kdl.Node], decl : ptr[mut Decl]) {
-    has_text :: (bit(decl.element) & TEXTS) != 0
+    has_text :: (bit(decl.element) & TEXTS) != 0 || decl.element == .Image
     for &argument, i in node.arguments {
         compiler.where = argument.position
         given :: substitute(compiler, argument)
@@ -103,8 +105,15 @@ compile_attributes :: fn(compiler : ptr[mut Compiler], node : ptr[kdl.Node], dec
             set_view(compiler, decl, text_of_value(&given))
         }
         else if has_text {
-            note_source(compiler, "text", &given)
-            decl.text = text_of_attribute(compiler, &given)
+            if decl.element == .Image {
+                // A name, not to be looked up as a text
+                note_source(compiler, "image", &given)
+                decl.text = compile_text(compiler, text_of_value(&given))
+            }
+            else {
+                note_source(compiler, "text", &given)
+                decl.text = text_of_attribute(compiler, &given)
+            }
         }
         else {
             report(compiler, "a % takes no value without a name", node.name)
@@ -115,6 +124,9 @@ compile_attributes :: fn(compiler : ptr[mut Compiler], node : ptr[kdl.Node], dec
     }
     if decl.element == .View && node.arguments.count == 0 {
         report(compiler, "a view needs the name of one the program registered")
+    }
+    if decl.element == .Image && node.arguments.count == 0 {
+        report(compiler, "an image needs the name of one, like: image \"dice\"")
     }
     for &property in node.properties {
         compiler.where = property.value.position
@@ -187,6 +199,13 @@ compile_attribute :: fn(compiler : ptr[mut Compiler], decl : ptr[mut Decl], name
         case "enabled" => decl.enabled = condition_of_value(compiler, value)
         case "checked" => decl.checked = condition_of_value(compiler, value)
         case "tooltip" => decl.tooltip = text_of_attribute(compiler, value)
+        case "icon" => decl.icon = compile_text(compiler, text_of_value(value))
+        case "fit" => match text_of_value(value) {
+            case "contain" => spec.fit = .Contain
+            case "cover" => spec.fit = .Cover
+            case "stretch" => spec.fit = .Stretch
+            case _ => report(compiler, "it should be contain, cover or stretch, not %", text_of_value(value))
+        }
         case "keys" => decl.keys = bool_of_value(compiler, value)
         case "title" => decl.text = text_of_attribute(compiler, value)
         case "text" => {

@@ -69,7 +69,8 @@ value_now :: fn(markup : ptr[mut Markup], decl : ptr[Decl], attribute : string) 
         return ui_retained.copy_text(if holds(markup, condition, false) { "true" } else { "false" })
     }
     text :: match attribute {
-        case "text", "title" => decl.text
+        case "text", "title", "image" => decl.text
+        case "icon" => decl.icon
         case "class" => decl.class
         case "tooltip" => decl.tooltip
         case "width" => decl.width

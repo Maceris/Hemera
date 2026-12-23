@@ -302,16 +302,34 @@ content_width :: fn(data : rawptr, at : u32) -> layout.Width {
             else {
                 cast[f32](0)
             }
-            return layout.Width.{want = text.x + hint + padding, least = text.x + hint + padding}
+            icon :: image_size(measuring.ui, made.icon).x + icon_gap(made)
+            whole :: icon + text.x + hint + padding
+            return layout.Width.{want = whole, least = whole}
         }
         case .Checkbox => {
             size :: text.y + made.look.gap + text.x + padding
             return layout.Width.{want = size, least = size}
         }
+        case .Image => {
+            size :: image_size(measuring.ui, made.text)
+            tall :: scaled_axis(measuring.ui, made.spec.height)
+            across :: if tall.kind == .Fixed && size.y > 0 {
+                max(tall.value - 2 * made.look.padding_y, 0) * size.x / size.y
+            }
+            else {
+                size.x
+            }
+            return layout.Width.{want = across + padding, least = across + padding}
+        }
         // Room for some twenty characters, and no less than a few
         case .TextInput => return layout.Width.{want = text.y * 10 + padding, least = text.y * 2 + padding}
         case _ => return layout.Width.{}
     }
+}
+
+/** The room between a Button's icon and its text; none if it hasn't both. */
+icon_gap :: fn(made : ptr[Node]) -> f32 {
+    return if made.icon.count > 0 && made.text.count > 0 { made.look.gap } else { 0 }
 }
 
 /** The least room between a Button's text and its hint, by the text's size: two lines' height. */
@@ -327,9 +345,22 @@ content_height :: fn(data : rawptr, at : u32, width : f32) -> f32 {
         return 0
     }
     padding :: 2 * made.look.padding_y
+    if made.spec.kind == .Image {
+        size :: image_size(measuring.ui, made.text)
+        across :: max(width - 2 * made.look.padding_x, 0)
+        // As its width has it, larger than it is only if that's fixed
+        by :: if size.x > 0 && (made.spec.width.kind != .Fit || across < size.x) { across / size.x } else { 1 }
+        fixed :: made.spec.height.kind == .Fixed
+        return (if fixed { size.y } else { size.y * by }) + padding
+    }
     // Half a pixel over, so rounding never wraps a line that fits exactly
     wrap :: if made.spec.kind == .Label { max(wrap_width(made, width), 1) } else { cast[f32](0) }
-    return measure_text(measuring.g, made.look, made.text, wrap).y + padding
+    text :: measure_text(measuring.g, made.look, made.text, wrap).y
+    if made.spec.kind == .Button && made.icon.count > 0 {
+        icon :: image_size(measuring.ui, made.icon).y
+        return (if made.text.count > 0 { max(text, icon) } else { icon }) + padding
+    }
+    return text + padding
 }
 
 /** The width a Label's text wraps to, measured and drawn alike. */
@@ -460,15 +491,30 @@ submit_node :: fn(
             look :: note_states(ui, made, states)
             if !made.placement.window {
                 // ImGui draws a window's, under its frame
-                draw_box(g, made, look)
+                draw_box(ui, g, made, look)
             }
             submit_children(ui, g, made.first, inside, off)
         }
         case .Scroll => submit_scroll(ui, g, index, inside, off)
         case .Label => {
             look :: note_states(ui, made, if off { States_Disabled } else { States_None })
-            draw_box(g, made, look)
+            draw_box(ui, g, made, look)
             draw_text(g, made, look, content_corner(made, look), wrap_width(made, made.w))
+        }
+        case .Image => {
+            look :: note_states(ui, made, if off { States_Disabled } else { States_None })
+            draw_box(ui, g, made, look)
+            inset :: f32.[look.padding_x, look.padding_y]
+            draw_image(
+                ui,
+                g,
+                made.text,
+                made.rect.min + inset,
+                made.rect.max - inset,
+                made.spec.fit,
+                look.tint,
+                look.corner
+            )
         }
         case .Button, .Checkbox => submit_control(ui, g, index, off)
         case .TextInput => submit_input(ui, g, index, off)
@@ -522,14 +568,15 @@ content_corner :: fn(made : ptr[Node], look : Look) -> imgui.ImVec2 {
 }
 
 /** Draw a node's background and border. */
-draw_box :: fn(g : ptr[mut imgui.ImGuiContext], made : ptr[Node], look : Look) {
-    draw_rect(g, made.rect.min, made.rect.max, look)
+draw_box :: fn(ui : ptr[Ui], g : ptr[mut imgui.ImGuiContext], made : ptr[Node], look : Look) {
+    draw_rect(ui, g, made.rect.min, made.rect.max, look)
 }
 
-/** Draw a rectangle filled and bordered as a look says. */
-draw_rect :: fn(g : ptr[mut imgui.ImGuiContext], low : imgui.ImVec2, high : imgui.ImVec2, look : Look) {
+/** Draw a rectangle filled and bordered as a look says, its image between. */
+draw_rect :: fn(ui : ptr[Ui], g : ptr[mut imgui.ImGuiContext], low : imgui.ImVec2, high : imgui.ImVec2, look : Look) {
     list :: imgui.get_window_draw_list(g)
     imgui.draw_list_add_rect_filled(list, low, high, look.background, look.corner)
+    draw_image(ui, g, look.image, low, high, .Stretch, look.tint, look.corner)
     if look.border_width > 0 && (look.border & imgui.IM_COL32_A_MASK) != 0 {
         imgui.draw_list_add_rect(list, low, high, look.border, look.corner, look.border_width)
     }
@@ -553,7 +600,7 @@ submit_scroll :: fn(
     disabled : bool
 ) {
     made :: node_at(ui, index)
-    draw_box(g, made, note_states(ui, made, if disabled { States_Disabled } else { States_None }))
+    draw_box(ui, g, made, note_states(ui, made, if disabled { States_Disabled } else { States_None }))
     imgui.set_cursor_screen_pos(g, made.rect.min)
     imgui.push_style_var(g, .WindowPadding, f32.[0, 0])
     // A surface's own ID is its window's, which nothing in it may have. No node's id has a space, so this is no node's
@@ -632,17 +679,25 @@ submit_control :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext], index : 
     }
     text :: measure_text(g, look, made.text, 0)
     if !checkable {
-        draw_box(g, made, look)
-        if made.hint.count > 0 {
-            draw_hinted(g, made, look, text.y)
-            return void
+        draw_box(ui, g, made, look)
+        room :: made.rect.max - made.rect.min - f32.[2 * look.padding_x, 2 * look.padding_y]
+        icon :: fit_within(image_size(ui, made.icon), room)
+        gap :: icon_gap(made)
+        // Together in the middle, or with a hint, at its near end
+        start :: if made.hint.count > 0 { look.padding_x } else { max((made.w - icon.x - gap - text.x) / 2, 0) }
+        if made.icon.count > 0 {
+            low :: f32.[made.rect.min.x + start, made.rect.min.y + (made.h - icon.y) / 2]
+            draw_image(ui, g, made.icon, low, low + icon, .Contain, look.tint, 0)
         }
-        at :: f32.[made.rect.min.x + max((made.w - text.x) / 2, 0), made.rect.min.y + max((made.h - text.y) / 2, 0)]
-        draw_text(g, made, look, at, 0)
+        y :: made.rect.min.y + max((made.h - text.y) / 2, 0)
+        draw_text(g, made, look, f32.[made.rect.min.x + start + icon.x + gap, y], 0)
+        if made.hint.count > 0 {
+            draw_hint(g, made, look, y)
+        }
         return void
     }
     corner :: content_corner(made, look)
-    draw_rect(g, corner, f32.[corner.x + text.y, corner.y + text.y], look)
+    draw_rect(ui, g, corner, f32.[corner.x + text.y, corner.y + text.y], look)
     if made.checked {
         inset :: text.y / 5
         list :: imgui.get_window_draw_list(g)
@@ -651,16 +706,13 @@ submit_control :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext], index : 
     draw_text(g, made, look, f32.[corner.x + text.y + look.gap, corner.y], 0)
 }
 
-/** Draw a Button's text at its near end, and its hint at its far end, half as strong; height is a line's. */
-draw_hinted :: fn(g : ptr[mut imgui.ImGuiContext], made : ptr[Node], look : Look, height : f32) {
-    padding :: look.padding_x
-    y :: made.rect.min.y + max((made.h - height) / 2, 0)
-    draw_text(g, made, look, f32.[made.rect.min.x + padding, y], 0)
+/** Draw a Button's hint at its far end, half as strong as its text, its top at y. */
+draw_hint :: fn(g : ptr[mut imgui.ImGuiContext], made : ptr[Node], look : Look, y : f32) {
     font, size :: font_of(g, look)
     wide :: measure_text(g, look, made.hint, 0).x
     strength :: (look.text >> imgui.IM_COL32_A_SHIFT) / 2
     faint :: (look.text & ~imgui.IM_COL32_A_MASK) | (strength << imgui.IM_COL32_A_SHIFT)
-    at :: f32.[made.rect.max.x - padding - wide, y]
+    at :: f32.[made.rect.max.x - look.padding_x - wide, y]
     imgui.draw_list_add_text_font(imgui.get_window_draw_list(g), font, size, at, faint, made.hint, 0)
 }
 
@@ -675,7 +727,7 @@ submit_input :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext], index : u3
         states |= States_Focused
     }
     look :: note_states(ui, made, states)
-    draw_box(g, made, look)
+    draw_box(ui, g, made, look)
     font, size :: font_of(g, look)
     imgui.push_font(g, font, size_to_push(g, size))
     imgui.push_style_var(g, .FramePadding, f32.[look.padding_x, look.padding_y])
@@ -719,7 +771,7 @@ submit_input :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext], index : u3
 /** Submit an Immediate node: its function's items. */
 submit_immediate :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext], index : u32, disabled : bool) {
     made :: node_at(ui, index)
-    draw_box(g, made, note_states(ui, made, if disabled { States_Disabled } else { States_None }))
+    draw_box(ui, g, made, note_states(ui, made, if disabled { States_Disabled } else { States_None }))
     submit :: made.spec.immediate or_return void
     imgui.begin_disabled(g, disabled)
     imgui.set_cursor_screen_pos(g, made.rect.min)

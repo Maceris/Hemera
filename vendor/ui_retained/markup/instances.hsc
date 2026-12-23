@@ -453,6 +453,10 @@ apply :: fn(markup : ptr[mut Markup], index : u32, is_new : bool) {
             }
         }
     }
+    if decl.icon.dynamic || is_new {
+        render(code, decl.icon, frame, &markup.text)
+        _ = ui_retained.set_icon(ui, node, string_of_bytes(markup.text))
+    }
     if decl.class.dynamic || is_new {
         render(code, decl.class, frame, &markup.text)
         class :: string_of_bytes(markup.text)

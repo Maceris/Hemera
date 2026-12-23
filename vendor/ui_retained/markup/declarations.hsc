@@ -33,6 +33,7 @@ Element :: enum #backed_by(u8) {
     /** Not a node: an area of a dock-space, for the windows in it to start in. */
     Dock,
     Window,
+    Image,
 }
 
 /** An element's name in markup. */
@@ -56,7 +57,8 @@ ELEMENTS :: NamedElement.[
     NamedElement.{name = "for", element = .For},
     NamedElement.{name = "dock-space", element = .DockSpace},
     NamedElement.{name = "dock", element = .Dock},
-    NamedElement.{name = "window", element = .Window}
+    NamedElement.{name = "window", element = .Window},
+    NamedElement.{name = "image", element = .Image}
 ]
 
 /** An action's parameter, and what it's given. */
@@ -100,9 +102,11 @@ Decl :: struct {
     /** Whether it's a Surface written in an element, which it's attached to unless it's modal. */
     nested : bool,
     /** The selector of the node a Surface is attached to; empty for none. */
-    attach  : string,
-    text    : Text,
-    class   : Text,
+    attach : string,
+    text : Text,
+    /** A Button's image's name. */
+    icon : Text,
+    class : Text,
     tooltip : Text,
     /** A width with values in it. */
     width   : Text,
@@ -755,6 +759,7 @@ compile_element :: fn(
         case .Checkbox => decl.spec.kind = .Checkbox
         case .TextInput => decl.spec.kind = .TextInput
         case .View => decl.spec.kind = .Immediate
+        case .Image => decl.spec.kind = .Image
         case .Spacer => {
             decl.spec.width = layout.grow()
             decl.spec.height = layout.grow()
@@ -790,7 +795,7 @@ compile_element :: fn(
     decl.dynamic = decl.dynamic || element == .For || decl.text.dynamic || decl.class.dynamic || decl.tooltip.dynamic
     decl.dynamic = decl.dynamic || decl.width.dynamic || decl.height.dynamic || decl.attach.count > 0
     decl.dynamic = decl.dynamic || decl.visible.expr != NO_EXPR || decl.enabled.expr != NO_EXPR
-    decl.dynamic = decl.dynamic || decl.checked.expr != NO_EXPR
+    decl.dynamic = decl.dynamic || decl.checked.expr != NO_EXPR || decl.icon.dynamic
     decl.dynamic = decl.dynamic || shows_keys(&decl)
     // Its place is kept for it before what's in it is added
     runtime.array_add(&code.decls, decl)

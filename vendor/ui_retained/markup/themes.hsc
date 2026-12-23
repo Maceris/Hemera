@@ -42,7 +42,7 @@ register_font :: fn(markup : ptr[mut Markup], name #escaping : string, font #esc
  * What's in it is over ui_retained.default_theme, or, with "base none", over nothing. "token name colour" is a colour
  * by its name; "style kind" a rule, for the nodes of a kind if it's named, a class= and states= if they're given, those
  * separated by spaces: checked, focused, hovered, held, disabled. A colour is a token's name, or "#rrggbb" or
- * "#rrggbbaa"; lengths are pixels.
+ * "#rrggbbaa"; image= is the name of one of the UI's images; lengths are pixels.
  *
  * @param markup The markup.
  * @param text The text, KDL 2.0; not needed after.
@@ -177,6 +177,8 @@ read_style :: fn(compiler : ptr[mut Compiler], theme : ptr[mut ui_retained.Theme
             case "background" => style.background = paint_of(compiler, text)
             case "border" => style.border = paint_of(compiler, text)
             case "text" => style.text = paint_of(compiler, text)
+            case "tint" => style.tint = paint_of(compiler, text)
+            case "image" => style.image = keep(compiler.code, text)
             case "corner" => style.corner = number_of_value(compiler, value, false)
             case "border-width" => style.border_width = number_of_value(compiler, value, false)
             case "padding" => {
@@ -261,7 +263,17 @@ states_of :: fn(compiler : ptr[mut Compiler], text : string) -> ui_retained.Stat
 
 /** A kind of node by its name in selectors. */
 kind_named :: fn(name : string) -> ui_retained.NodeKind? {
-    for kind in ui_retained.NodeKind.[.Box, .Scroll, .Label, .Button, .Checkbox, .TextInput, .Immediate, .DockSpace] {
+    for kind in ui_retained.NodeKind.[
+        .Box,
+        .Scroll,
+        .Label,
+        .Button,
+        .Checkbox,
+        .TextInput,
+        .Immediate,
+        .DockSpace,
+        .Image
+    ] {
         if strings.equal(ui_retained.kind_name(kind), name) {
             return kind
         }
@@ -276,7 +288,7 @@ check_tokens :: fn(compiler : ptr[mut Compiler], theme : ptr[ui_retained.Theme],
         if !strings.equal(node.name, "style") {
             continue
         }
-        for name in string.["background", "border", "text"] {
+        for name in string.["background", "border", "text", "tint"] {
             value :: kdl.property(node, name) or_continue
             text :: text_of_value(value)
             known := text.count == 0 || strings.starts_with(text, "#")

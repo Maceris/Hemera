@@ -1275,6 +1275,134 @@ draw :: fn(
     return true
 }
 
+/** A 16 by 16 texture, red inside and green for 4 pixels all round, that ImGui has the renderer upload. */
+make_texture :: fn(g : ptr[mut imgui.ImGuiContext]) -> ptr[mut imgui.ImTextureData] {
+    made :: new(imgui.ImTextureData)
+    imgui.texture_data_create(made, .RGBA32, 16, 16)
+    for &byte, i in made.pixels {
+        x :: i / 4 % 16
+        y :: i / 64
+        inside :: x >= 4 && x < 12 && y >= 4 && y < 12
+        part :: i % 4
+        on :: part == 3 || (part == 0 && inside) || (part == 1 && !inside)
+        byte^ = if on { 255 } else { 0 }
+    }
+    imgui.register_user_texture(g, made)
+    return made
+}
+
+RED : u32 : 0xff0000ff
+GREEN : u32 : 0xff00ff00
+
+draws_images #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    g :: imgui.create_context()
+    renderer : imgui_impl_cpu.Renderer
+    imgui_impl_cpu.init(&renderer, &g.io)
+    g.io.ini_filename = ""
+    g.io.display_size = f32.[200, 100]
+    texture :: make_texture(g)
+    defer {
+        imgui_impl_cpu.shutdown(&renderer, &g.io, &g.platform_io)
+        imgui.unregister_user_texture(g, texture)
+        imgui.destroy_context(g)
+        imgui.free_texture_data(texture)
+        free(texture)
+    }
+    u := ui.make()
+    defer ui.free_ui(&u)
+    ui.free_theme(&u.theme)
+    u.theme = ui.Theme.{}
+    ref :: imgui.ImTextureRef.{tex_data = texture}
+    ui.set_image(&u, "tile", ui.Image.{texture = ref, size = f32.[16, 16]})
+    ui.set_image(&u, "frame", ui.Image.{texture = ref, size = f32.[16, 16], edges = f32.[4, 4, 4, 4]})
+    ui.add_rule(&u.theme, ui.Rule.{class = "framed", style = ui.Style.{image = "frame"}})
+    ui.add_rule(&u.theme, ui.Rule.{class = "dark", style = ui.Style.{tint = ui.rgba(0, 0, 0)}})
+    main :: ui.add_surface(
+        &u,
+        "main",
+        ui.Placement.{},
+        ui.Spec.{width = layout.grow(), height = layout.grow(), direction = .Row, gap = 10}
+    )
+        or_return .Error(.Failed)
+    tile := ui.Spec.{kind = .Image, text = "tile"}
+    own :: ui.add(&u, main, "own", tile) or_return .Error(.Failed)
+    tile.height = layout.fixed(32)
+    tall :: ui.add(&u, main, "tall", tile) or_return .Error(.Failed)
+    tile.width = layout.fixed(20)
+    tile.height = layout.fixed(40)
+    _ = ui.add(&u, main, "contained", tile) or_return .Error(.Failed)
+    tile.fit = .Cover
+    _ = ui.add(&u, main, "covering", tile) or_return .Error(.Failed)
+    _ = ui.add(&u, main, "framed", ui.Spec.{class = "framed", width = layout.fixed(40), height = layout.fixed(60)})
+        or_return .Error(.Failed)
+    target : imgui_impl_cpu.Target
+    defer imgui_impl_cpu.free_target(&target)
+    _ = draw(g, &u, &renderer, &target) or_return .Error(.Failed)
+    node :: ui.get(&u, own) or_return .Error(.Failed)
+    testing.expect(t, node.w == 16 && node.h == 16, "an image's its own size")
+    testing.expect_eq(t, pixel(&target, 8, 8), RED, "drawn there")
+    testing.expect_eq(t, pixel(&target, 1, 8), GREEN, "to its edge")
+    higher :: ui.get(&u, tall) or_return .Error(.Failed)
+    testing.expect(t, higher.w == 32 && higher.h == 32, "or of its shape at a height")
+    // At 68: 20 by 40, the image in the middle of it
+    white :: imgui.im_col32(255, 255, 255, 255)
+    testing.expect_eq(t, pixel(&target, 78, 20), RED, "contained, it's in the middle")
+    testing.expect_eq(t, pixel(&target, 78, 5), white, "with nothing over it")
+    // At 98: as large as covers it, 40 by 40, its sides cut off
+    testing.expect_eq(t, pixel(&target, 99, 20), RED, "covering, its sides are cut off")
+    testing.expect_eq(t, pixel(&target, 108, 2), GREEN, "and its top's there")
+    // At 128: 40 by 60, 4 of each side an edge
+    testing.expect_eq(t, pixel(&target, 130, 30), GREEN, "an edge keeps its width")
+    testing.expect_eq(t, pixel(&target, 134, 30), RED, "with the middle stretched up to it")
+    testing.expect_eq(t, pixel(&target, 148, 50), RED, "down too")
+    testing.expect_eq(t, pixel(&target, 148, 58), GREEN, "to its edge")
+    _ = ui.set_class(&u, own, "dark")
+    _ = ui.set_text(&u, tall, "none such")
+    _ = draw(g, &u, &renderer, &target) or_return .Error(.Failed)
+    testing.expect_eq(t, pixel(&target, 8, 8), imgui.im_col32(0, 0, 0, 255), "times its tint")
+    testing.expect_eq(t, pixel(&target, 30, 8), ui.MISSING_COLOUR, "one that's missing is to be seen")
+    ui.set_scale(&u, 2)
+    _ = draw(g, &u, &renderer, &target) or_return .Error(.Failed)
+    again :: ui.get(&u, own) or_return .Error(.Failed)
+    testing.expect_eq(t, again.w, 32, "scaled with the UI")
+    testing.expect(t, ui.remove_image(&u, "frame") && !ui.remove_image(&u, "frame"), "removed once")
+    return .Ok
+}
+
+shows_icons_test :: fn(ctx : ptr[mut driver.ImGuiTestContext]) -> testing.Outcome {
+    app :: begin(ctx)
+    u :: &app.ui
+    t :: &ctx.t
+    ui.set_image(u, "coin", ui.Image.{size = f32.[40, 30]})
+    main :: must(ctx, ui.add_surface(u, "main"))
+    plain := ui.Spec.{kind = .Button, text = "Buy"}
+    text :: must(ctx, ui.add(u, main, "text", plain))
+    plain.icon = "coin"
+    both :: must(ctx, ui.add(u, main, "both", plain))
+    plain.text = ""
+    alone :: must(ctx, ui.add(u, main, "alone", plain))
+    driver.yield(ctx, 2)
+    a :: ui.get(u, text) or_return .Error(.Failed)
+    b :: ui.get(u, both) or_return .Error(.Failed)
+    c :: ui.get(u, alone) or_return .Error(.Failed)
+    testing.expect_eq(t, b.w, a.w + 40 + b.look.gap, "beside its text, a gap between")
+    testing.expect_eq(t, b.h, 30 + 2 * b.look.padding_y, "as high as it is")
+    testing.expect_eq(t, c.w, 40 + 2 * c.look.padding_x, "by itself, no gap")
+    layouts :: u.layouts
+    testing.expect(t, ui.set_icon(u, both, "coin"), "the same one again")
+    driver.yield(ctx, 2)
+    testing.expect_eq(t, u.layouts, layouts, "lays nothing out")
+    testing.expect(t, ui.set_icon(u, both, ""), "taken off")
+    driver.yield(ctx, 2)
+    now :: ui.get(u, both) or_return .Error(.Failed)
+    testing.expect_eq(t, now.w, a.w, "it's as it'd be without")
+    return .Ok
+}
+
+shows_icons #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    return run(t, shows_icons_test)
+}
+
 draws_the_theme #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     g :: imgui.create_context()
     defer imgui.destroy_context(g)
