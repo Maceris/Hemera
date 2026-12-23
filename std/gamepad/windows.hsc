@@ -1,8 +1,8 @@
 package gamepad
 
 /*
- * Windows' side: XInput, found as it's opened, so that a system without it has no pads rather than a program that
- * won't start.
+ * Windows' side: XInput, and PlayStation pads by themselves (windows_playstation.hsc). Both are found as it's opened,
+ * so that a system without them has no pads rather than a program that won't start.
  */
 #if OS == .Windows {
     import runtime from "base:runtime"
@@ -41,25 +41,34 @@ package gamepad
     XUSER_MAX_COUNT :: 4
     #assert XUSER_MAX_COUNT <= MAX_GAMEPADS
 
-    /** How long until another place with no pad is asked for one, in nanoseconds: asking takes a while. */
+    /** How long until pads that have come are looked for again, in nanoseconds: it takes a while. */
     LOOK_EVERY : i64 : 250_000_000
 
-    /** What's kept of XInput. */
+    /** A pad's place, from 0; null for none. */
+    PadPlace :: alias usize?
+
+    /** What's kept of XInput and of PlayStation pads. */
     SystemGamepads :: struct {
         module : rawptr,
         /** Null without XInput. */
         get_state : GetState?,
-        /** Whether each place had a pad when it was last asked. */
-        connected : bool[XUSER_MAX_COUNT],
-        /** Whether every place has been asked once. */
+        /** The place of each of XInput's pads; null for one that wasn't there when it was last asked for. */
+        xinput_places : PadPlace[XUSER_MAX_COUNT],
+        /** What PlayStation pads are read with; null on a system without it. */
+        hid : HidCalls?,
+        playstation : PlayStationPad[MAX_GAMEPADS],
+        /** Which places are some pad's. */
+        taken : bool[MAX_GAMEPADS],
+        /** Whether everything has been looked for once. */
         looked : bool,
-        /** Which place with no pad is to be asked next, and when. */
+        /** Which of XInput's that isn't there is to be asked for next, and when that and the others are. */
         next : usize,
         next_time : i64,
     }
 
-    /** Find XInput. */
+    /** Find XInput, and what PlayStation pads are read with. */
     system_open :: fn(system : ptr[mut SystemGamepads]) {
+        system.hid = find_hid_calls()
         // Windows 8's and later; then the one Windows Vista and 7 come with
         for name in cstring.["xinput1_4.dll", "xinput9_1_0.dll"] {
             module :: LoadLibraryExA(name, null, LOAD_LIBRARY_SEARCH_SYSTEM32)
@@ -76,33 +85,85 @@ package gamepad
         }
     }
 
-    /** Let go of XInput. */
+    /** Close the pads, and let go of what they're read with. */
     system_close :: fn(system : ptr[mut SystemGamepads]) {
+        for &pad in system.playstation {
+            close_playstation_pad(pad)
+        }
+        match system.hid {
+            case Some(hid) => {
+                _ = FreeLibrary(hid.hid)
+                _ = FreeLibrary(hid.devices)
+            }
+            case None => {}
+        }
         if system.module != null {
             _ = FreeLibrary(system.module)
         }
     }
 
-    /** Read the pads there are, and look for one in the next place that has none if it's time. */
+    /** Read the pads there are, and look for others if it's time. */
     system_update :: fn(pads : ptr[mut Gamepads]) {
         system :: &pads.system
-        get_state :: system.get_state or_return void
         now :: cast[i64](time.monotonic())
-        look : usize = MAX_GAMEPADS
-        if system.looked && now >= system.next_time {
+        // One of XInput's that isn't there is asked for at a time
+        look : usize = XUSER_MAX_COUNT
+        if !system.looked || now >= system.next_time {
             look = system.next
             system.next = (system.next + 1) % XUSER_MAX_COUNT
             system.next_time = now + LOOK_EVERY
+            open_playstation_pads(system)
         }
-        for &connected, i in system.connected {
-            if system.looked && !connected^ && i != look {
+        read_xinput_pads(pads, look)
+        read_playstation_pads(pads)
+        system.looked = true
+    }
+
+    /**
+     * Read XInput's pads.
+     *
+     * @param pads The pads.
+     * @param look Which of XInput's to ask for though it wasn't there; past them for none. The first time all are.
+     */
+    read_xinput_pads :: fn(pads : ptr[mut Gamepads], look : usize) {
+        system :: &pads.system
+        get_state :: system.get_state or_return void
+        for &place, i in system.xinput_places {
+            if system.looked && place^ is_none && i != look {
                 continue
             }
             read := XInputState.{}
-            connected^ = get_state(cast[u32](i), &read) == 0
-            keep_state(pads, i, if connected^ { state_of_xinput(read) } else { null })
+            there :: get_state(cast[u32](i), &read) == 0
+            keep_in_place(pads, place, if there { state_of_xinput(read) } else { null })
         }
-        system.looked = true
+    }
+
+    /**
+     * Keep how a pad is in its place, giving it the first that's free if it has none. One there's no place for isn't
+     * seen until there is.
+     *
+     * @param pads The pads.
+     * @param place The pad's place, or null for none, which this changes.
+     * @param state How it is; null for a pad that's gone, which leaves its place.
+     */
+    keep_in_place :: fn(pads : ptr[mut Gamepads], place : ptr[mut PadPlace], state : State?) {
+        if state is_some && place^ is_none {
+            for &taken, i in pads.system.taken {
+                if !taken^ {
+                    taken^ = true
+                    place^ = i
+                    break
+                }
+            }
+        }
+        index :: place^ or_return void
+        keep_state(pads, index, state)
+        if state is_none {
+            place^ = null
+            if index < MAX_GAMEPADS {
+                pads.system.taken[index] = false
+            }
+        }
     }
 
     /** Which bit each button is in XInputState.buttons (XINPUT_GAMEPAD_A and the rest). */

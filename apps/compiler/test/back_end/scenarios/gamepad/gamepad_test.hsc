@@ -1,7 +1,7 @@
 /*
  * std/gamepad: pads that are made up, in their places and taken as one, dead zones, and what each system says of a pad
- * as this package's State: XInput's on Windows, evdev's on Linux and GameController's on macOS. Linux's is read from a
- * pad the test has the kernel make too, where it may (/dev/uinput).
+ * as this package's State: XInput's and PlayStation pads' on Windows, evdev's on Linux and GameController's on macOS.
+ * Linux's is read from a pad the test has the kernel make too, where it may (/dev/uinput).
  */
 
 package gamepad_test

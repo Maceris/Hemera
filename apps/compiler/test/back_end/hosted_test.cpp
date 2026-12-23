@@ -425,7 +425,7 @@ TEST(Hosted, ReadsWindowInput)
 TEST(Hosted, ReadsGamepads)
 {
 	const HostedOutput checked = run_hosted("gamepad", hemera::TargetStackCheck::Off, 0, "", false, false, false, {}, true);
-	EXPECT_NE(checked.output.find("4 tests: 4 passed, 0 failed"), std::string::npos) << checked.output;
+	EXPECT_NE(checked.output.find("9 tests: 9 passed, 0 failed"), std::string::npos) << checked.output;
 }
 
 /*

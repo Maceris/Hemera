@@ -18,9 +18,11 @@
  * What's read is how a pad is at the update: a button pressed and let go of between two is missed. Pads are read
  * whether or not the program's window has the keys, so a program that isn't to hear them then doesn't ask.
  *
- * - On Windows it's XInput, which has up to four pads: Xbox pads, and those that pass for one, as most others can. A
- *   PlayStation or Nintendo pad only does through a program that has it pass, like Steam. A system without XInput has
- *   no pads.
+ * - On Windows it's XInput, which has up to four pads: Xbox pads, and those that pass for one, as most others can. The
+ *   PlayStation 4's and 5's pads (DualShock 4, DualSense and DualSense Edge) are read by themselves, by cable or
+ *   Bluetooth. A Nintendo pad, or an older PlayStation's, is only there through a program that has it pass for an Xbox
+ *   one, like Steam. If such a program doesn't hide a PlayStation pad that it has pass, that's two pads: combined_state
+ *   takes them as one.
  * - On Linux it's the kernel's own event devices, /dev/input/event*, so a program needs no library. A desktop gives
  *   the user who's logged in its pads; without the right to read one, as over SSH, it's as if it weren't there. A
  *   joystick whose driver doesn't say it's a gamepad isn't one here: nothing says which of its buttons is which.
