@@ -297,10 +297,14 @@ namespace hemera {
 	 * Whether a field's default is checked as a constant of the field's type (StructMember::Default::EXPRESSION),
 	 * rather than worked out as an integer, a boolean or an enum member: anything but an integer literal, negated
 	 * or not, or a name, for a field that isn't an integer, a bool, an enum or a char, like 1.0 / 60.0 for an f32
-	 * or f32.[8, 8] for an f32[2]. For an optional, a union, an any or a view, everything is (holds_other_types).
+	 * or f32.[8, 8] for an f32[2]. For an optional, a union, an any or a view, everything is (holds_other_types), and
+	 * for a 128-bit integer everything but a literal: working one out is done in 64 bits.
 	 */
 	static bool checked_as_constant(const ast::Node* node, TypeInfo const* field_type) {
 		TypeInfo const* field = get_base_type(field_type);
+		if (field != nullptr && TypeInfoVariant::INTEGER == field->variant && field->size > 8) {
+			return ast::NodeType::LITERAL != node->node_type;
+		}
 		if (field == nullptr || TypeInfoVariant::INTEGER == field->variant || TypeInfoVariant::BOOLEAN == field->variant
 			|| TypeInfoVariant::ENUM == field->variant || TypeInfoVariant::CHAR == field->variant) {
 			return false;

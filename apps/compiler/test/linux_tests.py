@@ -146,6 +146,9 @@ TESTS = [
     # Division by the minimum's -1 and shifts past the width, defined; built unoptimized too
     ("integer_edges", [], 42),
     ("integer_edges_unoptimized", ["-O0"], 42),
+    # 128-bit integers divided, converted and written, which base/runtime/wide.hsc does; built unoptimized too
+    ("wide_integers", ["--test"], 0),
+    ("wide_integers_unoptimized", ["--test", "-O0"], 0),
     # A division by 0 at run time, through the assertion handler
     ("division_by_zero", [], 134),
     # Divisions whose divisors are proven at least 1, without the check for 0
@@ -206,6 +209,7 @@ SCENARIO_OF = {
     "checked_arithmetic_unoptimized": "checked_arithmetic",
     "large_literals_unoptimized": "large_literals",
     "integer_edges_unoptimized": "integer_edges",
+    "wide_integers_unoptimized": "wide_integers",
     "fault_read": "fault_report",
     "fault_trap": "fault_report",
 }

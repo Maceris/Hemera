@@ -92,8 +92,7 @@ text_sink_byte :: fn(target : rawptr, byte : u8) {
  * Anything else is written first into 256 bytes on the stack, so what's padded is at most that long.
  *
  * @param text The buffer. If it fills, what fits is kept, the rest dropped, and truncated set.
- * @param value The value. A pointer that isn't null is in hexadecimal with 0x unless the options ask for another kind;
- *     integers of 16 bytes are written as append_value writes them.
+ * @param value The value. A pointer that isn't null is in hexadecimal with 0x unless the options ask for another kind.
  * @param spec The options, as runtime.parse_format_spec read them; plain ones write the value as append_value does.
  */
 append_value_with :: fn(text : ptr[mut TextBuffer], value : any, spec : runtime.FormatSpec) {
@@ -108,18 +107,14 @@ append_value_with :: fn(text : ptr[mut TextBuffer], value : any, spec : runtime.
         data :: value.data
         variant :: info.variant
         numeric :: spec.kind != 0 && (variant == .CHAR || variant == .BOOLEAN || variant == .ENUM)
-        if variant == .INTEGER && info.size <= 8 && cast[ptr[compiler.TypeInfoInteger]](info).is_signed {
-            signed :: runtime.read_signed(data, info.size)
-            runtime.format_integer(
-                sink,
-                spec,
-                signed < 0,
-                if signed < 0 { 0 - cast[u64](signed) } else { cast[u64](signed) }
-            )
+        if variant == .INTEGER {
+            is_signed :: cast[ptr[compiler.TypeInfoInteger]](info).is_signed
+            negative, size :: runtime.read_magnitude(data, info.size, is_signed)
+            runtime.format_integer(sink, spec, negative, size)
             return void
         }
-        if (variant == .INTEGER && info.size <= 8) || numeric {
-            runtime.format_integer(sink, spec, false, cast[u64](reflection.read_unsigned(data, info.size)))
+        if numeric {
+            runtime.format_integer(sink, spec, false, reflection.read_unsigned(data, info.size))
             return void
         }
         if (variant == .POINTER || variant == .FUNCTION) && cast[ptr[u64]](data)^ != 0 {
@@ -178,8 +173,7 @@ strings_after :: fn(text : string, start : usize) -> string {
  * their value or none, other unions as Variant(values), and types by name. Pointers aren't
  * followed.
  *
- * Integers of 16 bytes are in hexadecimal with 0x, since there's no 128-bit division here. A #secret struct is
- * <secret>, and complex numbers and quaternions are their type's name in <>, like <complex128>.
+ * A #secret struct is <secret>, and complex numbers and quaternions are their type's name in <>, like <complex128>.
  *
  * @param text The buffer. If it fills, what fits is kept, the rest dropped, and truncated set.
  * @param value The value; a zeroed any, with no type, is <nothing>. A cstring's bytes are read up to its 0, so it has
@@ -279,26 +273,18 @@ append_data :: fn(text : ptr[mut TextBuffer], data : rawptr, type_info : ptr[com
 }
 
 /**
- * Append an integer at an address in decimal, or one of 16 bytes in hexadecimal with 0x and its bits as they are.
+ * Append an integer at an address in decimal.
  *
  * @param text The buffer. If it fills, what fits is kept, the rest dropped, and truncated set.
  * @param data Where the integer is, in the target's byte order.
  * @param size Its size in bytes: 1, 2, 4, 8 or 16.
- * @param is_signed Whether it's signed, so negative values have a -; ignored for 16 bytes.
+ * @param is_signed Whether it's signed, so negative values have a -.
  */
 append_integer :: fn(text : ptr[mut TextBuffer], data : rawptr, size : usize, is_signed : bool) {
     if size == 16 {
-        // As two halves in hexadecimal, since there's no 128-bit division here
-        low :: cast[ptr[u64]](data)
-        high :: cast[ptr[u64]](data + 8)
-        append(text, "0x")
-        if high^ != 0 {
-            append_unsigned(text, high^, 16)
-            append_unsigned(text, low^, 16, 16)
-        }
-        else {
-            append_unsigned(text, low^, 16)
-        }
+        negative, magnitude :: runtime.read_magnitude(data, size, is_signed)
+        sink :: runtime.FormatSink.{target = cast[rawptr](text), emit = text_sink_byte}
+        runtime.format_integer(sink, runtime.FormatSpec.{}, negative, magnitude)
         return void
     }
     if !is_signed {

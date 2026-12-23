@@ -768,6 +768,10 @@ namespace hemera {
 	// ---------------------------------------------------------------------------------------------
 	// Small helpers
 
+	/*
+	 * An integer constant. Of a 128-bit type it's a u64's bits, so 0xffffffffffffffff stays that: a number below 0 that may
+	 * be one is made by constant_signed.
+	 */
 	static mlir::Value constant_int(Generator& generator, mlir::Type type, int64_t value) {
 		// A vector's: the value in every lane
 		if (auto vector = llvm::dyn_cast<mlir::VectorType>(type)) {
@@ -776,6 +780,15 @@ namespace hemera {
 				mlir::DenseElementsAttr::get(vector, llvm::APInt(bits, static_cast<uint64_t>(value), true)));
 		}
 		return LLVM::ConstantOp::create(generator.builder, generator.loc, type, value);
+	}
+
+	// An integer constant of any width with its sign carried up: -1 is every bit set.
+	static mlir::Value constant_signed(Generator& generator, mlir::Type type, int64_t value) {
+		if (llvm::isa<mlir::VectorType>(type)) {
+			return constant_int(generator, type, value);
+		}
+		const llvm::APInt bits = llvm::APInt(64, static_cast<uint64_t>(value)).sextOrTrunc(type.getIntOrFloatBitWidth());
+		return LLVM::ConstantOp::create(generator.builder, generator.loc, type, generator.builder.getIntegerAttr(type, bits));
 	}
 
 	// A lane's value as the vector holds it: a bool, an i1, as a byte.
@@ -4064,12 +4077,82 @@ namespace hemera {
 		return load(generator, union_type->tag_type, address);
 	}
 
+	// Whether a type is a 128-bit integer, or a vector of them.
+	static bool is_wide_integer(mlir::Type type) {
+		if (auto vector = llvm::dyn_cast<mlir::VectorType>(type)) {
+			type = vector.getElementType();
+		}
+		return type.isInteger(128);
+	}
+
+	/*
+	 * One of base/runtime/wide.hsc's functions, called on values, or on each lane of vectors: what no processor has an
+	 * instruction for on 128-bit integers, which LLVM would call the C library's __udivti3 and the rest for.
+	 */
+	static mlir::Value wide_call(Generator& generator, std::string_view name, mlir::Type target,
+		std::initializer_list<mlir::Value> arguments) {
+
+		mlir::OpBuilder& b = generator.builder;
+		const mlir::Location l = generator.loc;
+		Declaration* declaration = base_declaration_named(generator, "runtime", name);
+		if (declaration == nullptr) {
+			unsupported(generator, nullptr, "128-bit integers can't be divided or converted without base:runtime");
+			return LLVM::PoisonOp::create(b, l, target);
+		}
+		LLVM::LLVMFuncOp called = function_for(generator, declaration);
+		auto call_on = [&](const std::vector<mlir::Value>& values) {
+			auto call = LLVM::CallOp::create(b, l, called, values);
+			call.setCConv(called.getCConv());
+			return call.getResult();
+		};
+		auto vector = llvm::dyn_cast<mlir::VectorType>(target);
+		if (!vector) {
+			return call_on(arguments);
+		}
+		mlir::Value made = LLVM::PoisonOp::create(b, l, target);
+		for (int64_t i = 0; i < vector.getNumElements(); ++i) {
+			mlir::Value index = LLVM::ConstantOp::create(b, l, b.getI32Type(), static_cast<int32_t>(i));
+			std::vector<mlir::Value> lanes;
+			for (mlir::Value argument : arguments) {
+				lanes.push_back(LLVM::ExtractElementOp::create(b, l, argument, index));
+			}
+			made = LLVM::InsertElementOp::create(b, l, made, call_on(lanes), index);
+		}
+		return made;
+	}
+
+	// An integer, or a vector of them, as a float: the nearest, ties to even.
+	static mlir::Value integer_to_float(Generator& generator, mlir::Type target, mlir::Value v, bool is_signed) {
+		mlir::OpBuilder& b = generator.builder;
+		const mlir::Location l = generator.loc;
+		if (is_wide_integer(v.getType()) && in_function(generator)) {
+			auto vector = llvm::dyn_cast<mlir::VectorType>(target);
+			const unsigned width = (vector ? vector.getElementType() : target).getIntOrFloatBitWidth();
+			return wide_call(generator, width == 64 ? (is_signed ? "f64_of_i128" : "f64_of_u128")
+				: width == 32 ? (is_signed ? "f32_of_i128" : "f32_of_u128") : (is_signed ? "f16_of_i128" : "f16_of_u128"),
+				target, { v });
+		}
+		return is_signed ? static_cast<mlir::Value>(LLVM::SIToFPOp::create(b, l, target, v))
+			: static_cast<mlir::Value>(LLVM::UIToFPOp::create(b, l, target, v));
+	}
+
 	/*
 	 * A float, or a vector of them, cast to an integer type (docs/operators.md, Casting operators): saturating, as
 	 * LLVM's fptosi.sat and fptoui.sat, so past the type's range it's the type's least or most, and a NaN is 0, never
 	 * LLVM's poison. intrinsics.to_integer_unchecked is the plain conversion, for code that's proved its range.
 	 */
 	static mlir::Value saturated_to_integer(Generator& generator, mlir::Type target, mlir::Value v, bool is_signed) {
+		if (is_wide_integer(target) && in_function(generator)) {
+			mlir::Type wide = generator.builder.getF64Type();
+			if (auto vector = llvm::dyn_cast<mlir::VectorType>(target)) {
+				wide = mlir::VectorType::get(vector.getShape(), wide);
+			}
+			// Every narrower float is an f64 exactly
+			if (v.getType() != wide) {
+				v = LLVM::FPExtOp::create(generator.builder, generator.loc, wide, v);
+			}
+			return wide_call(generator, is_signed ? "i128_of_f64" : "u128_of_f64", target, { v });
+		}
 		auto call = LLVM::CallIntrinsicOp::create(generator.builder, generator.loc, target,
 			generator.builder.getStringAttr(is_signed ? "llvm.fptosi.sat" : "llvm.fptoui.sat"), mlir::ValueRange{ v });
 		return call.getResult(0);
@@ -4296,8 +4379,7 @@ namespace hemera {
 					: static_cast<mlir::Value>(LLVM::FPTruncOp::create(b, l, target, v));
 			}
 			if (from_integer) {
-				return is_signed(from_lane) ? static_cast<mlir::Value>(LLVM::SIToFPOp::create(b, l, target, v))
-					: static_cast<mlir::Value>(LLVM::UIToFPOp::create(b, l, target, v));
+				return integer_to_float(generator, target, v, is_signed(from_lane));
 			}
 			return saturated_to_integer(generator, target, v, is_signed(to_lane));
 		}
@@ -4322,8 +4404,7 @@ namespace hemera {
 				: static_cast<mlir::Value>(LLVM::FPTruncOp::create(b, l, target, v));
 		}
 		if (llvm::isa<mlir::IntegerType>(from_type) && llvm::isa<mlir::FloatType>(target)) {
-			return is_signed(from) ? static_cast<mlir::Value>(LLVM::SIToFPOp::create(b, l, target, v))
-				: static_cast<mlir::Value>(LLVM::UIToFPOp::create(b, l, target, v));
+			return integer_to_float(generator, target, v, is_signed(from));
 		}
 		if (llvm::isa<mlir::FloatType>(from_type) && llvm::isa<mlir::IntegerType>(target)) {
 			return saturated_to_integer(generator, target, v, is_signed(to));
@@ -8526,7 +8607,7 @@ namespace hemera {
 			mask = assembly(generator, wide, { mask }, "", "=r,0");
 			mlir::Value chosen = LLVM::AndOp::create(b, l, widen(arguments[1]), mask);
 			mlir::Value otherwise = LLVM::AndOp::create(b, l, widen(arguments[2]),
-				LLVM::XOrOp::create(b, l, mask, constant_int(generator, wide, -1)));
+				LLVM::XOrOp::create(b, l, mask, constant_signed(generator, wide, -1)));
 			mlir::Value both = LLVM::OrOp::create(b, l, chosen, otherwise);
 			result = value(wide == type ? both : static_cast<mlir::Value>(LLVM::TruncOp::create(b, l, type, both)), result_type);
 			return true;
@@ -8728,7 +8809,8 @@ namespace hemera {
 			TypeInfo const* lane = TypeInfoVariant::VECTOR == whole->variant
 				? static_cast<TypeInfoVector const*>(whole)->element_type : result_type;
 			const mlir::Type target = llvm_type(generator, result_type);
-			made = is_signed(lane) ? static_cast<mlir::Value>(LLVM::FPToSIOp::create(b, l, target, arguments[0]))
+			made = is_wide_integer(target) ? saturated_to_integer(generator, target, arguments[0], is_signed(lane))
+				: is_signed(lane) ? static_cast<mlir::Value>(LLVM::FPToSIOp::create(b, l, target, arguments[0]))
 				: static_cast<mlir::Value>(LLVM::FPToUIOp::create(b, l, target, arguments[0]));
 		}
 		else if (name == "minimum" && arguments.size() == 2) {
@@ -9877,10 +9959,11 @@ namespace hemera {
 		return whole_of(product);
 	}
 
-	// Whether value is a scalar integer constant, and which: a vector's lanes and anything computed aren't.
+	// Whether value is a scalar integer constant an i64 holds, and which: a vector's lanes and anything computed aren't.
 	static bool scalar_constant(mlir::Value value, int64_t& known) {
 		if (auto constant = value.getDefiningOp<LLVM::ConstantOp>()) {
-			if (auto integer = llvm::dyn_cast<mlir::IntegerAttr>(constant.getValue())) {
+			auto integer = llvm::dyn_cast<mlir::IntegerAttr>(constant.getValue());
+			if (integer && integer.getValue().getSignificantBits() <= 64) {
 				known = integer.getValue().getSExtValue();
 				return true;
 			}
@@ -9934,8 +10017,29 @@ namespace hemera {
 		if (!signed_) {
 			return right;
 		}
-		by_minus_one = LLVM::ICmpOp::create(b, l, LLVM::ICmpPredicate::eq, right, constant_int(generator, right.getType(), -1));
+		by_minus_one = LLVM::ICmpOp::create(b, l, LLVM::ICmpPredicate::eq, right, constant_signed(generator, right.getType(), -1));
 		return LLVM::SelectOp::create(b, l, by_minus_one, constant_int(generator, right.getType(), 1), right);
+	}
+
+	/*
+	 * left / right, or what that leaves over, as LLVM's instructions give it. A 128-bit integer's is base:runtime's, but
+	 * for a power of two, which is a shift.
+	 */
+	static mlir::Value divided(Generator& generator, mlir::Value left, mlir::Value right, bool signed_, bool remainder) {
+		mlir::OpBuilder& b = generator.builder;
+		const mlir::Location l = generator.loc;
+		int64_t known = 0;
+		const bool shifts = scalar_constant(right, known) && known > 0 && (known & (known - 1)) == 0;
+		if (is_wide_integer(left.getType()) && in_function(generator) && !shifts) {
+			return wide_call(generator, remainder ? (signed_ ? "remainder_i128" : "remainder_u128")
+				: (signed_ ? "divide_i128" : "divide_u128"), left.getType(), { left, right });
+		}
+		if (remainder) {
+			return signed_ ? static_cast<mlir::Value>(LLVM::SRemOp::create(b, l, left, right))
+				: static_cast<mlir::Value>(LLVM::URemOp::create(b, l, left, right));
+		}
+		return signed_ ? static_cast<mlir::Value>(LLVM::SDivOp::create(b, l, left, right))
+			: static_cast<mlir::Value>(LLVM::UDivOp::create(b, l, left, right));
 	}
 
 	// An arithmetic, bitwise or shift operator on two values of type.
@@ -9979,10 +10083,10 @@ namespace hemera {
 		}
 		if (TokenType::OPERATOR_DIVIDE == op) {
 			if (!signed_) {
-				return LLVM::UDivOp::create(b, l, left, right);
+				return divided(generator, left, right, false, false);
 			}
 			// x / -1 is -x, which wraps for the type's minimum, as + - and * do (docs/operators.md)
-			mlir::Value quotient = LLVM::SDivOp::create(b, l, left, right);
+			mlir::Value quotient = divided(generator, left, right, true, false);
 			if (!by_minus_one) {
 				return quotient;
 			}
@@ -9991,12 +10095,11 @@ namespace hemera {
 		}
 		if (TokenType::OPERATOR_MODULUS == op || (TokenType::OPERATOR_REMAINDER == op && !signed_)) {
 			// % is truncated, like C's
-			return signed_ ? static_cast<mlir::Value>(LLVM::SRemOp::create(b, l, left, right))
-				: static_cast<mlir::Value>(LLVM::URemOp::create(b, l, left, right));
+			return divided(generator, left, right, signed_, true);
 		}
 		if (TokenType::OPERATOR_REMAINDER == op) {
 			// %% is floored: the truncated one, plus the divisor when their signs differ
-			mlir::Value truncated = LLVM::SRemOp::create(b, l, left, right);
+			mlir::Value truncated = divided(generator, left, right, true, true);
 			mlir::Value zero = constant_int(generator, left.getType(), 0);
 			mlir::Value nonzero = LLVM::ICmpOp::create(b, l, LLVM::ICmpPredicate::ne, truncated, zero);
 			mlir::Value signs = LLVM::XOrOp::create(b, l, truncated, right);
@@ -10228,7 +10331,7 @@ namespace hemera {
 			// A vector of bools' lanes are 0 or 1
 			const bool bool_lanes = is_variant(result_type, TypeInfoVariant::VECTOR)
 				&& is_variant(static_cast<TypeInfoVector const*>(base(result_type))->element_type, TypeInfoVariant::BOOLEAN);
-			return value(LLVM::XOrOp::create(generator.builder, generator.loc, operand, constant_int(generator, type, bool_lanes ? 1 : -1)),
+			return value(LLVM::XOrOp::create(generator.builder, generator.loc, operand, constant_signed(generator, type, bool_lanes ? 1 : -1)),
 				result_type);
 		}
 		return value(operand, result_type);

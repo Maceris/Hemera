@@ -300,12 +300,12 @@ output_value_with :: fn(buffer : ptr[mut OutputBuffer], value : any, spec : Form
         data :: value.data
         variant :: info.variant
         numeric :: spec.kind != 0 && (variant == .CHAR || variant == .BOOLEAN || variant == .ENUM)
-        if variant == .INTEGER && info.size <= 8 && cast[ptr[compiler.TypeInfoInteger]](info).is_signed {
-            signed :: read_signed(data, info.size)
-            format_integer(sink, spec, signed < 0, if signed < 0 { 0 - cast[u64](signed) } else { cast[u64](signed) })
+        if variant == .INTEGER {
+            negative, size :: read_magnitude(data, info.size, cast[ptr[compiler.TypeInfoInteger]](info).is_signed)
+            format_integer(sink, spec, negative, size)
             return void
         }
-        if (variant == .INTEGER && info.size <= 8) || numeric {
+        if numeric {
             format_integer(sink, spec, false, read_unsigned(data, info.size))
             return void
         }
@@ -352,8 +352,7 @@ output_value_with :: fn(buffer : ptr[mut OutputBuffer], value : any, spec : Form
  * Integers are in decimal, booleans true or false, characters as one byte, strings and cstrings as they are,
  * enum members by name (or the enum's name and the number, like Color(7), for a value that's no member), pointers and
  * functions as addresses or null, and floats of 16, 32 and 64 bits as the shortest text that reads back as the same
- * value. A struct is only <struct Name>, anything else <value>, and a value with no type <nothing>. Integers and enums
- * wider than 64 bits are written by their low 64.
+ * value. A struct is only <struct Name>, anything else <value>, and a value with no type <nothing>.
  *
  * @param buffer The buffer, which writes what it holds to its stream when it fills, unless it captures.
  * @param value The value; its type's aliases are seen through.
@@ -374,7 +373,12 @@ output_value :: fn(buffer : ptr[mut OutputBuffer], value : any) {
     data :: value.data
     variant :: info.variant
     if variant == .INTEGER {
-        if cast[ptr[compiler.TypeInfoInteger]](info).is_signed {
+        if info.size > 8 {
+            sink :: FormatSink.{target = cast[rawptr](buffer), emit = output_sink_byte}
+            negative, size :: read_magnitude(data, info.size, cast[ptr[compiler.TypeInfoInteger]](info).is_signed)
+            format_integer(sink, FormatSpec.{}, negative, size)
+        }
+        else if cast[ptr[compiler.TypeInfoInteger]](info).is_signed {
             output_signed(buffer, read_signed(data, info.size))
         }
         else {
@@ -397,7 +401,7 @@ output_value :: fn(buffer : ptr[mut OutputBuffer], value : any) {
     }
     else if variant == .ENUM {
         enum_info :: cast[ptr[compiler.TypeInfoEnum]](info)
-        raw :: cast[u128](read_unsigned(data, info.size))
+        _, raw :: read_magnitude(data, info.size, false)
         for member_value, member in enum_info.values {
             if member_value == raw && member < enum_info.members.count {
                 output_text(buffer, enum_info.members[member])
@@ -406,7 +410,8 @@ output_value :: fn(buffer : ptr[mut OutputBuffer], value : any) {
         }
         output_text(buffer, enum_info.name)
         output_byte(buffer, cast[u8]('('))
-        output_unsigned(buffer, cast[u64](raw))
+        sink :: FormatSink.{target = cast[rawptr](buffer), emit = output_sink_byte}
+        format_integer(sink, FormatSpec.{}, false, raw)
         output_byte(buffer, cast[u8](')'))
     }
     else if variant == .POINTER || variant == .FUNCTION {
@@ -497,6 +502,22 @@ read_signed #no_context :: fn(data : rawptr, size : usize) -> i64 {
         return cast[i64](cast[ptr[i32]](data)^)
     }
     return cast[ptr[i64]](data)^
+}
+
+/**
+ * Read an integer of any size from memory, for format_integer.
+ *
+ * @param data Where it is, size bytes that can be read, aligned to size.
+ * @param size Its size in bytes: 1, 2, 4, 8 or 16.
+ * @param is_signed Whether it's signed.
+ * @return Whether it's below 0, and how far it is from 0.
+ */
+read_magnitude #no_context :: fn(data : rawptr, size : usize, is_signed : bool) -> (bool, u128) {
+    if !is_signed {
+        return false, if size == 16 { cast[ptr[u128]](data)^ } else { cast[u128](read_unsigned(data, size)) }
+    }
+    signed :: if size == 16 { cast[ptr[i128]](data)^ } else { cast[i128](read_signed(data, size)) }
+    return signed < 0, magnitude_i128(signed)
 }
 
 /**

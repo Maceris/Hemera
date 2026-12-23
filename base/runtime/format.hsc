@@ -247,11 +247,11 @@ FORMAT_DIGITS :: "0123456789abcdef0123456789ABCDEF"
  *
  * @param sink Where it goes.
  * @param spec The options, whose kind, plus, prefix and padding are used.
- * @param negative Whether it's negative, given apart from magnitude so the most negative i64 can be written; a
+ * @param negative Whether it's negative, given apart from magnitude so the most negative i128 can be written; a
  *     negative zero is written -0.
- * @param magnitude The integer's absolute value, any u64.
+ * @param magnitude The integer's absolute value, any u128.
  */
-format_integer :: fn(sink : FormatSink, spec : FormatSpec, negative : bool, magnitude : u64) {
+format_integer :: fn(sink : FormatSink, spec : FormatSpec, negative : bool, magnitude : u128) {
     kind :: spec.kind
     base : u64 = if kind == cast[u8]('x') || kind == cast[u8]('X') {
         16
@@ -267,17 +267,28 @@ format_integer :: fn(sink : FormatSink, spec : FormatSpec, negative : bool, magn
     }
     upper : usize = if kind == cast[u8]('X') { 16 } else { 0 }
     // Collected lowest first, from the end
-    digits : u8[64]
+    digits : u8[128]
     start : usize = digits.count
-    rest := magnitude
+    wide := magnitude
     for step in 0..<digits.count {
         if start == 0 {
             break
         }
         start -= 1
-        digits[start] = cast[u8](FORMAT_DIGITS[cast[usize](rest % base) % 16 + upper])
-        rest /= base
-        if rest == 0 {
+        digit : u64 = 0
+        if wide >> 64 == 0 {
+            // Most fit a u64, which is far quicker to divide
+            narrow :: cast[u64](wide)
+            digit = narrow % base
+            wide = narrow / base
+        }
+        else {
+            fewer :: wide / base
+            digit = cast[u64](wide - fewer * base)
+            wide = fewer
+        }
+        digits[start] = cast[u8](FORMAT_DIGITS[cast[usize](digit) % 16 + upper])
+        if wide == 0 {
             break
         }
     }

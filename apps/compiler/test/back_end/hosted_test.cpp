@@ -440,6 +440,18 @@ TEST(Hosted, CopiesAndPastesText)
 }
 
 /*
+ * 128-bit integers divided and converted to and from floats, which no processor has instructions for, their constants,
+ * and written as text (base/runtime/wide.hsc), optimized and not.
+ */
+TEST(Hosted, WorksWithWideIntegers)
+{
+	const HostedOutput checked = run_hosted("wide_integers", hemera::TargetStackCheck::Off, 0, "", false, false, false, {}, true);
+	EXPECT_NE(checked.output.find("5 tests: 5 passed, 0 failed"), std::string::npos) << checked.output;
+	const HostedOutput plain = run_hosted("wide_integers", hemera::TargetStackCheck::Off, 0, "", false, false, false, {}, true, "", "", false, "", true);
+	EXPECT_NE(plain.output.find("5 tests: 5 passed, 0 failed"), std::string::npos) << plain.output;
+}
+
+/*
  * #foreign functions marked #variadic_after, called with C's variadic arguments in registers and on the stack
  * (docs/directives.md, #variadic_after).
  */
