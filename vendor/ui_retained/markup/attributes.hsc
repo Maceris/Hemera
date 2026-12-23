@@ -35,6 +35,8 @@ SURFACES : u32 : 0x4001
 TEXTS : u32 : 0x1e0
 /** Those with padding: BOXES, TEXTS and Image. */
 PADDED : u32 : 0xc1ff
+/** Those that can be dragged: Row, Column, Overlay, Label, Button, Checkbox and Image. */
+DRAGGED : u32 : 0x80ee
 
 ATTRIBUTES :: Attribute.[
     Attribute.{name = "id", elements = EVERY},
@@ -52,6 +54,10 @@ ATTRIBUTES :: Attribute.[
     Attribute.{name = "visible", elements = EVERY},
     Attribute.{name = "enabled", elements = EVERY},
     Attribute.{name = "tooltip", elements = 0x87fe},
+    Attribute.{name = "drag", elements = DRAGGED},
+    Attribute.{name = "drag-value", elements = DRAGGED},
+    Attribute.{name = "drop", elements = EVERY},
+    Attribute.{name = "on-drop", elements = EVERY},
     Attribute.{name = "keys", elements = 0x40},
     Attribute.{name = "icon", elements = 0x40},
     Attribute.{name = "fit", elements = 0x8000},
@@ -150,6 +156,14 @@ compile_attributes :: fn(compiler : ptr[mut Compiler], node : ptr[kdl.Node], dec
         note_source(compiler, property.name, &value)
         compile_attribute(compiler, decl, property.name, &value)
     }
+    compiler.where = node.position
+    compiler.attribute = ""
+    if decl.calls[4].action.count > 0 && !decl.drop.given {
+        report(compiler, "on-drop needs drop, the kinds of what can be dropped on it")
+    }
+    if decl.drag_value.given && !decl.drag.given {
+        report(compiler, "drag-value needs drag, what it is")
+    }
     apply_limits(compiler, decl, node)
 }
 
@@ -199,6 +213,9 @@ compile_attribute :: fn(compiler : ptr[mut Compiler], decl : ptr[mut Decl], name
         case "enabled" => decl.enabled = condition_of_value(compiler, value)
         case "checked" => decl.checked = condition_of_value(compiler, value)
         case "tooltip" => decl.tooltip = text_of_attribute(compiler, value)
+        case "drag" => decl.drag = compile_text(compiler, text_of_value(value))
+        case "drag-value" => decl.drag_value = compile_text(compiler, text_of_value(value))
+        case "drop" => decl.drop = compile_text(compiler, text_of_value(value))
         case "icon" => decl.icon = compile_text(compiler, text_of_value(value))
         case "fit" => match text_of_value(value) {
             case "contain" => spec.fit = .Contain
@@ -242,6 +259,7 @@ compile_attribute :: fn(compiler : ptr[mut Compiler], decl : ptr[mut Decl], name
         case "on-change" => decl.calls[1] = call_of_value(compiler, value)
         case "on-submit" => decl.calls[2] = call_of_value(compiler, value)
         case "on-close" => decl.calls[3] = call_of_value(compiler, value)
+        case "on-drop" => decl.calls[4] = call_of_value(compiler, value)
         case "x" => decl.placement.x = align_of_value(compiler, value)
         case "y" => decl.placement.y = align_of_value(compiler, value)
         case "layer" => match text_of_value(value) {

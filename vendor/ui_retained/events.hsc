@@ -18,10 +18,12 @@ EventKind :: enum #backed_by(u8) {
     Submitted = 2,
     /** A surface that closes by itself did (Placement.closes): it's hidden now. Not for one hidden by set_hidden. */
     Closed = 3,
+    /** A node was dropped on this one, which takes it (set_drop): Event.dragged is which. */
+    Dropped = 4,
 }
 
 /** How many kinds of event there are. */
-EVENT_KINDS :: 4
+EVENT_KINDS :: 5
 
 /** An event. */
 Event :: struct {
@@ -29,6 +31,8 @@ Event :: struct {
     node : Handle,
     /** What happened. */
     kind : EventKind = .Clicked,
+    /** For Dropped, the node that was; it may be gone by the time an action runs. None's for the rest. */
+    dragged : Handle,
 }
 
 /**

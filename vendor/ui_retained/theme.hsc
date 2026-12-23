@@ -106,6 +106,14 @@ States_Appearing : States : 1 << 5
  * it keeps its room, but can't be used. One that's removed is gone at once, as is a window.
  */
 States_Leaving : States : 1 << 6
+/**
+ * It's being dragged: this is its place, not the copy that's at the pointer, which is drawn as this has it but whole.
+ */
+States_Dragged : States : 1 << 7
+/** What's being dragged can be dropped on it. */
+States_Accepting : States : 1 << 8
+/** What's being dragged would be dropped on it, let go of now; it's accepting too. */
+States_Targeted : States : 1 << 9
 
 /** A style and the nodes it's for: those that fit every condition given. */
 Rule :: struct {

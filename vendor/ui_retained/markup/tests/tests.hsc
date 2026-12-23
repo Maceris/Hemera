@@ -377,6 +377,9 @@ mistakes_are_reported #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     kept :: ui.find(&app.ui, "kept/l").node
     cases :: Wrong.[
         Wrong.{text = "surface s {", line = 1, said = ""},
+        Wrong.{text = "surface s { row on-drop=\"shop.open\" }", line = 1, said = "on-drop needs drop"},
+        Wrong.{text = "surface s { row drag-value=x }", line = 1, said = "drag-value needs drag"},
+        Wrong.{text = "surface s { scroll drag=x }", line = 1, said = "scroll has no attribute drag"},
         Wrong.{text = "label \"x\"", line = 1, said = "label isn't in a surface"},
         Wrong.{text = "surface {}", line = 1, said = "a surface needs an id"},
         Wrong.{text = "surface \"a b\"", line = 1, said = "an id has only"},

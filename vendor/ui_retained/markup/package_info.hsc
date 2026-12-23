@@ -50,9 +50,15 @@
  *   The program enables ImGui's docking (ImGuiConfigFlags_DockingEnable). The user's layout is kept as the markup's
  *   loaded again, but for windows written in another dock than before; the action dock.reset puts all back.
  * - Attributes (attributes.hsc) are ui_retained.Spec's and Placement's, dashed: min-width, align-x, shift-y, padding.
- *   text, class, tooltip and sizes may have values in braces, like "{price:.2}"; visible, enabled and checked are
- *   conditions; on-click, on-change, on-submit and on-close are actions, whose parameters may use event.text and
- *   event.checked.
+ *   text, class, tooltip, icon, sizes, and what's dragged and dropped may have values in braces, like "{price:.2}";
+ *   visible, enabled and checked are conditions; on-click, on-change, on-submit, on-close and on-drop are actions,
+ *   whose parameters may use event.text and event.checked.
+ * - drag=card makes an element one that can be dragged, and drag-value="{i}" is what it says of itself then; drop="card
+ *   chip" is what can be dropped on one, and event.value is what that said:
+ *
+ *       for card i in=hand { image "{card.face}" drag=card drag-value="{i}" }
+ *       row drop="{table.full ? '' : 'card'}" on-drop="table.play(index: to_int(event.value))"
+ *
  * - The program's key bindings (vendor:ui_retained/bindings) are shown as they are now: key_of('game.roll') in an
  *   expression is an input's keys, a tooltip has after it the keys that do what the element's on-click does, and a
  *   button with keys=#true has them at its far end, as a menu's items do.

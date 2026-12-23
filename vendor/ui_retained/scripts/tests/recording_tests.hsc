@@ -245,3 +245,46 @@ a_macro_leaves_out_what_scripts_run_steps :: fn(ctx : ptr[mut driver.ImGuiTestCo
 a_macro_leaves_out_what_scripts_run #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     return drive(t, a_macro_leaves_out_what_scripts_run_steps)
 }
+
+CART ::
+    \\surface shop {
+    \\    label "Gold: {gold}" id=gold
+    \\    row id=saw width=60 height=60 drag=tool
+    \\    row id=cart width=90 height=90 drop=tool on-drop="shop.buy(id: event.value, count: 2)"
+    \\}
+
+drags_are_recorded_steps :: fn(ctx : ptr[mut driver.ImGuiTestContext]) -> testing.Outcome {
+    app :: begin_recorded(ctx)
+    t :: &ctx.t
+    match app.markup {
+        case Some(made) => testing.expect(t, markup.load(made, CART), "the markup loads")
+        case None => {}
+    }
+    steps := auto.Steps.{ctx = ctx, ui = &app.ui}
+    test :: recording.start(&app.ui, ctx.ui_context, .Test)
+    defer recording.free_recorder(test)
+    testing.expect(
+        t,
+        scripts.set_source(its(app), "on.lua", "shop.say{text = await(ui.on('shop/cart', 'dropped'))}"),
+        ""
+    )
+    _ = scripts.start(its(app), "on.lua")
+    driver.yield(ctx, 2)
+    auto.drag(&steps, "shop/saw", "shop/cart")?
+    auto.wait_text(&steps, "shop/gold", "Gold: 8")?
+    testing.expect_eq(t, app.shop.said, "saw", "a script waits for a drop, and is told of what")
+    testing.expect_eq(t, recording.text(test), "test.drag(\"shop/saw\", \"shop/cart\")\n", "a step")
+    recording.stop(test)
+    app.shop.gold = 10
+    testing.expect(t, scripts.set_source(its(app), "drags.lua", recording.text(test)), "the test's Lua")
+    match app.tests {
+        case Some(tests) => lua_tests.run(&steps, tests, "drags.lua")?
+        case None => testing.fail(t, "there are tests")
+    }
+    testing.expect_eq(t, app.shop.gold, 8, "it's dropped again")
+    return .Ok
+}
+
+drags_are_recorded #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    return drive(t, drags_are_recorded_steps)
+}

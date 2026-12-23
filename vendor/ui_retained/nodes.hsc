@@ -304,6 +304,12 @@ Node :: struct {
     lifted : bool,
     /** The last of the UI's frames it was drawn in; 0 for none. */
     drawn : u64,
+    /** What it is when it's dragged, like "card"; empty for not to be. */
+    drag : string,
+    /** What it says of itself then; empty for its id. */
+    drag_value : string,
+    /** The kinds of what can be dropped on it, spaces between. */
+    drop : string,
     /** Whether it's hidden but still shown, on its way out (States_Leaving). */
     leaving : bool,
 }
@@ -399,6 +405,8 @@ Ui :: struct {
      * pictures. set_pose still does as it's asked.
      */
     still : bool,
+    /** What's being dragged (dragging.hsc). */
+    drag : Drag,
     /** How many nodes on their way out what's being submitted is in. */
     inert : u32,
     /** Whether nodes are being submitted. */
@@ -772,6 +780,9 @@ free_node :: fn(ui : ptr[mut Ui], index : u32) {
     free_text(made.icon)
     free_text(made.class)
     free_array(made.edit)
+    free_text(made.drag)
+    free_text(made.drag_value)
+    free_text(made.drop)
     match made.motion {
         case Some(motion) => free(motion)
         case None => {}

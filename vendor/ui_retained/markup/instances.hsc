@@ -479,6 +479,13 @@ apply :: fn(markup : ptr[mut Markup], index : u32, is_new : bool) {
             case Error(why) => problem(markup, decl, "the tooltip can't be made: %", why)
         }
     }
+    if decl.drag.dynamic || decl.drag_value.dynamic || is_new {
+        apply_drag(markup, decl, node)
+    }
+    if decl.drop.dynamic || is_new {
+        render(code, decl.drop, frame, &markup.text)
+        _ = ui_retained.set_drop(ui, node, string_of_bytes(markup.text))
+    }
     if decl.width.dynamic || decl.height.dynamic {
         spec :: &ui_retained.node_at(ui, node.index).spec
         width := spec.width
@@ -522,7 +529,8 @@ apply :: fn(markup : ptr[mut Markup], index : u32, is_new : bool) {
                 case 0 => ui_retained.EventKind.Clicked
                 case 1 => ui_retained.EventKind.Changed
                 case 2 => ui_retained.EventKind.Submitted
-                case _ => ui_retained.EventKind.Closed
+                case 3 => ui_retained.EventKind.Closed
+                case _ => ui_retained.EventKind.Dropped
             }
             ui_retained.unbind(ui, node, kind)
             if call.action.count > 0 {
@@ -530,6 +538,15 @@ apply :: fn(markup : ptr[mut Markup], index : u32, is_new : bool) {
             }
         }
     }
+}
+
+/** Say what a node is when it's dragged, and what it says of itself. */
+apply_drag :: fn(markup : ptr[mut Markup], decl : ptr[Decl], node : ui_retained.Handle) {
+    render(&markup.code, decl.drag, &markup.frame, &markup.text)
+    kind :: ui_retained.copy_text(string_of_bytes(markup.text))
+    defer ui_retained.free_text(kind)
+    render(&markup.code, decl.drag_value, &markup.frame, &markup.text)
+    _ = ui_retained.set_drag(markup.ui, node, kind, string_of_bytes(markup.text))
 }
 
 /** Say what script a node has, if it has one or had. */
@@ -675,7 +692,11 @@ fill_params :: fn(
     }
     markup.frame.event_text = ui_retained.text_of(ui, event.node)
     markup.frame.event_checked = ui_retained.node_at(ui, event.node.index).checked
-    defer markup.frame.event_text = ""
+    markup.frame.event_value = ui_retained.drag_value(ui, event.dragged)
+    defer {
+        markup.frame.event_text = ""
+        markup.frame.event_value = ""
+    }
     for text in markup.event_texts {
         ui_retained.free_text(text)
     }

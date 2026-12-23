@@ -108,6 +108,12 @@ Decl :: struct {
     icon : Text,
     class : Text,
     tooltip : Text,
+    /** What it is when it's dragged. */
+    drag : Text,
+    /** What it says of itself then. */
+    drag_value : Text,
+    /** The kinds of what can be dropped on it. */
+    drop : Text,
     /** A width with values in it. */
     width   : Text,
     height  : Text,
@@ -793,6 +799,7 @@ compile_element :: fn(
         decl.id = made_up_id(compiler, node.name, count)
     }
     decl.dynamic = decl.dynamic || element == .For || decl.text.dynamic || decl.class.dynamic || decl.tooltip.dynamic
+    decl.dynamic = decl.dynamic || decl.drag.dynamic || decl.drag_value.dynamic || decl.drop.dynamic
     decl.dynamic = decl.dynamic || decl.width.dynamic || decl.height.dynamic || decl.attach.count > 0
     decl.dynamic = decl.dynamic || decl.visible.expr != NO_EXPR || decl.enabled.expr != NO_EXPR
     decl.dynamic = decl.dynamic || decl.checked.expr != NO_EXPR || decl.icon.dynamic

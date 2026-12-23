@@ -73,6 +73,9 @@ value_now :: fn(markup : ptr[mut Markup], decl : ptr[Decl], attribute : string) 
         case "icon" => decl.icon
         case "class" => decl.class
         case "tooltip" => decl.tooltip
+        case "drag" => decl.drag
+        case "drag-value" => decl.drag_value
+        case "drop" => decl.drop
         case "width" => decl.width
         case "height" => decl.height
         case "id" => decl.id_text

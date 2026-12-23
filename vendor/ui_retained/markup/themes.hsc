@@ -43,7 +43,8 @@ register_font :: fn(markup : ptr[mut Markup], name #escaping : string, font #esc
  *
  * What's in it is over ui_retained.default_theme, or, with "base none", over nothing. "token name colour" is a colour
  * by its name; "style kind" a rule, for the nodes of a kind if it's named, a class= and states= if they're given, those
- * separated by spaces: checked, focused, hovered, held, disabled, appearing, leaving. A colour is a token's name, or
+ * separated by spaces: checked, focused, hovered, held, disabled, appearing, leaving,
+ * dragged, accepting, targeted. A colour is a token's name, or
  * "#rrggbb" or "#rrggbbaa"; image= is the name of one of the UI's images; lengths are pixels.
  *
  * @param markup The markup.
@@ -278,6 +279,9 @@ states_of :: fn(compiler : ptr[mut Compiler], text : string) -> ui_retained.Stat
             case "disabled" => states |= ui_retained.States_Disabled
             case "appearing" => states |= ui_retained.States_Appearing
             case "leaving" => states |= ui_retained.States_Leaving
+            case "dragged" => states |= ui_retained.States_Dragged
+            case "accepting" => states |= ui_retained.States_Accepting
+            case "targeted" => states |= ui_retained.States_Targeted
             case _ => report(compiler, "there's no state called %", name)
         }
     }

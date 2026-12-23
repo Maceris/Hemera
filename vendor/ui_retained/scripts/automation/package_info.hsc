@@ -18,6 +18,7 @@
  *
  * - click(selector), hover(selector), type_into(selector, text), press(chord), like "enter", "ctrl+shift+s" or
  *   "mouse-right" (vendor:ui_retained/bindings), or a key as Dear ImGui names it;
+ * - drag(selector, onto), by the mouse, dropping the node on another, which must take it;
  * - wait(selector, state), as ui.is's states; wait_text(selector, text); wait_count(selector, count).
  *
  * expect(condition, message) and expect_eq(value, expected, message) record a failure and go on, as std:testing's do;

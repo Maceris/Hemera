@@ -189,9 +189,20 @@ say_colour :: fn(inspector : ptr[mut Inspector], colour : u32) -> string {
 }
 
 /** The names of states, each at its bit. */
-STATE_NAMES :: string.["checked", "focused", "hovered", "held", "disabled", "appearing", "leaving"]
+STATE_NAMES :: string.[
+    "checked",
+    "focused",
+    "hovered",
+    "held",
+    "disabled",
+    "appearing",
+    "leaving",
+    "dragged",
+    "accepting",
+    "targeted"
+]
 /** What an event's called, by EventKind. */
-EVENT_NAMES :: string.["on-click", "on-change", "on-submit", "on-close"]
+EVENT_NAMES :: string.["on-click", "on-change", "on-submit", "on-close", "on-drop"]
 
 /** Fill in what's known of the selected node. */
 show_node :: fn(inspector : ptr[mut Inspector]) {

@@ -157,6 +157,16 @@ wait_until :: fn(
  *     control, something else is over it.
  */
 hover :: fn(steps : ptr[Steps], selector : string, location := #caller_location) -> testing.Outcome {
+    return move_over(steps, selector, true, location)
+}
+
+/** As hover; exposed is whether a control's to be what ImGui has as hovered, as none is while something's dragged. */
+move_over :: fn(
+    steps : ptr[Steps],
+    selector : string,
+    exposed : bool,
+    location := #caller_location
+) -> testing.Outcome {
     wait(steps, selector, .Shown, location)?
     ctx :: steps.ctx
     handle :: ui_retained.find(steps.ui, selector).node
@@ -175,7 +185,7 @@ hover :: fn(steps : ptr[Steps], selector : string, location := #caller_location)
                 disabled :: (now.states & ui_retained.States_Disabled) != 0
                 over :: ctx.ui_context.hovered_id == now.imgui_id
                     || ctx.ui_context.hovered_id_previous_frame == now.imgui_id
-                if still && (!control || disabled || over) {
+                if still && (!exposed || !control || disabled || over) {
                     return .Ok
                 }
             }
@@ -222,6 +232,47 @@ click :: fn(steps : ptr[Steps], selector : string, location := #caller_location)
     driver.mouse_click(steps.ctx)
     driver.yield(steps.ctx)
     return .Ok
+}
+
+/**
+ * Drag a node by its middle with the left button and drop it on the middle of another, once they're shown and usable,
+ * scrolling to each. When it returns, the action of what it was dropped on has run, and what that changed is laid out.
+ *
+ * @param from What to drag (ui_retained.set_drag).
+ * @param onto What to drop it on (ui_retained.set_drop).
+ * @return Ok if it was dropped there; Failed, recorded, as click fails, or if it can't be dragged, or isn't taken: it's
+ *     let go of then, and goes back.
+ */
+drag :: fn(steps : ptr[Steps], from : string, onto : string, location := #caller_location) -> testing.Outcome {
+    wait(steps, from, .Enabled, location)?
+    hover(steps, from, location)?
+    ctx :: steps.ctx
+    driver.mouse_down(ctx)
+    driver.mouse_lift_drag_threshold(ctx)
+    driver.yield(ctx)
+    node :: ui_retained.find(steps.ui, from).node
+    held :: ui_retained.dragged(steps.ui)
+    if held.generation == 0 || held.index != node.index {
+        driver.mouse_up(ctx)
+        note_node(steps, from)
+        testing.fail(&ctx.t, "a node to be dragged", location)
+        return .Error(.Failed)
+    }
+    moved := move_over(steps, onto, false, location)
+    if moved is_ok {
+        // ImGui has a target only from the frame after it's first over it
+        driver.yield(ctx)
+        target :: ui_retained.find(steps.ui, onto).node
+        states :: ui_retained.node_at(steps.ui, target.index).states
+        if (states & ui_retained.States_Targeted) == 0 {
+            note_node(steps, onto)
+            testing.fail(&ctx.t, "a node to take what's dragged over it", location)
+            moved = .Error(.Failed)
+        }
+    }
+    driver.mouse_up(ctx)
+    driver.yield(ctx)
+    return moved
 }
 
 /** Replace a TextInput's text by typing, leaving it focused; an Outcome as click's. */

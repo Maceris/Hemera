@@ -354,3 +354,41 @@ surface_actions_can_fail #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome 
     expect_said(t, run(app, "action.run", R.{name = "shop.reload"}), "")
     return .Ok
 }
+
+THREE_LEVELS :: u8.[4, 5, 6]
+
+DRAGGED ::
+    \\surface s {
+    \\    for level i in=levels { row id=card width=50 height=50 drag=card drag-value="{i}" }
+    \\    row id=named width=50 height=50 drag="{open ? 'card' : ''}"
+    \\    row id=tray width=90 height=90 drop="{gold > 5 ? 'card' : ''}" on-drop="shop.set(text: event.value, level: to_int(event.value) ?? 9)"
+    \\}
+
+drags_test :: fn(ctx : ptr[mut driver.ImGuiTestContext]) -> testing.Outcome {
+    app :: begin_driven(ctx, "")
+    t :: &ctx.t
+    app.shop.levels = THREE_LEVELS
+    if !load(t, app, DRAGGED) {
+        return .Error(.Failed)
+    }
+    steps := auto.Steps.{ctx = ctx, ui = &app.ui}
+    auto.drag(&steps, "s/card.2", "s/tray")?
+    testing.expect_eq(t, app.shop.said, "2", "what's dropped says which it is")
+    testing.expect_eq(t, app.shop.level, 2, "as a number too")
+    named :: ui.find(&app.ui, "s/named").node
+    testing.expect(t, !ui.pick_up(&app.ui, named), "what it is can depend on the data")
+    app.shop.open = true
+    driver.yield(ctx, 2)
+    auto.drag(&steps, "s/named", "s/tray")?
+    testing.expect_eq(t, app.shop.said, "named", "with nothing to say, its id")
+    testing.expect_eq(t, app.shop.level, 9, "which is no number")
+    app.shop.gold = 2
+    driver.yield(ctx, 2)
+    tray :: ui.find(&app.ui, "s/tray").node
+    testing.expect(t, !ui.takes_drop(&app.ui, tray, named), "and so can what's taken")
+    return .Ok
+}
+
+drags_and_drops #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    return drive(t, drags_test)
+}

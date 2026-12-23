@@ -34,6 +34,7 @@ frame :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext]) {
     ui.frames += 1
     ui.step = g.io.delta_time
     ui.moving = false
+    continue_drag(ui, g)
     close_surfaces(ui, g)
     if ui.dirty
         || ui.display.x != g.io.display_size.x
@@ -50,6 +51,7 @@ frame :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext]) {
     submit_backdrop(ui, g)
     order_windows(ui, g)
     hold_focus(ui, g)
+    finish_drag(ui, g)
     ui.popup_open = g.open_popup_stack.count > 0
     ui.submitting = false
     close_clicked(ui)
@@ -500,14 +502,17 @@ submit_node :: fn(
     ui.inert += leaves
     defer {
         ui.inert -= leaves
+        if (made.states & States_Dragged) != 0 {
+            draw_dragged(ui, g, made, &before)
+        }
         finish_pose(ui, made, &before)
     }
     // Children of a surface are placed from its corner, others from the same corner as their parent
     inside :: if made.parent == NO_NODE { low } else { origin }
     match made.spec.kind {
         case .Box => {
-            states :: if off { States_Disabled } else { States_None }
-            look :: note_states(ui, g, made, states)
+            states :: if off { States_Disabled } else { submit_handle(ui, g, index, off) }
+            look :: note_states(ui, g, index, made, states)
             if !made.placement.window {
                 // ImGui draws a window's, under its frame
                 draw_box(ui, g, made, look)
@@ -516,12 +521,24 @@ submit_node :: fn(
         }
         case .Scroll => submit_scroll(ui, g, index, inside, off)
         case .Label => {
-            look :: note_states(ui, g, made, if off { States_Disabled } else { States_None })
+            look :: note_states(
+                ui,
+                g,
+                index,
+                made,
+                if off { States_Disabled } else { submit_handle(ui, g, index, off) }
+            )
             draw_box(ui, g, made, look)
             draw_text(g, made, look, content_corner(made, look), wrap_width(made, made.w))
         }
         case .Image => {
-            look :: note_states(ui, g, made, if off { States_Disabled } else { States_None })
+            look :: note_states(
+                ui,
+                g,
+                index,
+                made,
+                if off { States_Disabled } else { submit_handle(ui, g, index, off) }
+            )
             draw_box(ui, g, made, look)
             inset :: f32.[look.padding_x, look.padding_y]
             draw_image(
@@ -564,8 +581,11 @@ submit_children :: fn(
 action_disabled :: fn(ui : ptr[mut Ui], made : ptr[Node]) -> bool {
     actions :: ui.actions or_return false
     for binding, kind in made.bindings {
-        // Nothing the user does to it: a menu's usable though what it does on closing isn't
-        if kind == kind_index(.Closed) {
+        /*
+         * Nothing the user does to it: a menu's usable though what it does on closing isn't, or on a drop, which it
+         * then doesn't take
+         */
+        if kind == kind_index(.Closed) || kind == kind_index(.Dropped) {
             continue
         }
         if binding.action != NO_ACTION && !is_enabled(actions, binding.action) {
@@ -579,9 +599,17 @@ action_disabled :: fn(ui : ptr[mut Ui], made : ptr[Node]) -> bool {
  * Record a node's states, giving how it looks in them now: what's to be asked before it draws anything. One that's
  * drawn elsewhere than it was laid out isn't clipped to its surface, unless it's in what scrolls or in a window.
  */
-note_states :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext], made : ptr[mut Node], states : States) -> Look {
-    look :: moved_look(ui, made, if made.leaving { states | States_Leaving } else { states })
-    made.states = if ui.inert > 0 { states | States_Leaving } else { states }
+note_states :: fn(
+    ui : ptr[mut Ui],
+    g : ptr[mut imgui.ImGuiContext],
+    index : u32,
+    made : ptr[mut Node],
+    states : States
+) -> Look {
+    dragging :: drag_states(ui, g, index, (states & States_Disabled) != 0)
+    now :: states | dragging
+    look :: moved_look(ui, made, if made.leaving { now | States_Leaving } else { now })
+    made.states = if ui.inert > 0 { now | States_Leaving } else { now }
     made.lifted = !same_pose(made.pose, Pose.{}) && !is_kept_in(ui, made)
     if made.lifted {
         imgui.draw_list_push_clip_rect_full_screen(imgui.get_window_draw_list(g))
@@ -627,7 +655,8 @@ submit_scroll :: fn(
     disabled : bool
 ) {
     made :: node_at(ui, index)
-    draw_box(ui, g, made, note_states(ui, g, made, if disabled { States_Disabled } else { States_None }))
+    states :: if disabled { States_Disabled } else { submit_handle(ui, g, index, disabled) }
+    draw_box(ui, g, made, note_states(ui, g, index, made, states))
     imgui.set_cursor_screen_pos(g, made.rect.min)
     imgui.push_style_var(g, .WindowPadding, f32.[0, 0])
     // A surface's own ID is its window's, which nothing in it may have. No node's id has a space, so this is no node's
@@ -660,22 +689,34 @@ submit_control :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext], index : 
     if made.overlaid {
         imgui.set_next_item_allow_overlap(g)
     }
-    visible :: imgui.item_add(g, made.rect, made.imgui_id)
+    visible :: imgui.item_add(g, made.rect, made.imgui_id, null, item_flags(ui, index, disabled))
     hovered := false
     held := false
     pressed := false
     if visible {
         pressed = imgui.button_behavior(g, made.rect, made.imgui_id, &hovered, &held)
+        take_focus(ui, g, index, made.imgui_id)
+        if made.drag.count > 0 && !disabled {
+            drag_item(ui, g, index)
+        }
     }
     imgui.end_disabled(g)
     checkable :: made.spec.kind == .Checkbox
-    if pressed {
+    focused :: g.nav_id == made.imgui_id && g.nav_cursor_visible
+    carried :: carry_over(ui, index, disabled, pressed, focused || hovered)
+    if pressed && ui.drag.dropped {
+        // What was carried's been dropped on it, which is all the press was for
+    }
+    else if pressed && !checkable && picks_up(g, made) {
+        activate_draggable(ui, g, index, made.imgui_id)
+    }
+    else if pressed {
         if checkable {
             made.checked = !made.checked
         }
         emit(ui, handle_of(ui, index), if checkable { EventKind.Changed } else { EventKind.Clicked })
     }
-    states := States_None
+    states := carried
     if checkable && made.checked {
         states |= States_Checked
     }
@@ -683,7 +724,7 @@ submit_control :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext], index : 
         states |= States_Disabled
     }
     else {
-        if g.nav_id == made.imgui_id && g.nav_cursor_visible {
+        if focused {
             states |= States_Focused
         }
         if hovered {
@@ -693,7 +734,7 @@ submit_control :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext], index : 
             states |= States_Held
         }
     }
-    look :: note_states(ui, g, made, states)
+    look :: note_states(ui, g, index, made, states)
     status := g.last_item_data.status_flags
     if checkable {
         status |= imgui.ImGuiItemStatusFlags_Checkable
@@ -754,7 +795,7 @@ submit_input :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext], index : u3
     else if g.active_id == made.imgui_id || (g.nav_id == made.imgui_id && g.nav_cursor_visible) {
         states |= States_Focused
     }
-    look :: note_states(ui, g, made, states)
+    look :: note_states(ui, g, index, made, states)
     draw_box(ui, g, made, look)
     font, size :: font_of(g, look)
     imgui.push_font(g, font, size_to_push(g, size))
@@ -799,7 +840,7 @@ submit_input :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext], index : u3
 /** Submit an Immediate node: its function's items. */
 submit_immediate :: fn(ui : ptr[mut Ui], g : ptr[mut imgui.ImGuiContext], index : u32, disabled : bool) {
     made :: node_at(ui, index)
-    draw_box(ui, g, made, note_states(ui, g, made, if disabled { States_Disabled } else { States_None }))
+    draw_box(ui, g, made, note_states(ui, g, index, made, if disabled { States_Disabled } else { States_None }))
     submit :: made.spec.immediate or_return void
     imgui.begin_disabled(g, disabled || ui.inert > 0)
     imgui.set_cursor_screen_pos(g, made.rect.min)

@@ -25,6 +25,8 @@ RequestKind :: enum {
     Wait,
     WaitText,
     WaitCount,
+    /** Its text is what to drop the node on. */
+    Drag,
     /** Nothing to do: a failure to record. */
     Failure,
     /** Text for the test's notes. */
@@ -113,7 +115,7 @@ free_request :: fn(request : ptr[Request]) {
 }
 
 /** The names of test's steps, as RequestKind orders them. */
-STEP_NAMES :: string.["click", "hover", "type_into", "press", "wait", "wait_text", "wait_count"]
+STEP_NAMES :: string.["click", "hover", "type_into", "press", "wait", "wait_text", "wait_count", "drag"]
 
 /** Makes a step's function: given one that asks for it and gives a token, and await. */
 STEP_FUNCTION ::
@@ -167,7 +169,8 @@ ask_step :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
         case 3 => RequestKind.Press
         case 4 => RequestKind.Wait
         case 5 => RequestKind.WaitText
-        case _ => RequestKind.WaitCount
+        case 6 => RequestKind.WaitCount
+        case _ => RequestKind.Drag
     }
     // Everything that may raise first: what's copied after is the request's
     first :: lua.luaL_checkstring(L, 1)?
@@ -179,7 +182,7 @@ ask_step :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
             return lua.luaL_error(L, "there's no key %s", first)
         }
     }
-    else if kind == .TypeInto || kind == .WaitText {
+    else if kind == .TypeInto || kind == .WaitText || kind == .Drag {
         text = lua.luaL_checkstring(L, 2)?
     }
     else if kind == .Wait {
@@ -389,6 +392,7 @@ take_step :: fn(
         case .Wait => return automation.wait(steps, request.selector, request.condition, location)
         case .WaitText => return automation.wait_text(steps, request.selector, request.text, location)
         case .WaitCount => return automation.wait_count(steps, request.selector, request.count, location)
+        case .Drag => return automation.drag(steps, request.selector, request.text, location)
         case .Failure => {
             testing.note(t, "%: %", request.place, request.text)
             testing.fail(t, "a script's expectation", location)

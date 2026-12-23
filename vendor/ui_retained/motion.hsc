@@ -314,6 +314,8 @@ Drawn :: struct {
     list : ptr[mut imgui.ImDrawList],
     /** How many vertices it had. */
     vertices : usize,
+    /** How many indexes. */
+    indices : usize,
     /** How many commands. */
     commands : usize,
     /** What it was clipped to. */
@@ -326,6 +328,7 @@ drawn_so_far :: fn(g : ptr[mut imgui.ImGuiContext]) -> Drawn {
     return Drawn.{
         list = list,
         vertices = list.vtx_buffer.count,
+        indices = list.idx_buffer.count,
         commands = list.cmd_buffer.count,
         clip = list.cmd_header.clip_rect,
     }

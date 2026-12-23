@@ -12,6 +12,7 @@ import ui_retained from "vendor:ui_retained"
  *
  *     a ? b : c     a ?? b     a || b     a && b     a == b  a != b     a < b  a <= b  a > b  a >= b
  *     a + b  a - b     a * b  a / b  a % b     !a  -a     a.field  a.count  a[i]     1  2.5  'text'  true  null  (a)
+ *     to_int(a), the whole number a text is, like '-12'; null for one that isn't
  *     key_of('game.roll'), the keys of an input of vendor:ui_retained/bindings, by its id, as text; '' for none
  *
  * Null: whatever's got from null is null, and so is arithmetic on it; as a condition it's false; it's equal only to
@@ -28,6 +29,8 @@ Op :: enum #backed_by(u8) {
     Slot,
     /** The event's node's text. */
     EventText,
+    /** What the node that was dropped on it says of itself. */
+    EventValue,
     /** Whether the event's node is checked. */
     EventChecked,
     /** A field of a. */
@@ -36,6 +39,8 @@ Op :: enum #backed_by(u8) {
     Count,
     /** The keys of the input whose id a is. */
     KeyOf,
+    /** The whole number a's text is. */
+    ToInt,
     /** Element b of a. */
     Index,
     Not,
@@ -96,6 +101,8 @@ Frame :: struct {
     event_text : string,
     /** Whether that's checked. */
     event_checked : bool,
+    /** For a drop, what the node dropped on it says of itself. */
+    event_value : string,
 }
 
 /** A name a "for" gave. */
@@ -549,11 +556,25 @@ parse_primary :: fn(parser : ptr[mut Parser]) -> u32 {
         match take_name(parser) {
             case "text" => return add_expr(parser, Expr.{op = .EventText, type = .{kind = .Text}})
             case "checked" => return add_expr(parser, Expr.{op = .EventChecked, type = .{kind = .Bool}})
-            case _ => return fault(parser, "event has only text and checked")
+            case "value" => return add_expr(parser, Expr.{op = .EventValue, type = .{kind = .Text}})
+            case _ => return fault(parser, "event has only text, checked and value")
         }
     }
     if strings.equal(name, "key_of") && take(parser, "(") {
         return parse_key_of(parser)
+    }
+    if strings.equal(name, "to_int") && take(parser, "(") {
+        text :: parse_expression(parser)
+        want(parser, text, .Text, "what to_int's given")
+        if !parser.failed && !take(parser, ")") {
+            return fault(parser, "there's no ) after what to_int's given")
+        }
+        return if parser.failed {
+            NO_EXPR
+        }
+        else {
+            add_expr(parser, Expr.{op = .ToInt, a = text, type = .{kind = .Int}})
+        }
     }
     model :: parser.compiler.model or_return fault(parser, "there's no %", name)
     return add_field(parser, .Root, NO_EXPR, model, name)
@@ -647,6 +668,29 @@ skip_digits :: fn(parser : ptr[mut Parser]) {
 
 // ---- Working them out
 
+/** The whole number a text is: digits, and a - before them or not; null for anything else, or one too large. */
+whole_number :: fn(text : string) -> i128? {
+    bytes :: string_bytes(text)
+    first :: cast[usize](if bytes.count > 0 && bytes[0] == '-' { 1 } else { 0 })
+    if first >= bytes.count {
+        return null
+    }
+    most :: bit_cast[i128](~cast[u128](0) >> 1)
+    number : i128 = 0
+    for i in first..<bytes.count {
+        byte :: bytes[i]
+        if !is_digit(byte) {
+            return null
+        }
+        digit :: cast[i128](byte - '0')
+        if number > (most - digit) / 10 {
+            return null
+        }
+        number = number * 10 + digit
+    }
+    return if first > 0 { -number } else { number }
+}
+
 /** An expression's value now. A bad index gives null. */
 evaluate :: fn(code : ptr[Code], index : u32, frame : ptr[Frame]) -> Value {
     at :: cast[usize](index)
@@ -664,6 +708,7 @@ evaluate :: fn(code : ptr[Code], index : u32, frame : ptr[Frame]) -> Value {
         }
         case .Slot => return if expr.offset < MAX_SLOTS { frame.slots[expr.offset] } else { Value.{} }
         case .EventText => return Value.{kind = .Text, text = frame.event_text}
+        case .EventValue => return Value.{kind = .Text, text = frame.event_value}
         case .EventChecked => return Value.{kind = .Bool, boolean = frame.event_checked}
         case .Select => {
             chosen :: if is_true(evaluate(code, expr.a, frame)) { expr.b } else { expr.c }
@@ -698,6 +743,10 @@ evaluate :: fn(code : ptr[Code], index : u32, frame : ptr[Frame]) -> Value {
                 return Value.{}
             }
             return Value.{kind = .Text, text = ui_retained.keys_of(ui, a.text) or_else ""}
+        }
+        case .ToInt => {
+            number :: whole_number(if a.kind == .Text { a.text } else { "" }) or_return Value.{}
+            return int_value(number)
         }
         case .Not => return bool_value(!is_true(a))
         case .Negate => {

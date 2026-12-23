@@ -93,6 +93,9 @@ text_value :: fn(text : string) -> lua_host.Value {
 /** What await gives for an event: a checkbox's new state, a text input's text, or true. */
 event_value :: fn(ui : ptr[mut ui_retained.Ui], event : ui_retained.Event) -> lua_host.Value {
     made :: ui_retained.get(ui, event.node) or_return .Bool(true)
+    if event.kind == .Dropped {
+        return text_value(ui_retained.drag_value(ui, event.dragged))
+    }
     if made.spec.kind == .TextInput {
         return text_value(ui_retained.text_of(ui, event.node))
     }
@@ -206,7 +209,7 @@ drop_waits :: fn(scripts : ptr[mut Scripts], index : u32) {
 // ---- What scripts call
 
 /** The events' names, as EventKind orders them. */
-EVENT_NAMES :: string.["clicked", "changed", "submitted", "closed"]
+EVENT_NAMES :: string.["clicked", "changed", "submitted", "closed", "dropped"]
 
 /** A number of seconds at an argument: 0 or more. */
 seconds_at :: fn(L : ptr[mut lua.lua_State], index : i32) -> Result[f64, lua.Thrown] {
@@ -227,8 +230,9 @@ ui_after :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
 }
 
 /**
- * ui.on(selector, event): a token given the next "clicked", "changed", "submitted" or "closed" of a node the selector
- * names then, which needn't be there yet. await gives a text input's text, whether a checkbox is checked, or true.
+ * ui.on(selector, event): a token given the next "clicked", "changed", "submitted", "closed" or "dropped" of a node the
+ * selector names then, which needn't be there yet. await gives a text input's text, whether a checkbox is checked, what
+ * the node dropped on it says of itself, or true.
  */
 ui_on :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
     scripts :: scripts_of(L)?
@@ -238,7 +242,8 @@ ui_on :: fn(L : ptr[mut lua.lua_State]) -> Result[i32, lua.Thrown] {
         case 0 => ui_retained.EventKind.Clicked
         case 1 => ui_retained.EventKind.Changed
         case 2 => ui_retained.EventKind.Submitted
-        case _ => ui_retained.EventKind.Closed
+        case 3 => ui_retained.EventKind.Closed
+        case _ => ui_retained.EventKind.Dropped
     }
     add_wait(L, scripts, Wait.{kind = .Event, selector = selector, event = kind, due = -1})?
     return .Ok(1)

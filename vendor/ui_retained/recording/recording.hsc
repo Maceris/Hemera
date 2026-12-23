@@ -181,6 +181,11 @@ record_event :: fn(user : rawptr, ui : ptr[mut ui_retained.Ui], event : ui_retai
     match event.kind {
         case .Clicked, .Changed => add_step(recorder, "click", path)
         case .Submitted => add_step(recorder, "press", "Enter")
+        case .Dropped => {
+            from :: path_of(recorder, event.dragged)
+            defer ui_retained.free_text(from)
+            add_step(recorder, "drag", from, path)
+        }
         case .Closed => {
             /*
              * Escape is a step of its own. One closed by a press elsewhere, or by a click in it, is closed the same way

@@ -24,6 +24,15 @@ DockParams :: struct {
     node : string,
 }
 
+/** node.pick_up's parameters. */
+PickUpParams :: struct {
+    /** The node's selector; empty for the node the action's from. */
+    node : string,
+}
+
+/** node.put_back's parameters: none. */
+PutBackParams :: struct {}
+
 /** node.animate's parameters: animate's, that is a Pose's, a time and an ease. */
 AnimateParams :: struct {
     /** The node's selector; empty for the node the action's from. */
@@ -54,6 +63,8 @@ RunParams :: struct {
  * - dock.reset(node: ""): put the windows of a dock space, by its selector, back where they start.
  * - node.animate(node: "", move_x: 0, move_y: 0, zoom: 1, turn: 0, opacity: 1, time: 0.25, ease: 'Out'): draw a node
  *   moved, scaled, turned or faded, and have it go back to how it is over a time (animate).
+ * - node.pick_up(node: ""): pick up a node that can be dragged, to be dropped by the next click or key (pick_up).
+ * - node.put_back(): put back what's being dragged, if anything is.
  * - action.run(name: ""): run another action, as a menu made from data does. It fails if there's none of the name, or
  *   it can't run now, or it fails.
  *
@@ -68,6 +79,8 @@ register_surface_actions :: fn(actions : ptr[mut Actions]) -> Result[void, Actio
     _ = register(actions, "surface.toggle", toggle_surface)?
     _ = register(actions, "dock.reset", reset_dock_named)?
     _ = register(actions, "node.animate", animate_named)?
+    _ = register(actions, "node.pick_up", pick_up_named)?
+    _ = register(actions, "node.put_back", put_back_dragged)?
     _ = register(actions, "action.run", run_named)?
     return .Ok
 }
@@ -96,6 +109,27 @@ reset_dock_named :: fn(call : ptr[mut Call], params : ptr[DockParams]) -> Action
     return null
 }
 
+pick_up_named :: fn(call : ptr[mut Call], params : ptr[PickUpParams]) -> ActionError? {
+    ui :: call.ui or_return action_error("it's to be run by a UI")
+    node := call.event.node
+    if params.node.count > 0 {
+        node = one_node(ui, params.node) or_return action_error("% names no node, or several", params.node)
+    }
+    return if pick_up(ui, node) { null } else { action_error("it's from no node that can be dragged") }
+}
+
+put_back_dragged :: fn(call : ptr[mut Call], params : ptr[PutBackParams]) -> ActionError? {
+    ui :: call.ui or_return action_error("it's to be run by a UI")
+    put_back(ui)
+    return null
+}
+
+/** The one node a selector names; null for none, or several. */
+one_node :: fn(ui : ptr[mut Ui], selector : string) -> Handle? {
+    found :: find(ui, selector)
+    return if found.count == 1 { found.node } else { null }
+}
+
 animate_named :: fn(call : ptr[mut Call], params : ptr[AnimateParams]) -> ActionError? {
     ui :: call.ui or_return action_error("it's to be run by a UI")
     from :: Pose.{
@@ -107,11 +141,7 @@ animate_named :: fn(call : ptr[mut Call], params : ptr[AnimateParams]) -> Action
     }
     node := call.event.node
     if params.node.count > 0 {
-        found :: find(ui, params.node)
-        if found.count != 1 {
-            return action_error("% names % nodes, not one", params.node, found.count)
-        }
-        node = found.node
+        node = one_node(ui, params.node) or_return action_error("% names no node, or several", params.node)
     }
     return if animate(ui, node, from, params.time, params.ease) { null } else { action_error("it's from no node") }
 }
