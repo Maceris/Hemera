@@ -36,6 +36,8 @@ App :: struct {
     immediate_at : imgui.ImVec2,
     /** Whether the program has an ImGui window of its own, "Own". */
     own_window : bool,
+    /** How many nodes are added to the surface "crowd" each frame. */
+    crowding : u32,
 }
 
 Add :: struct {
@@ -83,8 +85,26 @@ ran :: fn(call : ptr[mut ui.Call], action : ptr[ui.Action], params : rawptr, err
     }
 }
 
+/** Add App.crowding nodes to the surface "crowd", which moves the UI's list of nodes as it grows. */
+crowd :: fn(app : ptr[mut App]) {
+    into :: ui.find(&app.ui, "crowd").node
+    for added in cast[u32](0)..<app.crowding {
+        name : u8[..]
+        defer runtime.array_free(&name)
+        runtime.array_add(&name, 'n')
+        left := cast[u32](app.ui.nodes.count)
+        loop {
+            runtime.array_add(&name, '0' + cast[u8](left % 10))
+            left /= 10
+        }
+        while left > 0
+        _ = ui.add(&app.ui, into, string_of_bytes(name), ui.Spec.{})
+    }
+}
+
 gui :: fn(ctx : ptr[mut driver.ImGuiTestContext]) -> testing.Outcome {
     app :: driver.get_vars[App](ctx)
+    crowd(app)
     ui.frame(&app.ui, ctx.ui_context)
     if app.own_window {
         _ = imgui.begin(ctx.ui_context, "Own")
@@ -1742,4 +1762,28 @@ paths_name_nodes #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     ui.append_path(u, go, &path)
     testing.expect_eq(t, path.count, 0, "nothing for one that's gone")
     return .Ok
+}
+
+hovers_as_nodes_are_added_test :: fn(ctx : ptr[mut driver.ImGuiTestContext]) -> testing.Outcome {
+    app :: begin(ctx)
+    u :: &app.ui
+    main :: must(ctx, ui.add_surface(u, "main"))
+    _ = must(ctx, ui.add(u, main, "save", ui.Spec.{kind = .Button, text = "Save"}))
+    _ = must(ctx, ui.add_surface(u, "crowd", ui.Placement.{}, ui.Spec.{hidden = true}))
+    steps := auto.Steps.{ctx = ctx, ui = u}
+    auto.wait(&steps, "main/save", .Shown)?
+    before :: u.nodes.count
+    // The list of nodes moves while the mouse does, so a step can't keep a pointer to one
+    app.crowding = 500
+    for time in cast[u32](0)..<4 {
+        driver.mouse_move_to_pos(ctx, f32.[400, 200])
+        auto.hover(&steps, "main/save")?
+    }
+    app.crowding = 0
+    testing.expect(&ctx.t, u.nodes.count > before + 2_000, "nodes were added as it went")
+    return .Ok
+}
+
+hovers_as_nodes_are_added #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    return run(t, hovers_as_nodes_are_added_test)
 }

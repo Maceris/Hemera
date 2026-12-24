@@ -173,14 +173,16 @@ move_over :: fn(
     waited := cast[f32](0)
     loop {
         node :: ui_retained.get(steps.ui, handle) or_break
-        middle :: (node.rect.min + node.rect.max) * 0.5
+        // Not through node after a frame, which may add nodes and so move them all
+        before :: node.rect
+        middle :: (before.min + before.max) * 0.5
         area :: scroll_hiding(steps.ui, node, middle)
         match area {
             case None => {
                 driver.mouse_move_to_pos(ctx, middle)
                 driver.yield(ctx)
                 now :: ui_retained.get(steps.ui, handle) or_break
-                still :: now.rect.min.x == node.rect.min.x && now.rect.min.y == node.rect.min.y
+                still :: now.rect.min.x == before.min.x && now.rect.min.y == before.min.y
                 control :: now.spec.kind == .Button || now.spec.kind == .Checkbox || now.spec.kind == .TextInput
                 disabled :: (now.states & ui_retained.States_Disabled) != 0
                 over :: ctx.ui_context.hovered_id == now.imgui_id
