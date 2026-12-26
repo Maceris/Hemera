@@ -7,6 +7,7 @@
 #include <format>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <thread>
 #include <vector>
 
@@ -21,10 +22,12 @@
 #include "middle_end/generate.h"
 #include "middle_end/reflection.h"
 #include "util/phase_timer.h"
+#include "util/stack_size.h"
 
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/Module.h"
 #include "llvm/Support/raw_ostream.h"
+#include "llvm/Support/thread.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/IR/Builders.h"
 #include "mlir/IR/BuiltinDialect.h"
@@ -367,11 +370,11 @@ namespace hemera {
 			work();
 		}
 		else {
-			std::vector<std::thread> workers;
+			std::vector<llvm::thread> workers;
 			for (size_t i = 0; i < jobs; ++i) {
-				workers.emplace_back(work);
+				workers.emplace_back(std::optional<unsigned>(CODE_GENERATION_STACK_BYTES), work);
 			}
-			for (std::thread& worker : workers) {
+			for (llvm::thread& worker : workers) {
 				worker.join();
 			}
 		}

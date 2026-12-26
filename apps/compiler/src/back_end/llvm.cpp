@@ -21,6 +21,7 @@
 #include "middle_end/generate.h"
 #include "util/logger.h"
 #include "util/phase_timer.h"
+#include "util/stack_size.h"
 
 #include "llvm/Bitcode/BitcodeReader.h"
 #include "llvm/Bitcode/BitcodeWriter.h"
@@ -47,6 +48,7 @@
 #include "llvm/Support/Program.h"
 #include "llvm/Support/raw_ostream.h"
 #include "llvm/Support/TargetSelect.h"
+#include "llvm/Support/thread.h"
 #include "llvm/Target/TargetLoweringObjectFile.h"
 #include "llvm/Target/TargetMachine.h"
 #include "llvm/Transforms/IPO/Annotation2Metadata.h"
@@ -404,9 +406,9 @@ namespace hemera {
 			}
 		}
 		std::vector<std::string> errors(bitcode.size());
-		std::vector<std::thread> threads;
+		std::vector<llvm::thread> threads;
 		for (size_t i = 0; i < bitcode.size(); ++i) {
-			threads.emplace_back([&, i]() {
+			threads.emplace_back(std::optional<unsigned>(CODE_GENERATION_STACK_BYTES), [&, i]() {
 				llvm::LLVMContext context;
 				if (frames != nullptr) {
 					context.setDiagnosticHandler(std::make_unique<FrameSizeHandler>(*frames));
@@ -443,7 +445,7 @@ namespace hemera {
 				destinations[i]->flush();
 			});
 		}
-		for (std::thread& thread : threads) {
+		for (llvm::thread& thread : threads) {
 			thread.join();
 		}
 		// The first, since the parts fail alike, like all their files being in a folder that isn't there

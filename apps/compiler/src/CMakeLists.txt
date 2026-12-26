@@ -284,7 +284,8 @@ HEMERA_ADD_COMPILER(HemeraLib Hemera)
 SET_TARGET_PROPERTIES(Hemera PROPERTIES OUTPUT_NAME "hemera" OUTPUT_NAME_DEBUG "hemera-debug")
 IF(MSVC)
   # The Release compiler's PDB, from what /Zi compiled, without giving up unreferenced code being dropped
-  TARGET_LINK_OPTIONS(Hemera PRIVATE $<$<CONFIG:Release>:/DEBUG /OPT:REF /OPT:ICF>)
+  # The main thread's stack too, which generates code itself for one target (util/stack_size.h)
+  TARGET_LINK_OPTIONS(Hemera PRIVATE $<$<CONFIG:Release>:/DEBUG /OPT:REF /OPT:ICF> /STACK:16777216)
 ENDIF()
 
 IF(MSVC)
@@ -361,7 +362,8 @@ TARGET_LINK_LIBRARIES(HemeraTest
 )
 IF(MSVC)
   # A PDB for the Release tests too, so a crash or a profile of them has names
-  TARGET_LINK_OPTIONS(HemeraTest PRIVATE $<$<CONFIG:Release>:/DEBUG /OPT:REF /OPT:ICF>)
+  # The main thread's stack too, which generates code itself for one target (util/stack_size.h)
+  TARGET_LINK_OPTIONS(HemeraTest PRIVATE $<$<CONFIG:Release>:/DEBUG /OPT:REF /OPT:ICF> /STACK:16777216)
 ENDIF()
 
 gtest_discover_tests(HemeraTest)
