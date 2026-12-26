@@ -1,7 +1,7 @@
 package files_test
 
-import os from "std:os"
 import runtime from "base:runtime"
+import os from "std:os"
 import slices from "std:slices"
 import strings from "std:strings"
 import testing from "std:testing"
@@ -33,7 +33,7 @@ expect_joined :: fn(t : ptr[mut testing.T], a : string, b : string, wanted : str
     }
 }
 
-takes_paths_apart #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
+takes_paths_apart #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     testing.expect_eq(t, os.path_file_name("a/b.txt"), "b.txt", "the last part")
     testing.expect_eq(t, os.path_file_name("a/b/"), "b", "separators after it left out")
     testing.expect_eq(t, os.path_file_name("b"), "b", "a lone part")
@@ -64,7 +64,7 @@ takes_paths_apart #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
     return .Ok
 }
 
-joins_and_normalizes_paths #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
+joins_and_normalizes_paths #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     expect_joined(t, "a", "b", "a/b")
     expect_joined(t, "a/", "/b", "a/b")
     expect_joined(t, "a//", "b/", "a/b")
@@ -99,7 +99,7 @@ joins_and_normalizes_paths #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome
 
 PATHS_FOLDER :: "hemera_paths_test"
 
-makes_walks_and_copies #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
+makes_walks_and_copies #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     // Left over from a run that stopped part way
     for name in string.["deep/er/copy.txt", "deep/er/notes.txt", "deep/top.txt", "file"] {
         match os.path_join(PATHS_FOLDER, name) {
@@ -119,7 +119,12 @@ makes_walks_and_copies #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
     testing.expect(t, os.is_directory("hemera_paths_test/deep/er"), "the last one there")
     testing.expect_none(t, os.make_directories("hemera_paths_test//deep"), "folders already there are fine")
     testing.require_none(t, os.write_entire_file("hemera_paths_test/file", "x"), "a file")?
-    testing.expect_eq(t, os.make_directories("hemera_paths_test/file/below"), OsError.NotADirectory, "not through a file")
+    testing.expect_eq(
+        t,
+        os.make_directories("hemera_paths_test/file/below"),
+        OsError.NotADirectory,
+        "not through a file"
+    )
 
     // Bigger than copy_file's buffer, so it takes more than one read
     builder := strings.make_builder()
@@ -130,12 +135,21 @@ makes_walks_and_copies #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
     contents :: strings.builder_string(&builder)
     testing.require_none(t, os.write_entire_file("hemera_paths_test/deep/er/notes.txt", contents), "notes")?
     testing.require_none(t, os.write_entire_file("hemera_paths_test/deep/top.txt", "top"), "top")?
-    testing.require_none(t, os.copy_file("hemera_paths_test/deep/er/notes.txt", "hemera_paths_test/deep/er/copy.txt"), "copied")?
+    testing.require_none(
+        t,
+        os.copy_file("hemera_paths_test/deep/er/notes.txt", "hemera_paths_test/deep/er/copy.txt"),
+        "copied"
+    )?
     copied :: testing.require_ok(t, os.read_entire_file("hemera_paths_test/deep/er/copy.txt"), "the copy read back")?
     testing.expect_eq(t, copied.count, contents.count, "as long")
     testing.expect(t, copied == contents, "the same bytes")
     strings.free_string(copied)
-    testing.expect_eq(t, os.copy_file("hemera_paths_test/missing", "hemera_paths_test/x"), OsError.NotFound, "nothing to copy")
+    testing.expect_eq(
+        t,
+        os.copy_file("hemera_paths_test/missing", "hemera_paths_test/x"),
+        OsError.NotFound,
+        "nothing to copy"
+    )
 
     tree :: testing.require_ok(t, os.list_directory_tree(PATHS_FOLDER), "everything beneath")?
     names : string[..]
@@ -180,7 +194,7 @@ name_less :: fn(a : string, b : string) -> bool {
     return strings.compare(a, b) < 0
 }
 
-sleeps_and_counts_cpus #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
+sleeps_and_counts_cpus #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     testing.expect_ge(t, os.cpu_count(), 1, "at least one CPU")
     start :: time.monotonic()
     os.sleep_milliseconds(30)
@@ -195,7 +209,7 @@ sleeps_and_counts_cpus #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
     return .Ok
 }
 
-reads_lines #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
+reads_lines #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     // A long line, past the reader's first buffer, then lines ended both ways, an empty one, and one with no end
     builder := strings.make_builder()
     defer strings.free_builder(&builder)
@@ -223,7 +237,7 @@ reads_lines #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
     return .Ok
 }
 
-makes_temporary_files #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
+makes_temporary_files #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     folder :: testing.require_ok(t, os.temporary_directory(), "the folder for temporary files")?
     testing.expect(t, os.is_directory(folder), "is there")
     testing.expect(t, os.path_is_absolute(folder), "and absolute")
@@ -255,7 +269,7 @@ makes_temporary_files #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
     return .Ok
 }
 
-tells_metadata #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
+tells_metadata #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     temporary :: testing.require_ok(t, os.make_temporary_file("hemera-metadata"), "a file")?
     testing.expect_none(t, os.write(temporary.file, "twelve bytes"), "written")
     found :: testing.require_ok(t, os.metadata(temporary.path), "its metadata")?
@@ -273,7 +287,7 @@ tells_metadata #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
     return .Ok
 }
 
-sets_and_lists_the_environment #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
+sets_and_lists_the_environment #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
     testing.require_none(t, os.set_environment("HEMERA_SET_TEST", "first"), "set")?
     testing.require_none(t, os.set_environment("HEMERA_SET_TEST", "zwëi"), "set again")?
     value :: testing.require_ok(t, os.get_environment("HEMERA_SET_TEST"), "read back")?
@@ -305,5 +319,46 @@ sets_and_lists_the_environment #test :: fn(t: ptr[mut testing.T]) -> testing.Out
     testing.expect_error(t, os.get_environment("HEMERA_SET_TEST"), OsError.NotFound, "gone")
     testing.expect_eq(t, os.set_environment("", "x"), OsError.InvalidName, "no empty name")
     testing.expect_eq(t, os.set_environment("A=B", "x"), OsError.InvalidName, "nor one with =")
+    return .Ok
+}
+
+/** Check where a user's data goes with an environment variable set to a value. */
+expect_user_data :: fn(
+    t : ptr[mut testing.T],
+    name : string,
+    value : string,
+    wanted : string,
+    location := #caller_location
+) {
+    testing.expect_none(t, os.set_environment(name, value), "the variable's set", location = location)
+    match os.user_data_directory() {
+        case Ok(folder) => {
+            testing.expect_eq(t, folder, wanted, "the folder", location = location)
+            strings.free_string(folder)
+        }
+        case Error(error) => testing.expect(t, wanted.count == 0, "there's a folder", location = location)
+    }
+}
+
+finds_where_a_users_data_goes #test :: fn(t : ptr[mut testing.T]) -> testing.Outcome {
+    #if OS == .Windows {
+        kept :: testing.require_ok(t, os.get_environment("LOCALAPPDATA"), "Windows sets it")?
+        defer strings.free_string(kept)
+        expect_user_data(t, "LOCALAPPDATA", "C:\\Users\\me\\Local", "C:\\Users\\me\\Local")
+        expect_user_data(t, "LOCALAPPDATA", "Local", "")
+        testing.expect_none(t, os.unset_environment("LOCALAPPDATA"), "taken away")
+        testing.expect_error(t, os.user_data_directory(), os.OsError.NotFound, "there's none to find")
+        testing.expect_none(t, os.set_environment("LOCALAPPDATA", kept), "put back")
+    }
+    #else_if OS == .Linux {
+        expect_user_data(t, "XDG_DATA_HOME", "/data", "/data")
+        testing.expect_none(t, os.set_environment("HOME", "/home/me"), "a home")
+        expect_user_data(t, "XDG_DATA_HOME", "data", "/home/me/.local/share")
+        testing.expect_none(t, os.unset_environment("XDG_DATA_HOME"), "taken away")
+        expect_user_data(t, "HOME", "/home/you", "/home/you/.local/share")
+    }
+    #else_if OS == .Mac {
+        expect_user_data(t, "HOME", "/Users/me", "/Users/me/Library/Application Support")
+    }
     return .Ok
 }
