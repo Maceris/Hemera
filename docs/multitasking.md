@@ -34,7 +34,7 @@ Threads start on Windows x64 (`base/runtime/windows.hsc`), on Linux x86-64, AArc
 also starts with an allocator in `runtime.HOSTED_CONTEXT`: the process heap on Windows, and on Linux and macOS the
 runtime's own `PageHeap` (`base/runtime/process.hsc`), which keeps a free list for each size class (16 to
 128 bytes in steps of 16, then four to each doubling, to 32 KiB), carves blocks with no header from chunks of
-mapped pages (64 KiB, doubling to 1 MiB, or four blocks of the biggest classes), gives bigger blocks pages of
+mapped pages (4 KiB, or a block of the bigger classes, doubling to 1 MiB), gives bigger blocks pages of
 their own, and has a lock for each class. Since a block has no header, freeing or resizing it with a size or
 alignment other than the one it was allocated with corrupts that heap. The runtime keeps its state for the whole process, like that heap's, in one global the program has for it
 (`intrinsics.process_state`).

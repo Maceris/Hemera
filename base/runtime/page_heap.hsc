@@ -141,7 +141,7 @@ import intrinsics from "base:intrinsics"
 
     /**
      * Give the size of a class's next chunk: twice its last one, or PAGE_HEAP_CHUNK for its first, up to
-     * PAGE_HEAP_CHUNK_MOST, and at least room for PAGE_HEAP_CHUNK_BLOCKS blocks, in whole pages.
+     * PAGE_HEAP_CHUNK_MOST, and at least room for one block, in whole pages.
      *
      * @param block_size The class's blocks' bytes.
      * @param last The class's last chunk's bytes, or 0 before its first.
@@ -152,11 +152,7 @@ import intrinsics from "base:intrinsics"
         if last != 0 {
             chunk = min(last * 2, cast[usize](PAGE_HEAP_CHUNK_MOST))
         }
-        least :: block_size * PAGE_HEAP_CHUNK_BLOCKS
-        if least > chunk {
-            chunk = least
-        }
-        return align_up(chunk, PAGE_SIZE)
+        return align_up(max(chunk, block_size), PAGE_SIZE)
     }
 
     /**

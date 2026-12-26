@@ -153,12 +153,13 @@ PAGE_HEAP_LARGEST : usize : 32768
 /**
  * The size in bytes of a class's first chunk, which its blocks are carved from; each chunk after it is twice the last,
  * up to PAGE_HEAP_CHUNK_MOST (page_heap_chunk).
+ *
+ * Small, as every class a program uses has a chunk of its own, and a system may count a mapped page against the program
+ * whether it's touched or not.
  */
-PAGE_HEAP_CHUNK :: 65536
+PAGE_HEAP_CHUNK :: 4096
 /** The size in bytes a class's chunks stop doubling at. */
 PAGE_HEAP_CHUNK_MOST :: 1048576
-/** The fewest blocks a chunk holds, which makes the chunks of the biggest classes larger than PAGE_HEAP_CHUNK. */
-PAGE_HEAP_CHUNK_BLOCKS :: 4
 
 /**
  * One size class of a PageHeap: its free blocks, and the part of its newest chunk no block has been carved from yet.
