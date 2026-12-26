@@ -447,7 +447,8 @@ show_style_editor :: fn(
                     name :: imgui.get_style_color_name(cast[imgui.ImGuiCol](i))
                     if !state.output_only_modified || !same_color(col, ref.colors[i]) {
                         // Upstream pads with "%*s" to a width of 23 - strlen(name), nothing when that's negative
-                        padding :: COLOR_NAME_PADDING[0..<cast[usize](max(23 - cast[i64](name.count), 0))]
+                        taken :: min(name.count, COLOR_NAME_PADDING.count)
+                        padding :: COLOR_NAME_PADDING[taken..<COLOR_NAME_PADDING.count]
                         imgui.log_text(
                             g,
                             "colors[ImGuiCol_%1]%2= ImVec4(%3{.2}f, %4{.2}f, %5{.2}f, %6{.2}f);" + imgui.IM_NEWLINE,

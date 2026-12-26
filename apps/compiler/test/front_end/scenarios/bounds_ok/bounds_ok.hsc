@@ -961,3 +961,14 @@ reversed :: fn(from : u8[], into : mut u8[], n : usize) {
         into[i] = from[n - i - 1]
     }
 }
+
+SUFFIX :: ".library"
+
+// A constant string's count is its literal's length, with no type written, in a package or a function
+constant_strings :: fn(name: string, index: usize) -> usize {
+    ending :: ".txt"
+    if index < SUFFIX.count && name.count <= ending.count && SUFFIX[index] == SUFFIX[7] && ending[3] == 't' {
+        return ending[0..<name.count].count + SUFFIX[0..<8].count
+    }
+    return 0
+}

@@ -136,6 +136,20 @@ matches_code_points_not_bytes #test :: fn(t: ptr[mut testing.T]) -> testing.Outc
     return .Ok
 }
 
+/**
+ * Take the text a span covers.
+ *
+ * @param text The text searched, which the result is a view of.
+ * @param span The span, in bytes.
+ * @return Its part of text; empty for a group that took no part, or a span that isn't inside text.
+ */
+text_of :: fn(text #escaping: string, span: regex.Span) -> string {
+    if span.end < span.start || span.end > text.count {
+        return ""
+    }
+    return text[span.start..<span.end]
+}
+
 captures_groups #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
     compiled :: regex.compile("(\\w+)@(\\w+)\\.com")
     pattern := testing.require_ok(t, compiled, "a pattern with two groups compiles")?
@@ -144,9 +158,9 @@ captures_groups #test :: fn(t: ptr[mut testing.T]) -> testing.Outcome {
     groups : regex.Span[3]
     text :: "mail bob@example.com now"
     testing.require(t, regex.captures(&pattern, text, groups[0..<3]), "the address in the text matches")?
-    testing.expect_eq(t, text[groups[0].start..<groups[0].end], "bob@example.com", "group 0 is the whole match")
-    testing.expect_eq(t, text[groups[1].start..<groups[1].end], "bob", "group 1 is the first parenthesized one")
-    testing.expect_eq(t, text[groups[2].start..<groups[2].end], "example", "group 2 is the second")
+    testing.expect_eq(t, text_of(text, groups[0]), "bob@example.com", "group 0 is the whole match")
+    testing.expect_eq(t, text_of(text, groups[1]), "bob", "group 1 is the first parenthesized one")
+    testing.expect_eq(t, text_of(text, groups[2]), "example", "group 2 is the second")
     return .Ok
 }
 

@@ -125,6 +125,11 @@ namespace hemera {
 				|| (TypeInfoVariant::STRING == type->variant && !static_cast<TypeInfoString const*>(type)->is_raw));
 		}
 
+		// What a name's type is to the proof: an untyped string's, like a constant's, is string.
+		TypeInfo* type_as_indexed(const CheckedNode& found) {
+			return found.type == nullptr && ValueKind::UNTYPED_STRING == found.kind ? BUILTIN_string : found.type;
+		}
+
 		// Through a pointer too, like p[i] with p a ptr[u8[8]], which indexes what it points to.
 		std::optional<int64_t> static_count(TypeInfo const* type) {
 			type = base(type);
@@ -1913,7 +1918,8 @@ namespace hemera {
 				return chain;
 			}
 			chain.kind = found->kind;
-			chain.type = found->type;
+			// An untyped string, like a constant's, is indexed as a string, so its indexes are proven as one's are
+			chain.type = type_as_indexed(*found);
 			// A value from an instance's generic list is a constant
 			auto generic_constant = analysis.checked.generic_constants.find(found->local);
 			if (found->local != nullptr && generic_constant != analysis.checked.generic_constants.end()) {
@@ -1926,10 +1932,10 @@ namespace hemera {
 			if (found->local != nullptr) {
 				chain.local = found->local;
 				// A local whose address is taken is memory a pointer may reach, whatever's read from it
-				if (found->type != nullptr) {
+				if (chain.type != nullptr) {
 					chain.footprint = Footprint{};
 					if (analysis.address_taken.contains(found->local)) {
-						enter(*chain.footprint, found->type);
+						enter(*chain.footprint, chain.type);
 					}
 				}
 				if (is_variant(found->type, TypeInfoVariant::INTEGER) || (found->type == nullptr && ValueKind::UNTYPED_INTEGER == found->kind)) {
@@ -1948,7 +1954,7 @@ namespace hemera {
 			// A constant string's count is its literal's length
 			Declaration* declaration = found->declaration;
 			if (declaration != nullptr && DeclarationKind::VALUE == declaration->kind && declaration->node != nullptr
-				&& is_variant(found->type, TypeInfoVariant::STRING)) {
+				&& is_variant(chain.type, TypeInfoVariant::STRING)) {
 				ast::Node* value = definition_value(declaration->node);
 				if (value != nullptr && ast::NodeType::LITERAL == value->node_type && TokenType::LITERAL_STRING == value->value.type) {
 					chain.count = constant(static_cast<int64_t>(ast::string_value(value).size()));
@@ -4540,7 +4546,13 @@ namespace hemera {
 				const Term term = local_term(analysis, names[0], found->type);
 				add_value_equal(analysis, facts, term, value);
 			}
-			else if (is_indexable(found->type) && !static_count(found->type).has_value() && value_node != nullptr
+			else if (is_indexable(type_as_indexed(*found)) && value_node != nullptr && ast::NodeType::LITERAL == value_node->node_type
+				&& TokenType::LITERAL_STRING == value_node->value.type) {
+				// A string literal's count is its length
+				add_equal(facts, term_for(analysis, TermKind::COUNT, names[0], "", true), ZERO,
+					static_cast<int64_t>(ast::string_value(value_node).size()));
+			}
+			else if (is_indexable(type_as_indexed(*found)) && !static_count(found->type).has_value() && value_node != nullptr
 				&& ast::NodeType::IDENTIFIER == value_node->node_type && is_indexable(chain.type)) {
 				// A copy of an array or view: the same count
 				const Term count = term_for(analysis, TermKind::COUNT, names[0], "", true);
