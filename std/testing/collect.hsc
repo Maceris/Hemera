@@ -4,7 +4,6 @@ import compiler from "base:compiler"
 import runtime from "base:runtime"
 import reflection from "std:reflection"
 import slices from "std:slices"
-import strings from "std:strings"
 import text_buffer from "std:text_buffer"
 
 /**
@@ -33,14 +32,12 @@ tests_of :: fn(package : compiler.PackageInfo?, file : string = "") -> compiler.
      * makes load_package work out every constant's value, which costs seconds in a big package. find_constant reads
      * only the path, here a copy on the heap, since a pointer to found, a parameter's value, would be a deep one
      */
-    path :: strings.clone(found.path) or_return #code(testing.Test.[])
+    path :: heap_copy(found.path) or_return #code(testing.Test.[])
     cases_in := compiler.PackageInfo.{path = path}
     // The tests, put in the order they're declared, as reflection gives another
     tests : DeclaredTest[..]
     for &function, i in found.functions {
-        if !function.is_test
-            || !in_file(function.location.file_path, file)
-            || !is_test_signature(function, &cases_in) {
+        if !function.is_test || !in_file(function.location.file_path, file) || !is_test_signature(function, &cases_in) {
             continue
         }
         runtime.array_add(&tests, DeclaredTest.{location = function.location, index = i})
@@ -218,12 +215,23 @@ case_label :: fn(test : string, cases : Cases, index : usize) -> string {
     }
     text_buffer.append(&label, "]")
     // Copied out of the stack, for the code it goes into
-    written :: text_buffer.as_string(&label)
-    copy, error :: runtime.new_array(u8, written.count)
+    return heap_copy(text_buffer.as_string(&label)) or_else test
+}
+
+/**
+ * Copy a string into memory of its own, while compiling: this package is Freestanding, so it can't import std:strings,
+ * which is Allocating, for its clone.
+ *
+ * @param text The string to copy.
+ * @return The copy, from the context's allocator, lasting through the compilation; null if text is empty or there was
+ *     no memory.
+ */
+heap_copy :: fn(text : string) -> string? {
+    copy, error :: runtime.new_array(u8, text.count)
     if error != null || copy.count == 0 {
-        return test
+        return null
     }
-    for character, i in written {
+    for character, i in text {
         if i < copy.count {
             copy[i] = cast[u8](character)
         }
